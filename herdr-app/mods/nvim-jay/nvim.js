@@ -159,6 +159,50 @@ local function write_cache(kind, tid, value)
   vim.uv.fs_rename(tmp, dir .. "/" .. tid)
 end
 local ev = call.hook_event_name
+-- agent-page's folder follows the conversation (docs/agent-page.md): a conversation opened again in a new terminal
+-- (claude --resume, kit's 重開接回) gets a new terminal id, and agent-page looks in <pages>/<new id>. Every Stop writes
+-- the conversation's id into its folder (.session); a SessionStart in a terminal with no folder yet takes over the
+-- folder that id was written in last (a rename), so its 進度 and pages are there at once. Only on SessionStart: two
+-- terminals open on one conversation would otherwise take it from each other on every stop. omp has no SessionStart
+-- here (its session_start is a sub-agent's): its folder stays with the old terminal.
+-- The terminal's folder name and the pages folder, nil when Herdr's folder isn't here for this user: .pages/ when
+-- agent-page is installed here, else pages/ (a machine Herdr connects to, which copies it from there).
+local function pages_here()
+  local tid = tostring(vim.env.HC_TERMINAL_ID or ""):gsub("[^%w%-_.]", "_")
+  local home = vim.env.HERDR_APP_HOME or (vim.uv.os_homedir() .. "/.config/herdr-app")
+  if tid == "" or not vim.uv.fs_stat(home) then return nil end
+  local mod = home .. "/mods/agent-page"
+  return tid, mod .. (vim.uv.fs_stat(mod .. "/main.js") and "/.pages" or "/pages")
+end
+pcall(function()
+  local sid = tostring(call.session_id or "")
+  local tid, root = pages_here()
+  if not tid or not sid:match("^[%w%-]+$") or (ev ~= "Stop" and ev ~= "SessionStart") then return end
+  local function read(f)
+    local fd = vim.uv.fs_open(f, "r", 0)
+    local s = fd and vim.uv.fs_read(fd, 256, 0)
+    if fd then vim.uv.fs_close(fd) end
+    return s
+  end
+  local mine = root .. "/" .. tid
+  if ev == "SessionStart" and not vim.uv.fs_stat(mine) then
+    local from, at = nil, -1
+    local it = vim.uv.fs_scandir(root)
+    while it do
+      local name, kind = vim.uv.fs_scandir_next(it)
+      if not name then break end
+      local s = kind == "directory" and read(root .. "/" .. name .. "/.session") == sid and vim.uv.fs_stat(root .. "/" .. name .. "/.session")
+      if s and s.mtime.sec > at then from, at = name, s.mtime.sec end
+    end
+    if from then vim.uv.fs_rename(root .. "/" .. from, mine) end
+  end
+  if vim.uv.fs_stat(mine) and read(mine .. "/.session") ~= sid then
+    local tmp = mine .. "/.session.tmp"
+    local w = vim.uv.fs_open(tmp, "w", 420) -- 0644
+    if w then vim.uv.fs_write(w, sid, 0) vim.uv.fs_close(w) vim.uv.fs_rename(tmp, mine .. "/.session") end
+  end
+end)
+if ev == "SessionStart" then return end
 -- Codex: its transcript is a rollout-<time>-<id>.jsonl (a SubagentStart's is the sub-agent's own). omp: the hook module
 -- says so. Both: no meta files, the sub-agents are known from these events only.
 local by_events = call.source == "omp"
@@ -439,13 +483,10 @@ pcall(function()
   end
   -- Its 進度 for agent-page (docs/agent-page.md): a turn that did work (3 tool calls or more) in a Herdr terminal, and
   -- its status.json not written since the last stop (or never written): keep it going once to write it. Only where
-  -- this user has Herdr's folder (~/.config/herdr-app, or HERDR_APP_HOME); the folder: .pages/ when agent-page is
-  -- installed here, else pages/ (a machine Herdr connects to, which copies it from there).
-  local tid = tostring(vim.env.HC_TERMINAL_ID or ""):gsub("[^%w%-_.]", "_")
-  local home = vim.env.HERDR_APP_HOME or (vim.uv.os_homedir() .. "/.config/herdr-app")
-  if worked >= 3 and tid ~= "" and vim.uv.fs_stat(home) then
-    local mod = home .. "/mods/agent-page"
-    local file = mod .. (vim.uv.fs_stat(mod .. "/main.js") and "/.pages/" or "/pages/") .. tid .. "/status.json"
+  -- this user has Herdr's folder (~/.config/herdr-app, or HERDR_APP_HOME; pages_here above).
+  local tid, root = pages_here()
+  if worked >= 3 and tid then
+    local file = root .. "/" .. tid .. "/status.json"
     local s = vim.uv.fs_stat(file)
     local function at(x) return x.mtime.sec + (x.mtime.nsec or 0) / 1e9 end
     if not s or (prev and at(s) < at(prev)) then

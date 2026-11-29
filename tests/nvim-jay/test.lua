@@ -1039,6 +1039,31 @@ test("reply hook: agent-page 進度", function()
   vim.fn.delete(app, "rf")
 end)
 
+-- agent-page's folder follows the conversation: Stop writes its id there, a SessionStart in a new terminal takes it over
+test("reply hook: agent-page folder follows the conversation", function()
+  local hook = HOME .. "/.config/nvim-jay/reply_hook.lua"
+  local pages = HOME .. "/.config/herdr-app/mods/agent-page/.pages"
+  local function run(tid, ev, sid)
+    local r = vim.system({ vim.v.progpath, "--clean", "-l", hook }, { env = { HC_TERMINAL_ID = tid },
+      stdin = vim.json.encode({ hook_event_name = ev, session_id = sid, transcript_path = ROOT .. "/none.jsonl" }), text = true }):wait(20000)
+    return r.stdout
+  end
+  local function has(f) return vim.uv.fs_stat(f) ~= nil end
+  write(HOME .. "/.config/herdr-app/mods/agent-page/main.js", "")
+  write(pages .. "/t5/status.json", "{}")
+  write(pages .. "/t5/2026-11-30-0100-a.html", "<p>a</p>")
+  run("t5", "Stop", "s-1")
+  check("Stop: the folder records its conversation", vim.fn.readfile(pages .. "/t5/.session")[1] == "s-1")
+  check("SessionStart of another conversation: nothing taken", run("t7", "SessionStart", "s-2") == "" and has(pages .. "/t5/status.json") and not has(pages .. "/t7"))
+  check("SessionStart of it in a new terminal: the folder moves there, nothing printed", run("t6", "SessionStart", "s-1") == ""
+    and has(pages .. "/t6/2026-11-30-0100-a.html") and has(pages .. "/t6/status.json") and not has(pages .. "/t5"))
+  write(pages .. "/t8/status.json", "{}")
+  run("t8", "Stop", "s-1")
+  check("a Stop never takes another terminal's folder", has(pages .. "/t6/status.json") and vim.fn.readfile(pages .. "/t8/.session")[1] == "s-1")
+  check("a terminal that has its folder keeps it", run("t8", "SessionStart", "s-1") == "" and has(pages .. "/t6/status.json") and has(pages .. "/t8/status.json"))
+  vim.fn.delete(HOME .. "/.config/herdr-app", "rf")
+end)
+
 print(("%d checks, %d failed"):format(n, fails))
 write(ROOT .. "/result", fails == 0 and "pass" or "fail")
 vim.cmd("qa!")

@@ -353,6 +353,16 @@ format in the reminder. With an unanswered message too, both are in one reminder
 同一次也看說明頁的「進度」：這一輪做了事（3 次以上工具）卻沒更新 `status.json`，就提醒它一次去寫；
 跟回覆檢查合成一則。Claude、Codex、omp 都適用，已經開著的 agent 也馬上生效。
 
+It also keeps agent-page's folder with the **conversation**, not the terminal: each stop writes the conversation's id
+into the folder (`.session`), and when a conversation starts (the plugin's SessionStart hook) in a terminal that has no
+folder yet, e.g. `claude --resume` in a new terminal or kit's 重開接回, it renames the folder that id was written in
+last to the new terminal's id, so its 進度 and pages are there at once. Only on SessionStart, never on a stop (two
+terminals open on one conversation would take it from each other). Claude Code and Codex; omp has no SessionStart
+here, its folder stays with the old terminal. The SessionStart hook is read when an agent starts: open ones get it
+when they are opened again.
+說明頁的資料夾跟著對話走：每次停下把對話 id 記在資料夾裡（`.session`）；同一段對話在新的格子開起來（例如
+`claude --resume`、kit 的重開接回），而新格子還沒有資料夾時，把舊資料夾改名成新格子的編號，進度和說明頁馬上就在。
+
 nvim-jay writes it next to the snap hook, `~/.config/nvim-jay/reply_hook.lua`, on every machine where it runs. The
 kit plugin turns it on with the snap hook (`kit add plugin nvim-jay`, [§7](#7-snapshots-for-bash-edits-optional--bash-改檔的快照選用)),
 `SubagentStart` / `SubagentStop` included. Without kit, add a Stop entry to that machine's `~/.claude/settings.json`

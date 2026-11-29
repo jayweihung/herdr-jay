@@ -82,6 +82,9 @@ The folder is `<Herdr home>/mods/agent-page/.pages/<your terminal id>/` (on anot
 `~/.config/herdr-app/mods/agent-page/pages/<your terminal id>/` in the home of the user Herdr connects as) (make it first, e.g. `mkdir -p`; the mod may
 not write there itself). `<Herdr home>`: `~/.config/herdr-app` (`$HERDR_APP_HOME` if set; Windows:
 `%USERPROFILE%\.config\herdr-app`). `<your terminal id>`: `$HC_TERMINAL_ID` (e.g. `t63`).
+The same conversation opened again in a new terminal (a new id) finds its folder there already: nvim-jay's reply hook
+renames it to the new id when the conversation starts ([nvim-jay.md](nvim-jay.md) §7a; it keeps the conversation's id
+in the folder as `.session`). 同一段對話在新格子重開時，資料夾會自動改成新格子的編號。
 
 **`status.json`: keep it current** at the same moments you'd write a progress line (a step done, a guess confirmed,
 stuck, waiting for the person, all done). Rewrite the whole file; keep done items (the pane shows the last 3 days).

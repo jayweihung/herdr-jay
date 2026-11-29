@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:29:23 +0800
+Subject: [PATCH 20/21] fix: Linux foreground keeps another user's process by
+ its command line (sudo claude)
+
+/proc/<pid>/cwd of a root process can't be read by the core's user, so the whole foreground went None and hc send refused an agent run as sudo claude (home/t2; t10v). The command line and name still read; the folder is left empty and last_cwd keeps the one before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/foreground.rs | 7 ++++---
+ schema/hc.openrpc.json              | 2 +-
+ 2 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index ac6004e..ed2da2d 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -15,7 +15,7 @@ pub struct Foreground {
+     /// Its name as the OS has it (`node`, `vim`, `sh`).
+     pub name: String,
+     pub argv: Vec<String>,
+-    /// Its working directory now (resolved by the OS).
++    /// Its working directory now (resolved by the OS); empty when the OS hides it (another user's process).
+     pub cwd: String,
+ }
+ 
+@@ -26,7 +26,8 @@ pub fn about(pid: i32) -> Option<Foreground> {
+     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+     let argv =
+         cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+-    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.display().to_string();
++    // another user's process (sudo claude, a root shell) hides its folder, not its command line: keep what shows
++    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).map(|p| p.display().to_string()).unwrap_or_default();
+     Some(Foreground { pid, name, argv, cwd })
+ }
+ 
+@@ -176,7 +177,7 @@ impl Core {
+                     crate::status::reset(t)
+                 });
+                 let foreground_changed = t.foreground != now;
+-                if let Some(f) = &now {
++                if let Some(f) = now.as_ref().filter(|f| !f.cwd.is_empty()) {
+                     t.last_cwd = Some(f.cwd.clone());
+                 }
+                 t.foreground = now.clone();
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 62a588c..07ac1fe 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -399,7 +399,7 @@
+             "type": "array"
+           },
+           "cwd": {
+-            "description": "Its working directory now (resolved by the OS).",
++            "description": "Its working directory now (resolved by the OS); empty when the OS hides it (another user's process).",
+             "type": "string"
+           },
+           "name": {

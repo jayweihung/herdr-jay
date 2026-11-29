@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 16:10:07 +0800
+Subject: [PATCH 21/21] build: ghostty patch for the Windows cross-build (cargo
+ xwin)
+
+translate-c in Ghostty's wuffs package only finds a libc on Darwin, so on Linux building x86_64-windows-msvc it can't find MSVC's stdlib.h (home-ci, ci/t12). The patch hands it ZIG_LIBC or zig build --libc. vendor/ghostty stays upstream Ghostty, so the cross-build applies this file; native builds don't.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/ghostty-xwin-libc.diff | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+ create mode 100644 scripts/ghostty-xwin-libc.diff
+
+diff --git a/scripts/ghostty-xwin-libc.diff b/scripts/ghostty-xwin-libc.diff
+new file mode 100644
+index 0000000..ab7edc6
+--- /dev/null
++++ b/scripts/ghostty-xwin-libc.diff
+@@ -0,0 +1,17 @@
++Applied by the Windows cross-build (cargo xwin on Linux) only: git -C vendor/ghostty apply ../../scripts/ghostty-xwin-libc.diff
++Passes ZIG_LIBC (or zig build --libc) to translate-c so it finds the MSVC headers; with neither set it is .detect_darwin as upstream.
++vendor/ghostty is upstream Ghostty unchanged, so this stays a patch file instead of a commit in the submodule.
++
++diff --git a/pkg/wuffs/build.zig b/pkg/wuffs/build.zig
++index 82cfec3..bb66c37 100644
++--- a/pkg/wuffs/build.zig
+++++ b/pkg/wuffs/build.zig
++@@ -87,6 +87,8 @@ pub fn build(b: *std.Build) !void {
++             .optimize = optimize,
++             .include_paths = include_paths,
++             .link_libc = windows,
+++            // cross-building for Windows (MSVC) elsewhere: the CRT/SDK headers come from a libc paths file
+++            .libc_file = if (b.libc_file orelse b.graph.environ_map.get("ZIG_LIBC")) |p| .{ .direct = .{ .cwd_relative = p } } else .detect_darwin,
++             .extra_args = macro_flags,
++         });
++ 

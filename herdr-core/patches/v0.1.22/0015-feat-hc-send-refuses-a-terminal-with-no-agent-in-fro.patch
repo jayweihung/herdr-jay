@@ -1,0 +1,998 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:54:25 +0800
+Subject: [PATCH 15/21] feat: hc send refuses a terminal with no agent in front
+ unless --force (not_agent)
+
+A shell types what it is sent as commands, as this user: a relayed CI notice with a PR title in it ran in one (11/29). An agent in front: a known coding agent past runners (claude, codex, omp, ...), or a program that reports a status and isn't a shell or a bare runner; with no foreground known, one that reports a status. A template's first task still goes (the runner chose the program). Tests that type into shells say --force.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs            |  4 +-
+ crates/herdr-core/src/api/types.rs      |  2 +-
+ crates/herdr-core/src/input.rs          | 73 +++++++++++++++++++++++++
+ crates/herdr-core/src/runtime/tests.rs  |  2 +-
+ crates/herdr-core/tests/distribution.rs |  8 +--
+ crates/herdr-core/tests/foreground.rs   |  2 +-
+ crates/herdr-core/tests/keep.rs         |  9 +--
+ crates/herdr-core/tests/m1.rs           |  4 +-
+ crates/herdr-core/tests/m4.rs           | 54 +++++++++---------
+ crates/herdr-core/tests/m5.rs           |  8 +--
+ crates/herdr-core/tests/m6.rs           | 20 +++----
+ crates/herdr-core/tests/m7.rs           |  6 +-
+ crates/herdr-core/tests/machines.rs     |  6 +-
+ crates/herdr-core/tests/macos.rs        |  2 +-
+ crates/herdr-core/tests/queue.rs        |  4 +-
+ crates/herdr-core/tests/remote.rs       | 22 ++++----
+ crates/herdr-core/tests/settings.rs     |  2 +-
+ crates/herdr-core/tests/update.rs       |  2 +-
+ crates/herdr-core/tests/upgrade.rs      | 12 ++--
+ crates/herdr-core/tests/windows.rs      | 16 +++---
+ docs/commands.md                        |  2 +-
+ 21 files changed, 167 insertions(+), 93 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 72d6652..7eb134a 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -112,8 +112,8 @@ methods! { Ctx<'_>;
+         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
+     "terminal.send" => terminal_send, SendParams => SendResult,
+-        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
+-        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
++        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses, unless `force`, a blocked program and a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
++        errors ["not_found", "machine_unknown", "finished", "unavailable", "not_agent", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
+     "terminal.wait" => terminal_wait, WaitParams => crate::wait::WaitResult,
+         "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
+         errors ["not_found", "machine_unknown", "invalid_params", "needs_target", "config", "unavailable"];
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 718862d..c690c18 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -501,7 +501,7 @@ pub struct SendParams {
+     pub terminal: String,
+     /// Pasted, then submitted with Enter.
+     pub text: String,
+-    /// Type even if the program is blocked (it may answer its dialog).
++    /// Type even if the program is blocked (it may answer its dialog) or no agent is in front (a shell runs it).
+     #[arg(long)]
+     #[serde(default)]
+     pub force: bool,
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 2f7b38b..a06351c 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -428,6 +428,19 @@ impl Core {
+         let (status, turn, reported) = self
+             .type_in(id, quiet(), true, |st, t| {
+                 let word = state_word(t);
++                // Pasted into a shell, a message runs as commands as this user (a PR title with $(…) in a
++                // notice did, 11/29): only an agent takes text unless forced. A template's first task is the
++                // runner's own, to the program it chose.
++                if !force && !first_task && !agent_in_front(t) {
++                    return Err(RpcError::new(
++                        "not_agent",
++                        format!("{} runs no agent now", crate::terminals::address(id)),
++                        format!(
++                            "a shell would run the text as commands; read its screen first (hc read {}), or --force",
++                            crate::terminals::address(id)
++                        ),
++                    ));
++                }
+                 if word.as_deref() == Some("blocked") && !force {
+                     return Err(RpcError::new(
+                         "blocked",
+@@ -588,8 +601,68 @@ impl Core {
+     }
+ }
+ 
++/// Coding agents by program name (what `hc send` is for).
++const AGENTS: &[&str] = &["claude", "codex", "omp", "pi", "opencode", "gemini", "aider", "amp", "qwen", "crush", "goose", "cursor-agent"];
++/// Shells and runners in front of the program they start (`node codex.js` is codex).
++const RUNNERS: &[&str] = &["node", "bun", "bunx", "deno", "python", "python3", "npx", "pnpm", "uv", "uvx", "env", "sudo"];
++const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "powershell", "cmd", "elvish", "xonsh", "login"];
++
++/// What `argv` runs, past runners: no folder, no `.exe`, `.js` or `.cmd`.
++fn program_of(argv: &[String]) -> Option<String> {
++    let base = |s: &str| {
++        let s = s.rsplit(['/', '\\']).next().unwrap_or(s).trim_start_matches('-').to_lowercase();
++        [".exe", ".js", ".mjs", ".cmd", ".ps1"].iter().fold(s, |s, x| s.strip_suffix(x).map(str::to_string).unwrap_or(s))
++    };
++    let mut i = 0;
++    while i + 1 < argv.len() && RUNNERS.contains(&base(&argv[i]).as_str()) {
++        i += 1;
++    }
++    argv.get(i).map(|a| base(a))
++}
++
++/// An agent is in front: a known one runs there, or (no foreground known) its program reports a status, or one
++/// that reports a status runs in front of something that isn't a shell or a bare runner.
++fn agent_in_front(t: &Terminal) -> bool {
++    let Some(f) = &t.foreground else { return t.status.is_some() };
++    let prog = program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase());
++    AGENTS.contains(&prog.as_str())
++        || (t.status.is_some() && !SHELLS.contains(&prog.as_str()) && !RUNNERS.contains(&prog.as_str()))
++}
++
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn only_agents_take_sent_text() {
++        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
++        assert_eq!(super::program_of(&s(&["claude", "--resume", "x"])).as_deref(), Some("claude"));
++        assert_eq!(super::program_of(&s(&["node", "/opt/homebrew/bin/codex"])).as_deref(), Some("codex"));
++        assert_eq!(super::program_of(&s(&["C:\\bin\\omp.exe"])).as_deref(), Some("omp"));
++        assert_eq!(super::program_of(&s(&["-zsh"])).as_deref(), Some("zsh"));
++        assert_eq!(super::program_of(&s(&["python3"])).as_deref(), Some("python3"));
++        for (argv, status, ok) in [
++            (vec!["claude"], false, true),
++            (vec!["/bin/zsh", "-l"], true, false), // an agent that quit leaves its status and a shell
++            (vec!["-bash"], false, false),
++            (vec!["python3"], true, false),
++            (vec!["mytool"], true, true), // reports a status: an agent we don't know by name
++            (vec!["vim"], false, false),
++        ] {
++            let mut reg = crate::terminals::Registry::default();
++            let id = reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
++            let t = reg.terminals.get_mut(&id).unwrap();
++            t.foreground = Some(crate::foreground::Foreground { pid: 1, name: argv[0].into(), argv: s(&argv), cwd: "/".into() });
++            t.status = status.then(|| crate::status::Status {
++                state: "idle".into(),
++                kind: None,
++                progress: None,
++                app: "x".into(),
++                title: String::new(),
++                msg: String::new(),
++            });
++            assert_eq!(super::agent_in_front(t), ok, "{argv:?}");
++        }
++    }
++
+     use super::*;
+ 
+     #[test]
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index d79ff52..f918730 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -277,7 +277,7 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
+     // Ignore attach's resize frames. From here the fake holder sees only input.
+     while frames.try_recv().is_ok() {}
+     {
+-        let sending = core.send(id, "abc", false, None);
++        let sending = core.send(id, "abc", true, None); // forced: a fake program, no agent in front
+         tokio::pin!(sending);
+         poll_fn(|cx| {
+             assert!(sending.as_mut().poll(cx).is_pending(), "the paste must pause before submit");
+diff --git a/crates/herdr-core/tests/distribution.rs b/crates/herdr-core/tests/distribution.rs
+index ca3c395..3529245 100644
+--- a/crates/herdr-core/tests/distribution.rs
++++ b/crates/herdr-core/tests/distribution.rs
+@@ -166,7 +166,7 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
+     let pid = status["pid"].clone();
+     assert!(install(&s).contains("updated"), "again: an update");
+     assert_ne!(s.json(&["server", "status"])["pid"], pid, "the planned restart");
+-    s.json(&["send", &t, "still"]);
++    s.json(&["send", "--force", &t, "still"]);
+     wait_until("the terminal kept running", || text(&s, &t).contains("got-still"));
+     if cfg!(target_os = "macos") {
+         assert_eq!(s.bin.canonicalize().unwrap(), holder_path, "the newest bundle has one fixed physical path");
+@@ -195,7 +195,7 @@ fn the_install_script_installs_and_then_updates_without_stopping_anything() {
+         // Further installs must retain both old holders, not just the last version.
+         assert!(retained.iter().all(|slot| slot.exists()));
+         for (id, expected) in [(&t, "got-third"), (&second, "second-third")] {
+-            s.json(&["send", id, "third"]);
++            s.json(&["send", "--force", id, "third"]);
+             wait_until("old shells survive repeated updates", || text(&s, id).contains(expected));
+         }
+         let archived = retained[0].join("Herdr Core.app/Contents/MacOS/herdr-core");
+@@ -537,7 +537,7 @@ fn an_explicit_bundle_upgrade_restarts_before_its_first_new_holder() {
+     let t = run(&s, &["sh", "-c", "while read l; do echo got-$l; done"]);
+     assert!(s.root.join(".local/share/herdr-core/Herdr Core.app/Contents/Info.plist").is_file());
+     s.json(&["server", "restart"]);
+-    s.json(&["send", &t, "migrated"]);
++    s.json(&["send", "--force", &t, "migrated"]);
+     wait_until("terminal survives migration and later restart", || text(&s, &t).contains("got-migrated"));
+ }
+ 
+@@ -691,7 +691,7 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
+     s.env.push(("HERDR_RELEASES_URL".into(), r.url.clone()));
+     let t = run(&s, &["sh", "-c", &format!("{BIN} machine add odd; echo added-$?; sleep 100")]);
+     wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
+-    s.json(&["send", &t, "y"]);
++    s.json(&["send", "--force", &t, "y"]);
+     wait_until("added", || text(&s, &t).contains("added-0"));
+     assert!(odd.root.join(".local/bin/herdr-core").is_file());
+     odd.bin = odd.root.join(".local/bin/herdr-core");
+diff --git a/crates/herdr-core/tests/foreground.rs b/crates/herdr-core/tests/foreground.rs
+index c27c69c..7a49de2 100644
+--- a/crates/herdr-core/tests/foreground.rs
++++ b/crates/herdr-core/tests/foreground.rs
+@@ -102,7 +102,7 @@ fn child_exit_before_a_foreground_sample_still_clears_status() {
+     wait_until("root foreground", || !get(&s, &t)["foreground"].is_null());
+     let path = s.root.join("quick.sh");
+     std::fs::write(&path, script(&s, "r state=working; sleep 0.05")).unwrap();
+-    s.json(&["send", &t, &format!("sh {}", path.display())]);
++    s.json(&["send", "--force", &t, &format!("sh {}", path.display())]);
+     wait_until("reported", || get(&s, &t)["reported"] == true);
+     wait_until("status cleared", || get(&s, &t)["status"].is_null());
+ }
+diff --git a/crates/herdr-core/tests/keep.rs b/crates/herdr-core/tests/keep.rs
+index 4306fbb..7e8c776 100644
+--- a/crates/herdr-core/tests/keep.rs
++++ b/crates/herdr-core/tests/keep.rs
+@@ -57,6 +57,7 @@ fn lost_kept_terminal_restarts_in_place_in_its_last_folder() {
+     let mut viewer = framed::Viewer::attach(&s, &t, 91, 29, serde_json::json!({}));
+     s.json(&[
+         "send",
++        "--force",
+         &t,
+         "printf 'kept-env:%s:%s:%s:%s:%s\\n' \"$TERM\" \"$COLORTERM\" \"$TERM_PROGRAM\" \"${TERM_PROGRAM_VERSION-}\" \"$HC_KEEP_TEST\"",
+     ]);
+@@ -169,7 +170,7 @@ fn recovery_saves_only_client_overrides_and_refreshes_the_core_environment() {
+     s.env.retain(|(k, _)| k != "HC_KEEP_BASE");
+     s.env.push(("HC_KEEP_BASE".into(), "fresh".into()));
+     wait_until("recovery with fresh environment", || get(&s, t)["pid"].is_number());
+-    s.json(&["send", t, "printf 'recovery:%s:%s:%s\\n' \"$HC_KEEP_BASE\" \"$HC_KEEP_OVERRIDE\" \"$TERM\""]);
++    s.json(&["send", "--force", t, "printf 'recovery:%s:%s:%s\\n' \"$HC_KEEP_BASE\" \"$HC_KEEP_OVERRIDE\" \"$TERM\""]);
+     wait_until("fresh base and saved overrides", || text(&s, t).contains("recovery:fresh:saved:vt100"));
+ }
+ 
+@@ -470,7 +471,7 @@ fn shows_what_was_left(setting: Option<bool>, lose: impl Fn(&Session, &serde_jso
+     let old = get(&s, &t)["pid"].as_i64().unwrap();
+     lose(&s, &s.json(&["server", "status"]));
+     wait_until("new shell", || get(&s, &t)["pid"].as_i64().is_some_and(|p| p != old));
+-    s.json(&["send", &t, "echo after-$((1+1))"]);
++    s.json(&["send", "--force", &t, "echo after-$((1+1))"]);
+     wait_until("new shell answers", || text(&s, &t).contains("after-2"));
+     let text = text(&s, &t);
+     if setting == Some(true) {
+@@ -492,7 +493,7 @@ fn shows_what_was_left(setting: Option<bool>, lose: impl Fn(&Session, &serde_jso
+         }
+         wait_until("core gone", || !s.connect_ok());
+         wait_until("new shell", || get(&s, &t)["pid"].as_i64().is_some_and(|p| p != old));
+-        s.json(&["send", &t, "echo after-$((2+1))"]);
++        s.json(&["send", "--force", &t, "echo after-$((2+1))"]);
+         wait_until("new shell answers", || common::text(&s, &t).contains("after-3"));
+         let text = common::text(&s, &t);
+         assert!(!text.contains("left-on-screen") && !text.contains("this is a new shell"), "{text:?}");
+@@ -519,7 +520,7 @@ fn a_saved_screen_comes_back_once_not_after_a_later_loss_that_saved_nothing() {
+     }
+     wait_until("core gone", || !s.connect_ok());
+     wait_until("new shell", || get(&s, &t)["pid"].as_i64().is_some_and(|p| p != old));
+-    s.json(&["send", &t, "echo after-$((1+1))"]);
++    s.json(&["send", "--force", &t, "echo after-$((1+1))"]);
+     wait_until("new shell answers", || text(&s, &t).contains("after-2"));
+     assert!(!text(&s, &t).contains("before-the-update"), "a screen from before the update came back");
+ }
+diff --git a/crates/herdr-core/tests/m1.rs b/crates/herdr-core/tests/m1.rs
+index 2f97291..2a96140 100644
+--- a/crates/herdr-core/tests/m1.rs
++++ b/crates/herdr-core/tests/m1.rs
+@@ -23,7 +23,7 @@ fn default_shells_load_the_login_environment_but_explicit_programs_do_not() {
+     s.env.push(("SHELL".into(), "/bin/zsh".into()));
+     std::fs::write(s.root.join(".zprofile"), "export HC_LOGIN_TEST=loaded\n").unwrap();
+     let t = run(&s, &[]);
+-    s.json(&["send", &t, "print -r -- login=$options[login] profile=$HC_LOGIN_TEST"]);
++    s.json(&["send", "--force", &t, "print -r -- login=$options[login] profile=$HC_LOGIN_TEST"]);
+     wait_text(&s, &t, "login=on profile=loaded");
+ 
+     let t = run(&s, &["/bin/zsh", "-c", "print -r -- login=$options[login] profile=$HC_LOGIN_TEST"]);
+@@ -394,7 +394,7 @@ fn a_failed_registry_write_does_not_hide_command_results() {
+     let (_, label) = s.err(&["--json", "label", &terminal, "disk=failed"]);
+     assert_eq!(label["error"]["kind"], "unavailable", "{label}");
+     assert_eq!(get(&s, &terminal)["labels"]["disk"], "failed");
+-    s.json(&["send", &terminal, "written while saves fail"]);
++    s.json(&["send", "--force", &terminal, "written while saves fail"]);
+     s.json(&["keys", &terminal, "enter"]);
+     assert_eq!(s.json(&["wait", &terminal, "--timeout", "0.1"])["reason"], "timeout");
+     assert_eq!(s.json(&["interrupt", &terminal, "--timeout", "0.1"])["outcome"], "unknown");
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index 802ec46..9612573 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -43,7 +43,7 @@ fn a_send_into_a_starting_agent_waits_for_its_screen_to_settle() {
+     ]);
+     let t = t["address"].as_str().unwrap().to_string();
+     wait_until("reported", || s.json(&["get", &t])["reported"] == true);
+-    s.json(&["send", &t, "hello"]);
++    s.json(&["send", "--force", &t, "hello"]);
+     shows(&s, &t, "got:hello");
+ }
+ 
+@@ -56,7 +56,7 @@ fn an_immediate_send_waits_even_before_the_first_output() {
+         "sleep 0.4; stty -echo; while read -r -t 0.01 l; do :; done; \
+          r state=idle; while read -r l; do echo got:$l; r state=working; r state=done; done",
+     );
+-    let sent = s.json(&["send", &t, "hello"]);
++    let sent = s.json(&["send", "--force", &t, "hello"]);
+     assert_eq!(sent["started"], true);
+     shows(&s, &t, "got:hello");
+ }
+@@ -67,7 +67,7 @@ fn a_send_refuses_a_starting_program_that_never_settles() {
+     s.env.push(("HC_SETTLE_MS".into(), "800".into()));
+     let t = run(&s, "stty -echo; while :; do echo booting; sleep 0.1; done");
+     shows(&s, &t, "booting");
+-    let (_, err) = s.err(&["send", &t, "hello"]);
++    let (_, err) = s.err(&["send", "--force", &t, "hello"]);
+     assert_eq!(err["error"]["kind"], "unavailable");
+     assert!(err["error"]["hint"].as_str().unwrap().contains("nothing was typed"));
+ }
+@@ -81,7 +81,7 @@ fn send_pastes_submits_and_reports_whether_work_started() {
+          while read -r l; do r state=working; printf '%s' \"$l\" | od -An -c | tr -d ' \\n'; echo; r state=done; done",
+     );
+     wait_until("idle", || status(&s, &agent) == "idle");
+-    let r = s.json(&["send", &agent, "hello-world"]);
++    let r = s.json(&["send", "--force", &agent, "hello-world"]);
+     assert_eq!((r["status"].as_str(), r["turn"].as_u64(), r["started"].as_bool()), (Some("idle"), Some(0), Some(true)));
+     shows(&s, &agent, "033[200~hello-world033[201~");
+     wait_until("turn 1", || s.json(&["get", &agent])["turn"] == 1);
+@@ -89,9 +89,9 @@ fn send_pastes_submits_and_reports_whether_work_started() {
+     // Reports status but never starts working: false. Never reports: unknown (null).
+     let lazy = run(&s, "stty -echo; r state=idle; while read -r l; do echo got; done");
+     wait_until("idle", || status(&s, &lazy) == "idle");
+-    assert_eq!(s.json(&["send", &lazy, "x"])["started"], false);
++    assert_eq!(s.json(&["send", "--force", &lazy, "x"])["started"], false);
+     let silent = s.json(&["run", "--bg", "cat"])["address"].as_str().unwrap().to_string();
+-    assert!(s.json(&["send", &silent, "x"])["started"].is_null());
++    assert!(s.json(&["send", "--force", &silent, "x"])["started"].is_null());
+ }
+ 
+ #[test]
+@@ -103,7 +103,7 @@ fn heavy_traffic_both_ways_freezes_nothing() {
+         s.json(&["run", "--bg", "sh", "-c", "yes \"$(printf '\\033[6n')\""])["address"].as_str().unwrap().to_string();
+     let mut conn = s.connect();
+     let big = "x".repeat(2 << 20);
+-    let sending = std::thread::spawn(move || conn.call(1, "terminal.send", json!({"terminal": flood, "text": big})));
++    let sending = std::thread::spawn(move || conn.call(1, "terminal.send", json!({"terminal": flood, "text": big, "force": true})));
+     std::thread::sleep(Duration::from_millis(1500));
+     let (tx, rx) = std::sync::mpsc::channel();
+     let mut status = s.cmd();
+@@ -120,7 +120,7 @@ fn a_bad_timeout_is_refused_before_anything_is_typed() {
+     let t = run(&s, "stty -echo; r state=idle; while read -r l; do echo \"got:$l\"; done");
+     wait_until("idle", || status(&s, &t) == "idle");
+     for bad in ["--timeout=-1", "--timeout=inf", "--timeout=nan"] {
+-        let (code, err) = s.err(&["send", &t, "hello", "--wait", bad]);
++        let (code, err) = s.err(&["send", "--force", &t, "hello", "--wait", bad]);
+         assert_eq!((code, err["error"]["kind"].as_str()), (2, Some("usage")), "{bad}: {err}");
+         assert_eq!(s.err(&["interrupt", &t, bad]).0, 2);
+     }
+@@ -130,7 +130,7 @@ fn a_bad_timeout_is_refused_before_anything_is_typed() {
+     assert_eq!(r["error"]["data"]["kind"], "invalid_params", "{r}");
+     let r = conn.call(2, "terminal.interrupt", json!({"terminal": t, "timeout": -1}));
+     assert_eq!(r["error"]["data"]["kind"], "invalid_params", "{r}");
+-    s.json(&["send", &t, "after"]);
++    s.json(&["send", "--force", &t, "after"]);
+     shows(&s, &t, "got:after");
+     assert!(!text(&s, &t).contains("got:hello"), "nothing typed for a refused send");
+ }
+@@ -148,7 +148,7 @@ fn send_refuses_a_blocked_program_and_checks_status_atomically() {
+     shows(&s, &agent, "answered:y");
+ 
+     wait_until("idle", || status(&s, &agent) == "idle");
+-    let (code, err) = s.err(&["send", "--if", "working", &agent, "nope"]);
++    let (code, err) = s.err(&["send", "--force", "--if", "working", &agent, "nope"]);
+     assert_eq!((code, err["error"]["kind"].as_str()), (10, Some("status_mismatch")));
+     assert!(!text(&s, &agent).contains("nope"));
+ }
+@@ -162,7 +162,7 @@ fn agents_wait_for_a_person_to_pause() {
+     // Arrow keys still wait for quiet, without creating a draft.
+     person.typed(b"\x1b[A");
+     let started = Instant::now();
+-    s.json(&["send", &t, "x"]);
++    s.json(&["send", "--force", &t, "x"]);
+     assert!(started.elapsed() >= Duration::from_millis(500), "sent after {:?}", started.elapsed());
+ }
+ 
+@@ -176,7 +176,7 @@ fn a_send_waits_for_the_person_to_send_or_clear_their_draft() {
+         person.typed(b"hey");
+         let sender = {
+             let mut cmd = s.cmd();
+-            cmd.args(["send", &t, "x"]);
++            cmd.args(["send", "--force", &t, "x"]);
+             std::thread::spawn(move || cmd.output().unwrap())
+         };
+         std::thread::sleep(Duration::from_millis(900));
+@@ -196,7 +196,7 @@ fn a_send_waits_for_the_person_to_send_or_clear_their_draft() {
+     }
+     person.typed(b"walk away");
+     let start = Instant::now();
+-    s.json(&["send", &t, "after cap"]);
++    s.json(&["send", "--force", &t, "after cap"]);
+     assert!(start.elapsed() >= Duration::from_millis(1900));
+ }
+ 
+@@ -211,7 +211,7 @@ fn planned_restart_keeps_the_draft_and_its_original_deadline() {
+     std::thread::sleep(Duration::from_millis(1800));
+     s.json(&["server", "restart"]);
+     let sending = Instant::now();
+-    s.json(&["send", &t, "x"]);
++    s.json(&["send", "--force", &t, "x"]);
+     assert!(sending.elapsed() >= Duration::from_millis(1200), "forgot the draft");
+     assert!(start.elapsed() >= Duration::from_millis(3900), "released before its deadline");
+     assert!(start.elapsed() < Duration::from_millis(5200), "restarted the draft clock");
+@@ -221,7 +221,7 @@ fn planned_restart_keeps_the_draft_and_its_original_deadline() {
+     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+     person.typed(b"\r");
+     let start = Instant::now();
+-    s.json(&["send", &t, "y"]);
++    s.json(&["send", "--force", &t, "y"]);
+     assert!(start.elapsed() < Duration::from_millis(1200), "could not submit the restored draft");
+ }
+ 
+@@ -234,11 +234,11 @@ fn invalid_delivery_durations_use_defaults_without_losing_the_terminal() {
+     for setting in ["draft_wait", "notes_quiet"] {
+         for value in ["inf", "-inf", "nan", "1e100"] {
+             std::fs::write(&config, format!("{setting} = {value}\n")).unwrap();
+-            s.json(&["send", &t, "delivered"]);
++            s.json(&["send", "--force", &t, "delivered"]);
+         }
+     }
+     std::fs::write(config, "draft_wait = 0\nnotes_quiet = 0\n").unwrap();
+-    s.json(&["send", &t, "recovered"]);
++    s.json(&["send", "--force", &t, "recovered"]);
+     wait_until("delivery after fixing config", || text(&s, &t).contains("recovered"));
+ }
+ 
+@@ -254,7 +254,7 @@ fn draft_wait_config_releases_a_send_and_zero_keeps_only_the_quiet_pause() {
+         std::fs::write(&config, format!("draft_wait = {seconds}\n")).unwrap();
+         person.typed(b"draft");
+         let start = Instant::now();
+-        s.json(&["send", &t, "x"]);
++        s.json(&["send", "--force", &t, "x"]);
+         assert!(start.elapsed() >= Duration::from_millis(minimum), "released too early: {:?}", start.elapsed());
+         assert!(start.elapsed() < Duration::from_millis(maximum), "held too long: {:?}", start.elapsed());
+     }
+@@ -268,7 +268,7 @@ fn an_abandoned_draft_send_never_types_and_does_not_hold_up_interrupt() {
+     wait_until("reported", || get(&s, &t)["reported"] == true);
+     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+     person.typed(b"draft");
+-    let mut sender = s.cmd().args(["send", &t, "^abandoned"]).spawn().unwrap();
++    let mut sender = s.cmd().args(["send", "--force", &t, "^abandoned"]).spawn().unwrap();
+     std::thread::sleep(Duration::from_millis(200));
+     assert!(sender.try_wait().unwrap().is_none());
+     let start = Instant::now();
+@@ -281,7 +281,7 @@ fn an_abandoned_draft_send_never_types_and_does_not_hold_up_interrupt() {
+         0,
+         herdr_core::wire::DATA,
+         json!({"jsonrpc": "2.0", "id": 42, "method": "terminal.send",
+-            "params": {"terminal": t, "text": "^cancelled"}})
++            "params": {"terminal": t, "text": "^cancelled", "force": true}})
+         .to_string()
+         .as_bytes(),
+     );
+@@ -295,7 +295,7 @@ fn an_abandoned_draft_send_never_types_and_does_not_hold_up_interrupt() {
+     person.typed(b"\r");
+     std::thread::sleep(Duration::from_millis(500));
+     assert!(!text(&s, &t).contains("5e"), "abandoned send typed its first byte");
+-    s.json(&["send", &t, "z"]);
++    s.json(&["send", "--force", &t, "z"]);
+     shows(&s, &t, "7a");
+ }
+ 
+@@ -317,7 +317,7 @@ fn half_closed_callers_keep_their_sends() {
+             caller,
+             "{}",
+             json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.send",
+-            "params": {"terminal": t, "text": "z"}})
++            "params": {"terminal": t, "text": "z", "force": true}})
+         )
+         .unwrap();
+         caller.shutdown(Shutdown::Write).unwrap();
+@@ -342,9 +342,9 @@ fn held_sends_keep_order_and_leave_interrupt_free_during_the_next_draft() {
+     wait_until("reported", || get(&s, &t)["reported"] == true);
+     let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+     person.typed(b"draft");
+-    let mut first = s.cmd().args(["send", &t, "X"]).spawn().unwrap();
++    let mut first = s.cmd().args(["send", "--force", &t, "X"]).spawn().unwrap();
+     std::thread::sleep(Duration::from_millis(150));
+-    let mut second = s.cmd().args(["send", &t, "Y"]).spawn().unwrap();
++    let mut second = s.cmd().args(["send", "--force", &t, "Y"]).spawn().unwrap();
+     std::thread::sleep(Duration::from_millis(150));
+     person.typed(b"\r");
+     shows(&s, &t, "58");
+@@ -372,7 +372,7 @@ fn agent_clear_keys_end_the_tracked_draft() {
+         s.json(&["keys", &t, clear]);
+         person.typed(b"\x1b[A");
+         let start = Instant::now();
+-        s.json(&["send", &t, "x"]);
++        s.json(&["send", "--force", &t, "x"]);
+         assert!(start.elapsed() < Duration::from_secs(2), "{clear}: stale draft held send");
+     }
+ }
+@@ -433,7 +433,7 @@ fn interrupt_reports_what_it_observed() {
+ 
+     // No status reports: a shell that gets its prompt back has stopped its job.
+     let shell = s.json(&["run", "--bg", "sh", "-i"])["address"].as_str().unwrap().to_string();
+-    s.json(&["send", &shell, "sleep 100"]);
++    s.json(&["send", "--force", &shell, "sleep 100"]);
+     std::thread::sleep(Duration::from_millis(300));
+     let r = interrupt(&shell);
+     assert_eq!((r["outcome"].as_str(), r["key"].as_str()), (Some("stopped"), Some("ctrl+c")));
+@@ -444,6 +444,6 @@ fn interrupt_reports_what_it_observed() {
+     shows(&s, &deaf, "deaf"); // the trap is in place
+     assert_eq!(interrupt(&deaf)["outcome"], "unknown");
+ 
+-    let (code, err) = s.err(&["send", &quits, "x"]);
++    let (code, err) = s.err(&["send", "--force", &quits, "x"]);
+     assert_eq!((code, err["error"]["kind"].as_str()), (11, Some("finished")));
+ }
+diff --git a/crates/herdr-core/tests/m5.rs b/crates/herdr-core/tests/m5.rs
+index d9e5fb3..d2c4f54 100644
+--- a/crates/herdr-core/tests/m5.rs
++++ b/crates/herdr-core/tests/m5.rs
+@@ -143,7 +143,7 @@ fn a_wait_after_send_catches_the_turn_even_if_it_already_ended() {
+     let s = session();
+     let t = agent(&s, "stty -echo; r state=idle; while read -r l; do r state=working; r state=done; done");
+     wait_until("idle", || state(&s, &t) == "idle");
+-    s.json(&["send", &t, "go"]);
++    s.json(&["send", "--force", &t, "go"]);
+     wait_until("turn over", || s.json(&["get", &t])["turn"] == 1);
+     let started = Instant::now();
+     let r = s.json(&["wait", &t, "--timeout", "5"]);
+@@ -152,7 +152,7 @@ fn a_wait_after_send_catches_the_turn_even_if_it_already_ended() {
+     // Still not working: asking again gets the same answer at once.
+     assert_eq!(s.json(&["wait", &t, "--timeout", "5"])["status"], "done");
+ 
+-    let r = s.json(&["send", "--wait", &t, "again"]);
++    let r = s.json(&["send", "--force", "--wait", &t, "again"]);
+     assert_eq!(
+         (r["started"].as_bool(), r["wait"]["status"].as_str(), r["wait"]["turn"].as_u64()),
+         (Some(true), Some("done"), Some(2))
+@@ -167,7 +167,7 @@ fn a_retry_after_a_timeout_still_waits_for_the_sent_turn() {
+         "stty -echo; r state=idle; read -r l; r state=working; w a; r state=done; r state=working; sleep 100",
+     );
+     wait_until("idle", || state(&s, &t) == "idle");
+-    s.json(&["send", &t, "task"]);
++    s.json(&["send", "--force", &t, "task"]);
+     let r = s.json(&["wait", &t, "--timeout", "0.05"]);
+     assert_eq!(r["reason"], "timeout");
+     touch(&s, "a"); // the sent turn ends, and new work starts
+@@ -181,7 +181,7 @@ fn a_send_that_did_not_start_work_is_never_reported_finished() {
+     let s = session();
+     let t = agent(&s, "stty -echo; r state=idle; read -r l; w go; r state=working; r state=done; sleep 100");
+     wait_until("idle", || state(&s, &t) == "idle");
+-    let r = s.json(&["send", "--wait", &t, "task", "--timeout", "10"]);
++    let r = s.json(&["send", "--force", "--wait", &t, "task", "--timeout", "10"]);
+     assert_eq!(r["started"], false);
+     let w = &r["wait"];
+     assert_eq!(
+diff --git a/crates/herdr-core/tests/m6.rs b/crates/herdr-core/tests/m6.rs
+index 35b2379..33eb27d 100644
+--- a/crates/herdr-core/tests/m6.rs
++++ b/crates/herdr-core/tests/m6.rs
+@@ -273,7 +273,7 @@ fn wait_for_any_child_also_wakes_when_someone_messages_you() {
+ 
+     let any = wait_children(&s, &p, "any");
+     std::thread::sleep(Duration::from_millis(300));
+-    hc_in(&s, &kid, &["send", &p, "found it"]);
++    hc_in(&s, &kid, &["send", "--force", &p, "found it"]);
+     let r = any.join().unwrap();
+     assert_eq!(
+         (r["reason"].as_str(), r["from"].as_str()),
+@@ -283,7 +283,7 @@ fn wait_for_any_child_also_wakes_when_someone_messages_you() {
+     assert_eq!(r["children"], json!([]), "always present");
+ 
+     // Typed while the parent was busy between two waits: the next wait hears it at once.
+-    hc_in(&s, &kid, &["send", &p, "and this"]);
++    hc_in(&s, &kid, &["send", "--force", &p, "and this"]);
+     assert_eq!(hc_in(&s, &p, &["wait", "--children", "any", "--timeout", "5"])["reason"], "message");
+     assert_eq!(
+         hc_in(&s, &p, &["wait", "--children", "any", "--timeout", "0.5"])["reason"],
+@@ -294,7 +294,7 @@ fn wait_for_any_child_also_wakes_when_someone_messages_you() {
+     // Typed into an idle parent it starts a turn there: nothing left pending.
+     touch(&s, "idle");
+     wait_until("idle", || get(&s, &p)["status"]["state"] == "idle");
+-    hc_in(&s, &kid, &["send", &p, "hello"]);
++    hc_in(&s, &kid, &["send", "--force", &p, "hello"]);
+     assert_eq!(hc_in(&s, &p, &["wait", "--children", "any", "--timeout", "0.5"])["reason"], "timeout");
+ }
+ 
+@@ -312,14 +312,14 @@ fn every_wait_wakes_when_someone_messages_the_waiter() {
+         std::thread::spawn(move || serde_json::from_slice::<Value>(&cmd.output().unwrap().stdout).unwrap())
+     };
+     std::thread::sleep(Duration::from_millis(300));
+-    hc_in(&s, &kid, &["send", &p, "picked option a, continuing"]);
++    hc_in(&s, &kid, &["send", "--force", &p, "picked option a, continuing"]);
+     let r = one.join().unwrap();
+     assert_eq!((r["reason"].as_str(), r["from"].as_str()), (Some("message"), Some(kid.as_str())), "{r}");
+     assert_eq!((r["ended"].as_bool(), r["status"].as_str()), (Some(false), Some("working")), "it still runs: {r}");
+ 
+     let all = wait_children(&s, &p, "all");
+     std::thread::sleep(Duration::from_millis(300));
+-    hc_in(&s, &kid, &["send", &p, "still going"]);
++    hc_in(&s, &kid, &["send", "--force", &p, "still going"]);
+     let r = all.join().unwrap();
+     assert_eq!((r["reason"].as_str(), r["from"].as_str()), (Some("message"), Some(kid.as_str())), "{r}");
+     assert_eq!(r["children"][0]["reason"], "running", "{r}");
+@@ -333,7 +333,7 @@ fn a_turn_that_already_reported_to_the_parent_is_not_news_again() {
+     let silent = run(&s, &["--parent", &p], "r state=working; w b; r state=done; sleep 100");
+     wait_until("working", || get(&s, &silent)["status"]["state"] == "working" && get(&s, &p)["reported"] == true);
+ 
+-    hc_in(&s, &talker, &["send", &p, "my report"]);
++    hc_in(&s, &talker, &["send", "--force", &p, "my report"]);
+     assert_eq!(hc_in(&s, &p, &["wait", "--children", "any", "--timeout", "5"])["reason"], "message");
+     touch(&s, "a");
+     wait_until("talker done", || get(&s, &talker)["status"]["state"] == "done");
+@@ -354,12 +354,12 @@ fn messages_between_agents_say_who_sent_them() {
+     let shell = run(&s, &[], "stty -echo; while read -r l; do echo \"got:$l\"; done");
+     wait_until("reported", || get(&s, &sender)["reported"] == true && get(&s, &agent)["reported"] == true);
+ 
+-    hc_in(&s, &sender, &["send", &agent, "review it"]);
++    hc_in(&s, &sender, &["send", "--force", &agent, "review it"]);
+     wait_until("tagged", || text(&s, &agent).contains(&format!("got:<hc from=\"{sender} boss\">review it</hc>")));
+-    s.json(&["send", &agent, "from a person"]);
++    s.json(&["send", "--force", &agent, "from a person"]);
+     let line = |t: &str, want: &str| text(&s, t).lines().any(|l| l.trim_end() == want);
+     wait_until("a person's send is untouched", || line(&agent, "got:from a person"));
+-    hc_in(&s, &sender, &["send", &shell, "ls"]);
++    hc_in(&s, &sender, &["send", "--force", &shell, "ls"]);
+     wait_until("a shell gets the command as is", || line(&shell, "got:ls"));
+ }
+ 
+@@ -374,7 +374,7 @@ fn notes_off_means_plain_messages_too() {
+     let sender = run(&s, &["--name", "boss"], echo);
+     let agent = run(&s, &[], echo);
+     wait_until("reported", || get(&s, &sender)["reported"] == true && get(&s, &agent)["reported"] == true);
+-    hc_in(&s, &sender, &["send", &agent, "review it"]);
++    hc_in(&s, &sender, &["send", "--force", &agent, "review it"]);
+     wait_until("arrived", || text(&s, &agent).contains("review it"));
+     assert!(text(&s, &agent).lines().any(|l| l.trim_end() == "got:review it"), "{}", text(&s, &agent));
+     // A child of an agent gets stuck: no note either.
+diff --git a/crates/herdr-core/tests/m7.rs b/crates/herdr-core/tests/m7.rs
+index 6b64743..d3b2842 100644
+--- a/crates/herdr-core/tests/m7.rs
++++ b/crates/herdr-core/tests/m7.rs
+@@ -445,7 +445,7 @@ fn a_send_from_a_terminal_is_kept_on_its_record_with_whom_and_what() {
+     let mut events = s.connect();
+     events.call(1, "events.subscribe", serde_json::json!({}));
+     let send = |text: &str, to: &str| {
+-        let out = s.cmd().env("HC_TERMINAL_ID", &a).args(["--json", "send", to, text]).output().unwrap();
++        let out = s.cmd().env("HC_TERMINAL_ID", &a).args(["--json", "send", "--force", to, text]).output().unwrap();
+         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+     };
+     send("\n  look at x.rs  \nsecond line", &b);
+@@ -461,7 +461,7 @@ fn a_send_from_a_terminal_is_kept_on_its_record_with_whom_and_what() {
+     assert!(get(&s, &b).get("sent").is_none(), "the receiver's record says nothing");
+ 
+     // Without a caller (a shell outside hc) nothing is kept; the record survives a restart.
+-    s.json(&["send", &b, "from outside"]);
++    s.json(&["send", "--force", &b, "from outside"]);
+     s.hc(&["server", "restart"]);
+     assert_eq!(get(&s, &a)["sent"][0]["count"], 2);
+ }
+@@ -473,7 +473,7 @@ fn a_terminal_that_messaged_another_and_stopped_waits_for_it_in_relations() {
+     let b = run(&s, &["sh", "-c", &script(&s, "r state=working; sleep 100")]);
+     let state = |t: &str| get(&s, t)["status"]["state"].as_str().map(String::from);
+     wait_until("both working", || state(&a).as_deref() == Some("working") && state(&b).as_deref() == Some("working"));
+-    let out = s.cmd().env("HC_TERMINAL_ID", &a).args(["--json", "send", &b, "review x.rs"]).output().unwrap();
++    let out = s.cmd().env("HC_TERMINAL_ID", &a).args(["--json", "send", "--force", &b, "review x.rs"]).output().unwrap();
+     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+     touch(&s, "sent");
+     wait_until("a stopped", || state(&a).as_deref() == Some("idle"));
+diff --git a/crates/herdr-core/tests/machines.rs b/crates/herdr-core/tests/machines.rs
+index 9069b4c..e799242 100644
+--- a/crates/herdr-core/tests/machines.rs
++++ b/crates/herdr-core/tests/machines.rs
+@@ -405,7 +405,7 @@ fn a_box_that_asks_for_a_code_is_added_from_a_terminal() {
+ 
+     let t = run(&s, &["sh", "-c", &format!("{BIN} machine add otp-rohan; echo added-$?; sleep 100")]);
+     wait_until("the code prompt", || text(&s, &t).contains("Verification code:"));
+-    s.json(&["send", &t, "123456"]);
++    s.json(&["send", "--force", &t, "123456"]);
+     wait_until("added", || text(&s, &t).contains("added-0"));
+     assert_eq!(s.json(&["machine", "ls"])["machines"][0]["name"], "otp-rohan");
+ 
+@@ -420,7 +420,7 @@ fn a_box_that_asks_for_a_code_is_added_from_a_terminal() {
+     assert_eq!(std::fs::read_to_string(&attempts).unwrap(), before, "authentication must not retry rapidly");
+     let t = run(&s, &["sh", "-c", &format!("{BIN} machine login otp-rohan; sleep 100")]);
+     wait_until("the code prompt", || text(&s, &t).contains("Verification code:"));
+-    s.json(&["send", &t, "123456"]);
++    s.json(&["send", "--force", &t, "123456"]);
+     wait_until("the line back at once", || text(&s, &t).contains("logged in to otp-rohan: connected"));
+ }
+ 
+@@ -436,7 +436,7 @@ fn a_box_without_hc_gets_this_one_when_you_say_yes() {
+ 
+     let t = run(&s, &["sh", "-c", &format!("{BIN} machine add bare; echo added-$?; sleep 100")]);
+     wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
+-    s.json(&["send", &t, "y"]);
++    s.json(&["send", "--force", &t, "y"]);
+     wait_until("added", || text(&s, &t).contains("added-0"));
+     bare.bin = bare.root.join(".local/bin/herdr-core");
+     assert!(bare.bin.exists() && bare.root.join(".local/bin/hc").exists(), "installed, with hc beside it");
+diff --git a/crates/herdr-core/tests/macos.rs b/crates/herdr-core/tests/macos.rs
+index cd9175c..bfd8fc8 100644
+--- a/crates/herdr-core/tests/macos.rs
++++ b/crates/herdr-core/tests/macos.rs
+@@ -319,7 +319,7 @@ fn an_old_core_hands_over_to_an_independent_fixed_core() {
+     if !independent(&s, pid) {
+         return;
+     }
+-    s.json(&["send", &id, "after"]);
++    s.json(&["send", "--force", &id, "after"]);
+     wait_until("terminal survived old handover", || text(&s, &id).contains("got-after"));
+     let fresh = run(&s, &["sh", "-c", "echo $$; exec sleep 300"]);
+     let mut program = None;
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index 74bbbae..e636353 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -18,9 +18,9 @@ fn a_queued_send_waits_until_work_stops_keeps_one_per_key_and_clears_when_its_tu
+     let t = s.json(&["run", "--bg", "sh", "-c", &script(&s, body)])["address"].as_str().unwrap().to_string();
+     wait_until("working", || get(&s, &t)["status"]["state"] == "working");
+ 
+-    let r = s.json(&["send", "--queue", "--key", "compact", &t, "/compact one"]);
++    let r = s.json(&["send", "--force", "--queue", "--key", "compact", &t, "/compact one"]);
+     assert_eq!(r["queued"], true, "{r}");
+-    s.json(&["send", "--queue", "--key", "compact", &t, "/compact two"]);
++    s.json(&["send", "--force", "--queue", "--key", "compact", &t, "/compact two"]);
+     let queued = get(&s, &t)["queued"].clone();
+     assert_eq!(queued.as_array().map(Vec::len), Some(1), "one per key: {queued}");
+     assert_eq!((queued[0]["text"].as_str(), queued[0]["state"].as_str()), (Some("/compact two"), Some("queued")));
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index e091628..d77d351 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -60,10 +60,10 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
+     let remote = format!("rohan/{t}");
+     person.typed(b"draft");
+     let start = Instant::now();
+-    s.json(&["send", &remote, "x"]);
++    s.json(&["send", "--force", &remote, "x"]);
+     assert!(start.elapsed() >= Duration::from_millis(1500), "did not wait for the draft");
+     person.typed(b"draft");
+-    let mut caller = s.cmd().args(["send", &remote, "^cancelled"]).spawn().unwrap();
++    let mut caller = s.cmd().args(["send", "--force", &remote, "^cancelled"]).spawn().unwrap();
+     std::thread::sleep(Duration::from_millis(200));
+     assert!(caller.try_wait().unwrap().is_none());
+     caller.kill().unwrap();
+@@ -77,7 +77,7 @@ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
+         person.typed(b"draft");
+         let sender = {
+             let mut cmd = s.cmd();
+-            cmd.args(["send", &remote, "y"]);
++            cmd.args(["send", "--force", &remote, "y"]);
+             if failure == "wait" {
+                 cmd.args(["--wait", "--timeout", "2"]);
+             }
+@@ -147,7 +147,7 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
+     let start = Instant::now();
+     let sender = {
+         let mut cmd = rohan.cmd();
+-        cmd.env("HC_TERMINAL_ID", "t1").args(["send", &parent_there, "reverse"]);
++        cmd.env("HC_TERMINAL_ID", "t1").args(["send", "--force", &parent_there, "reverse"]);
+         std::thread::spawn(move || cmd.output().unwrap())
+     };
+     std::thread::sleep(Duration::from_millis(1100));
+@@ -159,7 +159,7 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
+     person.typed(b"draft before disconnect");
+     let sender = {
+         let mut cmd = rohan.cmd();
+-        cmd.env("HC_TERMINAL_ID", "t1").args(["send", &parent_there, "disconnected"]);
++        cmd.env("HC_TERMINAL_ID", "t1").args(["send", "--force", &parent_there, "disconnected"]);
+         std::thread::spawn(move || cmd.output().unwrap())
+     };
+     std::thread::sleep(Duration::from_millis(200));
+@@ -177,7 +177,7 @@ fn a_reverse_send_waits_for_a_draft_but_bounds_a_stuck_peer() {
+     person.typed(b"another draft");
+     let sender = {
+         let mut cmd = rohan.cmd();
+-        cmd.env("HC_TERMINAL_ID", "t1").args(["send", &parent_there, "held"]);
++        cmd.env("HC_TERMINAL_ID", "t1").args(["send", "--force", &parent_there, "held"]);
+         std::thread::spawn(move || cmd.output().unwrap())
+     };
+     std::thread::sleep(Duration::from_millis(200));
+@@ -324,7 +324,7 @@ fn terminals_on_another_machine_work_like_local_ones() {
+     assert_eq!(addresses(&s.json(&["ls"])), [local.as_str(), "rohan/t1"]);
+ 
+     wait_until("its output", || text(&s, &t).contains(&rohan.root.display().to_string()));
+-    s.json(&["send", "rohan/echo", "hello"]);
++    s.json(&["send", "--force", "rohan/echo", "hello"]);
+     wait_until("the reply", || text(&s, "rohan/echo").contains("got-hello"));
+     assert_eq!(get(&s, &t)["name"], "echo");
+ 
+@@ -451,7 +451,7 @@ fn a_child_on_another_machine_reports_back_to_its_parent() {
+     let parent_there = get(&rohan, "t1")["parent"].as_str().unwrap().to_string();
+     assert!(parent_there.ends_with(&format!("/{parent}")), "{parent_there}");
+ 
+-    let said = rohan.cmd().env("HC_TERMINAL_ID", "t1").args(["send", &parent_there, "hi-parent"]).output().unwrap();
++    let said = rohan.cmd().env("HC_TERMINAL_ID", "t1").args(["send", "--force", &parent_there, "hi-parent"]).output().unwrap();
+     assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+     wait_until("the child's message", || text(&s, &parent).contains(&format!("<hc from=\"{child}\">hi-parent</hc>")));
+ 
+@@ -471,7 +471,7 @@ fn a_send_from_a_plain_shell_on_another_machine_arrives_as_is() {
+     let (_rohan, s) = with_rohan();
+     let agent = run(&s, &["--on", "rohan", "sh", "-c", &script(&s, "r state=idle; cat")]);
+     wait_until("the agent reports", || get(&s, &agent)["reported"] == true);
+-    s.json(&["send", &agent, "hello-plain"]);
++    s.json(&["send", "--force", &agent, "hello-plain"]);
+     wait_until("the text", || text(&s, &agent).contains("hello-plain"));
+     assert!(!text(&s, &agent).contains("<hc"), "a shell is not an agent: {}", text(&s, &agent));
+ }
+@@ -521,7 +521,7 @@ fn a_remote_templates_readiness_wait_leaves_its_child_able_to_report_back() {
+         let child = started["address"].as_str().unwrap();
+         let local = child.strip_prefix("rohan/").unwrap();
+         let parent_there = get(&rohan, local)["parent"].as_str().unwrap().to_string();
+-        let said = rohan.cmd().env("HC_TERMINAL_ID", local).args(["send", &parent_there, name]).output().unwrap();
++        let said = rohan.cmd().env("HC_TERMINAL_ID", local).args(["send", "--force", &parent_there, name]).output().unwrap();
+         assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+         wait_until("child reports back", || text(&s, &parent).contains(&format!("<hc from=\"{child}\">{name}</hc>")));
+     }
+@@ -864,7 +864,7 @@ fn whom_a_terminal_sent_to_reads_right_from_either_machine() {
+     let here = run(&s, &["sh", "-c", "sleep 100"]);
+     let there = run(&s, &["--on", "rohan", "cat"]);
+     let send = |s: &Session, from: &str, to: &str| {
+-        let out = s.cmd().env("HC_TERMINAL_ID", from).args(["send", to, "hi"]).output().unwrap();
++        let out = s.cmd().env("HC_TERMINAL_ID", from).args(["send", "--force", to, "hi"]).output().unwrap();
+         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+     };
+     send(&s, &here, &there);
+diff --git a/crates/herdr-core/tests/settings.rs b/crates/herdr-core/tests/settings.rs
+index 05cf340..007c9fc 100644
+--- a/crates/herdr-core/tests/settings.rs
++++ b/crates/herdr-core/tests/settings.rs
+@@ -180,7 +180,7 @@ fn configured_shell_runs_its_arguments_and_leaves_explicit_programs_alone() {
+     let mut s = Session::new();
+     s.env.push(("SHELL".into(), "/bin/sh".into()));
+     let t = run(&s, &[]);
+-    s.json(&["send", &t, "echo default-shell-works"]);
++    s.json(&["send", "--force", &t, "echo default-shell-works"]);
+     wait_until("default shell", || text(&s, &t).contains("default-shell-works"));
+     config(&s, r#"shell = ["/bin/sh", "-c", "echo configured-shell; exec /bin/sh"]"#);
+     let t = run(&s, &[]);
+diff --git a/crates/herdr-core/tests/update.rs b/crates/herdr-core/tests/update.rs
+index becda54..4e6ef85 100644
+--- a/crates/herdr-core/tests/update.rs
++++ b/crates/herdr-core/tests/update.rs
+@@ -114,7 +114,7 @@ fn update_from_a_file_swaps_hc_and_keeps_everything_running() {
+     assert_eq!(r["restarted"], true);
+     assert_ne!(s.json(&["server", "status"])["pid"], pid, "a new core runs");
+     assert!(dir.join("hc").is_symlink(), "the link stays a link");
+-    s.json(&["send", &t, "after"]);
++    s.json(&["send", "--force", &t, "after"]);
+     wait_until("the terminal still answers", || text(&s, &t).contains("got-after"));
+     let probe = "printf 'ENV:%s|%s|%s\\n' \"${NO_COLOR-unset}\" \"$HC_SESSION_VALUE\" \"${HC_UPDATER_ONLY-unset}\"";
+     let out = s.hc(&["run", "sh", "-c", probe]);
+diff --git a/crates/herdr-core/tests/upgrade.rs b/crates/herdr-core/tests/upgrade.rs
+index 1fd798b..b692d32 100644
+--- a/crates/herdr-core/tests/upgrade.rs
++++ b/crates/herdr-core/tests/upgrade.rs
+@@ -25,12 +25,12 @@ fn draft_handover_works_with_a_previous_core_in_both_directions() {
+     install(&mut s, &old);
+     s.json(&["server", "restart"]);
+     assert_eq!(get(&s, &t)["screen"], "exact");
+-    s.json(&["send", &t, "x"]);
++    s.json(&["send", "--force", &t, "x"]);
+     install(&mut s, std::path::Path::new(BIN));
+     s.json(&["server", "restart"]);
+     assert_eq!(get(&s, &t)["screen"], "exact");
+     let start = std::time::Instant::now();
+-    s.json(&["send", &t, "y"]);
++    s.json(&["send", "--force", &t, "y"]);
+     assert!(start.elapsed() < std::time::Duration::from_secs(2), "missing draft field must mean no draft");
+     assert!(text(&s, &t).contains("79"));
+ }
+@@ -68,7 +68,7 @@ fn an_old_retained_holder_restores_the_new_cores_environment_after_raw_restart()
+     let out = s.hc(&["exec", "printf '%s' \"$HC_RESTART_VALUE\""]);
+     assert!(out.status.success(), "{out:?}");
+     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+-    s.json(&["send", &terminal, "after"]);
++    s.json(&["send", "--force", &terminal, "after"]);
+     says(&s, &terminal, "got-after");
+ }
+ 
+@@ -163,7 +163,7 @@ fn an_update_keeps_terminals_and_machines_running() {
+     let t = get(&s, &live);
+     assert_eq!((t["state"].as_str(), t["name"].as_str()), (Some("live"), Some("echo")), "{t}");
+     says(&s, &live, "before");
+-    s.json(&["send", &live, "after"]);
++    s.json(&["send", "--force", &live, "after"]);
+     says(&s, &live, "got-after");
+     let d = get(&s, &done);
+     assert_eq!((d["state"].as_str(), d["exit_code"].as_i64()), (Some("finished"), Some(5)), "{d}");
+@@ -171,7 +171,7 @@ fn an_update_keeps_terminals_and_machines_running() {
+ 
+     if let Some(t) = &afar {
+         wait_until("the line to the old rohan", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
+-        s.json(&["send", t, "mixed"]);
++        s.json(&["send", "--force", t, "mixed"]);
+         says(&s, t, "got-mixed");
+         if !String::from_utf8(rohan.hc(&["run", "--help"]).stdout).unwrap().contains("--bg") {
+             let out = String::from_utf8(s.hc(&["run", "--on", "rohan", "echo there"]).stdout).unwrap();
+@@ -191,7 +191,7 @@ fn an_update_keeps_terminals_and_machines_running() {
+         rohan.hc(&["server", "restart"]);
+         wait_until("the line back", || {
+             s.json(&["machine", "ls"])["machines"][0]["state"] == "connected"
+-                && s.hc(&["--json", "send", t, "both"]).status.success()
++                && s.hc(&["--json", "send", "--force", t, "both"]).status.success()
+         });
+         says(&s, t, "got-both");
+     }
+diff --git a/crates/herdr-core/tests/windows.rs b/crates/herdr-core/tests/windows.rs
+index e33e918..29b5ed1 100644
+--- a/crates/herdr-core/tests/windows.rs
++++ b/crates/herdr-core/tests/windows.rs
+@@ -325,7 +325,7 @@ fn attach_types_non_ascii_text_unchanged() {
+     s.shows(&inner, "ready");
+     let outer = s.bg(&[BIN, "attach", &inner]);
+     s.shows(&outer, "ready");
+-    s.json(&["send", &outer, "é"]);
++    s.json(&["send", "--force", &outer, "é"]);
+     assert_eq!(s.json(&["wait", &inner, "--timeout", "15"])["exit_code"], 0, "the line was read and written");
+     assert_eq!(std::fs::read_to_string(&got).unwrap(), "233");
+ }
+@@ -647,7 +647,7 @@ fn send_types_a_line_into_a_program_waiting_for_one() {
+     let s = Session::new();
+     let t = s.bg(&["powershell", "-NoProfile", "-Command", "$x = Read-Host 'name'; \"got-$x\""]);
+     s.shows(&t, "name");
+-    s.json(&["send", &t, "bob"]);
++    s.json(&["send", "--force", &t, "bob"]);
+     let end = s.json(&["wait", &t, "--timeout", "15"]);
+     assert_eq!(end["reason"], "exit", "{end}");
+     assert!(s.read(&t).contains("got-bob"));
+@@ -672,7 +672,7 @@ while ($true) {
+     );
+     let t = s.bg(&["powershell", "-NoProfile", "-File", &agent]);
+     wait_until("idle", || s.json(&["get", &t])["status"]["state"] == "idle");
+-    let sent = s.json(&["send", &t, "hi", "--wait", "--timeout", "15"]);
++    let sent = s.json(&["send", "--force", &t, "hi", "--wait", "--timeout", "15"]);
+     assert_eq!(sent["wait"]["status"], "done", "{sent}");
+     assert_eq!(sent["wait"]["turn"], 1, "{sent}");
+     assert!(s.read(&t).contains("answer to: hi"));
+@@ -875,7 +875,7 @@ fn what_a_shell_runs_is_in_front_until_it_ends() {
+     let t = s.bg(&["cmd.exe"]);
+     let front = || s.json(&["get", &t])["foreground"]["name"].as_str().unwrap_or_default().to_lowercase();
+     wait_until("the shell in front", || front() == "cmd.exe");
+-    s.out(&["send", &t, "ping -n 60 127.0.0.1"]);
++    s.out(&["send", "--force", &t, "ping -n 60 127.0.0.1"]);
+     wait_until("ping in front", || front() == "ping.exe");
+     let stop = s.json(&["interrupt", &t, "--timeout", "10"]);
+     assert_eq!(stop["outcome"], "stopped", "the shell got the terminal back: {stop}");
+@@ -894,12 +894,12 @@ fn the_folder_a_shell_moves_to_is_seen_and_a_lost_kept_shell_returns_there() {
+         |t: &str| std::fs::canonicalize(s.json(&["get", t])["foreground"]["cwd"].as_str().unwrap_or_default()).ok();
+ 
+     let cmd = s.bg(&["cmd.exe"]);
+-    s.out(&["send", &cmd, &format!("cd /d \"{dir}\"")]);
++    s.out(&["send", "--force", &cmd, &format!("cd /d \"{dir}\"")]);
+     wait_until("cmd's folder", || cwd(&cmd).as_ref() == Some(&expected));
+ 
+     // PowerShell keeps its location to itself: hc's own shell tells Windows.
+     let shell = s.bg(&["--keep"]);
+-    s.out(&["send", &shell, &format!("Set-Location '{dir}'")]);
++    s.out(&["send", "--force", &shell, &format!("Set-Location '{dir}'")]);
+     wait_until("PowerShell's folder", || cwd(&shell).as_ref() == Some(&expected));
+ 
+     let old = s.json(&["get", &shell])["pid"].as_u64().unwrap();
+@@ -940,7 +940,7 @@ fn a_terminal_started_from_inside_a_terminal_has_it_as_parent() {
+     let s = Session::new();
+     let parent = s.bg(&["powershell", "-NoProfile"]);
+     s.shows(&parent, "PS ");
+-    s.json(&["send", &parent, &format!("& '{BIN}' run --bg --name kid ping -n 30 127.0.0.1")]);
++    s.json(&["send", "--force", &parent, &format!("& '{BIN}' run --bg --name kid ping -n 30 127.0.0.1")]);
+     wait_until("kid started", || s.out(&["get", "kid"]).0 == 0);
+     assert_eq!(s.json(&["get", "kid"])["parent"], parent.as_str());
+ }
+@@ -1013,7 +1013,7 @@ fn a_lost_kept_terminal_shows_what_its_program_left_above_the_new_shell() {
+     let holder = s.json(&["server", "status"])["holder"]["pid"].as_u64().unwrap();
+     Command::new("taskkill").args(["/F", "/PID", &holder.to_string()]).output().unwrap();
+     wait_until("new shell", || s.json(&["get", &t])["pid"].as_u64().is_some_and(|p| p != old));
+-    s.out(&["send", &t, "echo ('after-' + 2)"]);
++    s.out(&["send", "--force", &t, "echo ('after-' + 2)"]);
+     wait_until("new shell answers", || text(&t).contains("after-2"));
+     let text = text(&t);
+     let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle:?} missing: {text:?}"));
+diff --git a/docs/commands.md b/docs/commands.md
+index 75320fd..62b9ae7 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -597,7 +597,7 @@ Arguments:
+   <TEXT>      Pasted, then submitted with Enter
+ 
+ Options:
+-      --force              Type even if the program is blocked (it may answer its dialog)
++      --force              Type even if the program is blocked (it may answer its dialog) or no agent is in front (a shell runs it)
+       --json               JSON output even in a terminal
+       --if <STATUS>        Only type if the status is exactly this [possible values: idle, working]
+       --wait               Then wait for the turn this send started

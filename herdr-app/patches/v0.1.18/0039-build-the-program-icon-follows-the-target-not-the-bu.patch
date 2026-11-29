@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:10:07 +0800
-Subject: [PATCH 39/40] build: the program icon follows the target, not the
+Subject: [PATCH 39/43] build: the program icon follows the target, not the
  building machine
 
 #[cfg(windows)] in build.rs asks about the machine compiling it, so a Windows exe built on Linux (cargo xwin) had no icon. CARGO_CFG_TARGET_OS alone decides, and winresource is an ordinary build-dependency (ci/t12).

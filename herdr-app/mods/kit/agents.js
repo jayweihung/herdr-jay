@@ -40,7 +40,7 @@ import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refre
 const PANEL = NODES.agents;
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
 const SHORT = 120000, STALE = 50000;
-const KINDS = [["rule", "rules", "規則"], ["skill", "skills", "技能"], ["mcp", "mcp", "MCP"]];
+const KINDS = [["rule", "rules", "規則"], ["skill", "skills", "技能"], ["mcp", "mcp", "MCP"], ["plugin", "plugins", "外掛"]];
 const TOOL_NAMES = { claude: "Claude", codex: "Codex", omp: "omp" };
 const GIT = { new: "新的，還沒送出", changed: "改過" };
 
@@ -497,7 +497,7 @@ export class Agents {
       : "按「放到 space…」：在那個 space 的資料夾開一個新分頁跑它（kit open），分頁有自己一份它的規則、技能、MCP。"));
     const tool = this.curTool(), live = liveNow();
     for (const a of ags) {
-      const counts = `規則 ${(a.rules ?? []).length} · 技能 ${(a.skills ?? []).length} · MCP ${(a.mcp ?? []).length}`;
+      const counts = `規則 ${(a.rules ?? []).length} · 技能 ${(a.skills ?? []).length} · MCP ${(a.mcp ?? []).length} · 外掛 ${(a.plugins ?? []).length}`;
       body.child(draggable(h_flex().id(`ag-${a.name}`).gap(10).items_center().px(8).py(6).rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click((_e, cx) => { this.open = a.name; localSet("kit.agents.open", a.name); this.adding = {}; this.picking = false; this.liveBot(cx); setShared(AGENTS_MSG, null); cx.notify(); })

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 02:52:59 +0800
-Subject: [PATCH 36/38] fix: a web page half scrolled out of view keeps its
+Subject: [PATCH 36/40] fix: a web page half scrolled out of view keeps its
  size and is cut to the visible part (it shrank, and pages refit to the
  smaller size)
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 17:26:21 +0800
-Subject: [PATCH 42/43] build: a Windows release built off Windows takes
+Subject: [PATCH 42/45] build: a Windows release built off Windows takes
  checked prebuilt shaders; the ghostty cross-build patch
 
 gpui-pre-windows's build.rs asked about the machine building it, so cargo xwin on Linux made no shaders_bytes.rs. It now asks the target (Windows release); on Windows fxc compiles as before, elsewhere GPUI_PREBUILT_SHADERS must hold a Windows build's shaders_bytes.rs and hlsl.sha256, and the sources and that file must match it or the build fails (t10v, ci/t12). scripts/ghostty-xwin-libc.diff is herdr-core's, applied by the xwin build only.

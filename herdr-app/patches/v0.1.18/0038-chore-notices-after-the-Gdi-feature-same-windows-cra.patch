@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 03:00:21 +0800
-Subject: [PATCH 38/43] chore: notices after the Gdi feature (same windows
+Subject: [PATCH 38/45] chore: notices after the Gdi feature (same windows
  crate, same license)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

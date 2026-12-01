@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 21:39:18 +0800
+Subject: [PATCH 24/24] build: edits inside a submodule don't make the build
+ +dirty (the Windows cross-build patches vendor/ghostty)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/build.rs | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/build.rs b/crates/herdr-core/build.rs
+index 87f9fd4..ed266b6 100644
+--- a/crates/herdr-core/build.rs
++++ b/crates/herdr-core/build.rs
+@@ -16,7 +16,7 @@ fn main() {
+ }
+ 
+ /// HC_BUILD_TREE: the git tree this hc is built from (12 hex digits, "+dirty" with uncommitted
+-/// changes to tracked files), so a running hc can be matched to a commit even when the commit
++/// changes to tracked files outside submodules), so a running hc can be matched to a commit even when the commit
+ /// differs (patches applied with git am keep the tree). Empty outside a git checkout.
+ fn tree() {
+     let git = |args: &[&str]| {
+@@ -41,7 +41,10 @@ fn tree() {
+     }
+     println!("cargo:rerun-if-changed=src");
+     let tree = git(&["rev-parse", "--short=12", "HEAD^{tree}"]).unwrap_or_default();
+-    let dirty =
+-        !tree.is_empty() && git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
++    // edits inside a submodule don't count (a new submodule commit does): the Windows cross-build patches
++    // vendor/ghostty from scripts/ (its check before building ignores them the same way)
++    let dirty = !tree.is_empty()
++        && git(&["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"])
++            .is_some_and(|s| !s.is_empty());
+     println!("cargo:rustc-env=HC_BUILD_TREE={tree}{}", if dirty { "+dirty" } else { "" });
+ }

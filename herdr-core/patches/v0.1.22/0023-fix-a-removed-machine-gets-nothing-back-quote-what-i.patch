@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:33:19 +0800
+Subject: [PATCH 23/24] fix: a removed machine gets nothing back; quote what it
+ sent in the denied log line
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs       | 25 +++++++++++++++++--------
+ crates/herdr-core/src/remote/tests.rs | 13 +++++++++++++
+ crates/herdr-core/tests/remote.rs     |  9 +++++++++
+ 3 files changed, 39 insertions(+), 8 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 543cabe..e485f32 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -620,9 +620,10 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+             st.reg.terminals.get(&id).map(|t| (id, t))
+         };
+         let parent = here(&asked).filter(|(_, t)| t.afar.contains(&m.id)).map(|(id, _)| id);
+-        let now = st.machines.iter().find(|x| x.id == m.id).unwrap_or(&m);
+-        let reach: Vec<u32> = now.reach.iter().filter_map(|r| here(r).map(|(id, _)| id)).collect();
+-        calls_back(now, method, parent, &reach)
++        // as it is now: a machine removed while its line still runs gets nothing
++        let now = st.machines.iter().find(|x| x.id == m.id);
++        let reach: Vec<u32> = now.iter().flat_map(|n| &n.reach).filter_map(|r| here(r).map(|(id, _)| id)).collect();
++        calls_back(&m.name, now, method, parent, &reach)
+     };
+     if method == "notes" {
+         if let (Ok(id), Some(text)) = (allowed, params["text"].as_str()) {
+@@ -633,7 +634,8 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+     }
+     let result = match allowed {
+         Err(why) => {
+-            let _ = writeln!(io::stderr(), "core: denied {method} {asked} from {}: {why}", m.name);
++            // method and asked come from there: quoted, so a newline can't forge log lines
++            let _ = writeln!(io::stderr(), "core: denied {method:?} {asked:?} from {}: {why}", m.name);
+             Err(RpcError::new("denied", why, ""))
+         }
+         Ok(id) => {
+@@ -650,10 +652,17 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+     }
+ }
+ 
+-/// Whether machine `m` may make this call on `parent` (a terminal here that
+-/// started work there, if any); `reach` is its `reach` resolved here. Notes
+-/// need only the parent.
+-fn calls_back(m: &Machine, method: &str, parent: Option<u32>, reach: &[u32]) -> Result<u32, String> {
++/// Whether machine `name` (`m` as configured now, none once removed) may make
++/// this call on `parent` (a terminal here that started work there, if any);
++/// `reach` is its `reach` resolved here. Notes need only the parent.
++pub(crate) fn calls_back(
++    name: &str,
++    m: Option<&Machine>,
++    method: &str,
++    parent: Option<u32>,
++    reach: &[u32],
++) -> Result<u32, String> {
++    let Some(m) = m else { return Err(format!("{name} is no longer a machine here")) };
+     let Some(id) = parent else {
+         return Err(format!("{} may only reach the terminals here that started its own", m.name));
+     };
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index bb72606..c434c91 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -477,3 +477,16 @@ fn the_line_lost_notice_shows_even_if_the_line_dropped_mid_sequence() {
+     screen.write(lost_notice("rohan").as_bytes());
+     assert!(screen.plain_text().contains("[line to rohan lost"));
+ }
++
++#[test]
++fn a_removed_machine_gets_nothing_even_on_a_call_already_read() {
++    // `machine rm` closes the line (see tests/remote.rs), but a call read just
++    // before it may still be waiting for the lock: it finds no machine.
++    for method in ["terminal.send", "terminal.get", "notes"] {
++        assert_eq!(
++            calls_back("away", None, method, Some(1), &[]),
++            Err("away is no longer a machine here".to_string()),
++            "{method}"
++        );
++    }
++}
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 7de563d..bd435f5 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -513,6 +513,15 @@ fn a_machine_calls_back_with_send_only_until_it_is_given_more() {
+     wait_until("the exit note", || {
+         text(&s, &parent).contains(&format!("<hc>{child} exited (exit 3). Read: hc read {child}</hc>"))
+     });
++
++    // removed: its line is closed, so nothing from there gets in
++    s.json(&["machine", "set", "rohan", "--calls-back", "send,get", "--reach", ""]);
++    assert!(back(&["--json", "get", &parent_there]).status.success());
++    s.json(&["machine", "rm", "rohan"]);
++    for args in [&["--json", "get", &parent_there][..], &["--json", "send", "--force", &parent_there, "after-rm"]] {
++        assert!(!back(args).status.success(), "{args:?} went through after rm");
++    }
++    assert!(!text(&s, &parent).contains("after-rm"));
+ }
+ 
+ #[test]

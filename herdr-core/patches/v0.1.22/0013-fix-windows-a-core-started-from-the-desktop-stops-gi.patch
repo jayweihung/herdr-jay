@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 00:44:14 +0800
-Subject: [PATCH 13/21] fix(windows): a core started from the desktop stops
+Subject: [PATCH 13/24] fix(windows): a core started from the desktop stops
  giving new terminals to a session-0 PTY host
 
 A core restarted at login (the logon task) adopted the host the boot-time S4U task had started, as

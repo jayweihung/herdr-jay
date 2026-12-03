@@ -10,14 +10,15 @@
 // (docs/agent-page.md: steps and status.json for agents.)
 // An agent on another machine (props.machine, props.term): it writes the same folder there, under the home of the
 // user Herdr connects as (~/.config/herdr-app/mods/agent-page/pages/<term>/); every SYNC ms this copy lists it there
-// (through Herdr's connection) and, when something changed, copies the changed files here with scp over the machine's
-// ssh target (hc machine ls), into .pages/<dir>/. Files gone there stay here.
+// (through Herdr's connection) and, when something changed, copies the changed files here through the same connection
+// (cat there; not scp: a machine reached --via has a command, not a host, as its target), into .pages/<dir>/.
+// Files gone there stay here.
 // Only local files in this mod's folder: mod.json allows no site, so web links open in the system browser.
 // Opening it again for the same dir while one is open closes the new copy (props.pane is the copy's own pane,
 // shared "agent-page/<dir>" the one that's open). Either way the keyboard goes back to the agent's pane.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { appHome, exec, hc, nextWebEvent, notify, panes, props, run, settings, setShared, shared, theme, watchFolder, web, webCall, window } from "herdr";
+import { appHome, exec, nextWebEvent, notify, panes, props, run, settings, setShared, shared, theme, watchFolder, web, webCall, window } from "herdr";
 import * as fs from "fs/promises";
 
 const CELL = "page";
@@ -227,10 +228,12 @@ export default class AgentPage extends View {
         const before = this.listed ?? new Map();
         const changed = [...now].filter(([n, sum]) => before.get(n) !== sum).map(([n]) => n);
         if (changed.length) {
-          const target = await this.target(machine);
           await this.makeFolder();
-          const c = await exec("scp", ["-q", "-o", "BatchMode=yes", ...changed.map((n) => `${target}:${rel}/${n}`), `${this.folder}/`], { timeout: 60000 });
-          if (c.code !== 0) throw new Error(String(c.stderr || `scp exit ${c.code}`).trim());
+          for (const n of changed) {
+            const c = await exec("sh", ["-c", 'cat "$HOME/$1"', "sh", `${rel}/${n}`], { on: machine, timeout: 60000 });
+            if (c.code !== 0) throw new Error(String(c.stderr || `cat ${n} exit ${c.code}`).trim());
+            await this.save(n, String(c.stdout));
+          }
           const pages = changed.filter(isPage).sort();
           await this.read(this.listed ? pages[pages.length - 1] ?? null : null);
         }
@@ -246,17 +249,15 @@ export default class AgentPage extends View {
     });
   }
 
-  // The machine's ssh target (what Herdr connects with), else its name.
-  async target(machine) {
-    if (this.sshTarget) return this.sshTarget;
+  // One copied file into this folder; fs.writeFile may refuse a linked mod's folder like fs.mkdir: then sh.
+  // shortcut: the sh fallback passes the page as an argument, so a page over ~1 MB fails there (shows as a sync error).
+  async save(name, text) {
     try {
-      const r = await hc(["machine", "ls", "--json"]);
-      const m = (JSON.parse(String(r.stdout)).machines ?? []).find((x) => x?.name === machine);
-      this.sshTarget = m?.target || machine;
+      await fs.writeFile(`${this.folder}/${name}`, text);
     } catch {
-      this.sshTarget = machine;
+      const r = await exec("sh", ["-c", 'printf %s "$2" > "$1"', "sh", `${this.folder}/${name}`, text]);
+      if (r.code !== 0) throw new Error(String(r.stderr || `write ${name}`).trim());
     }
-    return this.sshTarget;
   }
 
   // fs.mkdir may refuse a linked mod's folder (it isn't under Herdr's home once the link is followed): then mkdir.

@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.6（2026-12-03）
+- 別台機器的說明頁改從 Herdr 的連線直接拿，不再用 scp：經另一台轉連（`--via`）的機器以前會「hostname contains invalid characters / scp: Connection closed」，現在打得開
+
 ## 1.5（2026-11-26）
 - Windows：拖分頁換順序存得起來了（以前一律跳「分頁順序沒存到」）
 

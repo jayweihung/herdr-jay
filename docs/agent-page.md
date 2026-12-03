@@ -28,9 +28,9 @@ agent 右邊一格：第一個分頁「進度」是等你、正在做、還沒�
   browser. 只開 agent 寫在這個 mod 資料夾裡的檔，不開網站；頁面裡的網址連結用系統瀏覽器開。
 - **An agent on another machine** (a Herdr machine over ssh) writes the same folder there, under the home of the user
   Herdr connects as: `~/.config/herdr-app/mods/agent-page/pages/<its terminal id>/`. The pane lists it there every
-  15 s (through Herdr's connection) and copies what changed with `scp` over the machine's ssh target (`hc machine ls`),
-  so the pages show here (in `.pages/<machine>_<id>/`). Needs `scp` here and key login to that target (as Herdr's own connection). Files deleted
-  there stay here. 別台機器上的 agent 寫在那台同一個位置（Herdr 連線用的帳號的家目錄），面板每 15 秒去看，有變就用 scp 抄過來。
+  15 s and copies what changed, both through Herdr's own connection (so a machine reached `--via` another works too),
+  so the pages show here (in `.pages/<machine>_<id>/`). Needs `sh`, `cksum` and `cat` there (a Windows PC: Git's). Files deleted
+  there stay here. 別台機器上的 agent 寫在那台同一個位置（Herdr 連線用的帳號的家目錄），面板每 15 秒去看，有變就從 Herdr 的連線抄過來。
   An agent running as another user there (e.g. root) writes into that user's folder and makes the files readable
   (`chmod a+r`). 用別的帳號（例如 root）跑的 agent 寫到連線帳號的資料夾，並讓檔案可讀。
 - **`order.json`** in the same folder: the tabs' order after 進度, written when you drag a tab (by Herdr, or the phone

@@ -36,30 +36,26 @@ globalThis.__stubs = {
   web: { new: (id, p) => { H.web.push([id, p.src, p.persist]); return el; } },
   webCall: (id, action) => { H.calls.push([id, action]); return null; },
   window: () => ({ platform: "macos" }),
-  // exec: the other machine's listing (H.remote: name -> text), scp copies those files into the local folder; a script
-  // there other than the listing (order.json's write) is only recorded. sh here really runs (order.json's write).
+  // exec: the other machine's listing (H.remote: name -> text) and its files' text (cat); any other script
+  // there (order.json's write) is only recorded. sh here really runs (order.json's write).
   exec: async (cmd, args, opts) => {
     H.execs.push([cmd, args, opts?.on ?? null]);
     if (cmd === "sh" && opts?.on) {
+      if (args[1].startsWith("cat ")) return H.catFails ? { code: 1, stdout: "", stderr: "cat: Permission denied" } : { code: 0, stdout: H.remote[args[3].split("/").pop()], stderr: "" };
       if (!args[1].includes("cksum")) return H.remoteFails ? { code: 1, stdout: "", stderr: "sh: permission denied" } : { code: 0, stdout: "", stderr: "" };
       const lines = Object.entries(H.remote ?? {}).map(([n, t]) => `${t.length}_${[...t].reduce((a, c) => a + c.charCodeAt(0), 0)} ${n}`);
       return { code: 0, stdout: lines.map((l) => l + "\n").join(""), stderr: "" };
     }
     if (cmd === "sh") { const r = spawnSync(cmd, args, { encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; }
-    if (cmd === "scp") {
-      if (H.scpFails) return { code: 1, stdout: "", stderr: "ssh: connect to host box: Connection refused" };
-      const dest = args[args.length - 1];
-      for (const src of args.slice(3, -1)) { const n = src.split("/").pop(); writeFileSync(join(dest, n), H.remote[n]); }
-      return { code: 0, stdout: "", stderr: "" };
-    }
     if (cmd === "stat") { // macOS's: -f %m <file> (H.statFails: a stat that fails)
       if (H.statFails) return { code: 1, stdout: "", stderr: "stat: illegal option" };
       return { code: 0, stdout: `${Math.floor((H.mtime ?? statSync(args[2]).mtimeMs) / 1000)}\n`, stderr: "" };
     }
     return { code: 0, stdout: "", stderr: "" };
   },
-  hc: async (args) => ({ code: 0, stdout: JSON.stringify({ machines: [{ name: "box", target: "box-alias" }] }), stderr: "" }),
 };
+// The files copied from the other machine: their paths there, under its home.
+const copied = () => H.execs.filter(([c, a, on]) => c === "sh" && on === "box" && a[1] === 'cat "$HOME/$1"').map(([, a]) => a[3]);
 const cx = { notify() {}, stop_propagation() {}, timer: { every: (ms, f) => { H.every = f; } }, spawn: (f) => { H.tasks.push(Promise.resolve().then(() => f(cx))); } };
 async function settle() {
   // The mod's watch loop never ends, so don't wait for the tasks: let them run until they wait.
@@ -81,7 +77,7 @@ async function loadMod() {
 function world({ props = { dir: "t63", beside: "pA", pane: "pM" }, panes, shared = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), "agent-page-home-"));
   Object.assign(H, {
-    home, props, shared, runs: [], calls: [], web: [], tasks: [], strings: [], watching: [], wake: null, execs: [], remote: null, scpFails: false, every: null, mtime: null, statFails: false, notes: [], remoteFails: false,
+    home, props, shared, runs: [], calls: [], web: [], tasks: [], strings: [], watching: [], wake: null, execs: [], remote: null, catFails: false, every: null, mtime: null, statFails: false, notes: [], remoteFails: false,
     panes: panes ?? [{ pane: "pA", terminal: "t63", tab: "tb1" }, { pane: "pM", terminal: null, mod: "agent-page", tab: "tb1" }],
   });
   return join(home, "mods", "agent-page", ".pages", "t63");
@@ -295,7 +291,7 @@ test("drag, an agent on another machine: order.json written there (under the hom
   // the next sync lists order.json there and copies it like a page
   H.remote["order.json"] = there[1][4];
   H.every(cx); await settle();
-  assert.ok(H.execs.find(([c]) => c === "scp")[1].some((a) => a.endsWith("/pages/t3/order.json")));
+  assert.deepEqual(copied(), [".config/herdr-app/mods/agent-page/pages/t3/order.json"]);
   assert.deepEqual(v.names, [x, y]);
   H.remoteFails = true;
   v.move(x, y, cx);
@@ -362,36 +358,35 @@ test("dir is a plain folder name; beside gone or missing: no focus", async (V) =
   assert.deepEqual(H.runs, []);
 });
 
-test("an agent on another machine: lists its folder there, copies what changed with scp over the machine's ssh target, shows it", async (V) => {
+test("an agent on another machine: lists its folder there, copies what changed through Herdr's connection (no scp), shows it", async (V) => {
   world({ props: { dir: "box_t3", beside: "pA", pane: "pM", machine: "box", term: "t3" } });
   H.remote = { "status.json": STATUS({ doing: ["remote work"] }), "2026-11-16-0500-x.html": "<p>x</p>" };
   const v = await open(V);
   const list = H.execs.find(([c, , on]) => c === "sh" && on === "box");
   assert.ok(list, "listed there");
   assert.equal(list[1].at(-1), ".config/herdr-app/mods/agent-page/pages/t3");
-  const scp = H.execs.find(([c]) => c === "scp");
-  assert.deepEqual(scp[1].slice(0, 3), ["-q", "-o", "BatchMode=yes"]);
-  assert.ok(scp[1].includes("box-alias:.config/herdr-app/mods/agent-page/pages/t3/status.json"), scp[1].join(" "));
-  assert.equal(scp[1].at(-1), `${H.home}/mods/agent-page/.pages/box_t3/`);
+  const there = ".config/herdr-app/mods/agent-page/pages/t3";
+  assert.deepEqual(copied(), [`${there}/status.json`, `${there}/2026-11-16-0500-x.html`]);
+  assert.ok(!H.execs.some(([c]) => c === "scp"));
+  assert.equal(readFileSync(join(H.home, "mods", "agent-page", ".pages", "box_t3", "2026-11-16-0500-x.html"), "utf8"), "<p>x</p>");
   const s = render(v);
   assert.match(s, /remote work/);
   assert.match(s, /在 box/);
   assert.equal(v.tab, "status", "the first copy doesn't jump to a page");
-  // nothing changed there: no scp; a new page there: copied and opened
+  // nothing changed there: no copy; a new page there: copied and opened
   H.execs = [];
   H.every(cx); await settle();
-  assert.ok(!H.execs.some(([c]) => c === "scp"));
+  assert.deepEqual(copied(), []);
   H.remote["2026-11-16-0600-y.html"] = "<p>y</p>";
   H.every(cx); await settle();
-  const again = H.execs.find(([c]) => c === "scp");
-  assert.deepEqual(again[1].slice(3, -1), ["box-alias:.config/herdr-app/mods/agent-page/pages/t3/2026-11-16-0600-y.html"], "only what changed");
+  assert.deepEqual(copied(), [`${there}/2026-11-16-0600-y.html`], "only what changed");
   assert.equal(v.tab, "2026-11-16-0600-y.html");
-  // scp fails: says so on 進度
-  H.scpFails = true;
+  // the copy fails: says so on 進度
+  H.catFails = true;
   H.remote["status.json"] = STATUS({ doing: ["changed"] });
   H.every(cx); await settle();
   v.tab = "status";
-  assert.match(render(v), /從 box 拿頁面失敗：ssh: connect to host box: Connection refused/);
+  assert.match(render(v), /從 box 拿頁面失敗：cat: Permission denied/);
 });
 
 test("Windows paths become file:///C:/…", async (V) => {

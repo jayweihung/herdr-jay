@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 20:00:17 +0800
+Subject: [PATCH 25/27] fix: on v0.1.23 the [resume] patch's field is
+ lost_front (upstream's OSC 7577 resume owns `resume`); its line is typed only
+ when OSC 7577 brought nothing back; a registry from 0.1.22 with `resume` as a
+ name still loads
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/kept.rs      | 11 ++++++-----
+ crates/herdr-core/src/terminals.rs | 26 +++++++++++++++++++++-----
+ schema/hc.openrpc.json             |  8 ++++----
+ 3 files changed, 31 insertions(+), 14 deletions(-)
+
+diff --git a/crates/herdr-core/src/kept.rs b/crates/herdr-core/src/kept.rs
+index 4b418a1..fc55f11 100644
+--- a/crates/herdr-core/src/kept.rs
++++ b/crates/herdr-core/src/kept.rs
+@@ -60,7 +60,7 @@ impl Core {
+             let _ = writeln!(io::stderr(), "core: kept terminals waiting for a holder: {e}");
+             return;
+         }
+-        let (shell, restore_screen, resume) = match crate::config::load(&self.paths.config).and_then(|settings| {
++        let (shell, restore_screen, lines) = match crate::config::load(&self.paths.config).and_then(|settings| {
+             settings
+                 .shell()
+                 .map(|shell| (shell, settings.restore_screen.unwrap_or(false), settings.resume.unwrap_or_default()))
+@@ -93,10 +93,7 @@ impl Core {
+             let instance = holder.instance.clone();
+             let t = st.reg.terminals.get_mut(&id).expect("pending");
+             // what was in front, as the loss recorded it (finish) or the saved state still has it (a reboot)
+-            let front = t.resume.take().or_else(|| t.foreground.take().map(|f| f.name));
+-            if let Some(line) = front.as_deref().and_then(|name| resume.get(program(name))) {
+-                typed.push((id, line.clone()));
+-            }
++            let front = t.lost_front.take().or_else(|| t.foreground.take().map(|f| f.name));
+             let env = crate::api::child_env(base_env.clone(), t.restart_env.clone());
+             t.identity = crate::api::terminal_identity(&env);
+             let cwd = t
+@@ -119,6 +116,10 @@ impl Core {
+                 None => (None, shell.clone(), cwd),
+             };
+             let resuming = launch.is_some();
++            // the program's own OSC 7577 command first; else the config's [resume] line for what was in front
++            if let Some(line) = front.as_deref().filter(|_| !resuming).and_then(|name| lines.get(program(name))) {
++                typed.push((id, line.clone()));
++            }
+             let (env, scope) = crate::api::terminal_env(&self, id, &cwd, env, resume.as_ref());
+             if let Some(resume) = &mut resume {
+                 resume.rearmed = resuming;
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 649e55d..020c9e1 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -117,7 +117,8 @@ pub struct Terminal {
+     /// Crash-only cleanup token: used if its holder is lost, never on a normal end.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub scope: Option<String>,
+-    #[serde(default, skip_serializing_if = "Option::is_none")]
++    // a registry from jay's 0.1.22 has `resume` as a program name (now lost_front): read as none, not a broken registry
++    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "resume_or_old")]
+     #[schemars(skip)]
+     pub(crate) resume: Option<crate::resume::Resume>,
+     #[serde(default)]
+@@ -143,9 +144,9 @@ pub struct Terminal {
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub foreground: Option<crate::foreground::Foreground>,
+     /// A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts
+-    /// it again when the core's config has a `[resume]` line for it.
++    /// it again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+-    pub resume: Option<String>,
++    pub lost_front: Option<String>,
+     /// Machines (core ids) it started work on: they may call back to it.
+     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+     pub afar: std::collections::BTreeSet<String>,
+@@ -341,7 +342,7 @@ impl Registry {
+                 cwd: new.cwd,
+                 keep: new.keep,
+                 last_cwd: None,
+-                resume: None,
++                lost_front: None,
+                 restart_env: BTreeMap::new(),
+                 restart_after_ms: 0,
+                 restart_delay_ms: 0,
+@@ -423,7 +424,7 @@ impl Registry {
+             if let Some(f) = &t.foreground {
+                 t.last_cwd = Some(f.cwd.clone());
+                 if pending {
+-                    t.resume = Some(f.name.clone());
++                    t.lost_front = Some(f.name.clone());
+                 }
+             }
+             if pending {
+@@ -437,6 +438,7 @@ impl Registry {
+                 t.holder = None;
+             } else {
+                 t.resume = None;
++                t.lost_front = None;
+             }
+             t.exit_code = code;
+             t.signal = signal;
+@@ -496,6 +498,10 @@ impl Registry {
+ }
+ 
+ /// The core's own bookkeeping in the record: saved with it, never shown.
++fn resume_or_old<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::resume::Resume>, D::Error> {
++    Ok(serde_json::from_value(<serde_json::Value as serde::Deserialize>::deserialize(d)?).ok())
++}
++
+ const PRIVATE: &[&str] = &[
+     "first_task_turn",
+     "news",
+@@ -573,6 +579,16 @@ mod tests {
+         NewTerminal { name: name.map(Into::into), argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }
+     }
+ 
++    #[test]
++    fn a_registry_from_jays_0_1_22_with_resume_as_a_name_still_loads() {
++        let mut r = Registry::default();
++        let id = r.create(new(None), 0).unwrap();
++        let mut v = serde_json::to_value(&r.terminals[&id]).unwrap();
++        v["resume"] = "claude.exe".into();
++        let t: Terminal = serde_json::from_value(v).unwrap();
++        assert!(t.resume.is_none() && t.lost_front.is_none());
++    }
++
+     #[test]
+     fn sends_count_per_receiver_keep_the_last_first_line_and_drop_the_oldest() {
+         let mut r = Registry::default();
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index ff99cbe..ee0a956 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1304,8 +1304,8 @@
+             "description": "Whether the program ever sent a 7501 report.",
+             "type": "boolean"
+           },
+-          "resume": {
+-            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it.",
++          "lost_front": {
++            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).",
+             "type": [
+               "string",
+               "null"
+@@ -1856,8 +1856,8 @@
+             "description": "Whether the program ever sent a 7501 report.",
+             "type": "boolean"
+           },
+-          "resume": {
+-            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it.",
++          "lost_front": {
++            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).",
+             "type": [
+               "string",
+               "null"

@@ -1,0 +1,508 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:53:11 +0800
+Subject: [PATCH 14/27] feat: a lost kept program can start again in the new
+ shell ([resume]); Windows moves idle kept agents to the desktop's PTY host
+
+[resume] in config.toml maps a program's name (without .exe) to a line typed into the new shell
+once its prompt is up: claude = "claude --continue" brings an agent back after a reboot or a lost
+holder. The name is the program that was in front when it was lost (kept as `resume` on the
+terminal). None by default: the new shell only, as before.
+
+On Windows, a core started from the desktop ends kept terminals in a session-0 PTY host (the
+boot-time S4U task, sshd) once their agent reports idle or done ("moved", a loss, so they come
+back at once in the desktop's host with their [resume] line). A busy agent waits for its next
+report. Programs in session 0 can't follow kit's junctions (RedirectionGuard).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md                              |   9 ++
+ crates/herdr-core/src/SKILL.md         |   5 +-
+ crates/herdr-core/src/config.rs        |   3 +
+ crates/herdr-core/src/kept.rs          | 126 ++++++++++++++++++++++++-
+ crates/herdr-core/src/runtime.rs       |  18 +++-
+ crates/herdr-core/src/runtime/tests.rs |  31 +++++-
+ crates/herdr-core/src/terminals.rs     |  23 ++++-
+ crates/herdr-core/src/viewers.rs       |   3 +
+ crates/herdr-core/tests/keep.rs        |  30 ++++++
+ schema/hc.openrpc.json                 |  14 +++
+ 10 files changed, 249 insertions(+), 13 deletions(-)
+
+diff --git a/README.md b/README.md
+index bc4c815..64310ce 100644
+--- a/README.md
++++ b/README.md
+@@ -71,6 +71,15 @@ old output, so scripts reading it can match text from the lost program. Each sav
+ is consumed or discarded once, even with the setting off. A power cut that
+ saves nothing starts blank.
+ 
++To start a lost kept program again in the new shell, give it a line under
++`[resume]` in that config.toml, by the name it ran as (without `.exe`):
++`[resume]` then `claude = "claude --continue"`. The line is typed once the new
++shell's prompt is up; a program without a line gets the shell only. On Windows,
++a core started from the desktop also moves kept terminals out of a PTY host that
++runs outside the desktop (session 0: a scheduled task that runs whether or not
++you are logged on, or sshd), each once its agent reports idle or done; those
++programs can't follow junctions there. A busy agent is never interrupted.
++
+ ## Default shell
+ 
+ With no program, `hc run --bg` starts the machine's shell: `$SHELL` (or
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index bf694f8..f716656 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -305,7 +305,10 @@ paths start at your current folder. Prefer explicit paths for remote work.
+   by a divider. It defaults to false and applies at the next recovery. On Windows,
+   the old screen is in history. `hc read` includes restored text, so scripts
+   reading it can match old output. Saved screens are consumed or discarded once; a power cut
+-  that saves nothing starts blank. Streams end on loss; reattach after the
++  that saves nothing starts blank. A `[resume]` table there (`claude = "claude --continue"`)
++  types a line into the new shell for the program that was in front (its name without
++  `.exe`). On Windows a desktop core moves idle or done kept agents out of a session-0 PTY host
++  (S4U task, sshd), so they start again where junctions work; busy ones wait. Streams end on loss; reattach after the
+   restarted event. Pending input/attach may be unavailable: retry after recovery.
+   A resume update or clear sent while the core was down for more than a minute is missed. The program's next report fixes it.
+ - Once work is accepted: `hc kill <t>`, then `hc rm <t>`. Only clean up
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index ed34462..d806e71 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -29,6 +29,9 @@ pub struct Config {
+     pub history_mb: Option<f64>,
+     /// After a kept program is lost, show its last saved screen above its replacement (default off).
+     pub restore_screen: Option<bool>,
++    /// After a kept program is lost, the line typed into the new shell for the program that was in front, by its
++    /// name without `.exe` (`claude = "claude --continue"`). None by default: the new shell only.
++    pub resume: Option<std::collections::BTreeMap<String, String>>,
+     /// Where the core listens (default under $XDG_RUNTIME_DIR). `HC_SOCKET` wins.
+     pub socket: Option<String>,
+     /// Seconds another machine gets to answer a call (a wait gets its own
+diff --git a/crates/herdr-core/src/kept.rs b/crates/herdr-core/src/kept.rs
+index c5ba5e6..4b418a1 100644
+--- a/crates/herdr-core/src/kept.rs
++++ b/crates/herdr-core/src/kept.rs
+@@ -60,9 +60,11 @@ impl Core {
+             let _ = writeln!(io::stderr(), "core: kept terminals waiting for a holder: {e}");
+             return;
+         }
+-        let (shell, restore_screen) = match crate::config::load(&self.paths.config)
+-            .and_then(|settings| settings.shell().map(|shell| (shell, settings.restore_screen.unwrap_or(false))))
+-        {
++        let (shell, restore_screen, resume) = match crate::config::load(&self.paths.config).and_then(|settings| {
++            settings
++                .shell()
++                .map(|shell| (shell, settings.restore_screen.unwrap_or(false), settings.resume.unwrap_or_default()))
++        }) {
+             Ok(settings) => settings,
+             Err(e) => {
+                 let _ = writeln!(io::stderr(), "core: kept terminals waiting for a shell: {}", e.message);
+@@ -85,10 +87,16 @@ impl Core {
+             .filter(|t| t.is_live() && t.keep && t.holder.is_none() && (startup || t.restart_after_ms <= now_ms()))
+             .map(|t| t.id())
+             .collect();
++        let mut typed = Vec::new();
+         for id in ids {
+             let Some(holder) = st.current() else { break };
+             let instance = holder.instance.clone();
+             let t = st.reg.terminals.get_mut(&id).expect("pending");
++            // what was in front, as the loss recorded it (finish) or the saved state still has it (a reboot)
++            let front = t.resume.take().or_else(|| t.foreground.take().map(|f| f.name));
++            if let Some(line) = front.as_deref().and_then(|name| resume.get(program(name))) {
++                typed.push((id, line.clone()));
++            }
+             let env = crate::api::child_env(base_env.clone(), t.restart_env.clone());
+             t.identity = crate::api::terminal_identity(&env);
+             let cwd = t
+@@ -159,13 +167,125 @@ impl Core {
+                 link.send(&proto::json_frame(proto::SPAWN, id, &spawn));
+             }
+         }
++        drop(st);
++        let since = std::time::Instant::now();
++        for (id, line) in typed {
++            tokio::spawn(self.clone().type_resume(id, line, since));
++        }
++    }
++
++    /// Types the `[resume]` line into a restored shell once its prompt is up (its output went quiet).
++    async fn type_resume(self: Arc<Self>, id: u32, line: String, since: std::time::Instant) {
++        let deadline = tokio::time::Instant::now() + crate::templates::ready_timeout();
++        loop {
++            {
++                let st = self.lock();
++                if !st.reg.terminals.get(&id).is_some_and(|t| t.is_live() && t.holder.is_some()) {
++                    return;
++                }
++                if st.last_output.get(&id).is_some_and(|at| *at >= since && at.elapsed() >= crate::input::OUTPUT_SETTLE)
++                {
++                    if let Some(link) = st.link(id) {
++                        link.input(id, format!("{line}\r").as_bytes());
++                    }
++                    return;
++                }
++            }
++            if tokio::time::Instant::now() >= deadline {
++                let _ = writeln!(io::stderr(), "core: t{id}'s new shell never went quiet; not typing {line:?}");
++                return;
++            }
++            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
++        }
++    }
++
++    /// Windows: kept terminals in a session-0 PTY host (the boot-time S4U task, sshd), once their agent is idle or
++    /// done, end and start again in this desktop core's host (`[resume]` brings the agent back): programs there
++    /// can't follow kit's junctions (RedirectionGuard). A busy one waits for its next status report.
++    pub(crate) fn move_to_desktop(&self, st: &mut crate::runtime::State) {
++        if !cfg!(windows) || self.login_session.is_none_or(|s| s.gui != Some(true)) {
++            return;
++        }
++        let services: Vec<String> = st
++            .holders
++            .iter()
++            .filter(|l| l.session.is_some_and(|s| s.gui == Some(false)))
++            .map(|l| l.instance.clone())
++            .collect();
++        if services.is_empty() {
++            return;
++        }
++        let idle: Vec<u32> = idle_in(&st.reg, &services)
++            .into_iter()
++            .filter(|id| !st.moving.contains(id) && !st.killing.contains(id))
++            .collect();
++        for id in idle {
++            let _ = writeln!(
++                io::stderr(),
++                "core: t{id} is idle in a session-0 PTY host; starting it again in the desktop's"
++            );
++            st.moving.insert(id);
++            self.signal(st, id, crate::platform::signal::KILL);
++        }
+     }
+ }
+ 
++/// Live kept terminals in one of these PTY hosts whose agent is idle or done.
++fn idle_in(reg: &crate::terminals::Registry, hosts: &[String]) -> Vec<u32> {
++    reg.terminals
++        .values()
++        .filter(|t| t.is_live() && t.keep && t.holder.as_ref().is_some_and(|h| hosts.contains(h)))
++        .filter(|t| t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "idle" | "done")))
++        .map(|t| t.id())
++        .collect()
++}
++
++/// A program's name as `[resume]` has it: no folder, no `.exe`.
++fn program(name: &str) -> &str {
++    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
++    name.strip_suffix(".exe").or_else(|| name.strip_suffix(".EXE")).unwrap_or(name)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use crate::terminals::{NewTerminal, Registry};
+ 
++    #[test]
++    fn only_idle_or_done_kept_agents_in_a_session_0_host_move() {
++        let mut reg = Registry::default();
++        let mut add = |keep: bool, host: &str, state: Option<&str>| {
++            let id = reg.create(NewTerminal { argv: vec!["sh".into()], keep, ..Default::default() }, 0).unwrap();
++            let t = reg.terminals.get_mut(&id).unwrap();
++            t.holder = Some(host.into());
++            t.status = state.map(|s| crate::status::Status {
++                state: s.into(),
++                kind: None,
++                progress: None,
++                app: "claude-code".into(),
++                title: String::new(),
++                msg: String::new(),
++            });
++            id
++        };
++        let idle = add(true, "s4u", Some("idle"));
++        let done = add(true, "s4u", Some("done"));
++        add(true, "s4u", Some("working")); // waits for its next report
++        add(true, "s4u", None); // a plain shell: nothing says it is idle
++        add(false, "s4u", Some("idle")); // not kept: it would not come back
++        add(true, "desktop", Some("idle")); // already there
++        let mut moved = super::idle_in(&reg, &["s4u".into()]);
++        moved.sort();
++        assert_eq!(moved, vec![idle, done]);
++    }
++
++    #[test]
++    fn resume_names_drop_the_folder_and_exe() {
++        assert_eq!(super::program("claude.exe"), "claude");
++        assert_eq!(super::program("C:\\Users\\b\\.local\\bin\\claude.exe"), "claude");
++        assert_eq!(super::program("/usr/bin/claude"), "claude");
++        assert_eq!(super::program("node"), "node");
++    }
++
+     #[test]
+     fn retries_back_off_forever_and_reset_only_after_a_stable_program() {
+         let mut reg = Registry::default();
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index e7f86e5..43b1b45 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -83,6 +83,8 @@ pub struct State {
+     pub holders: Vec<Link>,
+     pub pending: HashMap<u32, oneshot::Sender<Result<crate::terminals::Terminal, String>>>,
+     pub killing: HashSet<u32>,
++    /// Kept terminals ended to start again in a desktop PTY host (move_to_desktop).
++    pub moving: HashSet<u32>,
+     pub stopping: bool,
+     pub machines: Vec<crate::machines::Machine>,
+     /// The line to each machine, by its core id, and the task keeping it up.
+@@ -119,6 +121,8 @@ pub struct Link {
+     pub instance: String,
+     /// Same build as this core: new terminals go here.
+     pub current: bool,
++    /// The login it runs in (macOS, Windows), as it said.
++    pub session: Option<platform::LoginSession>,
+     bye: mpsc::Sender<()>,
+     bye_rx: Option<mpsc::Receiver<()>>,
+ }
+@@ -436,8 +440,15 @@ impl Core {
+                 }
+             }
+         });
+-        let link =
+-            Link { writer, pid: welcome.pid, instance: welcome.instance.clone(), current, bye, bye_rx: Some(bye_rx) };
++        let link = Link {
++            writer,
++            pid: welcome.pid,
++            instance: welcome.instance.clone(),
++            current,
++            session: welcome.login_session,
++            bye,
++            bye_rx: Some(bye_rx),
++        };
+         if !current {
+             // Another build/login or already draining: retain its programs, take no new work.
+             link.send(&proto::frame(proto::DRAIN, 0, &[]));
+@@ -448,6 +459,7 @@ impl Core {
+             st.reg.holder_pids.insert(welcome.instance.clone(), welcome.pid);
+             st.holders.push(link);
+             let adopted = self.adopt(&mut st, &welcome, tails);
++            self.move_to_desktop(&mut st);
+             self.save(&st);
+             adopted
+         };
+@@ -813,6 +825,8 @@ impl Core {
+         }
+         let reason = if st.killing.remove(&id) {
+             "killed"
++        } else if st.moving.remove(&id) {
++            "moved"
+         } else if reason == "exited" && st.reg.terminals[&id].keep && exit.code.is_none() && exit.signal.is_some() {
+             "signaled"
+         } else {
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index 0dad8d9..2dc7477 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -28,7 +28,15 @@ async fn image_streams_share_one_timer_task_and_keep_the_latest_deadline() {
+             st.reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
+         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
+         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+-        st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
++        st.holders.push(Link {
++            writer,
++            pid: 0,
++            instance: "fake".into(),
++            current: true,
++            session: None,
++            bye,
++            bye_rx: None,
++        });
+         id
+     };
+     let viewer = Arc::new(crate::wire::Conn::default());
+@@ -146,6 +154,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
+             pid: 0,
+             instance: "fake".into(),
+             current: true,
++            session: None,
+             bye: bye.clone(),
+             bye_rx: Some(done),
+         });
+@@ -192,7 +201,15 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
+     let (bye, _) = mpsc::channel();
+     {
+         let mut st = successor.lock();
+-        st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
++        st.holders.push(Link {
++            writer,
++            pid: 0,
++            instance: "fake".into(),
++            current: true,
++            session: None,
++            bye,
++            bye_rx: None,
++        });
+         let welcome = proto::Welcome {
+             version: proto::VERSION,
+             instance: "fake".into(),
+@@ -239,7 +256,15 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
+             st.reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
+         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
+         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+-        st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
++        st.holders.push(Link {
++            writer,
++            pid: 0,
++            instance: "fake".into(),
++            current: true,
++            session: None,
++            bye,
++            bye_rx: None,
++        });
+         id
+     };
+     let person = Arc::new(crate::wire::Conn::default());
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index a1d1d30..e2c644d 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -142,6 +142,10 @@ pub struct Terminal {
+     /// What runs in it right now and where (null once it has finished).
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub foreground: Option<crate::foreground::Foreground>,
++    /// A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts
++    /// it again when the core's config has a `[resume]` line for it.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub resume: Option<String>,
+     /// Machines (core ids) it started work on: they may call back to it.
+     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+     pub afar: std::collections::BTreeSet<String>,
+@@ -334,6 +338,7 @@ impl Registry {
+                 cwd: new.cwd,
+                 keep: new.keep,
+                 last_cwd: None,
++                resume: None,
+                 restart_env: BTreeMap::new(),
+                 restart_after_ms: 0,
+                 restart_delay_ms: 0,
+@@ -409,11 +414,14 @@ impl Registry {
+             let pending = t.keep
+                 && matches!(
+                     reason,
+-                    "holder_lost" | "stopped_by_restart" | "server_stop" | "host_shutdown" | "signaled"
++                    "holder_lost" | "stopped_by_restart" | "server_stop" | "host_shutdown" | "signaled" | "moved"
+                 );
+             t.state = if pending { "live" } else { "finished" }.into();
+             if let Some(f) = &t.foreground {
+                 t.last_cwd = Some(f.cwd.clone());
++                if pending {
++                    t.resume = Some(f.name.clone());
++                }
+             }
+             if pending {
+                 if let Some(resume) = &mut t.resume {
+@@ -584,9 +592,16 @@ mod tests {
+ 
+     #[test]
+     fn keep_preserves_losses_without_retention_or_rm_but_exit_and_kill_are_final() {
+-        for reason in
+-            ["holder_lost", "stopped_by_restart", "host_shutdown", "server_stop", "signaled", "exited", "killed"]
+-        {
++        for reason in [
++            "holder_lost",
++            "stopped_by_restart",
++            "host_shutdown",
++            "server_stop",
++            "signaled",
++            "moved",
++            "exited",
++            "killed",
++        ] {
+             for keep in [false, true] {
+                 let mut r = Registry::default();
+                 let id = r.create(NewTerminal { keep, rm: true, ..new(None) }, 0).unwrap();
+diff --git a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+index 1a43534..7d906d5 100644
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -278,6 +278,9 @@ impl Core {
+         if (change.turn_ended || change.stuck || first_task_finished) && st.reg.terminals[&id].is_live() {
+             self.news(st, id);
+         }
++        if change.status {
++            self.move_to_desktop(st);
++        }
+     }
+ 
+     fn viewer<'a>(st: &'a mut State, conn: &Arc<Conn>, channel: u32) -> Option<(u32, &'a mut Viewer)> {
+diff --git a/crates/herdr-core/tests/keep.rs b/crates/herdr-core/tests/keep.rs
+index b9d9a3b..9e31d13 100644
+--- a/crates/herdr-core/tests/keep.rs
++++ b/crates/herdr-core/tests/keep.rs
+@@ -67,6 +67,36 @@ fn lost_kept_terminal_restarts_in_place_in_its_last_folder() {
+     assert!(!pid_alive(old));
+ }
+ 
++#[test]
++fn a_lost_kept_program_with_a_resume_line_starts_again_in_the_new_shell() {
++    let mut s = Session::new();
++    s.env.push(("HC_FOREGROUND_MS".into(), "30".into()));
++    let config = s.root.join("config/herdr-core/config.toml");
++    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
++    // the line, not its echo: only the shell running it prints 42
++    std::fs::write(&config, "shell = [\"/bin/sh\"]\n[resume]\nsleep = \"echo resumed-$((40+2))\"\n").unwrap();
++    let t = run(&s, &["--keep", "sleep", "100"]);
++    wait_until("sleep in front", || get(&s, &t)["foreground"]["name"] == "sleep");
++    let old = get(&s, &t)["pid"].as_i64().unwrap();
++    let holder = s.json(&["server", "status"])["holder"]["pid"].as_i64().unwrap();
++    unsafe {
++        libc::kill(holder as i32, libc::SIGKILL);
++    }
++    wait_until("replacement shell", || get(&s, &t)["pid"].as_i64().is_some_and(|p| p != old));
++    wait_until("resume line ran", || text(&s, &t).contains("resumed-42"));
++    // a program without a line: the new shell only
++    let other = run(&s, &["--keep", "sh", "-c", "exec cat"]);
++    wait_until("cat in front", || get(&s, &other)["foreground"]["name"] == "cat");
++    let old = get(&s, &other)["pid"].as_i64().unwrap();
++    let holder = s.json(&["server", "status"])["holder"]["pid"].as_i64().unwrap();
++    unsafe {
++        libc::kill(holder as i32, libc::SIGKILL);
++    }
++    wait_until("replacement shell", || get(&s, &other)["pid"].as_i64().is_some_and(|p| p != old));
++    std::thread::sleep(std::time::Duration::from_millis(1500));
++    assert!(!text(&s, &other).contains("resumed"), "{}", text(&s, &other));
++}
++
+ #[test]
+ fn kept_terminal_survives_core_crash_and_recovers_if_its_holder_is_also_lost() {
+     let s = Session::new();
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index f3ccab1..1eb3ebf 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1264,6 +1264,13 @@
+             "description": "Whether the program ever sent a 7501 report.",
+             "type": "boolean"
+           },
++          "resume": {
++            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "rm": {
+             "default": false,
+             "description": "Removed right after it exits (once a waiting parent has the exit code).",
+@@ -1809,6 +1816,13 @@
+             "description": "Whether the program ever sent a 7501 report.",
+             "type": "boolean"
+           },
++          "resume": {
++            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "rm": {
+             "default": false,
+             "description": "Removed right after it exits (once a waiting parent has the exit code).",

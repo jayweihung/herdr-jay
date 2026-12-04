@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 20:11:39 +0800
+Subject: [PATCH 26/27] test: upstream's resume tests type into a shell with
+ send --force (jay's send refuses a shell without it); schema regenerated for
+ lost_front
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/resume.rs |  2 +-
+ schema/hc.openrpc.json            | 28 ++++++++++++++--------------
+ 2 files changed, 15 insertions(+), 15 deletions(-)
+
+diff --git a/crates/herdr-core/tests/resume.rs b/crates/herdr-core/tests/resume.rs
+index d2f8339..1008a04 100644
+--- a/crates/herdr-core/tests/resume.rs
++++ b/crates/herdr-core/tests/resume.rs
+@@ -166,7 +166,7 @@ impl Fixture {
+     fn verify_shell(&self, t: &str) {
+         let s = &self.session;
+         let mut viewer = framed::Viewer::attach(s, t, 80, 24, serde_json::json!({}));
+-        s.json(&["send", t, "printf 'SHELL_%s_READY\\n' FIXTURE"]);
++        s.json(&["send", "--force", t, "printf 'SHELL_%s_READY\\n' FIXTURE"]);
+         viewer.shows("SHELL_FIXTURE_READY");
+     }
+ }
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index ee0a956..c8fc87a 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1236,6 +1236,13 @@
+             },
+             "type": "object"
+           },
++          "lost_front": {
++            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "name": {
+             "type": [
+               "string",
+@@ -1304,13 +1311,6 @@
+             "description": "Whether the program ever sent a 7501 report.",
+             "type": "boolean"
+           },
+-          "lost_front": {
+-            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).",
+-            "type": [
+-              "string",
+-              "null"
+-            ]
+-          },
+           "rm": {
+             "default": false,
+             "description": "Removed right after it exits (once a waiting parent has the exit code).",
+@@ -1795,6 +1795,13 @@
+             },
+             "type": "object"
+           },
++          "lost_front": {
++            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "name": {
+             "type": [
+               "string",
+@@ -1856,13 +1863,6 @@
+             "description": "Whether the program ever sent a 7501 report.",
+             "type": "boolean"
+           },
+-          "lost_front": {
+-            "description": "A kept terminal's program that was in front when it was lost (its name, `claude.exe`): the new shell starts\nit again when the core's config has a `[resume]` line for it (and OSC 7577 brought nothing back).",
+-            "type": [
+-              "string",
+-              "null"
+-            ]
+-          },
+           "rm": {
+             "default": false,
+             "description": "Removed right after it exits (once a waiting parent has the exit code).",

@@ -1,0 +1,314 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:12:32 +0800
+Subject: [PATCH 11/27] feat: a core reports the git tree it was built from
+ (tree in hello, server status and machine ls)
+
+build.rs embeds HEAD^{tree} (12 hex digits, +dirty with uncommitted changes to tracked files);
+null outside a git checkout. The tree, not the commit: patches applied with git am on the
+official tag make new commits with the same tree, so every machine's core can be matched to
+jay/main. The version string stays as it is (Herdr App and update checks parse it).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/build.rs            | 32 +++++++++++++++++++++++++++
+ crates/herdr-core/src/api.rs          |  8 +++++++
+ crates/herdr-core/src/api/types.rs    |  6 +++++
+ crates/herdr-core/src/cli/machine.rs  |  5 +++--
+ crates/herdr-core/src/machines.rs     |  3 +++
+ crates/herdr-core/src/remote.rs       |  5 ++++-
+ crates/herdr-core/src/remote/tests.rs |  3 +++
+ crates/herdr-core/tests/m0.rs         | 14 ++++++++++++
+ docs/machines.md                      |  2 +-
+ schema/hc.openrpc.json                | 30 +++++++++++++++++++++++++
+ 10 files changed, 104 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/build.rs b/crates/herdr-core/build.rs
+index dc9fa47..90e2e73 100644
+--- a/crates/herdr-core/build.rs
++++ b/crates/herdr-core/build.rs
+@@ -1,5 +1,6 @@
+ fn main() {
+     println!("cargo:rerun-if-changed=../../distribution/macos-Info.plist");
++    tree();
+     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+         return;
+     }
+@@ -13,3 +14,34 @@ fn main() {
+     }
+     println!("cargo:rustc-link-arg-bin=herdr-core={}", path.display());
+ }
++
++/// HC_BUILD_TREE: the git tree this hc is built from (12 hex digits, "+dirty" with uncommitted
++/// changes to tracked files), so a running hc can be matched to a commit even when the commit
++/// differs (patches applied with git am keep the tree). Empty outside a git checkout.
++fn tree() {
++    let git = |args: &[&str]| {
++        std::process::Command::new("git")
++            .args(args)
++            .output()
++            .ok()
++            .filter(|o| o.status.success())
++            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
++    };
++    // shortcut: an edit outside this crate's src (other crates, distribution/) after the last build
++    // script run may not flip "+dirty" until HEAD or the index changes; CI builds clean checkouts
++    for p in ["HEAD", "index", "packed-refs"] {
++        if let Some(path) = git(&["rev-parse", "--path-format=absolute", "--git-path", p]) {
++            println!("cargo:rerun-if-changed={path}");
++        }
++    }
++    if let Some(r) = git(&["symbolic-ref", "-q", "HEAD"]) {
++        if let Some(path) = git(&["rev-parse", "--path-format=absolute", "--git-path", &r]) {
++            println!("cargo:rerun-if-changed={path}");
++        }
++    }
++    println!("cargo:rerun-if-changed=src");
++    let tree = git(&["rev-parse", "--short=12", "HEAD^{tree}"]).unwrap_or_default();
++    let dirty =
++        !tree.is_empty() && git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
++    println!("cargo:rustc-env=HC_BUILD_TREE={tree}{}", if dirty { "+dirty" } else { "" });
++}
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 5bf0225..5ab800b 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -183,6 +183,11 @@ fn version() -> String {
+     env!("CARGO_PKG_VERSION").into()
+ }
+ 
++/// The git tree this hc was built from (build.rs), or None outside git.
++pub(crate) fn tree() -> Option<String> {
++    Some(env!("HC_BUILD_TREE")).filter(|t| !t.is_empty()).map(String::from)
++}
++
+ fn resolve(core: &Core, address: &str) -> Result<u32, RpcError> {
+     let local = crate::addr::local(address, &core.info.id, &core.info.name)?;
+     core.lock().reg.resolve(local)
+@@ -206,6 +211,7 @@ async fn hello(core: Ctx<'_>, p: HelloParams) -> Result<HelloResult, RpcError> {
+     Ok(HelloResult {
+         generation: GENERATION,
+         version: version(),
++        tree: tree(),
+         core: core.info.clone(),
+         framed: p.framed,
+         methods: METHOD_NAMES.iter().map(|m| m.to_string()).collect(),
+@@ -238,6 +244,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
+     Ok(StatusResult {
+         core: core.info.clone(),
+         version: version(),
++        tree: tree(),
+         pid: std::process::id(),
+         uptime_ms: core.started.elapsed().as_millis() as u64,
+         holder: holders.iter().find(|h| h.current).cloned(),
+@@ -687,6 +694,7 @@ async fn machine_add(core: Ctx<'_>, p: MachineAddParams) -> Result<crate::machin
+         id: text("id"),
+         host: text("name"),
+         version: hello["version"].as_str().unwrap_or_default().into(),
++        tree: hello["tree"].as_str().map(String::from),
+         keeps_running_after_logout: hello["keeps_running_after_logout"].as_bool(),
+         logout_linger_user: hello["logout_linger_user"].as_str().map(String::from),
+     };
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 703d4f9..a2e1961 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -116,6 +116,9 @@ pub struct HelloParams {
+ pub struct HelloResult {
+     pub generation: u32,
+     pub version: String,
++    /// The git tree this hc was built from: 12 hex digits, "+dirty" when built
++    /// with uncommitted changes. Null when not built from a git checkout.
++    pub tree: Option<String>,
+     pub core: CoreInfo,
+     pub framed: bool,
+     pub methods: Vec<String>,
+@@ -144,6 +147,9 @@ pub struct HolderInfo {
+ pub struct StatusResult {
+     pub core: CoreInfo,
+     pub version: String,
++    /// The git tree this hc was built from: 12 hex digits, "+dirty" when built
++    /// with uncommitted changes. Null when not built from a git checkout.
++    pub tree: Option<String>,
+     pub pid: u32,
+     pub uptime_ms: u64,
+     /// The holder new terminals go to.
+diff --git a/crates/herdr-core/src/cli/machine.rs b/crates/herdr-core/src/cli/machine.rs
+index d36c4ae..11aff66 100644
+--- a/crates/herdr-core/src/cli/machine.rs
++++ b/crates/herdr-core/src/cli/machine.rs
+@@ -90,10 +90,11 @@ pub(super) fn machine(
+                     let state = line_state(m);
+                     let logout = if m["keeps_running_after_logout"] == false { "  ! stops at logout" } else { "" };
+                     format!(
+-                        "{:<16} {state}{logout}  \x1b[2m{}{session} \u{b7} hc {}\x1b[22m",
++                        "{:<16} {state}{logout}  \x1b[2m{}{session} \u{b7} hc {}{}\x1b[22m",
+                         s(&m["name"]),
+                         s(&m["target"]),
+-                        s(&m["version"])
++                        s(&m["version"]),
++                        m["tree"].as_str().map(|t| format!(" (tree {t})")).unwrap_or_default()
+                     )
+                 })
+                 .collect();
+diff --git a/crates/herdr-core/src/machines.rs b/crates/herdr-core/src/machines.rs
+index c1a5c2a..b8d5b58 100644
+--- a/crates/herdr-core/src/machines.rs
++++ b/crates/herdr-core/src/machines.rs
+@@ -32,6 +32,9 @@ pub struct Machine {
+     pub host: String,
+     /// Its hc version when last seen.
+     pub version: String,
++    /// The git tree its hc was built from, when last seen (null: not reported).
++    #[serde(default)]
++    pub tree: Option<String>,
+     /// Last observed systemd logout protection; null for old or unsupported cores.
+     #[serde(default)]
+     pub keeps_running_after_logout: Option<bool>,
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 896ba9d..7889f83 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -308,10 +308,13 @@ async fn supervise(core: Arc<Core>, id: String) {
+                 backoff = Duration::from_millis(250);
+                 login_backoff = Duration::ZERO;
+                 // It may have been updated since it was added.
+-                if let Some(v) = d.hello["version"].as_str().filter(|v| *v != m.version) {
++                let v = d.hello["version"].as_str().unwrap_or(&m.version);
++                let tree = d.hello["tree"].as_str().map(String::from);
++                if v != m.version || tree != m.tree {
+                     let mut st = core.lock();
+                     if let Some(saved) = st.machines.iter_mut().find(|x| x.id == id) {
+                         saved.version = v.into();
++                        saved.tree = tree;
+                     }
+                     crate::machines::save(&core.paths.state, &st.machines);
+                 }
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index d32ffaf..5cb1d67 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -134,6 +134,7 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
+             id: "remote".into(),
+             host: "away".into(),
+             version: "test".into(),
++            tree: None,
+             keeps_running_after_logout: None,
+             logout_linger_user: None,
+         };
+@@ -323,6 +324,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
+         id: "remote".into(),
+         host: "away".into(),
+         version: "test".into(),
++        tree: None,
+         keeps_running_after_logout: None,
+         logout_linger_user: None,
+     };
+@@ -397,6 +399,7 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
+         id: "remote".into(),
+         host: "rohan".into(),
+         version: "test".into(),
++        tree: None,
+         keeps_running_after_logout: None,
+         logout_linger_user: None,
+     };
+diff --git a/crates/herdr-core/tests/m0.rs b/crates/herdr-core/tests/m0.rs
+index 1ccb963..b4ea500 100644
+--- a/crates/herdr-core/tests/m0.rs
++++ b/crates/herdr-core/tests/m0.rs
+@@ -50,6 +50,20 @@ fn autostarts_and_keeps_its_identity_across_restarts() {
+     assert_eq!(id.len(), 32);
+     assert!(!first["core"]["name"].as_str().unwrap().is_empty());
+     let pid = first["pid"].as_i64().unwrap();
++    // The git tree it was built from, so a running core can be matched to a commit
++    let git = std::process::Command::new("git")
++        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--short=12", "HEAD^{tree}"])
++        .output()
++        .ok()
++        .filter(|o| o.status.success());
++    match git {
++        Some(o) => {
++            let want = String::from_utf8_lossy(&o.stdout).trim().to_owned();
++            let tree = first["tree"].as_str().unwrap_or_default();
++            assert!(tree == want || tree == format!("{want}+dirty"), "tree {tree}, HEAD^{{tree}} {want}");
++        }
++        None => assert!(first["tree"].is_null(), "not built from git: {first}"),
++    }
+ 
+     s.json(&["server", "stop"]);
+     wait_until("core exit", || !pid_alive(pid));
+diff --git a/docs/machines.md b/docs/machines.md
+index 3080592..5cb6a2c 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -155,7 +155,7 @@ which holds up everything else on its connection and gives up after `machine_tim
+ 
+ ## When something goes wrong
+ 
+-- Check `hc machine ls` first. It shows the connection state and the last observed hc version.
++- Check `hc machine ls` first. It shows the connection state, the last observed hc version and the git tree that hc was built from (`tree`, also in `hc server status`; `+dirty`: built with uncommitted changes).
+ - If SSH needs a password or code again, run `hc machine login box` in a terminal. On Windows, fix the keys first and use login to reconnect.
+ - If hc is missing or incompatible, use `hc machine update box` to copy this hc there and restart that core. Its terminals keep running.
+ - If the connection closes at once, check that the remote login prints no extra text to stdout. The connection carries a byte protocol, not a terminal session.
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index c16de67..f3ccab1 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -470,6 +470,13 @@
+             },
+             "type": "array"
+           },
++          "tree": {
++            "description": "The git tree this hc was built from: 12 hex digits, \"+dirty\" when built\nwith uncommitted changes. Null when not built from a git checkout.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "version": {
+             "type": "string"
+           }
+@@ -720,6 +727,14 @@
+             "description": "Short-lived (a sandbox for a task): clients may show it apart from the\nmachines that stay. hc treats it like any other.",
+             "type": "boolean"
+           },
++          "tree": {
++            "default": null,
++            "description": "The git tree its hc was built from, when last seen (null: not reported).",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "version": {
+             "description": "Its hc version when last seen.",
+             "type": "string"
+@@ -813,6 +828,14 @@
+             "description": "Short-lived (a sandbox for a task): clients may show it apart from the\nmachines that stay. hc treats it like any other.",
+             "type": "boolean"
+           },
++          "tree": {
++            "default": null,
++            "description": "The git tree its hc was built from, when last seen (null: not reported).",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "version": {
+             "description": "Its hc version when last seen.",
+             "type": "string"
+@@ -1526,6 +1549,13 @@
+             "minimum": 0,
+             "type": "integer"
+           },
++          "tree": {
++            "description": "The git tree this hc was built from: 12 hex digits, \"+dirty\" when built\nwith uncommitted changes. Null when not built from a git checkout.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "uptime_ms": {
+             "format": "uint64",
+             "minimum": 0,

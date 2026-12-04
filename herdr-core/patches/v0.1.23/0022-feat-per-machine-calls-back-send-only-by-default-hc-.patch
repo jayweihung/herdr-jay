@@ -1,0 +1,575 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:27:02 +0800
+Subject: [PATCH 22/27] feat: per-machine calls back (send only by default; hc
+ machine set --calls-back, --reach)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md        |   6 ++
+ crates/herdr-core/src/api.rs          |  30 ++++++++
+ crates/herdr-core/src/api/types.rs    |  16 ++++
+ crates/herdr-core/src/cli.rs          |   1 +
+ crates/herdr-core/src/cli/machine.rs  |  19 ++++-
+ crates/herdr-core/src/machines.rs     |  16 ++++
+ crates/herdr-core/src/remote.rs       |  51 ++++++++++---
+ crates/herdr-core/src/remote/tests.rs |   6 ++
+ crates/herdr-core/tests/remote.rs     |  48 ++++++++++++
+ docs/commands.md                      |  18 +++++
+ schema/hc.openrpc.json                | 104 ++++++++++++++++++++++++++
+ 11 files changed, 302 insertions(+), 13 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index f716656..24b33da 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -204,6 +204,12 @@ every minute. Until the first check finishes, the result is unknown.
+ JSON carries `keeps_running_after_logout` (true, false, or null when unknown /
+ not applicable) and `logout_linger_user`, also in hello and server.status.
+ 
++A terminal you start on a machine may call back only the terminals here
++that started work there, and at first only `send` (notes like its exit always
++arrive). `hc machine set <name> --calls-back send,read,get,wait` opens more;
++`--reach t3,review` lets only those terminals here take its calls
++(`--reach ''`: any). Other calls get `denied`, logged in core.log.
++
+ `hc machine ls` lists configured machines; see
+ `hc machine --help` to configure SSH or `--via <cmd>` connections.
+ Without `--name`, SSH machines use the first host label (IPs stay whole),
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index ae93123..c6f32e2 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -171,6 +171,9 @@ methods! { Ctx<'_>;
+     "machine.rename" => machine_rename, MachineRenameParams => crate::machines::Machine,
+         "Give a machine a new name here. Only this core's name for it changes.",
+         errors ["invalid_params", "name_taken", "machine_unknown"];
++    "machine.set" => machine_set, MachineSetParams => crate::machines::Machine,
++        "Set what a machine may ask of the terminals here that started work there: calls_back (send, read, get, wait; send only at first) and reach (only these terminals; empty: any of them). Notes always arrive.",
++        errors ["invalid_params", "machine_unknown"];
+     "machine.rm" => machine_rm, MachineParams => RemoveResult,
+         "Forget a machine. Its terminals keep running there.",
+         errors ["machine_unknown"];
+@@ -697,6 +700,8 @@ async fn machine_add(core: Ctx<'_>, p: MachineAddParams) -> Result<crate::machin
+         tree: hello["tree"].as_str().map(String::from),
+         keeps_running_after_logout: hello["keeps_running_after_logout"].as_bool(),
+         logout_linger_user: hello["logout_linger_user"].as_str().map(String::from),
++        calls_back: crate::machines::send_only(),
++        reach: vec![],
+     };
+     if machine.id == core.info.id {
+         return Err(RpcError::invalid_params(format!("{} is this core", machine.target))
+@@ -766,6 +771,31 @@ async fn machine_rename(core: Ctx<'_>, p: MachineRenameParams) -> Result<crate::
+     Ok(st.machines[i].clone())
+ }
+ 
++async fn machine_set(core: Ctx<'_>, p: MachineSetParams) -> Result<crate::machines::Machine, RpcError> {
++    let given = |v: Option<Vec<String>>| v.map(|v| v.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>());
++    let (calls_back, reach) = (given(p.calls_back), given(p.reach));
++    if let Some(bad) = calls_back.iter().flatten().find(|c| !crate::machines::CALLS_BACK.contains(&c.as_str())) {
++        return Err(
++            RpcError::invalid_params(format!("can't open {bad:?}")).with_hint("calls back: send, read, get, wait")
++        );
++    }
++    let mut st = core.lock();
++    let i = st
++        .machines
++        .iter()
++        .position(|m| m.name == p.machine)
++        .ok_or_else(|| crate::machines::unknown(&st.machines, &p.machine))?;
++    let m = &mut st.machines[i];
++    if let Some(c) = calls_back {
++        m.calls_back = c;
++    }
++    if let Some(r) = reach {
++        m.reach = r;
++    }
++    crate::machines::save(&core.paths.state, &st.machines);
++    Ok(st.machines[i].clone())
++}
++
+ async fn machine_rm(core: Ctx<'_>, p: MachineParams) -> Result<RemoveResult, RpcError> {
+     let mut st = core.lock();
+     let i = st
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index a056611..6375b5e 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -864,6 +864,22 @@ pub struct MachineRenameParams {
+     pub new_name: String,
+ }
+ 
++#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
++pub struct MachineSetParams {
++    /// The machine's name.
++    pub machine: String,
++    /// What it may ask of the terminals here that started work there,
++    /// comma-separated: send, read, get, wait. At first: send only.
++    #[arg(long, value_delimiter = ',', value_name = "CALLS")]
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub calls_back: Option<Vec<String>>,
++    /// Only these terminals here (IDs or names, comma-separated) take its
++    /// calls; '' lets any that started work there.
++    #[arg(long, value_delimiter = ',', value_name = "TERMINALS")]
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub reach: Option<Vec<String>>,
++}
++
+ #[derive(Serialize, JsonSchema)]
+ pub struct MachineListResult {
+     pub machines: Vec<crate::remote::MachineView>,
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index ce3ad2e..5e415b8 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -870,6 +870,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
+     ("machine ls", "machine.list"),
+     ("machine login", "machine.connect"),
+     ("machine rename", "machine.rename"),
++    ("machine set", "machine.set"),
+     ("machine rm", "machine.rm"),
+ ];
+ /// Methods without a command: handshake, opaque document storage, and the
+diff --git a/crates/herdr-core/src/cli/machine.rs b/crates/herdr-core/src/cli/machine.rs
+index 11aff66..d7e1649 100644
+--- a/crates/herdr-core/src/cli/machine.rs
++++ b/crates/herdr-core/src/cli/machine.rs
+@@ -1,7 +1,7 @@
+ //! `hc machine …`: adding, listing, logging in to, updating other machines.
+ 
+ use super::*;
+-use crate::api::{MachineAddParams, MachineParams, MachineRenameParams};
++use crate::api::{MachineAddParams, MachineParams, MachineRenameParams, MachineSetParams};
+ 
+ #[derive(Subcommand)]
+ pub(super) enum MachineCmd {
+@@ -16,6 +16,9 @@ pub(super) enum MachineCmd {
+     Update(MachineParams),
+     /// Give a machine a new name here.
+     Rename(MachineRenameParams),
++    /// What it may ask of the terminals here that started work there:
++    /// hc machine set vps --calls-back send,read --reach t3.
++    Set(MachineSetParams),
+     /// Forget a machine (its terminals keep running there).
+     Rm(MachineParams),
+ }
+@@ -144,6 +147,20 @@ pub(super) fn machine(
+             let human = format!("{} is now {}", p.machine, s(&m["name"]));
+             Out { json: m, human }
+         }
++        MachineCmd::Set(p) => {
++            let m = call("machine.set", to(&p))?;
++            let list = |k: &str, none: &str| {
++                let v: Vec<&str> = m[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
++                if v.is_empty() { none.to_string() } else { v.join(", ") }
++            };
++            let human = format!(
++                "{} may call back: {}; on: {}",
++                p.machine,
++                list("calls_back", "nothing (notes still arrive)"),
++                list("reach", "any terminal here that started work there")
++            );
++            Out { json: m, human }
++        }
+         MachineCmd::Rm(p) => {
+             let r = call("machine.rm", to(&p))?;
+             let human = format!("forgot {}; its terminals keep running there", s(&r["removed"]));
+diff --git a/crates/herdr-core/src/machines.rs b/crates/herdr-core/src/machines.rs
+index b8d5b58..7c30b24 100644
+--- a/crates/herdr-core/src/machines.rs
++++ b/crates/herdr-core/src/machines.rs
+@@ -41,8 +41,24 @@ pub struct Machine {
+     /// Remote account for loginctl enable-linger, when applicable.
+     #[serde(default)]
+     pub logout_linger_user: Option<String>,
++    /// What it may ask of the terminals here that started work there:
++    /// `send`, `read`, `get`, `wait` (`hc machine set --calls-back`). Notes
++    /// (a child's exit, a parent note) always arrive.
++    #[serde(default = "send_only")]
++    pub calls_back: Vec<String>,
++    /// Only these terminals here (IDs or names) take its calls; empty: any
++    /// that started work there.
++    #[serde(default)]
++    pub reach: Vec<String>,
++}
++
++pub fn send_only() -> Vec<String> {
++    vec!["send".into()]
+ }
+ 
++/// What `calls_back` may hold.
++pub const CALLS_BACK: &[&str] = &["send", "read", "get", "wait"];
++
+ impl Machine {
+     pub fn reach(&self) -> Reach<'_> {
+         Reach { target: &self.target, via: self.via }
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 7889f83..19d1010 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -635,29 +635,36 @@ const CALLS_BACK: &[&str] = &["terminal.send", "terminal.get", "terminal.read",
+ 
+ /// A call or a note from a machine we dialed. It reaches only terminals here
+ /// that started work there: adding a machine gives it no say over the rest.
++/// Calls are what the machine was given (`hc machine set`): send at first.
+ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Value) {
+     let method = message["method"].as_str().unwrap_or_default();
+     let mut params = message["params"].clone();
+     let key = if method == "notes" { "parent" } else { "terminal" };
+-    let parent = params[key].as_str().and_then(|t| {
++    let asked = params[key].as_str().unwrap_or_default().to_string();
++    let allowed = {
+         let st = core.lock();
+-        let id = st.reg.resolve(crate::addr::local(t, &core.info.id, &core.info.name).ok()?).ok()?;
+-        st.reg.terminals.get(&id).filter(|t| t.afar.contains(&m.id)).map(|_| id)
+-    });
++        let here = |t: &str| {
++            let id = st.reg.resolve(crate::addr::local(t, &core.info.id, &core.info.name).ok()?).ok()?;
++            st.reg.terminals.get(&id).map(|t| (id, t))
++        };
++        let parent = here(&asked).filter(|(_, t)| t.afar.contains(&m.id)).map(|(id, _)| id);
++        let now = st.machines.iter().find(|x| x.id == m.id).unwrap_or(&m);
++        let reach: Vec<u32> = now.reach.iter().filter_map(|r| here(r).map(|(id, _)| id)).collect();
++        calls_back(now, method, parent, &reach)
++    };
+     if method == "notes" {
+-        if let (Some(id), Some(text)) = (parent, params["text"].as_str()) {
++        if let (Ok(id), Some(text)) = (allowed, params["text"].as_str()) {
+             core.lock().afar_notes.entry(id).or_default().push(text.into());
+             let _ = core.jobs.send(crate::notes::Job::Notes(id));
+         }
+         return;
+     }
+-    let result = match parent.filter(|_| CALLS_BACK.contains(&method)) {
+-        None => Err(RpcError::new(
+-            "denied",
+-            format!("{} may only reach the terminals here that started its own", m.name),
+-            "",
+-        )),
+-        Some(id) => {
++    let result = match allowed {
++        Err(why) => {
++            let _ = writeln!(io::stderr(), "core: denied {method} {asked} from {}: {why}", m.name);
++            Err(RpcError::new("denied", why, ""))
++        }
++        Ok(id) => {
+             params["terminal"] = crate::terminals::address(id).into();
+             if let Some(caller) = params["caller"].as_str() {
+                 params["caller"] = format!("{}/{caller}", m.name).into();
+@@ -671,6 +678,26 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+     }
+ }
+ 
++/// Whether machine `m` may make this call on `parent` (a terminal here that
++/// started work there, if any); `reach` is its `reach` resolved here. Notes
++/// need only the parent.
++fn calls_back(m: &Machine, method: &str, parent: Option<u32>, reach: &[u32]) -> Result<u32, String> {
++    let Some(id) = parent else {
++        return Err(format!("{} may only reach the terminals here that started its own", m.name));
++    };
++    if method == "notes" {
++        return Ok(id);
++    }
++    let name = method.strip_prefix("terminal.").filter(|_| CALLS_BACK.contains(&method)).unwrap_or(method);
++    if !CALLS_BACK.contains(&method) || !m.calls_back.iter().any(|c| c == name) {
++        return Err(format!("{} may not {name} here (hc machine set {} --calls-back opens it)", m.name, m.name));
++    }
++    if !m.reach.is_empty() && !reach.contains(&id) {
++        return Err(format!("{} may only reach {} here", m.name, m.reach.join(", ")));
++    }
++    Ok(id)
++}
++
+ /// A core that dialed in, as this core remembers it (kept across restarts).
+ #[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+ pub struct Peer {
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 5cb1d67..a8893b6 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -137,6 +137,8 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
+             tree: None,
+             keeps_running_after_logout: None,
+             logout_linger_user: None,
++            calls_back: crate::machines::send_only(),
++            reach: vec![],
+         };
+         let conn = Arc::new(Conn::default());
+         conn.with(|out| out.open(7));
+@@ -327,6 +329,8 @@ async fn failed_reattach_drains_pending_data_before_close() {
+         tree: None,
+         keeps_running_after_logout: None,
+         logout_linger_user: None,
++        calls_back: crate::machines::send_only(),
++        reach: vec![],
+     };
+     let conn = Arc::new(Conn::default());
+     conn.with(|out| {
+@@ -402,6 +406,8 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
+         tree: None,
+         keeps_running_after_logout: None,
+         logout_linger_user: None,
++        calls_back: crate::machines::send_only(),
++        reach: vec![],
+     };
+     let (tx, mut rx) = mpsc::channel(4);
+     let (filtered_tx, mut filtered_rx) = mpsc::channel(4);
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index bf0e997..6e27a07 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -359,6 +359,7 @@ fn parent_with_child_on_rohan(s: &Session, child: &str) -> (String, String) {
+ #[test]
+ fn a_first_foreground_remote_child_can_reach_only_its_parent() {
+     let (rohan, s) = with_rohan();
++    s.json(&["machine", "set", "rohan", "--calls-back", "get"]);
+     let parent = run(&s, &["sleep", "100"]);
+     let unrelated = run(&s, &["sleep", "100"]);
+     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
+@@ -380,6 +381,7 @@ fn a_first_foreground_remote_child_can_reach_only_its_parent() {
+ #[test]
+ fn failed_or_detached_remote_runs_do_not_grant_access_to_the_caller() {
+     let (rohan, s) = with_rohan();
++    s.json(&["machine", "set", "rohan", "--calls-back", "get"]);
+     let remote_parent = run(&rohan, &["sleep", "100"]);
+     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
+     for args in [
+@@ -416,6 +418,7 @@ fn failed_or_detached_remote_runs_do_not_grant_access_to_the_caller() {
+ #[test]
+ fn a_failed_remote_launch_preserves_a_concurrent_and_then_established_grant() {
+     let (rohan, s) = with_rohan();
++    s.json(&["machine", "set", "rohan", "--calls-back", "get"]);
+     let parent = run(&s, &["sleep", "100"]);
+     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
+     let address = format!("{core_id}/{parent}");
+@@ -467,6 +470,51 @@ fn a_child_on_another_machine_reports_back_to_its_parent() {
+     });
+ }
+ 
++#[test]
++fn a_machine_calls_back_with_send_only_until_it_is_given_more() {
++    let (rohan, s) = with_rohan_env(&[("HC_QUIET_MS", "0")]);
++    let (parent, child) = parent_with_child_on_rohan(&s, &script(&s, "r state=working; w go; exit 3"));
++    let parent_there = get(&rohan, "t1")["parent"].as_str().unwrap().to_string();
++    run(&s, &["--name", "other", "sleep", "100"]);
++    let back = |args: &[&str]| rohan.cmd().env("HC_TERMINAL_ID", "t1").args(args).output().unwrap();
++    let denied = |args: &[&str]| {
++        let out = back(args);
++        assert!(!out.status.success(), "{args:?} went through");
++        let e: Value = serde_json::from_slice(&out.stderr).unwrap();
++        assert_eq!(e["error"]["kind"], "denied", "{args:?}: {e}");
++    };
++
++    // at first: send, and nothing else
++    let said = back(&["send", "--force", &parent_there, "hi"]);
++    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
++    for call in ["get", "read"] {
++        denied(&["--json", call, &parent_there]);
++    }
++
++    let set = s.json(&["machine", "set", "rohan", "--calls-back", "send,get,read"]);
++    assert_eq!(set["calls_back"], json!(["send", "get", "read"]), "{set}");
++    let got = back(&["--json", "get", &parent_there]);
++    assert!(got.status.success(), "{}", String::from_utf8_lossy(&got.stderr));
++    assert_eq!(serde_json::from_slice::<Value>(&got.stdout).unwrap()["state"], "live");
++    assert!(back(&["--json", "read", &parent_there]).status.success());
++    assert_eq!(s.json(&["machine", "ls"])["machines"][0]["calls_back"], json!(["send", "get", "read"]));
++
++    // reach narrows the parents it may call on, by name or ID
++    s.json(&["machine", "set", "rohan", "--reach", "other"]);
++    denied(&["--json", "get", &parent_there]);
++    denied(&["--json", "send", "--force", &parent_there, "x"]);
++    s.json(&["machine", "set", "rohan", "--reach", &format!("other,{parent}")]);
++    assert!(back(&["--json", "get", &parent_there]).status.success());
++
++    // notes arrive whatever it was given
++    s.json(&["machine", "set", "rohan", "--calls-back", "", "--reach", "other"]);
++    denied(&["--json", "send", "--force", &parent_there, "x"]);
++    touch(&s, "go");
++    wait_until("the exit note", || {
++        text(&s, &parent).contains(&format!("<hc>{child} exited (exit 3). Read: hc read {child}</hc>"))
++    });
++}
++
+ #[test]
+ fn a_send_from_a_plain_shell_on_another_machine_arrives_as_is() {
+     let (_rohan, s) = with_rohan();
+diff --git a/docs/commands.md b/docs/commands.md
+index 7490b3d..f50474b 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -387,6 +387,7 @@ Commands:
+   login   Log in again (a password or code) after the machine says it needs one. On Windows: reconnect once its SSH keys work
+   update  Copy this hc there and restart hc there (its terminals keep running)
+   rename  Give a machine a new name here
++  set     What it may ask of the terminals here that started work there: hc machine set vps --calls-back send,read --reach t3
+   rm      Forget a machine (its terminals keep running there)
+   help    Print this message or the help of the given subcommand(s)
+ 
+@@ -473,6 +474,23 @@ Options:
+   -h, --help  Print help
+ ```
+ 
++## hc machine set
++
++```text
++What it may ask of the terminals here that started work there: hc machine set vps --calls-back send,read --reach t3
++
++Usage: hc machine set [OPTIONS] <MACHINE>
++
++Arguments:
++  <MACHINE>  The machine's name
++
++Options:
++      --calls-back <CALLS>  What it may ask of the terminals here that started work there, comma-separated: send, read, get, wait. At first: send only
++      --json                JSON output even in a terminal
++      --reach <TERMINALS>   Only these terminals here (IDs or names, comma-separated) take its calls; '' lets any that started work there
++  -h, --help                Print help
++```
++
+ ## hc machine update
+ 
+ ```text
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index f43b31d..ff99cbe 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -683,6 +683,16 @@
+       },
+       "Machine": {
+         "properties": {
++          "calls_back": {
++            "default": [
++              "send"
++            ],
++            "description": "What it may ask of the terminals here that started work there:\n`send`, `read`, `get`, `wait` (`hc machine set --calls-back`). Notes\n(a child's exit, a parent note) always arrive.",
++            "items": {
++              "type": "string"
++            },
++            "type": "array"
++          },
+           "host": {
+             "description": "What that core calls itself (its hostname).",
+             "type": "string"
+@@ -711,6 +721,14 @@
+             "description": "What this core calls it: `rohan` in `rohan/t7`.",
+             "type": "string"
+           },
++          "reach": {
++            "default": [],
++            "description": "Only these terminals here (IDs or names) take its calls; empty: any\nthat started work there.",
++            "items": {
++              "type": "string"
++            },
++            "type": "array"
++          },
+           "session": {
+             "description": "The hc session there (null: its default).",
+             "type": [
+@@ -771,6 +789,16 @@
+       "MachineView": {
+         "description": "A machine as `machine ls` and `ls` show it: its profile and its line now.",
+         "properties": {
++          "calls_back": {
++            "default": [
++              "send"
++            ],
++            "description": "What it may ask of the terminals here that started work there:\n`send`, `read`, `get`, `wait` (`hc machine set --calls-back`). Notes\n(a child's exit, a parent note) always arrive.",
++            "items": {
++              "type": "string"
++            },
++            "type": "array"
++          },
+           "host": {
+             "description": "What that core calls itself (its hostname).",
+             "type": "string"
+@@ -799,6 +827,14 @@
+             "description": "What this core calls it: `rohan` in `rohan/t7`.",
+             "type": "string"
+           },
++          "reach": {
++            "default": [],
++            "description": "Only these terminals here (IDs or names) take its calls; empty: any\nthat started work there.",
++            "items": {
++              "type": "string"
++            },
++            "type": "array"
++          },
+           "session": {
+             "description": "The hc session there (null: its default).",
+             "type": [
+@@ -4835,6 +4871,74 @@
+         }
+       }
+     },
++    {
++      "description": "Set what a machine may ask of the terminals here that started work there: calls_back (send, read, get, wait; send only at first) and reach (only these terminals; empty: any of them). Notes always arrive.",
++      "errors": [
++        {
++          "code": -32602,
++          "data": {
++            "kind": "invalid_params"
++          },
++          "message": "invalid_params"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "machine_unknown"
++          },
++          "message": "machine_unknown"
++        }
++      ],
++      "name": "machine.set",
++      "paramStructure": "by-name",
++      "params": [
++        {
++          "description": "What it may ask of the terminals here that started work there,\ncomma-separated: send, read, get, wait. At first: send only.",
++          "name": "calls_back",
++          "required": false,
++          "schema": {
++            "description": "What it may ask of the terminals here that started work there,\ncomma-separated: send, read, get, wait. At first: send only.",
++            "items": {
++              "type": "string"
++            },
++            "type": [
++              "array",
++              "null"
++            ]
++          }
++        },
++        {
++          "description": "The machine's name.",
++          "name": "machine",
++          "required": true,
++          "schema": {
++            "description": "The machine's name.",
++            "type": "string"
++          }
++        },
++        {
++          "description": "Only these terminals here (IDs or names, comma-separated) take its\ncalls; '' lets any that started work there.",
++          "name": "reach",
++          "required": false,
++          "schema": {
++            "description": "Only these terminals here (IDs or names, comma-separated) take its\ncalls; '' lets any that started work there.",
++            "items": {
++              "type": "string"
++            },
++            "type": [
++              "array",
++              "null"
++            ]
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/Machine"
++        }
++      }
++    },
+     {
+       "description": "Forget a machine. Its terminals keep running there.",
+       "errors": [

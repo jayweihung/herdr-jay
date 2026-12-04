@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:54:39 +0800
+Subject: [PATCH 16/27] style: cargo fmt
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs    | 34 +++++++++++++++++++++++++------
+ crates/herdr-core/tests/m4.rs     |  4 +++-
+ crates/herdr-core/tests/m7.rs     |  3 ++-
+ crates/herdr-core/tests/remote.rs |  6 ++++--
+ 4 files changed, 37 insertions(+), 10 deletions(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index cfead08..6ade34b 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -667,16 +667,36 @@ impl Core {
+ }
+ 
+ /// Coding agents by program name (what `hc send` is for).
+-const AGENTS: &[&str] = &["claude", "codex", "omp", "pi", "opencode", "gemini", "aider", "amp", "qwen", "crush", "goose", "cursor-agent"];
++const AGENTS: &[&str] =
++    &["claude", "codex", "omp", "pi", "opencode", "gemini", "aider", "amp", "qwen", "crush", "goose", "cursor-agent"];
+ /// Shells and runners in front of the program they start (`node codex.js` is codex).
+-const RUNNERS: &[&str] = &["node", "bun", "bunx", "deno", "python", "python3", "npx", "pnpm", "uv", "uvx", "env", "sudo"];
+-const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "powershell", "cmd", "elvish", "xonsh", "login"];
++const RUNNERS: &[&str] =
++    &["node", "bun", "bunx", "deno", "python", "python3", "npx", "pnpm", "uv", "uvx", "env", "sudo"];
++const SHELLS: &[&str] = &[
++    "sh",
++    "bash",
++    "zsh",
++    "fish",
++    "dash",
++    "ksh",
++    "tcsh",
++    "csh",
++    "nu",
++    "pwsh",
++    "powershell",
++    "cmd",
++    "elvish",
++    "xonsh",
++    "login",
++];
+ 
+ /// What `argv` runs, past runners: no folder, no `.exe`, `.js` or `.cmd`.
+ fn program_of(argv: &[String]) -> Option<String> {
+     let base = |s: &str| {
+         let s = s.rsplit(['/', '\\']).next().unwrap_or(s).trim_start_matches('-').to_lowercase();
+-        [".exe", ".js", ".mjs", ".cmd", ".ps1"].iter().fold(s, |s, x| s.strip_suffix(x).map(str::to_string).unwrap_or(s))
++        [".exe", ".js", ".mjs", ".cmd", ".ps1"]
++            .iter()
++            .fold(s, |s, x| s.strip_suffix(x).map(str::to_string).unwrap_or(s))
+     };
+     let mut i = 0;
+     while i + 1 < argv.len() && RUNNERS.contains(&base(&argv[i]).as_str()) {
+@@ -713,9 +733,11 @@ mod tests {
+             (vec!["vim"], false, false),
+         ] {
+             let mut reg = crate::terminals::Registry::default();
+-            let id = reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
++            let id =
++                reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
+             let t = reg.terminals.get_mut(&id).unwrap();
+-            t.foreground = Some(crate::foreground::Foreground { pid: 1, name: argv[0].into(), argv: s(&argv), cwd: "/".into() });
++            t.foreground =
++                Some(crate::foreground::Foreground { pid: 1, name: argv[0].into(), argv: s(&argv), cwd: "/".into() });
+             t.status = status.then(|| crate::status::Status {
+                 state: "idle".into(),
+                 kind: None,
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index 9612573..4084a8a 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -103,7 +103,9 @@ fn heavy_traffic_both_ways_freezes_nothing() {
+         s.json(&["run", "--bg", "sh", "-c", "yes \"$(printf '\\033[6n')\""])["address"].as_str().unwrap().to_string();
+     let mut conn = s.connect();
+     let big = "x".repeat(2 << 20);
+-    let sending = std::thread::spawn(move || conn.call(1, "terminal.send", json!({"terminal": flood, "text": big, "force": true})));
++    let sending = std::thread::spawn(move || {
++        conn.call(1, "terminal.send", json!({"terminal": flood, "text": big, "force": true}))
++    });
+     std::thread::sleep(Duration::from_millis(1500));
+     let (tx, rx) = std::sync::mpsc::channel();
+     let mut status = s.cmd();
+diff --git a/crates/herdr-core/tests/m7.rs b/crates/herdr-core/tests/m7.rs
+index d3b2842..60c1502 100644
+--- a/crates/herdr-core/tests/m7.rs
++++ b/crates/herdr-core/tests/m7.rs
+@@ -473,7 +473,8 @@ fn a_terminal_that_messaged_another_and_stopped_waits_for_it_in_relations() {
+     let b = run(&s, &["sh", "-c", &script(&s, "r state=working; sleep 100")]);
+     let state = |t: &str| get(&s, t)["status"]["state"].as_str().map(String::from);
+     wait_until("both working", || state(&a).as_deref() == Some("working") && state(&b).as_deref() == Some("working"));
+-    let out = s.cmd().env("HC_TERMINAL_ID", &a).args(["--json", "send", "--force", &b, "review x.rs"]).output().unwrap();
++    let out =
++        s.cmd().env("HC_TERMINAL_ID", &a).args(["--json", "send", "--force", &b, "review x.rs"]).output().unwrap();
+     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+     touch(&s, "sent");
+     wait_until("a stopped", || state(&a).as_deref() == Some("idle"));
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 8368f1d..bf0e997 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -451,7 +451,8 @@ fn a_child_on_another_machine_reports_back_to_its_parent() {
+     let parent_there = get(&rohan, "t1")["parent"].as_str().unwrap().to_string();
+     assert!(parent_there.ends_with(&format!("/{parent}")), "{parent_there}");
+ 
+-    let said = rohan.cmd().env("HC_TERMINAL_ID", "t1").args(["send", "--force", &parent_there, "hi-parent"]).output().unwrap();
++    let said =
++        rohan.cmd().env("HC_TERMINAL_ID", "t1").args(["send", "--force", &parent_there, "hi-parent"]).output().unwrap();
+     assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+     wait_until("the child's message", || text(&s, &parent).contains(&format!("<hc from=\"{child}\">hi-parent</hc>")));
+ 
+@@ -521,7 +522,8 @@ fn a_remote_templates_readiness_wait_leaves_its_child_able_to_report_back() {
+         let child = started["address"].as_str().unwrap();
+         let local = child.strip_prefix("rohan/").unwrap();
+         let parent_there = get(&rohan, local)["parent"].as_str().unwrap().to_string();
+-        let said = rohan.cmd().env("HC_TERMINAL_ID", local).args(["send", "--force", &parent_there, name]).output().unwrap();
++        let said =
++            rohan.cmd().env("HC_TERMINAL_ID", local).args(["send", "--force", &parent_there, name]).output().unwrap();
+         assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+         wait_until("child reports back", || text(&s, &parent).contains(&format!("<hc from=\"{child}\">{name}</hc>")));
+     }

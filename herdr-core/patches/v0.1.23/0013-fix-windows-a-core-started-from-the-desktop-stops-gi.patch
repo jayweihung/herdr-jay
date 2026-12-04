@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 00:44:14 +0800
+Subject: [PATCH 13/27] fix(windows): a core started from the desktop stops
+ giving new terminals to a session-0 PTY host
+
+A core restarted at login (the logon task) adopted the host the boot-time S4U task had started, as
+"current", because Windows cores reported no login session. Programs there can't follow kit's
+junctions (RedirectionGuard). Now a Windows core and its host report their session (0: services,
+S4U, sshd; 1 and up: a desktop login): a desktop core drains a session-0 host and starts its own.
+The reverse does not happen: a session-0 core (an ssh restart, the S4U task) keeps the desktop's host.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/platform/mod.rs         |  6 ++++-
+ crates/herdr-core/src/platform/session.rs     | 25 ++++++++++++++++++-
+ .../src/platform/windows_session.rs           | 13 ++++++++++
+ 3 files changed, 42 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/platform/mod.rs b/crates/herdr-core/src/platform/mod.rs
+index ada81ac..aa22a5e 100644
+--- a/crates/herdr-core/src/platform/mod.rs
++++ b/crates/herdr-core/src/platform/mod.rs
+@@ -240,7 +240,11 @@ pub fn login_session() -> Option<LoginSession> {
+     {
+         macos_session::current()
+     }
+-    #[cfg(not(target_os = "macos"))]
++    #[cfg(windows)]
++    {
++        windows_session::current()
++    }
++    #[cfg(not(any(target_os = "macos", windows)))]
+     None
+ }
+ 
+diff --git a/crates/herdr-core/src/platform/session.rs b/crates/herdr-core/src/platform/session.rs
+index 2dbeb7a..834e724 100644
+--- a/crates/herdr-core/src/platform/session.rs
++++ b/crates/herdr-core/src/platform/session.rs
+@@ -23,7 +23,12 @@ pub fn holder_current(
+ ) -> bool {
+     holder_build == core_build
+         && !draining
+-        && core.zip(holder).is_none_or(|(core, holder)| core.id == holder.id && core.user == holder.user)
++        && core.zip(holder).is_none_or(|(core, holder)| {
++            (core.id == holder.id && core.user == holder.user)
++                // Windows: a core outside the desktop (session 0: S4U task, sshd) keeps the desktop's host; only a
++                // desktop core moves new terminals off a session-0 host (its programs can't follow kit's junctions)
++                || (cfg!(windows) && core.gui != Some(true))
++        })
+ }
+ 
+ #[cfg(test)]
+@@ -57,4 +62,22 @@ mod tests {
+         assert!(holder_current("same", "same", false, core, None));
+         assert!(holder_current("same", "same", false, None, core));
+     }
++
++    #[test]
++    fn on_windows_only_a_desktop_core_leaves_a_session_0_host() {
++        let (services, desktop) = (
++            Some(LoginSession { id: 0, user: 0, gui: Some(false) }),
++            Some(LoginSession { id: 1, user: 0, gui: Some(true) }),
++        );
++        assert!(
++            !holder_current("same", "same", false, desktop, services),
++            "desktop core: new terminals off the S4U host"
++        );
++        assert!(holder_current("same", "same", false, desktop, desktop));
++        assert_eq!(
++            holder_current("same", "same", false, services, desktop),
++            cfg!(windows),
++            "S4U or ssh core keeps the desktop's host"
++        );
++    }
+ }
+diff --git a/crates/herdr-core/src/platform/windows_session.rs b/crates/herdr-core/src/platform/windows_session.rs
+index a13abaa..62af5c2 100644
+--- a/crates/herdr-core/src/platform/windows_session.rs
++++ b/crates/herdr-core/src/platform/windows_session.rs
+@@ -1,5 +1,6 @@
+ //! Keep implicit SSH startup from reserving a desktop user's core at high integrity.
+ 
++use super::LoginSession;
+ use crate::rpc::RpcError;
+ use std::io;
+ use std::mem::{size_of, zeroed};
+@@ -109,3 +110,15 @@ unsafe fn session_text(session: u32, class: WTS_INFO_CLASS) -> String {
+         result
+     }
+ }
++
++/// This process's Windows session: 0 is the services session (a scheduled task that runs whether or not the user is
++/// logged on, S4U; sshd), 1 and up a desktop login. A PTY host from session 0 can't follow kit's junctions
++/// (RedirectionGuard), so a core restarted from the desktop stops giving it new terminals (holder_current).
++pub fn current() -> Option<LoginSession> {
++    let mut id = 0;
++    (unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut id) } != 0).then_some(LoginSession {
++        id,
++        user: 0, // one core per Windows account: the account is the same on both sides
++        gui: Some(id != 0),
++    })
++}

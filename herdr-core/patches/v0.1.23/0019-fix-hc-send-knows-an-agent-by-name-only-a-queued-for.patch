@@ -1,0 +1,241 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:02:06 +0800
+Subject: [PATCH 19/27] fix: hc send knows an agent by name only; a queued
+ --force stays forced (t10v)
+
+A status is OSC 7501 in the output: ssh then tail a log, cat a file or psql, and any text shown can carry one, so a status no longer makes the program in front an agent; only a known agent's name does (past runners). status_pid and SHELLS go. A queued send kept force=false when typed in later: the entry now keeps its force (the queue test sends to a fake agent).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs       |  2 +-
+ crates/herdr-core/src/input.rs     | 62 +++++++++---------------------
+ crates/herdr-core/src/queue.rs     | 11 +++---
+ crates/herdr-core/src/status.rs    |  1 -
+ crates/herdr-core/src/terminals.rs |  8 ++--
+ schema/hc.openrpc.json             |  4 ++
+ 6 files changed, 33 insertions(+), 55 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index d563634..ae93123 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -513,7 +513,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+     let id = resolve(core, &p.terminal)?;
+     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+     if p.queue {
+-        core.queue_send(id, p.key.as_deref().unwrap_or("send"), &text);
++        core.queue_send(id, p.key.as_deref().unwrap_or("send"), &text, p.force);
+         let st = core.lock();
+         let t = st.reg.terminals.get(&id);
+         let status = t.and_then(|t| t.status.as_ref()).map(|s| s.state.clone());
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 195918a..94ef6ce 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -669,26 +669,9 @@ impl Core {
+ /// Coding agents by program name (what `hc send` is for).
+ const AGENTS: &[&str] =
+     &["claude", "codex", "omp", "pi", "opencode", "gemini", "aider", "amp", "qwen", "crush", "goose", "cursor-agent"];
+-/// Shells and runners in front of the program they start (`node codex.js` is codex).
++/// Runners in front of the program they start (`node codex.js` is codex).
+ const RUNNERS: &[&str] =
+     &["node", "bun", "bunx", "deno", "python", "python3", "npx", "pnpm", "uv", "uvx", "env", "sudo"];
+-const SHELLS: &[&str] = &[
+-    "sh",
+-    "bash",
+-    "zsh",
+-    "fish",
+-    "dash",
+-    "ksh",
+-    "tcsh",
+-    "csh",
+-    "nu",
+-    "pwsh",
+-    "powershell",
+-    "cmd",
+-    "elvish",
+-    "xonsh",
+-    "login",
+-];
+ 
+ /// What `argv` runs, past runners: no folder, no `.exe`, `.js` or `.cmd`.
+ fn program_of(argv: &[String]) -> Option<String> {
+@@ -706,17 +689,11 @@ fn program_of(argv: &[String]) -> Option<String> {
+     argv.get(i).map(|a| base(a))
+ }
+ 
+-/// An agent is in front: a known one runs there, or the program in front is the one that reported the status
+-/// (and isn't a shell or a bare runner). A status left by an agent that quit says nothing about ssh, su or vim
+-/// run after it; with no foreground known, nothing is (t10v 11/29).
++/// An agent is in front: a known one runs there (past runners). A status doesn't count: it is OSC 7501 in the
++/// output, which any text shown there can carry (ssh then tail a log; t10v 11/29). No foreground known: none.
+ fn agent_in_front(t: &Terminal) -> bool {
+     let Some(f) = &t.foreground else { return false };
+-    let prog = program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase());
+-    AGENTS.contains(&prog.as_str())
+-        || (t.status.is_some()
+-            && t.status_pid == Some(f.pid)
+-            && !SHELLS.contains(&prog.as_str())
+-            && !RUNNERS.contains(&prog.as_str()))
++    AGENTS.contains(&program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()).as_str())
+ }
+ 
+ #[cfg(test)]
+@@ -731,21 +708,21 @@ mod tests {
+         assert_eq!(super::program_of(&s(&["python3"])).as_deref(), Some("python3"));
+         assert_eq!(super::program_of(&s(&["sudo", "-i"])).as_deref(), Some("sudo"));
+         assert_eq!(super::program_of(&s(&["python3", "-c", "x"])).as_deref(), Some("python3"));
+-        // status: None, "own" (reported by the program in front) or "left" (by one that has quit)
++        // status: whether the program printed an OSC 7501 status; it never makes an agent (any shown text can carry one)
+         for (argv, status, ok) in [
+-            (vec!["claude"], None, true),
+-            (vec!["/bin/zsh", "-l"], Some("left"), false), // an agent that quit leaves its status and a shell
+-            (vec!["-bash"], None, false),
+-            (vec!["python3"], Some("own"), false),
+-            (vec!["mytool"], Some("own"), true), // reports a status: an agent we don't know by name
+-            (vec!["mytool"], Some("left"), false),
+-            (vec!["vim"], None, false),
+-            (vec!["ssh", "home"], Some("left"), false),
+-            (vec!["sudo", "-i"], Some("left"), false),
+-            (vec!["sudo", "-i"], Some("own"), false),
+-            (vec!["su"], Some("left"), false),
+-            (vec!["tmux"], Some("left"), false),
+-            (vec!["vim"], Some("left"), false),
++            (vec!["claude"], false, true),
++            (vec!["node", "/opt/codex.js"], false, true),
++            (vec!["/bin/zsh", "-l"], true, false),
++            (vec!["-bash"], false, false),
++            (vec!["python3"], true, false),
++            (vec!["mytool"], true, false),
++            (vec!["vim"], true, false),
++            (vec!["ssh", "home"], true, false),
++            (vec!["kubectl", "exec", "-it", "pod", "--", "sh"], true, false),
++            (vec!["psql"], true, false),
++            (vec!["sudo", "-i"], true, false),
++            (vec!["su"], true, false),
++            (vec!["tmux"], true, false),
+         ] {
+             let mut reg = crate::terminals::Registry::default();
+             let id =
+@@ -753,8 +730,7 @@ mod tests {
+             let t = reg.terminals.get_mut(&id).unwrap();
+             t.foreground =
+                 Some(crate::foreground::Foreground { pid: 1, name: argv[0].into(), argv: s(&argv), cwd: "/".into() });
+-            t.status_pid = status.map(|w| if w == "own" { 1 } else { 2 });
+-            t.status = status.map(|_| crate::status::Status {
++            t.status = status.then(|| crate::status::Status {
+                 state: "idle".into(),
+                 kind: None,
+                 progress: None,
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 95bf330..ee56c13 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -12,7 +12,7 @@ const SENT_FOR: u64 = 10 * 60 * 1000;
+ 
+ impl Core {
+     /// Queue `text` for `id` under `key`, replacing that key's earlier entry.
+-    pub fn queue_send(&self, id: u32, key: &str, text: &str) {
++    pub fn queue_send(&self, id: u32, key: &str, text: &str, force: bool) {
+         let mut st = self.lock();
+         let Some(t) = st.reg.terminals.get_mut(&id) else { return };
+         t.queued.retain(|q| q.key != key);
+@@ -22,6 +22,7 @@ impl Core {
+             at_ms: now_ms(),
+             state: "queued".into(),
+             turn: None,
++            force,
+         });
+         self.queued_changed(&mut st, id);
+         drop(st);
+@@ -39,9 +40,9 @@ impl Core {
+     pub async fn send_queued(self: Arc<Self>) {
+         loop {
+             let changed = self.changed.notified();
+-            for (id, key, text) in self.due() {
++            for (id, key, text, force) in self.due() {
+                 // Typed like any send (waits for a person's draft); a refusal leaves it queued for the next change.
+-                if let Ok(sent) = self.send(id, &text, false, None).await {
++                if let Ok(sent) = self.send(id, &text, force, None).await {
+                     let mut st = self.lock();
+                     let Some(t) = st.reg.terminals.get_mut(&id) else { continue };
+                     if sent.status.is_none() {
+@@ -59,7 +60,7 @@ impl Core {
+     }
+ 
+     /// Entries to type in now, after dropping sent ones whose turn ended.
+-    fn due(&self) -> Vec<(u32, String, String)> {
++    fn due(&self) -> Vec<(u32, String, String, bool)> {
+         let mut st = self.lock();
+         let now = now_ms();
+         let mut due = Vec::new();
+@@ -81,7 +82,7 @@ impl Core {
+                 && !t.queued.iter().any(|q| q.state == "sent")
+                 && let Some(q) = t.queued.iter().find(|q| q.state == "queued")
+             {
+-                due.push((*id, q.key.clone(), q.text.clone()));
++                due.push((*id, q.key.clone(), q.text.clone(), q.force));
+             }
+         }
+         for id in touched {
+diff --git a/crates/herdr-core/src/status.rs b/crates/herdr-core/src/status.rs
+index d4bae4c..5e3cc46 100644
+--- a/crates/herdr-core/src/status.rs
++++ b/crates/herdr-core/src/status.rs
+@@ -131,7 +131,6 @@ pub fn apply(t: &mut Terminal, r: &StatusReport) -> Change {
+         }
+     } else if r.id.is_empty() {
+         t.status = Some(Status::from(r));
+-        t.status_pid = t.foreground.as_ref().map(|f| f.pid);
+     } else {
+         // Over the limit, the record updated longest ago goes (approximated by first id).
+         if !t.records.contains_key(&r.id) && t.records.len() >= MAX_RECORDS - 1 {
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index c8338f5..649e55d 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -61,10 +61,6 @@ pub struct Terminal {
+     /// When that word last changed, ms since the epoch; null if it never said.
+     #[serde(default)]
+     pub status_ms: Option<u64>,
+-    /// The foreground process when the root status last came: the status is that program's, and says
+-    /// nothing about what runs in front after it (hc send's agent check; t10v 11/29).
+-    #[serde(skip)]
+-    pub status_pid: Option<i32>,
+     /// Its words over the last day, oldest first (at most 40), so an app can
+     /// tell when it stopped after something.
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+@@ -176,6 +172,9 @@ pub struct Queued {
+     /// The turn it went in at (sent only).
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub turn: Option<u64>,
++    /// Queued with `force`: typed in even with no agent in front.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub force: bool,
+ }
+ 
+ /// Receivers a terminal remembers sending to; the oldest goes first.
+@@ -360,7 +359,6 @@ impl Registry {
+                 identity: new.identity,
+                 status: None,
+                 status_ms: None,
+-                status_pid: None,
+                 history: Vec::new(),
+                 records: BTreeMap::new(),
+                 turn: 0,
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 84add64..dbec21d 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -958,6 +958,10 @@
+             "minimum": 0,
+             "type": "integer"
+           },
++          "force": {
++            "description": "Queued with `force`: typed in even with no agent in front.",
++            "type": "boolean"
++          },
+           "key": {
+             "description": "One entry per key: queuing the same key again replaces it.",
+             "type": "string"

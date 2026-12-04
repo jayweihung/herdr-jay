@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:55:38 +0800
+Subject: [PATCH 17/27] chore: schema for terminal.send's not_agent
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ schema/hc.openrpc.json | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 1eb3ebf..84add64 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3098,7 +3098,7 @@
+       }
+     },
+     {
+-      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
++      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses, unless `force`, a blocked program and a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
+       "errors": [
+         {
+           "code": -32000,
+@@ -3128,6 +3128,13 @@
+           },
+           "message": "unavailable"
+         },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "not_agent"
++          },
++          "message": "not_agent"
++        },
+         {
+           "code": -32000,
+           "data": {
+@@ -3180,12 +3187,12 @@
+           }
+         },
+         {
+-          "description": "Type even if the program is blocked (it may answer its dialog).",
++          "description": "Type even if the program is blocked (it may answer its dialog) or no agent is in front (a shell runs it).",
+           "name": "force",
+           "required": false,
+           "schema": {
+             "default": false,
+-            "description": "Type even if the program is blocked (it may answer its dialog).",
++            "description": "Type even if the program is blocked (it may answer its dialog) or no agent is in front (a shell runs it).",
+             "type": "boolean"
+           }
+         },

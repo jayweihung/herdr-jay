@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 04:55:49 +0800
+Subject: [PATCH 10/27] docs: SKILL.md's hc doc example uses a valid name
+ (notice.build: document names follow the terminal name rules, no slash)
+
+---
+ crates/herdr-core/src/SKILL.md | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index b0ce983..bf694f8 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -229,8 +229,8 @@ hc exec --on vps --cwd /srv/app git diff    # short command, exact output, no te
+ hc file read --on vps /srv/app/src/x.rs --offset 200 --limit 100
+ hc file edit --on vps /srv/app/src/x.rs --old 'exact text' --new 'replacement'
+ hc file write --on vps /srv/app/src/y.rs < content.txt
+-hc doc get --on vps notice/build              # a core's named JSON document
+-hc doc set --on vps notice/build '{"ok":true}'
++hc doc get --on vps notice.build              # a core's named JSON document
++hc doc set --on vps notice.build '{"ok":true}'
+ ```
+ 
+ `exec` ends the command and everything it started after 60 s by default

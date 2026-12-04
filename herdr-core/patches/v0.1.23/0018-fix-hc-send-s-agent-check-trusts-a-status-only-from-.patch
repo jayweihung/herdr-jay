@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:59:00 +0800
+Subject: [PATCH 18/27] fix: hc send's agent check trusts a status only from
+ the program in front that reported it (t10v)
+
+A status an agent left when it quit made ssh, su, sudo -i, tmux or vim run after it count as an agent. The root status now notes the foreground pid it came with; it counts only while that pid is in front. No foreground known: no agent. A runner followed by a flag (sudo -i, python3 -c) is the runner itself. Blocked is checked first (both need --force).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs     | 70 +++++++++++++++++++-----------
+ crates/herdr-core/src/status.rs    |  1 +
+ crates/herdr-core/src/terminals.rs |  5 +++
+ 3 files changed, 50 insertions(+), 26 deletions(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 6ade34b..195918a 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -493,19 +493,6 @@ impl Core {
+         let (status, turn, reported) = self
+             .type_in(id, quiet(), true, |st, t| {
+                 let word = state_word(t);
+-                // Pasted into a shell, a message runs as commands as this user (a PR title with $(…) in a
+-                // notice did, 11/29): only an agent takes text unless forced. A template's first task is the
+-                // runner's own, to the program it chose.
+-                if !force && !first_task && !agent_in_front(t) {
+-                    return Err(RpcError::new(
+-                        "not_agent",
+-                        format!("{} runs no agent now", crate::terminals::address(id)),
+-                        format!(
+-                            "a shell would run the text as commands; read its screen first (hc read {}), or --force",
+-                            crate::terminals::address(id)
+-                        ),
+-                    ));
+-                }
+                 if word.as_deref() == Some("blocked") && !force {
+                     return Err(RpcError::new(
+                         "blocked",
+@@ -520,6 +507,19 @@ impl Core {
+                         ),
+                     ));
+                 }
++                // Pasted into a shell, a message runs as commands as this user (a PR title with $(…) in a
++                // notice did, 11/29): only an agent takes text unless forced. A template's first task is the
++                // runner's own, to the program it chose.
++                if !force && !first_task && !agent_in_front(t) {
++                    return Err(RpcError::new(
++                        "not_agent",
++                        format!("{} runs no agent now", crate::terminals::address(id)),
++                        format!(
++                            "a shell would run the text as commands; read its screen first (hc read {}), or --force",
++                            crate::terminals::address(id)
++                        ),
++                    ));
++                }
+                 if let Some(want) = only_if
+                     && word.as_deref() != Some(want)
+                 {
+@@ -698,20 +698,25 @@ fn program_of(argv: &[String]) -> Option<String> {
+             .iter()
+             .fold(s, |s, x| s.strip_suffix(x).map(str::to_string).unwrap_or(s))
+     };
++    // a flag after a runner (sudo -i, python3 -c) ends it there: the runner itself is the program
+     let mut i = 0;
+-    while i + 1 < argv.len() && RUNNERS.contains(&base(&argv[i]).as_str()) {
++    while i + 1 < argv.len() && RUNNERS.contains(&base(&argv[i]).as_str()) && !argv[i + 1].starts_with('-') {
+         i += 1;
+     }
+     argv.get(i).map(|a| base(a))
+ }
+ 
+-/// An agent is in front: a known one runs there, or (no foreground known) its program reports a status, or one
+-/// that reports a status runs in front of something that isn't a shell or a bare runner.
++/// An agent is in front: a known one runs there, or the program in front is the one that reported the status
++/// (and isn't a shell or a bare runner). A status left by an agent that quit says nothing about ssh, su or vim
++/// run after it; with no foreground known, nothing is (t10v 11/29).
+ fn agent_in_front(t: &Terminal) -> bool {
+-    let Some(f) = &t.foreground else { return t.status.is_some() };
++    let Some(f) = &t.foreground else { return false };
+     let prog = program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase());
+     AGENTS.contains(&prog.as_str())
+-        || (t.status.is_some() && !SHELLS.contains(&prog.as_str()) && !RUNNERS.contains(&prog.as_str()))
++        || (t.status.is_some()
++            && t.status_pid == Some(f.pid)
++            && !SHELLS.contains(&prog.as_str())
++            && !RUNNERS.contains(&prog.as_str()))
+ }
+ 
+ #[cfg(test)]
+@@ -724,13 +729,23 @@ mod tests {
+         assert_eq!(super::program_of(&s(&["C:\\bin\\omp.exe"])).as_deref(), Some("omp"));
+         assert_eq!(super::program_of(&s(&["-zsh"])).as_deref(), Some("zsh"));
+         assert_eq!(super::program_of(&s(&["python3"])).as_deref(), Some("python3"));
++        assert_eq!(super::program_of(&s(&["sudo", "-i"])).as_deref(), Some("sudo"));
++        assert_eq!(super::program_of(&s(&["python3", "-c", "x"])).as_deref(), Some("python3"));
++        // status: None, "own" (reported by the program in front) or "left" (by one that has quit)
+         for (argv, status, ok) in [
+-            (vec!["claude"], false, true),
+-            (vec!["/bin/zsh", "-l"], true, false), // an agent that quit leaves its status and a shell
+-            (vec!["-bash"], false, false),
+-            (vec!["python3"], true, false),
+-            (vec!["mytool"], true, true), // reports a status: an agent we don't know by name
+-            (vec!["vim"], false, false),
++            (vec!["claude"], None, true),
++            (vec!["/bin/zsh", "-l"], Some("left"), false), // an agent that quit leaves its status and a shell
++            (vec!["-bash"], None, false),
++            (vec!["python3"], Some("own"), false),
++            (vec!["mytool"], Some("own"), true), // reports a status: an agent we don't know by name
++            (vec!["mytool"], Some("left"), false),
++            (vec!["vim"], None, false),
++            (vec!["ssh", "home"], Some("left"), false),
++            (vec!["sudo", "-i"], Some("left"), false),
++            (vec!["sudo", "-i"], Some("own"), false),
++            (vec!["su"], Some("left"), false),
++            (vec!["tmux"], Some("left"), false),
++            (vec!["vim"], Some("left"), false),
+         ] {
+             let mut reg = crate::terminals::Registry::default();
+             let id =
+@@ -738,7 +753,8 @@ mod tests {
+             let t = reg.terminals.get_mut(&id).unwrap();
+             t.foreground =
+                 Some(crate::foreground::Foreground { pid: 1, name: argv[0].into(), argv: s(&argv), cwd: "/".into() });
+-            t.status = status.then(|| crate::status::Status {
++            t.status_pid = status.map(|w| if w == "own" { 1 } else { 2 });
++            t.status = status.map(|_| crate::status::Status {
+                 state: "idle".into(),
+                 kind: None,
+                 progress: None,
+@@ -746,7 +762,9 @@ mod tests {
+                 title: String::new(),
+                 msg: String::new(),
+             });
+-            assert_eq!(super::agent_in_front(t), ok, "{argv:?}");
++            assert_eq!(super::agent_in_front(t), ok, "{argv:?} {status:?}");
++            t.foreground = None; // nothing known in front: nothing takes text
++            assert!(!super::agent_in_front(t), "{argv:?} with no foreground");
+         }
+     }
+ 
+diff --git a/crates/herdr-core/src/status.rs b/crates/herdr-core/src/status.rs
+index 5e3cc46..d4bae4c 100644
+--- a/crates/herdr-core/src/status.rs
++++ b/crates/herdr-core/src/status.rs
+@@ -131,6 +131,7 @@ pub fn apply(t: &mut Terminal, r: &StatusReport) -> Change {
+         }
+     } else if r.id.is_empty() {
+         t.status = Some(Status::from(r));
++        t.status_pid = t.foreground.as_ref().map(|f| f.pid);
+     } else {
+         // Over the limit, the record updated longest ago goes (approximated by first id).
+         if !t.records.contains_key(&r.id) && t.records.len() >= MAX_RECORDS - 1 {
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index e2c644d..c8338f5 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -61,6 +61,10 @@ pub struct Terminal {
+     /// When that word last changed, ms since the epoch; null if it never said.
+     #[serde(default)]
+     pub status_ms: Option<u64>,
++    /// The foreground process when the root status last came: the status is that program's, and says
++    /// nothing about what runs in front after it (hc send's agent check; t10v 11/29).
++    #[serde(skip)]
++    pub status_pid: Option<i32>,
+     /// Its words over the last day, oldest first (at most 40), so an app can
+     /// tell when it stopped after something.
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+@@ -356,6 +360,7 @@ impl Registry {
+                 identity: new.identity,
+                 status: None,
+                 status_ms: None,
++                status_pid: None,
+                 history: Vec::new(),
+                 records: BTreeMap::new(),
+                 turn: 0,

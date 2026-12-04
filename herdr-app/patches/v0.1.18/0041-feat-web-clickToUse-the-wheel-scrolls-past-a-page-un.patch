@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 17:20:06 +0800
-Subject: [PATCH 41/45] feat: web clickToUse: the wheel scrolls past a page
+Subject: [PATCH 41/46] feat: web clickToUse: the wheel scrolls past a page
  until it is clicked
 
 A live screen in a long list (a mod's emulator panel) took the wheel the moment the pointer crossed it, so the list stopped scrolling there (jay 11/29). With clickToUse: true the page gets the wheel only once clicked (it holds the keys) and until a click elsewhere. macOS: a wheel monitor hands the event to GPUI's view; Windows: the page's window is disabled until then, so the wheel and that first click reach GPUI's window, and the click gives the page the keys.

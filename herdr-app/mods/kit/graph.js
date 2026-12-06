@@ -504,7 +504,8 @@ export function nudgeText(g, w) {
 // above the drawing: what needs a look, each a line; a click selects the agent it is about.
 // onNudge(wait, cx): 提醒它回 on an agent that stopped without answering (nudged: "from>to@at" keys already sent)
 // pending: what waits for a person outside the agents (machines.js pendingRows: kit status's pending, root's report too)
-export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge = null, nudged = new Set(), pending = [], onPanel = null } = {}) {
+// onAnswer(p, text, cx): answers an owner pending in one click (its choices, or 你自己決定) on a kit that takes it
+export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge = null, nudged = new Set(), pending = [], onPanel = null, onAnswer = null } = {}) {
   const name = (a) => g.nodes.find((n) => n.address === a)?.name ?? a;
   const items = [];
   const waitOn = (from, to) => g.waits.find((w) => w.from === from && w.to === to);
@@ -544,7 +545,7 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
     // 放行 (the commit hook's allow-<repo>): the Kit panel, where it is decided, not the agent that pushed
     const allow = /^allow-/.test(p.id ?? "");
     items.push({ id: `pending-${i}`, text, color: p.signed != null ? t.dim : hot ? t.ansi1 : t.blocked, hot: Boolean(hot), who: allow ? null : p.who ?? null,
-      panel: p.panel ?? (p.kind === "sign" ? "machines" : allow ? "repo" : null) });
+      panel: p.panel ?? (p.kind === "sign" ? "machines" : allow ? "repo" : null), answer: p.kind === "owner" && p.id && p.answer && !allow ? p : null });
   }
   for (const n of (g.nodes ?? []).filter((x) => x.limit && x.status !== "working" && !x.down)) {
     const l = n.limit, at = whenText(l.until, now);
@@ -575,7 +576,7 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
         .on_click((_e, cx) => {
           if (go === "agent") { run("pane.focus", { terminal: i.who }); onSelect?.(i.who, cx); } else onPanel(i.panel, cx);
         }))
-      .child(div().size(7).flex_none().rounded(4).bg(i.color)).child(div().flex_1().min_w(0).child(i.text))
+      .child(div().size(7).flex_none().rounded(4).bg(i.color)).child(i.answer && onAnswer ? answerBox(t, z, i.answer, i.text, onAnswer) : div().flex_1().min_w(0).child(i.text))
       .when(Boolean(go), (el) => el.child(div().flex_none().text_color(t.dim).child("›")))
       .when(Boolean(i.nudge && onNudge), (el) => {
         const key = `${i.nudge.from}>${i.nudge.to}@${i.nudge.at}`, done = nudged.has(key);
@@ -583,6 +584,15 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
       }));
   }
   return box;
+}
+
+const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
+// a waiting item's text, and under it one button per answer it offers and 你自己決定 (kit pending answer)
+function answerBox(t, z, p, text, onAnswer) {
+  const row = h_flex().gap(4).flex_wrap();
+  for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { tiny: true, on: (cx) => onAnswer(p, c, cx) }));
+  row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { tiny: true, on: (cx) => onAnswer(p, SELF, cx) }));
+  return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(row);
 }
 
 // under the drawing: the selected card's lines in words (or how to read the drawing)

@@ -1351,6 +1351,33 @@ test("關係: 等站長同意 finds its agent by the pid kit pending keeps (hc g
   const v2 = view(M, { role: "agents" }); await settle(); await tick(); await settle();
   assert.match(render(v2), /等站長同意：root 升 kit（srv\/t1p · srv，等了 5 分）/, "found by the terminal's own process above it");
 });
+test("關係: 等你同意 with choices (kit api 1.27) answers in one click there (kit pending answer); an older kit or a report file: no buttons", async (M) => {
+  const { pendingOf, pendingRows } = M.machines;
+  assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);
+  assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x" }])[0].choices, [], "an older kit: none");
+  const rows = (api, more = {}) => [{ key: "r", machine: "srv", state: "ok", api, ...more, pending: [{ kind: "owner", id: "a", what: "x", choices: [] }] }];
+  assert.deepEqual([rows("1.27"), rows("1.26"), rows("1.100"), rows("1.27", { reported: true })].map((r) => pendingRows(r)[0].answer), [true, false, true, false]);
+  fresh(); fakeKit();
+  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
+  H.agents = [ag("t9", "idle")]; H.terminals = [{ address: "t9", status_ms: Date.now() - 60000 }];
+  const own = (id, choices) => [{ kind: "owner", id, what: `要你同意：${id}`, since: Date.now() - 60000, machine: "q", choices }];
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.27", pending: [...own("up", ["升", "先不要"]), ...own("allow-lib", ["放行"]), { kind: "sign", name: "lib", what: "等核准" }] },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.26", pending: own("old", ["好"]) }] };
+  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
+  const v = view(M, { role: "agents" }); await settle();
+  render(v);
+  const answers = Object.keys(H.clicks).filter((k) => k.startsWith("kit-graph-answer-")).sort();
+  assert.deepEqual(answers, ["kit-graph-answer-up-0", "kit-graph-answer-up-1", "kit-graph-answer-up-self"], "only the 1.27 owner item, not 放行, a signature or an older kit");
+  H.calls = [];
+  H.clicks["kit-graph-answer-up-1"]({}, cx); await settle();
+  const c = kitCalls("pending");
+  assert.deepEqual(c.map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "先不要"]]]);
+  assert.match(render(v), /已回答：先不要/);
+  H.calls = [];
+  H.clicks["kit-graph-answer-up-self"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-4), ["pending", "answer", "up", "照 decide-yourself 規則自己決定，做完說一聲"]);
+});
 test("關係: 等你簽 opens the Kit panel's 各機器; one this computer already signed says it waits for that account's sync", (M) => {
   const { alertsView } = M.graph, { signedHere } = M.agents;
   const sign = { approvals: "/a", serial: 19, approved: [{ name: "lib", commit: "c".repeat(40) }] };
@@ -3516,8 +3543,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e") },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), choices: [] },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, choices: [] }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

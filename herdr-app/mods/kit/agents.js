@@ -363,7 +363,7 @@ export class Agents {
     if (!a && changesOpen()) root.child(changesBox(t, z, "kit-agents-changes").mt(8));
     if (!a && !this.edit) root.child(this.tabs(t, z));
     if (!a && !this.edit && this.tab === "rel") {   // 關係 says its own news too (提醒它回 went out or didn't)
-      if (msg && (msg.label === "提醒" || msg.label === "傳話")) root.child(this.message(t, z, msg));
+      if (msg && ["提醒", "傳話", "回答"].includes(msg.label)) root.child(this.message(t, z, msg));
       return root.child(this.relations(t, z));
     }
     const api = apiState(null);
@@ -432,6 +432,9 @@ export class Agents {
         .when(!props()?.big, (el) => el.child(btn(t, z, "kit-graph-big", "放大", { tiny: true,
           on: () => openOverlay({ mod: "kit", props: { role: "agents", big: true, scope: this.scope }, kind: "window", key: "kit-agents-big", width: 0.9, height: 0.85 }) }))))
       .child(alertsView(t, z, g, now, select, { nudged: this.nudged, onNudge: (w, cx) => this.nudge(g, w, cx), pending,
+        // the owner's answer: kit records it and sends it to the agent that asked, on the machine it waits on
+        onAnswer: (p, text, cx) => kitAction(this, cx, { label: "回答", args: ["pending", "answer", p.id, text], msg: AGENTS_MSG, machine: p.host ?? null,
+          okText: `已回答：${text}`, after: (cx) => refreshPending(cx) }),
         // the Kit panel, shown if it was hidden (never hidden by a click here)
         onPanel: (panel) => {
           if (panel === "machines" || panel === "skill") setShared(KIT_TAB, panel);   // the panel shows that tab (各機器, 技能)

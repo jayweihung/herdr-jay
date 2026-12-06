@@ -83,7 +83,8 @@ export function readStatus(j) {
 // kit status's pending (kit api 1.6): what waits for a person, each checked; none (an older kit): []
 //   { kind: "sign", name, what, commits, head, since, machine }   new commits of a source waiting for kit approve
 //   { kind: "owner", id, what, since, machine, dir, pid, up }      an agent or service waiting for the owner's OK (up, kit
-//                                                                  api 1.8: its process and the ones above it, for its terminal)
+//                                                                  api 1.8: its process and the ones above it, for its terminal;
+//                                                                  choices, kit api 1.27: the answers it offers)
 // since: Unix ms. Another kind: said by its what.
 export function pendingOf(list) {
   if (!Array.isArray(list)) return [];
@@ -92,13 +93,15 @@ export function pendingOf(list) {
     since: Number.isFinite(p.since) && p.since > 0 ? p.since : null, machine: str(p.machine, 64), id: str(p.id, 100),
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],
-    head: str(p.head, 64),
+    head: str(p.head, 64), choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
   })).filter((p) => p.what || p.name);
 }
 // what waits for a person on every machine and account the 各機器 load asked (rows), each with where it was read and
-// the Herdr machine it is on (host: null is this computer), for finding the agent that waits (its pid)
+// the Herdr machine it is on (host: null is this computer), for finding the agent that waits (its pid); answer: its kit
+// takes kit pending answer (api 1.27; not a report file's, that is another account's kit)
 export const pendingRows = (rows) => (rows ?? []).filter((r) => r.state === "ok")
-  .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here) })));
+  .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here),
+    answer: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 27]) >= 0 })));
 // a report file's text -> { status } or { why }
 export function readReport(text, file) {
   if (text == null) return { why: `還沒有回報檔 ${file}` };

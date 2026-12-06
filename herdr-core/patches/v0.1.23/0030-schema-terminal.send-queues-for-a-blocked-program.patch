@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 16:26:00 +0800
+Subject: [PATCH 30/30] schema: terminal.send queues for a blocked program
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ schema/hc.openrpc.json | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index c8fc87a..51514b0 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3138,7 +3138,7 @@
+       }
+     },
+     {
+-      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses, unless `force`, a blocked program and a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
++      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
+       "errors": [
+         {
+           "code": -32000,

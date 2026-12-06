@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 20:00:17 +0800
-Subject: [PATCH 25/27] fix: on v0.1.23 the [resume] patch's field is
+Subject: [PATCH 25/30] fix: on v0.1.23 the [resume] patch's field is
  lost_front (upstream's OSC 7577 resume owns `resume`); its line is typed only
  when OSC 7577 brought nothing back; a registry from 0.1.22 with `resume` as a
  name still loads

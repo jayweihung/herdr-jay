@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 16:24:27 +0800
+Subject: [PATCH 29/30] style: cargo fmt
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/cli.rs  | 4 +++-
+ crates/herdr-core/tests/m4.rs | 6 +++++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 3547fe3..9a46ea3 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -391,7 +391,9 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             let r = call("terminal.send", to(&p))?;
+             if r["queued"] == true {
+                 let human = match r["status"].as_str() {
+-                    Some("blocked") => "queued: it is asking its person something; it goes in once it stops".to_string(),
++                    Some("blocked") => {
++                        "queued: it is asking its person something; it goes in once it stops".to_string()
++                    }
+                     s => format!("queued: it goes in once it stops working (now {})", s.unwrap_or("no status")),
+                 };
+                 return Ok(Some(Out { json: r, human }));
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index eb33a57..0b91a14 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -148,7 +148,11 @@ fn send_queues_for_a_blocked_program_and_checks_status_atomically() {
+     assert!(err["error"]["message"].as_str().unwrap().contains("permission"));
+     let r = s.json(&["send", &agent, "later one"]);
+     let r2 = s.json(&["send", &agent, "later two"]);
+-    assert_eq!((r["queued"].as_bool(), r["status"].as_str(), r2["queued"].as_bool()), (Some(true), Some("blocked"), Some(true)), "{r}");
++    assert_eq!(
++        (r["queued"].as_bool(), r["status"].as_str(), r2["queued"].as_bool()),
++        (Some(true), Some("blocked"), Some(true)),
++        "{r}"
++    );
+     let q = get(&s, &agent)["queued"].clone();
+     assert_eq!(q.as_array().map(Vec::len), Some(2), "each held under its own key: {q}");
+     assert!(!text(&s, &agent).contains("answered"), "nothing typed into its dialog");

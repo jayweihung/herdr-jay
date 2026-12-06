@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 23:28:39 +0800
-Subject: [PATCH 27/27] test: measure the planned-restart draft wait against
+Subject: [PATCH 27/30] test: measure the planned-restart draft wait against
  what is left of the deadline
 
 On a loaded host (IO 65-98%) server restart took 1.3-20 s and the fixed

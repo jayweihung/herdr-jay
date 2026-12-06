@@ -4043,7 +4043,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null });
   // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },

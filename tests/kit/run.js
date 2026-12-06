@@ -1382,10 +1382,15 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   const { tasksOf, taskRows } = M.machines;
   const MIN = 60000, now = Date.now();
   const t3 = { id: 3, title: "修 parser 的 bug", channel: "agentkit", state: "doing", agents: ["dev"], tabs: ["t7"], since: now - 60 * MIN, at: now - 5 * MIN,
-    last: { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null }, private: false };
+    last: { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null }, private: false,
+    acts: [{ k: 1, text: "寫測試", agent: "dev", after: [], done: true, at: now - 40 * MIN }, { k: 2, text: "改 parser", agent: null, after: [], done: false, at: now - 30 * MIN },
+      { k: 3, text: "上線", agent: "ops", after: [1, 2], done: false, at: now - 20 * MIN }] };
   const parsed = tasksOf([t3, { id: 4, title: "秘密", channel: null, state: "new", agents: [], tabs: [], since: now - MIN, at: now - MIN, last: { text: "x" }, private: true }, { id: "x" }, null]);
   assert.deepEqual(parsed.map((x) => [x.id, x.title, x.channel, x.last?.text ?? null, x.asks]), [[3, "修 parser 的 bug", "agentkit", "改好了", 0], [4, "（私人）", null, null, 0]]);
   assert.equal(tasksOf(undefined), null, "an older kit: no task cards");
+  assert.deepEqual(parsed[0].acts.map((a) => [a.k, a.text, a.agent, a.after, a.done]), [[1, "寫測試", "dev", [], true], [2, "改 parser", null, [], false], [3, "上線", "ops", [1, 2], false]], "kit api 1.30's acts");
+  assert.deepEqual(parsed[1].acts, [], "a private card: no acts");
+  assert.deepEqual(tasksOf([{ ...t3, acts: undefined }])[0].acts, [], "an older kit: no acts");
   assert.equal(tasksOf([{ ...t3, asks: [{ id: "a" }, { id: "b" }] }])[0].asks, 2, "kit api 1.29's asks: counted when there");
   assert.equal(M.machines.readStatus({ kit: "0.23.0", api: "1.28", tasks: [t3] }).tasks[0].id, 3);
   assert.equal(taskRows([{ key: "r", reported: true, state: "ok", tasks: parsed }, { key: "m:old", machine: "old", state: "ok", api: "1.27", tasks: null }]), null, "a report file or an older kit only: none");
@@ -1395,7 +1400,9 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
     const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ ...t3, goal: "parser 不再當掉", verify: null,
       thread: [{ at: now - 60 * MIN, kind: "new", agent: null, tab: null, text: t3.title, extra: "agentkit" }, { at: now - 50 * MIN, kind: "take", agent: "dev", tab: "t7", text: "", extra: null },
-        { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null }, ...talk] }), stderr: "" };
+        { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null },
+        { at: now - 4 * MIN, kind: "act", agent: "dev", tab: "t7", text: "上線", extra: null }, { at: now - 3 * MIN, kind: "actdone", agent: "dev", tab: "t7", text: "寫測試", extra: null },
+        { at: now - 2 * MIN, kind: "notice", agent: null, tab: null, text: "行動 #3 可以開始了", extra: null }, ...talk] }), stderr: "" };
     if (a[0] === "task" && a[1] === "say") { talk.push({ at: Date.now(), kind: "reply", agent: null, tab: null, text: a[a.indexOf("--") + 1], extra: null }); return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t7"] }), stderr: "" }; }
     return base(argv, on);
   };
@@ -1413,12 +1420,16 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.match(out, /#agentkit/); assert.match(out, /還沒分/); assert.match(out, /修 parser 的 bug/); assert.match(out, /（私人）/); assert.match(out, /在做/); assert.match(out, /dev · srv/);
   assert.ok(out.indexOf("#agentkit") < out.indexOf("修 parser") && out.indexOf("還沒分") < out.indexOf("（私人）"), "each under its channel");
   assert.doesNotMatch(out, /秘密/);
+  assert.match(out, /行動 1\/3/, "some acts open: done/total on the row"); assert.equal(out.match(/行動 \d/g).length, 1, "the private card: none");
   H.calls = [];
   H.clicks["kit-task-m:srv#3"]({}, cx); await settle();
   const show = kitCalls("task");
   assert.deepEqual(show.map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "show", "3", "--json"]]], "on the card's machine");
   out = render(v);
   assert.match(out, /目標：parser 不再當掉/); assert.match(out, /開了這張：修 parser 的 bug/); assert.match(out, /接下了/); assert.match(out, /你/);
+  assert.match(out, /#1 寫測試\ndev\n做完/); assert.match(out, /#2 改 parser\n#3 上線/, "no agent, no wait: nothing"); assert.match(out, /#3 上線\nops\n等 #2\n/, "waits only on the undone");
+  assert.ok(out.indexOf("#3 上線") < out.indexOf("開了這張"), "acts above the talk");
+  assert.match(out, /記下行動：上線/); assert.match(out, /行動做完：寫測試/); assert.match(out, /行動 #3 可以開始了/);
   H.calls = [];
   v.part.taskInput().set_value("記得補測試");
   H.clicks["kit-task-say-m:srv#3"]({}, cx); await settle();

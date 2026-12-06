@@ -104,9 +104,18 @@ export function lineOf(x) {
   return { at: ms(x.at), kind: str(x.kind, 20) ?? "?", agent: str(x.agent, 64), tab: str(x.tab, 64),
     text: typeof x.text === "string" ? x.text.slice(0, 600) : "", extra: str(x.extra, 100) };
 }
+// a task card's acts (kit api 1.30): [{ k, text, agent, after: [k], done, at }], each checked; none (an older kit, a
+// private card): []
+export function actsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 50).filter((a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0).map((a) => ({
+    k: a.k, text: typeof a.text === "string" ? a.text.slice(0, 300) : "", agent: str(a.agent, 64),
+    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at) }));
+}
 // kit status's tasks (kit api 1.28): the task cards not done yet, newest first, each checked; an older kit: null
 //   { id, title, channel, state, agents, tabs, since, at, last, private, asks }   since, at: Unix ms; private: title
-//   「（私人）」, no last; asks (kit api 1.29, not required): how many of its questions wait for you
+//   「（私人）」, no last; asks (kit api 1.29, not required): how many of its questions wait for you; acts (kit api 1.30):
+//   actsOf, private: []
 export function tasksOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
@@ -114,7 +123,7 @@ export function tasksOf(list) {
     const own = x.private === true;
     return { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
       agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
-      asks: Array.isArray(x.asks) ? x.asks.length : 0 };
+      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts: own ? [] : actsOf(x.acts) };
   });
 }
 // the task cards of every machine whose kit has them (not a report file's: its task commands are another account's

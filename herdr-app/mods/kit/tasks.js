@@ -4,13 +4,13 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
 import { kit, kitJson, btn, waiting, stop } from "./common.js";
-import { agoText, lineOf } from "./machines.js";
+import { agoText, lineOf, actsOf } from "./machines.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
 // what a line of the talk says, by its kind (the rest, reply / fyi / notice and newer ones: its text)
 const SAYS = { new: (x) => `開了這張：${x.text}`, set: (x) => `把${x.extra ?? ""}改成：${x.text}`, take: () => "接下了", off: () => "放下了",
-  done: (x) => `做完了${x.text ? `，下次：${x.text}` : ""}` };
+  done: (x) => `做完了${x.text ? `，下次：${x.text}` : ""}`, act: (x) => `記下行動：${x.text}`, actdone: (x) => `行動做完：${x.text}` };
 export const lineText = (x) => (SAYS[x.kind] ?? ((y) => y.text))(x);
 // who said it: its agent, else its tab, else you
 export const whoOf = (x) => x.agent ?? x.tab ?? "你";
@@ -26,12 +26,12 @@ export function groupTasks(list) {
   return [...groups];
 }
 
-// kit task show <id> --json on its machine -> { goal, verify, thread } or { error }
+// kit task show <id> --json on its machine -> { goal, verify, acts, thread } or { error }
 export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
   const d = j.data;
-  return { goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
+  return { goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, acts: actsOf(d.acts),
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [] };
 }
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
@@ -64,6 +64,8 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
         .child(div().flex_1().min_w(0).truncate().text_size(z - 1).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）"))
         .child(label(STATES[x.state] ?? x.state, color[x.state] ?? t.muted))
         .when(x.asks > 0, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.ansi1)))
+        .when(Boolean(x.acts?.some((a) => !a.done)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted)
+          .child(`行動 ${x.acts.filter((a) => a.done).length}/${x.acts.length}`)))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now))));
       if (isOpen) box.child(cardView(t, z, x, shown?.key === x.key ? shown : { loading: true }, input, onSay, now));
@@ -80,6 +82,16 @@ function cardView(t, z, x, shown, input, onSay, now) {
     const d = shown.data;
     if (d.goal) v.child(div().text_size(z - 1.5).text_color(t.muted).child(`目標：${d.goal}`));
     if (d.verify) v.child(div().text_size(z - 1.5).text_color(t.muted).child(`怎麼驗證：${d.verify}`));
+    const acts = d.acts;
+    if (acts.length) v.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("行動"));
+    for (const a of acts) {
+      const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done);
+      v.child(h_flex().gap(6).items_start().text_size(z - 1.5)
+        .child(div().flex_1().min_w(0).text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
+        .when(Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
+        .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.map((n) => `#${n}`).join("、")}`)))
+        .when(a.done, (el) => el.child(div().flex_none().text_color(t.dim).child("做完"))));
+    }
     if (!d.thread.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
     for (const l of d.thread)
       v.child(h_flex().gap(6).items_start().text_size(z - 1.5)

@@ -190,8 +190,9 @@ const pageFor = (p) => pageMod && p.terminal && p.program?.agent;
 // there as seen. A page shown in an open agent-page (its tab, shared "agent-page/<dir>/tab") is seen. The list not
 // seen is shared ("agent-page/<dir>/unseen") for agent-page's tabs.
 const PAGES_AGAIN = 15000;
-const PAGE_ROOT = ".config/herdr-app/mods/agent-page/pages";
-const PAGE_LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for f in *.html *.htm; do [ -f "$f" ] && printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$f"; done; exit 0';
+// There: pages/<term> or .pages/<term> (agent-page reads both, a page in both from the newer; its LIST is the same).
+const PAGE_ROOT = ".config/herdr-app/mods/agent-page";
+const PAGE_LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do for f in "$d/$2"/*.html "$d/$2"/*.htm; do [ -f "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$n"; done; done; exit 0';
 const isPage = (n) => /\.html?$/i.test(n) && !n.startsWith(".");
 const pageSigs = new Map(); // dir -> { at, busy, sigs: Map(name -> signature) }
 const seenOf = (dir) => { try { return JSON.parse(localGet(`kit.pages.seen.${dir}`) ?? "null"); } catch { return null; } };
@@ -218,7 +219,7 @@ function checkPages(p, cx) {
     try {
       let sigs;
       if (machine) {
-        const r = await exec("sh", ["-c", PAGE_LIST, "sh", `${PAGE_ROOT}/${pageDir(String(p.terminal).split("/").pop())}`], { on: machine, timeout: PAGES_AGAIN });
+        const r = await exec("sh", ["-c", PAGE_LIST, "sh", PAGE_ROOT, pageDir(String(p.terminal).split("/").pop())], { on: machine, timeout: PAGES_AGAIN });
         if (r.code !== 0) return;
         sigs = new Map(String(r.stdout).split("\n").filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(i + 1), l.slice(0, i)]; }));
       } else {

@@ -9,7 +9,8 @@
 //   herdr-app do pane.split '{"direction":"right","pane":"<its pane>","mod":"agent-page","props":{"dir":"t63","beside":"<its pane>"}}'
 // (docs/agent-page.md: steps and status.json for agents.)
 // An agent on another machine (props.machine, props.term): it writes the same folder there, under the home of the
-// user Herdr connects as (~/.config/herdr-app/mods/agent-page/pages/<term>/); every SYNC ms this copy lists it there
+// user Herdr connects as (~/.config/herdr-app/mods/agent-page/pages/<term>/, or .pages/<term>/: both are read, a file
+// in both from the newer, so a stale copy left in one doesn't show); every SYNC ms this copy lists it there
 // (through Herdr's connection) and, when something changed, copies the changed files here through the same connection
 // (cat there; not scp: a machine reached --via has a command, not a host, as its target), into .pages/<dir>/.
 // Files gone there stay here.
@@ -27,9 +28,10 @@ const ORDER = "order.json";
 // Done items shown: the last DAYS days (older ones stay in the file, counted, not listed).
 const DAYS = 3;
 const SYNC = 15000;
-const REMOTE = ".config/herdr-app/mods/agent-page/pages";
-// On the other machine: "<cksum> <name>" per page, status.json and order.json, nothing when the folder isn't there.
-const LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for f in *.html *.htm status.json order.json; do [ -f "$f" ] && printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$f"; done; exit 0';
+const REMOTE = ".config/herdr-app/mods/agent-page";
+// On the other machine ($1 REMOTE, $2 the terminal): "<cksum> <pages or .pages>/<term>/<name>" per page, status.json and
+// order.json in either folder; a name in both only from the newer one (pages/ on a tie). Nothing when neither is there.
+const LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do for f in "$d/$2"/*.html "$d/$2"/*.htm "$d/$2"/status.json "$d/$2"/order.json; do [ -f "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$f"; done; done; exit 0';
 // order.json written whole and atomically (a temp file in the folder, renamed): sh -c WRITE sh <folder> <json>, the
 // folder absolute or under $HOME. The phone app writes it with the same command.
 // A Windows PC has no sh: there its own folder (absolute) is written with fs.writeFile.
@@ -220,17 +222,24 @@ export default class AgentPage extends View {
     if (!this.alive || this.syncing) return;
     this.syncing = true;
     cx.spawn(async (cx) => {
-      const { machine, term } = this.remote, rel = `${REMOTE}/${term}`;
+      const { machine, term } = this.remote;
       try {
-        const r = await exec("sh", ["-c", LIST, "sh", rel], { on: machine, timeout: SYNC });
+        const r = await exec("sh", ["-c", LIST, "sh", REMOTE, term], { on: machine, timeout: SYNC });
         if (r.code !== 0) throw new Error(String(r.stderr || `exit ${r.code}`).trim());
-        const now = new Map(String(r.stdout).split("\n").filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(i + 1), l.slice(0, i)]; }));
+        const at = new Map(); // name -> its path there, under REMOTE
+        const now = new Map(String(r.stdout).split("\n").filter(Boolean).map((l) => {
+          const i = l.indexOf(" "), path = l.slice(i + 1), n = path.split("/").pop();
+          at.set(n, path);
+          return [n, l.slice(0, i)];
+        }));
+        // order.json is written where the agent writes status.json (that folder is there)
+        this.remoteDir = (at.get(STATUS) ?? at.values().next().value ?? "pages").split("/")[0];
         const before = this.listed ?? new Map();
         const changed = [...now].filter(([n, sum]) => before.get(n) !== sum).map(([n]) => n);
         if (changed.length) {
           await this.makeFolder();
           for (const n of changed) {
-            const c = await exec("sh", ["-c", 'cat "$HOME/$1"', "sh", `${rel}/${n}`], { on: machine, timeout: 60000 });
+            const c = await exec("sh", ["-c", 'cat "$HOME/$1"', "sh", `${REMOTE}/${at.get(n)}`], { on: machine, timeout: 60000 });
             if (c.code !== 0) throw new Error(String(c.stderr || `cat ${n} exit ${c.code}`).trim());
             await this.save(n, String(c.stdout));
           }
@@ -332,7 +341,7 @@ export default class AgentPage extends View {
     const json = JSON.stringify({ order: names, updated: new Date().toISOString() });
     cx.spawn(async (cx) => {
       try {
-        if (this.remote) await writeOrder(`${REMOTE}/${this.remote.term}`, json, this.remote.machine);
+        if (this.remote) await writeOrder(`${REMOTE}/${this.remoteDir ?? "pages"}/${this.remote.term}`, json, this.remote.machine);
         await writeOrder(this.folder, json);
       } catch (e) {
         if (this.names === names) this.names = before;
@@ -371,7 +380,7 @@ export default class AgentPage extends View {
         .child(div().child(sel("ap-wait-kit", `Kit 看到：${this.kitWaits()}`))));
     }
     if (!s) {
-      const where = this.remote ? `${this.remote.machine} 上的 ~/${REMOTE}/${this.remote.term}/${STATUS}` : `${this.folder}/${STATUS}`;
+      const where = this.remote ? `${this.remote.machine} 上的 ~/${REMOTE}/pages/${this.remote.term}/${STATUS}` : `${this.folder}/${STATUS}`;
       return box.child(div().whitespace_normal().text_color(t.muted).child(
         `還沒有進度。agent 把做完的、正在做的、還沒做的寫進 ${where}，就會顯示在這裡（docs/agent-page.md）。`));
     }

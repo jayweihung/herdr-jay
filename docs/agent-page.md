@@ -29,7 +29,8 @@ agent 右邊一格：第一個分頁「進度」是等你、正在做、還沒�
 - **An agent on another machine** (a Herdr machine over ssh) writes the same folder there, under the home of the user
   Herdr connects as: `~/.config/herdr-app/mods/agent-page/pages/<its terminal id>/`. The pane lists it there every
   15 s and copies what changed, both through Herdr's own connection (so a machine reached `--via` another works too),
-  so the pages show here (in `.pages/<machine>_<id>/`). Needs `sh`, `cksum` and `cat` there (a Windows PC: Git's). Files deleted
+  so the pages show here (in `.pages/<machine>_<id>/`). `.pages/<its terminal id>/` there is read too: a file in both
+  comes from the newer, so a stale copy left in one doesn't show (兩個資料夾都讀，同名的看比較新的). Needs `sh`, `cksum` and `cat` there (a Windows PC: Git's). Files deleted
   there stay here. 別台機器上的 agent 寫在那台同一個位置（Herdr 連線用的帳號的家目錄），面板每 15 秒去看，有變就從 Herdr 的連線抄過來。
   An agent running as another user there (e.g. root) writes into that user's folder and makes the files readable
   (`chmod a+r`). 用別的帳號（例如 root）跑的 agent 寫到連線帳號的資料夾，並讓檔案可讀。

@@ -1,7 +1,7 @@
 // Tests for herdr-app/mods/agent-page without Herdr: node tests/agent-page/run.js (macOS, Linux, Windows; Node 18+).
 // The mod's imports (gpui-kit, gpui-base, herdr) are replaced by stubs; fs/promises is Node's own, on a temporary
 // Herdr home. watchFolder is a fake the test answers by hand.
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, readdirSync, utimesSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -40,10 +40,15 @@ globalThis.__stubs = {
   // there (order.json's write) is only recorded. sh here really runs (order.json's write).
   exec: async (cmd, args, opts) => {
     H.execs.push([cmd, args, opts?.on ?? null]);
+    // H.remoteHome: that machine's home is a real folder here and its scripts really run (HOME set to it).
+    if (cmd === "sh" && opts?.on && H.remoteHome) {
+      const r = spawnSync(cmd, args, { encoding: "utf8", env: { ...process.env, HOME: H.remoteHome } });
+      return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+    }
     if (cmd === "sh" && opts?.on) {
       if (args[1].startsWith("cat ")) return H.catFails ? { code: 1, stdout: "", stderr: "cat: Permission denied" } : { code: 0, stdout: H.remote[args[3].split("/").pop()], stderr: "" };
       if (!args[1].includes("cksum")) return H.remoteFails ? { code: 1, stdout: "", stderr: "sh: permission denied" } : { code: 0, stdout: "", stderr: "" };
-      const lines = Object.entries(H.remote ?? {}).map(([n, t]) => `${t.length}_${[...t].reduce((a, c) => a + c.charCodeAt(0), 0)} ${n}`);
+      const lines = Object.entries(H.remote ?? {}).map(([n, t]) => `${t.length}_${[...t].reduce((a, c) => a + c.charCodeAt(0), 0)} pages/${args[4]}/${n}`);
       return { code: 0, stdout: lines.map((l) => l + "\n").join(""), stderr: "" };
     }
     if (cmd === "sh") { const r = spawnSync(cmd, args, { encoding: "utf8" }); return { code: r.status, stdout: r.stdout, stderr: r.stderr }; }
@@ -77,7 +82,7 @@ async function loadMod() {
 function world({ props = { dir: "t63", beside: "pA", pane: "pM" }, panes, shared = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), "agent-page-home-"));
   Object.assign(H, {
-    home, props, shared, runs: [], calls: [], web: [], tasks: [], strings: [], watching: [], wake: null, execs: [], remote: null, catFails: false, every: null, mtime: null, statFails: false, notes: [], remoteFails: false,
+    home, props, shared, runs: [], calls: [], web: [], tasks: [], strings: [], watching: [], wake: null, execs: [], remote: null, remoteHome: null, catFails: false, every: null, mtime: null, statFails: false, notes: [], remoteFails: false,
     panes: panes ?? [{ pane: "pA", terminal: "t63", tab: "tb1" }, { pane: "pM", terminal: null, mod: "agent-page", tab: "tb1" }],
   });
   return join(home, "mods", "agent-page", ".pages", "t63");
@@ -364,7 +369,7 @@ test("an agent on another machine: lists its folder there, copies what changed t
   const v = await open(V);
   const list = H.execs.find(([c, , on]) => c === "sh" && on === "box");
   assert.ok(list, "listed there");
-  assert.equal(list[1].at(-1), ".config/herdr-app/mods/agent-page/pages/t3");
+  assert.deepEqual(list[1].slice(-2), [".config/herdr-app/mods/agent-page", "t3"]);
   const there = ".config/herdr-app/mods/agent-page/pages/t3";
   assert.deepEqual(copied(), [`${there}/status.json`, `${there}/2026-11-16-0500-x.html`]);
   assert.ok(!H.execs.some(([c]) => c === "scp"));
@@ -387,6 +392,35 @@ test("an agent on another machine: lists its folder there, copies what changed t
   H.every(cx); await settle();
   v.tab = "status";
   assert.match(render(v), /從 box 拿頁面失敗：cat: Permission denied/);
+});
+
+test("an agent on another machine that wrote pages/ and .pages/: both read, a file in both from the newer; order.json goes where status.json is", async (V) => {
+  if (process.platform === "win32") return;
+  world({ props: { dir: "box_t3", beside: "pA", pane: "pM", machine: "box", term: "t3" } });
+  H.remoteHome = mkdtempSync(join(tmpdir(), "agent-page-remote-"));
+  const base = join(H.remoteHome, ".config", "herdr-app", "mods", "agent-page");
+  const put = (d, n, t, ago) => {
+    mkdirSync(join(base, d, "t3"), { recursive: true });
+    writeFileSync(join(base, d, "t3", n), t);
+    const at = Date.now() / 1000 - ago;
+    utimesSync(join(base, d, "t3", n), at, at);
+  };
+  put("pages", "status.json", STATUS({ doing: ["stale"] }), 3600);
+  put(".pages", "status.json", STATUS({ doing: ["fresh"] }), 60);
+  put("pages", "1-a.html", "<p>a</p>", 60);
+  put(".pages", "2-b.html", "<p>b</p>", 60);
+  put("pages", "3-c.html", "<p>c new</p>", 60);
+  put(".pages", "3-c.html", "<p>c old</p>", 3600);
+  const v = await open(V);
+  const s = render(v);
+  assert.match(s, /fresh/);
+  assert.doesNotMatch(s, /stale/);
+  assert.deepEqual(v.names, ["3-c.html", "2-b.html", "1-a.html"]);
+  assert.equal(readFileSync(join(H.home, "mods", "agent-page", ".pages", "box_t3", "3-c.html"), "utf8"), "<p>c new</p>");
+  v.move("1-a.html", "status", cx);
+  await settle();
+  assert.deepEqual(JSON.parse(readFileSync(join(base, ".pages", "t3", "order.json"), "utf8")).order, ["1-a.html", "3-c.html", "2-b.html"]);
+  rmSync(H.remoteHome, { recursive: true, force: true });
 });
 
 test("Windows paths become file:///C:/…", async (V) => {

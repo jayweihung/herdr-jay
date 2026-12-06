@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.7（2026-12-06）
+- 別台機器的 agent 寫在 `pages/` 或 `.pages/` 都看得到；兩邊都有同一個檔（例如 status.json）時用比較新的那份，不會再顯示舊的進度
+
 ## 1.6（2026-12-03）
 - 別台機器的說明頁改從 Herdr 的連線直接拿，不再用 scp：經另一台轉連（`--via`）的機器以前會「hostname contains invalid characters / scp: Connection closed」，現在打得開
 

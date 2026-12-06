@@ -126,7 +126,9 @@ export function officeData(now = Date.now()) {
   let names = {};
   try { names = sidebarNames(ags, panes(), spaces()); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
-  return { d, tasks, asks: pendingRows(rows), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
+  // the channels' set members (kit channel, kit api 1.38): from the machine the cards live on (the one with tasks)
+  const chans = (rows ?? []).find((r) => Array.isArray(r.channels) && r.channels.length)?.channels ?? [];
+  return { d, tasks, chans, asks: pendingRows(rows), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now };
 }
 // [[channel, tasks]], by name, 還沒分 last
@@ -349,10 +351,14 @@ export class Office extends Agents {
   // a channel (one project): who is in it (the roles on its tasks), its tasks by state, its latest lines
   channelPage(t, z, D, v) {
     const box = v_flex().px(16).pb(16).gap(2), list = D.tasks.filter((x) => chOf(x) === v.ch);
-    const who = new Map();
-    for (const x of list) for (const c of cellsOf(x, D)) who.set(c.address, c.name);
-    for (const x of list) for (const a of x.agents) if (![...who.values()].includes(a)) who.set(`agent:${a}`, a);
-    box.child(this.section(t, z, "成員", who.size, "在這個頻道的任務上的角色"));
+    const who = new Map(), set = D.chans?.find((c) => c.name === v.ch && c.configured);
+    // members: the channel's own list (kit channel join) when it has one; else the roles on its tasks
+    if (set) for (const a of set.agents) who.set(D.ags.some((g) => g.address === a) ? a : `agent:${a}`, D.names[a] ?? a);
+    else {
+      for (const x of list) for (const c of cellsOf(x, D)) who.set(c.address, c.name);
+      for (const x of list) for (const a of x.agents) if (![...who.values()].includes(a)) who.set(`agent:${a}`, a);
+    }
+    box.child(this.section(t, z, "成員", who.size, set ? "加入這個頻道的角色（kit channel join）" : "在這個頻道的任務上的角色"));
     const people = h_flex().px(8).gap(6).flex_wrap();
     for (const [addr, name] of who)
       people.child(addr.startsWith("agent:") ? div().px(8).py(2).rounded(10).bg(t.raised).text_size(z - 1.5).child(name)

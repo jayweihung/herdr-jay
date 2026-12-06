@@ -78,8 +78,14 @@ export function readStatus(j) {
     self: repo(j.self),
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
-    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office),
+    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
   };
+}
+// kit status's channels (kit api 1.38, as kit channel list --json): [{ name, repos, agents }]; older or bad: null
+export function channelsOf(list) {
+  if (!Array.isArray(list)) return null;
+  const names = (v) => (Array.isArray(v) ? v.slice(0, 100).map((x) => str(x, 128)).filter(Boolean) : []);
+  return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true }));
 }
 // kit status's office (kit api 1.31): the supervisor's agent and its tab there (tab null: no supervisor's tab); older: null
 export function officeOf(o) {
@@ -314,7 +320,7 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null };
+          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, channels: s.channels ?? null };
         } catch {}
       }));
       const now = machinesData();

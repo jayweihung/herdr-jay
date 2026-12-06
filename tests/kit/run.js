@@ -1510,6 +1510,10 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
   const MIN = 60000, now = Date.now();
   assert.deepEqual(officeOf({ boss: "boss", tab: null }), { boss: "boss", tab: null }); assert.equal(officeOf(undefined), null);
+  { const { channelsOf } = M.machines;
+    assert.deepEqual(channelsOf([{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d", 3], configured: true }, { repos: [] }]),
+      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true }], "kit status channels: kept, bad entries and names dropped");
+    assert.equal(channelsOf(undefined), null); }
   assert.deepEqual(stuckOf([{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }, { id: "x" }, null]), [{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }]);
   assert.deepEqual(readStatus({ kit: "0.26.0", api: "1.31", office: { boss: "boss", tab: "t3" } }).office, { boss: "boss", tab: "t3" });
   assert.equal(officeRow([{ key: "here", here: true, state: "ok", api: "1.30", office: null }]), null, "kit api 1.30: no office");

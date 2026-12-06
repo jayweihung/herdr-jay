@@ -37,7 +37,7 @@ export async function showTask(task) {
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
 // 任務 message, like 傳話's)
 export async function sayTask(task, text) {
-  const j = kitJson(await kit(["task", "say", String(task.id), text, "--json"], SAY_TTL, task.host), "kit task say");
+  const j = kitJson(await kit(["task", "say", String(task.id), "--json", "--", text], SAY_TTL, task.host), "kit task say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const to = Array.isArray(j.data.to) ? j.data.to.filter((x) => typeof x === "string") : [];
   return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${to.length ? `（送給 ${to.join("、")}）` : ""}` };

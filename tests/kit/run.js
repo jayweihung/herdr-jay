@@ -1396,7 +1396,7 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
     if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ ...t3, goal: "parser 不再當掉", verify: null,
       thread: [{ at: now - 60 * MIN, kind: "new", agent: null, tab: null, text: t3.title, extra: "agentkit" }, { at: now - 50 * MIN, kind: "take", agent: "dev", tab: "t7", text: "", extra: null },
         { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null }, ...talk] }), stderr: "" };
-    if (a[0] === "task" && a[1] === "say") { talk.push({ at: Date.now(), kind: "reply", agent: null, tab: null, text: a[3], extra: null }); return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t7"] }), stderr: "" }; }
+    if (a[0] === "task" && a[1] === "say") { talk.push({ at: Date.now(), kind: "reply", agent: null, tab: null, text: a[a.indexOf("--") + 1], extra: null }); return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t7"] }), stderr: "" }; }
     return base(argv, on);
   };
   H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
@@ -1422,7 +1422,7 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   H.calls = [];
   v.part.taskInput().set_value("記得補測試");
   H.clicks["kit-task-say-m:srv#3"]({}, cx); await settle();
-  assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "say", "3", "記得補測試", "--json"]]]);
+  assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "say", "3", "--json", "--", "記得補測試"]]]);
   assert.ok(kitCalls("task").some((c) => c.argv.includes("show")), "the card read again");
   out = render(v);
   assert.match(out, /記在任務 #3 了（送給 t7）/); assert.match(out, /記得補測試/);

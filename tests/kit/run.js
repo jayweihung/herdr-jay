@@ -1506,6 +1506,37 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.match(render(v), /這台的 kit 還沒有任務卡（要 0.23.0）/);
   localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
 });
+test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it waits for, CI's progress, met, overdue (the eta again from running); an older kit: none", async (M) => {
+  const { actsOf, waitOf, waitText, waitDue } = M.machines;
+  const MIN = 60000, now = Date.now(), since = now - 30 * MIN;
+  const ci = { kind: "ci", key: "34be41c0a1b2c3d4", since, eta: now - 10 * MIN, met: null, progress: { at: now - 3 * MIN, result: "queued", note: "排第 2，約 03:40" } };
+  assert.deepEqual(waitOf(ci), { kind: "ci", key: "34be41c0a1b2c3d4", since, eta: now - 10 * MIN, met: null, progress: { at: now - 3 * MIN, result: "queued", note: "排第 2，約 03:40" } });
+  for (const bad of [null, "ci:x", [], { kind: "CI x", key: "a" }, { kind: "ci", key: "" }, { kind: "ci", key: "x".repeat(201) }]) assert.equal(waitOf(bad), null, JSON.stringify(bad));
+  assert.deepEqual(waitOf({ kind: "ask", key: "a", since: "x", eta: -1, met: { result: "ok" }, progress: [] }), { kind: "ask", key: "a", since: null, eta: null, met: null, progress: null }, "bad parts dropped");
+  assert.equal(waitOf({ kind: "ci", key: "a", met: { at: now, result: "x".repeat(41), note: 5 } }).met.result, "", "a too long result: empty");
+  assert.deepEqual(actsOf([{ k: 1, text: "x" }])[0].wait, null, "an older kit: no wait");
+  // queued past its eta: overdue, kit's way
+  let w = waitText(waitOf(ci), now);
+  assert.deepEqual(w, { text: "等 CI 34be41c · 排第 2，約 03:40（3 分鐘前） · 超過預計 10 分", over: true, met: false });
+  // running: the eta window (20 min) again from when it came
+  const run = { ...ci, progress: { at: now - 5 * MIN, result: "running", note: null } };
+  assert.equal(waitDue(waitOf(run)), now + 15 * MIN);
+  assert.deepEqual(waitText(waitOf(run), now), { text: "等 CI 34be41c · running（5 分鐘前）", over: false, met: false });
+  assert.equal(waitText(waitOf({ ...run, progress: { at: now - 25 * MIN, result: "running" } }), now).text, "等 CI 34be41c · running（25 分鐘前） · 超過預計 5 分", "a run that hangs: still overdue");
+  assert.deepEqual(waitText(waitOf({ ...ci, met: { at: now, result: "ok", note: "全綠" } }), now), { text: "等 CI 34be41c · 到了：ok（全綠）", over: false, met: true }, "met: never overdue");
+  assert.equal(waitText(waitOf({ kind: "ask", key: "sign-accept", since, eta: null, met: null, progress: null }), now).text, "等你回答 sign-accept");
+  assert.equal(waitText(waitOf({ kind: "on", key: "home-core-upgrade", since }), now).text, "等事件 home-core-upgrade");
+  assert.equal(waitText(waitOf({ kind: "review", key: "abc1234", since, eta: now + MIN }), now).text, "等審查 abc1234", "before its eta: no warning");
+  assert.equal(waitText(waitOf({ kind: "zap", key: "x", since }), now).text, "等 zap x", "a newer kind: its own name");
+  // on the card: under the act's text, the warning color when overdue
+  H.strings = [];
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, meets: [], thread: [],
+    acts: actsOf([{ k: 1, text: "推 ci", agent: "dev", after: [], done: false, wait: ci }, { k: 2, text: "上線", after: [], done: false }]) } }, {}, () => {}, now);
+  const out = H.strings.join("\n");
+  assert.match(out, /1 推 ci\n等 CI 34be41c · 排第 2，約 03:40（3 分鐘前） · 超過預計 10 分\ndev\n/);
+  assert.match(out, /2 上線\n行動 0\/2/, "no wait: nothing more");
+});
 test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {
   const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
   const MIN = 60000, now = Date.now();

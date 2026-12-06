@@ -9,7 +9,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, focused } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -145,7 +145,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done);
       list.child(h_flex().gap(6).items_start()
         .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
-        .child(div().flex_1().min_w(0).text_color(a.done ? t.dim : t.foreground).child(`${a.k} ${a.text}`))
+        .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`${a.k} ${a.text}`))
+          .when(Boolean(a.wait), (el) => { const w = waitText(a.wait, now);
+            return el.child(div().text_size(z - 2.5).text_color(w.over ? t.blocked : w.met ? t.done : t.muted).child(w.text)); }))
         .when(Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
         .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
     }

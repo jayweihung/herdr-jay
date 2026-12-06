@@ -127,13 +127,40 @@ export function lineOf(x) {
   return { at: ms(x.at), kind: str(x.kind, 20) ?? "?", agent: str(x.agent, 64), tab: str(x.tab, 64),
     text: typeof x.text === "string" ? x.text.slice(0, 600) : "", extra: str(x.extra, 100) };
 }
-// a task card's acts (kit api 1.30): [{ k, text, agent, after: [k], done, at }], each checked; none (an older kit, a
-// private card): []
+// a task card's acts (kit api 1.30): [{ k, text, agent, after: [k], done, at, wait }], each checked; none (an older kit, a
+// private card): []; wait (kit api 1.40): waitOf
 export function actsOf(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 50).filter((a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0).map((a) => ({
     k: a.k, text: typeof a.text === "string" ? a.text.slice(0, 300) : "", agent: str(a.agent, 64),
-    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at) }));
+    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait) }));
+}
+// an act's wait (kit api 1.40, kit task act --wait kind:key): { kind, key, since, eta, met: { at, result, note }, progress:
+// { at, result, note } }, each checked (met, progress, eta: null when none); none or not one (an older kit): null
+export function waitOf(w) {
+  if (!w || typeof w !== "object" || Array.isArray(w)) return null;
+  const kind = str(w.kind, 20), key = str(w.key, 200);
+  if (!kind || !/^[a-z]+$/.test(kind) || !key) return null;
+  const end = (x) => (x && typeof x === "object" && !Array.isArray(x) && ms(x.at) ? { at: x.at, result: str(x.result, 40) ?? "", note: str(x.note, 300) } : null);
+  return { kind, key, since: ms(w.since), eta: ms(w.eta), met: end(w.met), progress: end(w.progress) };
+}
+const WAIT_KINDS = { ci: "CI", pr: "PR", review: "審查", ask: "你回答", time: "時間", on: "事件" };
+// when a wait is overdue (as kit's wdue): its eta; once CI says running, the eta window again from then, if later; no eta: null
+export function waitDue(w) {
+  if (!w?.eta) return null;
+  const p = w.progress;
+  return p?.result === "running" && w.since ? Math.max(w.eta, p.at + w.eta - w.since) : w.eta;
+}
+// a wait (waitOf) for people -> { text, over, met }: 等 CI 34be41c · 排第 2，約 03:40（3 分鐘前）, … · 到了：ok（note),
+// … · 超過預計 12 分 (over: not met, past waitDue)
+export function waitText(w, now = Date.now()) {
+  const label = WAIT_KINDS[w.kind] ?? w.kind, key = /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
+  const parts = [`等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
+  if (w.met) return { text: [...parts, `到了：${w.met.result}${w.met.note ? `（${w.met.note}）` : ""}`].join(" · "), over: false, met: true };
+  if (w.progress) parts.push(`${w.progress.note ?? w.progress.result}（${agoText(w.progress.at, now)}）`);
+  const due = waitDue(w), over = due != null && now >= due;
+  if (over) parts.push(`超過預計 ${Math.max(1, Math.floor((now - due) / 60000))} 分`);
+  return { text: parts.join(" · "), over, met: false };
 }
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []

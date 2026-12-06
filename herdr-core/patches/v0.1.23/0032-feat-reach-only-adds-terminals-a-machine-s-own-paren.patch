@@ -1,0 +1,225 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 22:46:59 +0800
+Subject: [PATCH 32/32] feat: reach only adds terminals; a machine's own
+ parents stay open
+
+reach used to narrow which parents here a machine's terminals could call
+back. Now it only adds: they reach the terminals that started their work
+and also the ones named in reach, for the methods given with --calls-back.
+Anything else is denied as before. Help, schema and docs/commands.md follow.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md        |  7 +++----
+ crates/herdr-core/src/api.rs          |  2 +-
+ crates/herdr-core/src/api/types.rs    |  6 +++---
+ crates/herdr-core/src/machines.rs     |  4 ++--
+ crates/herdr-core/src/remote.rs       |  7 ++-----
+ crates/herdr-core/src/remote/tests.rs |  5 +++--
+ crates/herdr-core/tests/remote.rs     | 12 +++++++-----
+ docs/commands.md                      |  2 +-
+ schema/hc.openrpc.json                | 10 +++++-----
+ 9 files changed, 27 insertions(+), 28 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 7fca350..d27535e 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -207,10 +207,9 @@ not applicable) and `logout_linger_user`, also in hello and server.status.
+ A terminal you start on a machine may call back only the terminals here
+ that started work there, and at first only `send` (notes like its exit always
+ arrive). `hc machine set <name> --calls-back send,read,get,wait` opens more;
+-`--reach t3,review` lets only those terminals here take its calls, and lets
+-its terminals call them directly even when they started nothing there
+-(`--reach ''`: any that started work there). Other calls get `denied`,
+-logged in core.log.
++`--reach t3,review` adds extra terminals here its agents may reach directly,
++besides the ones that started their work (`--reach ''` clears them). Other
++calls get `denied`, logged in core.log.
+ 
+ `hc machine ls` lists configured machines; see
+ `hc machine --help` to configure SSH or `--via <cmd>` connections.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 8fa2038..26d277e 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -172,7 +172,7 @@ methods! { Ctx<'_>;
+         "Give a machine a new name here. Only this core's name for it changes.",
+         errors ["invalid_params", "name_taken", "machine_unknown"];
+     "machine.set" => machine_set, MachineSetParams => crate::machines::Machine,
+-        "Set what a machine may ask of the terminals here that started work there: calls_back (send, read, get, wait; send only at first) and reach (only these terminals, which also take its calls when they started nothing there; empty: any of them). Notes always arrive.",
++        "Set what a machine may ask of the terminals here that started work there: calls_back (send, read, get, wait; send only at first) and reach (extra terminals here its agents may reach directly, besides the ones that started their work). Notes always arrive.",
+         errors ["invalid_params", "machine_unknown"];
+     "machine.rm" => machine_rm, MachineParams => RemoveResult,
+         "Forget a machine. Its terminals keep running there.",
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 5bec969..2008dfc 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -873,9 +873,9 @@ pub struct MachineSetParams {
+     #[arg(long, value_delimiter = ',', value_name = "CALLS")]
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub calls_back: Option<Vec<String>>,
+-    /// Only these terminals here (IDs or names, comma-separated) take its
+-    /// calls, also directly when they started nothing there; '' lets any that
+-    /// started work there.
++    /// Extra terminals here (IDs or names, comma-separated) this machine's
++    /// agents may reach directly, besides the ones that started their work;
++    /// '' clears them.
+     #[arg(long, value_delimiter = ',', value_name = "TERMINALS")]
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub reach: Option<Vec<String>>,
+diff --git a/crates/herdr-core/src/machines.rs b/crates/herdr-core/src/machines.rs
+index 0e62b5d..6b2ed03 100644
+--- a/crates/herdr-core/src/machines.rs
++++ b/crates/herdr-core/src/machines.rs
+@@ -46,8 +46,8 @@ pub struct Machine {
+     /// (a child's exit, a parent note) always arrive.
+     #[serde(default = "send_only")]
+     pub calls_back: Vec<String>,
+-    /// Only these terminals here (IDs or names) take its calls, and they take
+-    /// them even if they started nothing there; empty: any that started work there.
++    /// Extra terminals here (IDs or names) its terminals may reach directly,
++    /// besides the ones that started their work.
+     #[serde(default)]
+     pub reach: Vec<String>,
+ }
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 5feecd7..e586602 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -634,7 +634,7 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
+ const CALLS_BACK: &[&str] = &["terminal.send", "terminal.get", "terminal.read", "terminal.wait"];
+ 
+ /// A call or a note from a machine we dialed. It reaches only terminals here
+-/// that started work there, or that its owner named in `reach`: adding a
++/// that started work there, and those its owner named in `reach`: adding a
+ /// machine gives it no say over the rest.
+ /// Calls are what the machine was given (`hc machine set`): send at first.
+ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Value) {
+@@ -685,7 +685,7 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+ /// Whether machine `name` (`m` as configured now, none once removed) may make
+ /// this call on `parent` (a terminal here that started work there, if any) or
+ /// on `target` (the terminal asked for) when it is in `reach` (its `reach`
+-/// resolved here). Notes need the parent.
++/// resolved here: extra terminals besides the parents). Notes need the parent.
+ pub(crate) fn calls_back(
+     name: &str,
+     m: Option<&Machine>,
+@@ -706,9 +706,6 @@ pub(crate) fn calls_back(
+     if !CALLS_BACK.contains(&method) || !m.calls_back.iter().any(|c| c == name) {
+         return Err(format!("{} may not {name} here (hc machine set {} --calls-back opens it)", m.name, m.name));
+     }
+-    if !m.reach.is_empty() && !reach.contains(&id) {
+-        return Err(format!("{} may only reach {} here", m.name, m.reach.join(", ")));
+-    }
+     Ok(id)
+ }
+ 
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 73647ee..52e97d0 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -596,8 +596,9 @@ fn reach_lets_a_machine_call_the_terminals_named_there_directly() {
+         Err("away may not read here (hc machine set away --calls-back opens it)".to_string())
+     );
+     assert_eq!(calls_back("away", Some(&named), "notes", None, Some(4), &[4]), only_parents);
+-    // no reach: only the parents, as before
++    // reach only adds: its parents (6 here) stay open, with reach or without
++    assert_eq!(calls_back("away", Some(&named), "terminal.send", Some(6), Some(6), &[4]), Ok(6));
+     let open = m(&[]);
+     assert_eq!(calls_back("away", Some(&open), "terminal.send", None, Some(4), &[]), only_parents);
+-    assert_eq!(calls_back("away", Some(&open), "terminal.send", Some(4), Some(4), &[]), Ok(4));
++    assert_eq!(calls_back("away", Some(&open), "terminal.send", Some(6), Some(6), &[]), Ok(6));
+ }
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 40efa20..8ba9f94 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -475,7 +475,7 @@ fn a_machine_calls_back_with_send_only_until_it_is_given_more() {
+     let (rohan, s) = with_rohan_env(&[("HC_QUIET_MS", "0")]);
+     let (parent, child) = parent_with_child_on_rohan(&s, &script(&s, "r state=working; w go; exit 3"));
+     let parent_there = get(&rohan, "t1")["parent"].as_str().unwrap().to_string();
+-    run(&s, &["--name", "other", "sleep", "100"]);
++    let other = run(&s, &["--name", "other", "sleep", "100"]);
+     let back = |args: &[&str]| rohan.cmd().env("HC_TERMINAL_ID", "t1").args(args).output().unwrap();
+     let denied = |args: &[&str]| {
+         let out = back(args);
+@@ -499,12 +499,14 @@ fn a_machine_calls_back_with_send_only_until_it_is_given_more() {
+     assert!(back(&["--json", "read", &parent_there]).status.success());
+     assert_eq!(s.json(&["machine", "ls"])["machines"][0]["calls_back"], json!(["send", "get", "read"]));
+ 
+-    // reach narrows the parents it may call on, by name or ID
++    // reach adds terminals here it may call directly, by name or ID; its parents stay open
++    let other_there = format!("{}/other", parent_there.split('/').next().unwrap());
++    denied(&["--json", "get", &other_there]);
+     s.json(&["machine", "set", "rohan", "--reach", "other"]);
+-    denied(&["--json", "get", &parent_there]);
+-    denied(&["--json", "send", "--force", &parent_there, "x"]);
+-    s.json(&["machine", "set", "rohan", "--reach", &format!("other,{parent}")]);
++    assert!(back(&["--json", "get", &other_there]).status.success());
+     assert!(back(&["--json", "get", &parent_there]).status.success());
++    s.json(&["machine", "set", "rohan", "--reach", &other]);
++    assert!(back(&["--json", "get", &other_there]).status.success());
+ 
+     // notes arrive whatever it was given
+     s.json(&["machine", "set", "rohan", "--calls-back", "", "--reach", "other"]);
+diff --git a/docs/commands.md b/docs/commands.md
+index f50474b..650dc0a 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -487,7 +487,7 @@ Arguments:
+ Options:
+       --calls-back <CALLS>  What it may ask of the terminals here that started work there, comma-separated: send, read, get, wait. At first: send only
+       --json                JSON output even in a terminal
+-      --reach <TERMINALS>   Only these terminals here (IDs or names, comma-separated) take its calls; '' lets any that started work there
++      --reach <TERMINALS>   Extra terminals here (IDs or names, comma-separated) this machine's agents may reach directly, besides the ones that started their work; '' clears them
+   -h, --help                Print help
+ ```
+ 
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index e0826cd..31a4a3e 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -723,7 +723,7 @@
+           },
+           "reach": {
+             "default": [],
+-            "description": "Only these terminals here (IDs or names) take its calls, and they take\nthem even if they started nothing there; empty: any that started work there.",
++            "description": "Extra terminals here (IDs or names) its terminals may reach directly,\nbesides the ones that started their work.",
+             "items": {
+               "type": "string"
+             },
+@@ -829,7 +829,7 @@
+           },
+           "reach": {
+             "default": [],
+-            "description": "Only these terminals here (IDs or names) take its calls, and they take\nthem even if they started nothing there; empty: any that started work there.",
++            "description": "Extra terminals here (IDs or names) its terminals may reach directly,\nbesides the ones that started their work.",
+             "items": {
+               "type": "string"
+             },
+@@ -4872,7 +4872,7 @@
+       }
+     },
+     {
+-      "description": "Set what a machine may ask of the terminals here that started work there: calls_back (send, read, get, wait; send only at first) and reach (only these terminals, which also take its calls when they started nothing there; empty: any of them). Notes always arrive.",
++      "description": "Set what a machine may ask of the terminals here that started work there: calls_back (send, read, get, wait; send only at first) and reach (extra terminals here its agents may reach directly, besides the ones that started their work). Notes always arrive.",
+       "errors": [
+         {
+           "code": -32602,
+@@ -4917,11 +4917,11 @@
+           }
+         },
+         {
+-          "description": "Only these terminals here (IDs or names, comma-separated) take its\ncalls, also directly when they started nothing there; '' lets any that\nstarted work there.",
++          "description": "Extra terminals here (IDs or names, comma-separated) this machine's\nagents may reach directly, besides the ones that started their work;\n'' clears them.",
+           "name": "reach",
+           "required": false,
+           "schema": {
+-            "description": "Only these terminals here (IDs or names, comma-separated) take its\ncalls, also directly when they started nothing there; '' lets any that\nstarted work there.",
++            "description": "Extra terminals here (IDs or names, comma-separated) this machine's\nagents may reach directly, besides the ones that started their work;\n'' clears them.",
+             "items": {
+               "type": "string"
+             },

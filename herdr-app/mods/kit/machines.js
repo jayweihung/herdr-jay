@@ -77,14 +77,15 @@ export function readStatus(j) {
     self: repo(j.self),
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
-    pending: pendingOf(j.pending),
+    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks),
   };
 }
 // kit status's pending (kit api 1.6): what waits for a person, each checked; none (an older kit): []
 //   { kind: "sign", name, what, commits, head, since, machine }   new commits of a source waiting for kit approve
 //   { kind: "owner", id, what, since, machine, dir, pid, up }      an agent or service waiting for the owner's OK (up, kit
 //                                                                  api 1.8: its process and the ones above it, for its terminal;
-//                                                                  choices, kit api 1.27: the answers it offers)
+//                                                                  choices, kit api 1.27: the answers it offers;
+//                                                                  task, kit api 1.29: the task card it is for)
 // since: Unix ms. Another kind: said by its what.
 export function pendingOf(list) {
   if (!Array.isArray(list)) return [];
@@ -93,8 +94,35 @@ export function pendingOf(list) {
     since: Number.isFinite(p.since) && p.since > 0 ? p.since : null, machine: str(p.machine, 64), id: str(p.id, 100),
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],
-    head: str(p.head, 64), choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
+    head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
   })).filter((p) => p.what || p.name);
+}
+const ms = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+// one line of a task card's talk (kit task show's thread, kit status's last), each field checked; null: not one
+export function lineOf(x) {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return null;
+  return { at: ms(x.at), kind: str(x.kind, 20) ?? "?", agent: str(x.agent, 64), tab: str(x.tab, 64),
+    text: typeof x.text === "string" ? x.text.slice(0, 600) : "", extra: str(x.extra, 100) };
+}
+// kit status's tasks (kit api 1.28): the task cards not done yet, newest first, each checked; an older kit: null
+//   { id, title, channel, state, agents, tabs, since, at, last, private, asks }   since, at: Unix ms; private: title
+//   「（私人）」, no last; asks (kit api 1.29, not required): how many of its questions wait for you
+export function tasksOf(list) {
+  if (!Array.isArray(list)) return null;
+  const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
+  return list.slice(0, 30).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0).map((x) => {
+    const own = x.private === true;
+    return { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
+      agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
+      asks: Array.isArray(x.asks) ? x.asks.length : 0 };
+  });
+}
+// the task cards of every machine whose kit has them (not a report file's: its task commands are another account's
+// kit), each with where it was read and the Herdr machine to run kit task there on (host: null is this computer);
+// null: no machine's kit has task cards (all older than kit 0.23.0)
+export function taskRows(rows) {
+  const has = (rows ?? []).filter((r) => r.state === "ok" && !r.reported && Array.isArray(r.tasks));
+  return has.length ? has.flatMap((r) => r.tasks.map((x) => ({ ...x, key: `${r.key}#${x.id}`, where: rowLabel(r), host: r.here ? null : r.machine ?? null }))) : null;
 }
 // what waits for a person on every machine and account the 各機器 load asked (rows), each with where it was read and
 // the Herdr machine it is on (host: null is this computer), for finding the agent that waits (its pid); answer: its kit
@@ -222,7 +250,7 @@ async function askReport(row) {
 }
 
 // what waits for a person changes by the minute (an agent's kit pending add / done), the rest of a row by the day:
-// between the 10-minute loads, pending alone is asked again (kit status there, 0.1–0.3 s; a report file read again)
+// between the 10-minute loads, pending (and the task cards) alone is asked again (kit status there, 0.1–0.3 s; a report file read again)
 // and only it is replaced: this computer's every PEND_HERE, every row that answered every PEND_EVERY. The agent's own
 // line (kit note) is read every 15 s, so its card's color keeps up with its words. One at a time across every copy.
 export const PEND_HERE = 5000, PEND_EVERY = 15000;
@@ -249,12 +277,12 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = s.pending ?? [];
+          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null };
         } catch {}
       }));
       const now = machinesData();
       if (now?.seq !== seq || !Object.keys(got).length) return;   // a full load started meanwhile: it has newer
-      setShared(MACHINES, { ...now, rows: (now.rows ?? []).map((r) => (r.key in got ? { ...r, pending: got[r.key] } : r)) });
+      setShared(MACHINES, { ...now, rows: (now.rows ?? []).map((r) => (r.key in got ? { ...r, ...got[r.key] } : r)) });
     } finally { pendBusy = false; cx.notify(); }
   });
 }

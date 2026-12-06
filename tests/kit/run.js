@@ -105,7 +105,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), timeline: await at("timeline.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js") };
+    relaunch: await at("relaunch.js"), tasks: await at("tasks.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -1377,6 +1377,70 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   H.calls = [];
   H.clicks["kit-graph-answer-up-self"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-4), ["pending", "answer", "up", "照 decide-yourself 規則自己決定，做完說一聲"]);
+});
+test("關係 任務 (kit api 1.28): every machine's task cards grouped by channel; a click opens one (kit task show there), say a line (kit task say there); private and older kits", async (M) => {
+  const { tasksOf, taskRows } = M.machines;
+  const MIN = 60000, now = Date.now();
+  const t3 = { id: 3, title: "修 parser 的 bug", channel: "agentkit", state: "doing", agents: ["dev"], tabs: ["t7"], since: now - 60 * MIN, at: now - 5 * MIN,
+    last: { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null }, private: false };
+  const parsed = tasksOf([t3, { id: 4, title: "秘密", channel: null, state: "new", agents: [], tabs: [], since: now - MIN, at: now - MIN, last: { text: "x" }, private: true }, { id: "x" }, null]);
+  assert.deepEqual(parsed.map((x) => [x.id, x.title, x.channel, x.last?.text ?? null, x.asks]), [[3, "修 parser 的 bug", "agentkit", "改好了", 0], [4, "（私人）", null, null, 0]]);
+  assert.equal(tasksOf(undefined), null, "an older kit: no task cards");
+  assert.equal(tasksOf([{ ...t3, asks: [{ id: "a" }, { id: "b" }] }])[0].asks, 2, "kit api 1.29's asks: counted when there");
+  assert.equal(M.machines.readStatus({ kit: "0.23.0", api: "1.28", tasks: [t3] }).tasks[0].id, 3);
+  assert.equal(taskRows([{ key: "r", reported: true, state: "ok", tasks: parsed }, { key: "m:old", machine: "old", state: "ok", api: "1.27", tasks: null }]), null, "a report file or an older kit only: none");
+  fresh(); fakeKit();
+  const base = H.answer, talk = [];
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ ...t3, goal: "parser 不再當掉", verify: null,
+      thread: [{ at: now - 60 * MIN, kind: "new", agent: null, tab: null, text: t3.title, extra: "agentkit" }, { at: now - 50 * MIN, kind: "take", agent: "dev", tab: "t7", text: "", extra: null },
+        { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null }, ...talk] }), stderr: "" };
+    if (a[0] === "task" && a[1] === "say") { talk.push({ at: Date.now(), kind: "reply", agent: null, tab: null, text: a[3], extra: null }); return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t7"] }), stderr: "" }; }
+    return base(argv, on);
+  };
+  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.28", hasStatus: true, pending: [], tasks: tasksOf([t3]) },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.28", hasStatus: true, pending: [], tasks: parsed.slice(1) },
+    { key: "m:old", machine: "old", state: "ok", api: "1.27", hasStatus: true, pending: [], tasks: null }] };
+  localStorage.setItem("kit.agents.tab", "rel"); localStorage.removeItem("kit.agents.view");
+  const v = view(M, { role: "agents" }); await settle();
+  render(v);
+  H.clicks["kit-graph-view-tasks"]({}, cx);
+  assert.equal(localStorage.getItem("kit.agents.view"), "tasks");
+  let out = render(v);
+  assert.match(out, /#agentkit/); assert.match(out, /還沒分/); assert.match(out, /修 parser 的 bug/); assert.match(out, /（私人）/); assert.match(out, /在做/); assert.match(out, /dev · srv/);
+  assert.ok(out.indexOf("#agentkit") < out.indexOf("修 parser") && out.indexOf("還沒分") < out.indexOf("（私人）"), "each under its channel");
+  assert.doesNotMatch(out, /秘密/);
+  H.calls = [];
+  H.clicks["kit-task-m:srv#3"]({}, cx); await settle();
+  const show = kitCalls("task");
+  assert.deepEqual(show.map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "show", "3", "--json"]]], "on the card's machine");
+  out = render(v);
+  assert.match(out, /目標：parser 不再當掉/); assert.match(out, /開了這張：修 parser 的 bug/); assert.match(out, /接下了/); assert.match(out, /你/);
+  H.calls = [];
+  v.part.taskInput().set_value("記得補測試");
+  H.clicks["kit-task-say-m:srv#3"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "say", "3", "記得補測試", "--json"]]]);
+  assert.ok(kitCalls("task").some((c) => c.argv.includes("show")), "the card read again");
+  out = render(v);
+  assert.match(out, /記在任務 #3 了（送給 t7）/); assert.match(out, /記得補測試/);
+  H.clicks["kit-task-m:srv#3"]({}, cx);
+  assert.doesNotMatch(render(v), /記得補測試/, "a second click closes it");
+  // no machine's kit has task cards: said once
+  H.store["kit.machines.v1"].rows = [{ key: "here", machine: null, here: true, state: "ok", api: "1.27", hasStatus: true, pending: [], tasks: null }];
+  assert.match(render(v), /這台的 kit 還沒有任務卡（要 0.23.0）/);
+  localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
+});
+test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
+  assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
+  const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });
+  H.texts = []; H.strings = [];
+  M.graph.alertsView(new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }), 13, g, Date.now(), null,
+    { pending: [{ kind: "owner", id: "a", what: "要你同意：上線", where: "srv", here: true, task: 7 }, { kind: "owner", id: "b", what: "要你同意：裝", where: "srv", here: true, task: null }] });
+  const said = [...H.texts, ...H.strings].join("\n");
+  assert.match(said, /#7 等你同意：上線/); assert.match(said, /(^|\n)等你同意：裝/);
 });
 test("關係: 等你簽 opens the Kit panel's 各機器; one this computer already signed says it waits for that account's sync", (M) => {
   const { alertsView } = M.graph, { signedHere } = M.agents;
@@ -3537,14 +3601,14 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [] });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null });
   // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), choices: [] },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, choices: [] }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [] },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [] }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

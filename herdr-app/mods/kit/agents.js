@@ -21,7 +21,8 @@
 // frontmatter (written here, not by kit; kit keeps the line and kit push sends it), or one its name picks. In the list
 // a still picture; in its page drawn live (it says hello).
 // Two tabs: 定義 (the above) and 關係 (graph.js): the agents running now and who talks to whom, as a drawing or a
-// timeline (timeline.js, from the event log events.js that the Agents button keeps while Herdr runs).
+// timeline (timeline.js, from the event log events.js that the Agents button keeps while Herdr runs), or the task
+// cards of every machine (tasks.js: kit task show / say on the card's machine).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
@@ -37,7 +38,8 @@ import { logTick, eventLog, downMachines } from "./events.js";
 import { SAID, SUBS, BG, STEPS, saidTick, saidNow, asks } from "./said.js";
 import { timelineView, timelineHeight, SPANS } from "./timeline.js";
 import { sidebarNames } from "./names.js";
-import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
+import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows } from "./machines.js";
+import { tasksView, showTask, sayTask } from "./tasks.js";
 
 const PANEL = NODES.agents;
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
@@ -189,7 +191,7 @@ export class Agents {
     // 關係: the shown space, or every space (放大's window: its own last click first, then the panel's when it opened)
     this.scope = (localGet("kit.agents.scope") ?? props()?.scope) === "all" ? "all" : "space";
     this.sel = localGet("kit.agents.sel") || null;   // 關係: the selected card (an address)
-    this.view = localGet("kit.agents.view") === "time" ? "time" : "graph";   // 關係: 圖 | 時間軸
+    this.view = ["time", "tasks"].includes(localGet("kit.agents.view")) ? localGet("kit.agents.view") : "graph";   // 關係: 圖 | 時間軸 | 任務
     this.span = SPANS.some(([k]) => k === localGet("kit.agents.span")) ? localGet("kit.agents.span") : "1h";
     this.mine = null;      // the id of the action this window started in kit.busy (shared with Kit: one kit action at a time)
     dropStaleBusy();
@@ -363,7 +365,7 @@ export class Agents {
     if (!a && changesOpen()) root.child(changesBox(t, z, "kit-agents-changes").mt(8));
     if (!a && !this.edit) root.child(this.tabs(t, z));
     if (!a && !this.edit && this.tab === "rel") {   // 關係 says its own news too (提醒它回 went out or didn't)
-      if (msg && ["提醒", "傳話", "回答"].includes(msg.label)) root.child(this.message(t, z, msg));
+      if (msg && ["提醒", "傳話", "回答", "任務"].includes(msg.label)) root.child(this.message(t, z, msg));
       return root.child(this.relations(t, z));
     }
     const api = apiState(null);
@@ -428,6 +430,7 @@ export class Agents {
         .child(scope("space", spName ? `這個 space（${spName}）` : "這個 space")).child(scope("all", "全部 space"))
         .child(div().flex_1())
         .child(pick("kit.agents.view", "view", "graph", "圖")).child(pick("kit.agents.view", "view", "time", "時間軸"))
+        .child(pick("kit.agents.view", "view", "tasks", "任務"))
         // a bigger look: the same tab in its own window, most of the screen (not from that window itself)
         .when(!props()?.big, (el) => el.child(btn(t, z, "kit-graph-big", "放大", { tiny: true,
           on: () => openOverlay({ mod: "kit", props: { role: "agents", big: true, scope: this.scope }, kind: "window", key: "kit-agents-big", width: 0.9, height: 0.85 }) }))))
@@ -440,6 +443,11 @@ export class Agents {
           if (panel === "machines" || panel === "skill") setShared(KIT_TAB, panel);   // the panel shows that tab (各機器, 技能)
           const n = find(layout(), NODES.repo); if (!n || n.hidden) run("layout.toggle", { id: NODES.repo });
         } }) ?? div());
+    if (this.view === "tasks") {
+      const d = machinesData();
+      return body.child(tasksView(t, z, taskRows(d?.rows), { loading: !d?.done, open: this.taskOpen, shown: this.taskShown, input: this.taskInput(),
+        onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx), now }));
+    }
     if (this.view === "time") {
       const span = SPANS.find(([k]) => k === this.span) ?? SPANS[1];
       return body
@@ -481,6 +489,39 @@ export class Agents {
         setShared(AGENTS_MSG, { ok: false, label: "傳話", text: `沒送出：${String(r?.stderr || r?.stdout || r?.code).trim()}`, at: Date.now() });
         if (!this.dmInput().value()) this.dmInput().set_value(text);   // given back to send again
       }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // 任務: a card opens in place (its talk read again from its machine), one at a time; what you say goes on it
+  taskInput() {
+    if (!this.taskIn) { this.taskIn = InputState.new({ placeholder: "在任務上說一句…" }); this.taskIn.on("submit", (_e, cx) => this.taskOpen && this.sayTask(this.taskOpenTask, cx)); }
+    return this.taskIn;
+  }
+  toggleTask(x, cx) {
+    if (this.taskOpen === x.key) { this.taskOpen = null; cx.notify(); return; }
+    this.taskOpen = x.key; this.taskOpenTask = x;
+    this.loadTask(x, cx);
+  }
+  loadTask(x, cx) {
+    if (this.taskShown?.key !== x.key) this.taskShown = { key: x.key, loading: true };
+    cx.spawn(async (cx) => {
+      const got = await showTask(x).catch((e) => ({ error: String(e?.message ?? e) }));
+      if (this.taskOpen === x.key) this.taskShown = got.error ? { key: x.key, error: got.error } : { key: x.key, data: got };
+      cx.notify();
+    });
+    cx.notify();
+  }
+  sayTask(x, cx) {
+    const text = this.taskInput().value().trim();
+    if (!x || !text) return;
+    this.taskInput().set_value("");
+    cx.spawn(async (cx) => {
+      const r = await sayTask(x, text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
+      setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
+      if (!r.kept) { if (!this.taskInput().value()) this.taskInput().set_value(text); }   // given back to send again
+      else { if (this.taskOpen === x.key) this.loadTask(x, cx); refreshPending(cx); }   // its card and the list's last line
       cx.notify();
     });
     cx.notify();

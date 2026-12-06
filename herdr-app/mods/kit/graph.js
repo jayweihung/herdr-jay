@@ -535,10 +535,10 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
     items.push({ id: `clash-${c.nodes.join("-")}`, text: `同一個資料夾：${c.nodes.map(name).join("、")} 同時在 ${shortDir(c.dir)} 裡改東西`, color: t.working, who: c.nodes[0] });
   for (const [i, p] of pending.entries()) {
     const long = p.since ? `，等了 ${spanText(now - p.since)}` : "";
-    const text = p.kind === "sign" ? (p.signed != null ? `已簽（serial ${p.signed}）：${p.name}，等 ${p.where} 同步（kit sync）`
+    const text = (p.task ? `#${p.task} ` : "") + (p.kind === "sign" ? (p.signed != null ? `已簽（serial ${p.signed}）：${p.name}，等 ${p.where} 同步（kit sync）`
         : `等你簽：${p.what ?? `${p.name} 有 ${p.commits ?? "新的"} 個 commit 等核准`}（${p.where}${long}）。簽章在 Mac 親手做`)
       : p.kind === "owner" ? `${p.here ? "等你同意" : "等站長同意"}：${String(p.what ?? "").replace(/^要你同意[：:]\s*/, "")}（${p.who ? `${name(p.who)} · ` : ""}${p.where}${long}）`
-      : `${p.what}（${p.where}${long}）`;
+      : `${p.what}（${p.where}${long}）`);
     // the agent that waits (found by its pid): a click goes to its card, red past LONG_WAIT like waiting for you
     const hot = p.kind === "owner" && p.since && now - p.since >= LONG_WAIT;
     // a signature: the Kit panel's 各機器 tab (what each machine is at, and the command to sign)

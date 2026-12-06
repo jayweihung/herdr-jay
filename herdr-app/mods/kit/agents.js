@@ -194,6 +194,7 @@ export class Agents {
     this.view = ["time", "tasks"].includes(localGet("kit.agents.view")) ? localGet("kit.agents.view") : "graph";   // 關係: 圖 | 時間軸 | 任務
     this.span = SPANS.some(([k]) => k === localGet("kit.agents.span")) ? localGet("kit.agents.span") : "1h";
     this.mine = null;      // the id of the action this window started in kit.busy (shared with Kit: one kit action at a time)
+    this.taskInput(); this.officeInput();   // 任務's boxes: an InputState can't be made while it draws
     dropStaleBusy();
     // first whether kit is new enough (kit api), then kit agents --json; again when it is older than STALE
     const stale = () => !this.data || Date.now() - (this.data.at ?? 0) > STALE;
@@ -443,12 +444,7 @@ export class Agents {
           if (panel === "machines" || panel === "skill") setShared(KIT_TAB, panel);   // the panel shows that tab (各機器, 技能)
           const n = find(layout(), NODES.repo); if (!n || n.hidden) run("layout.toggle", { id: NODES.repo });
         } }) ?? div());
-    if (this.view === "tasks") {
-      const d = machinesData();
-      return body.child(tasksView(t, z, taskRows(d?.rows), { loading: !d?.done, open: this.taskOpen, shown: this.taskShown, input: this.taskInput(),
-        onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx),
-        office: officeRow(d?.rows), officeInput: this.officeInput(), onOffice: (cx) => this.sayOffice(cx), now }));
-    }
+    if (this.view === "tasks") return body.child(this.tasksBody(t, z, now));
     if (this.view === "time") {
       const span = SPANS.find(([k]) => k === this.span) ?? SPANS[1];
       return body
@@ -464,6 +460,14 @@ export class Agents {
         .child(graphView(t, z, g, this.sel, { now, width: this.width ?? 0, onSelect: (a, cx) => { this.sel = a; localSet("kit.agents.sel", a ?? ""); cx.notify(); } })))
       .child(edgeList(t, z, g, this.sel, now))
       .when(Boolean(this.sel), (el) => el.child(this.dmBox(t, z, g)));
+  }
+
+  // 任務 (tasks.js): here in 關係, and in the 辦公室 window (office.js)
+  tasksBody(t, z, now) {
+    const d = machinesData();
+    return tasksView(t, z, taskRows(d?.rows), { loading: !d?.done, open: this.taskOpen, shown: this.taskShown, input: this.taskInput(),
+      onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx),
+      office: officeRow(d?.rows), officeInput: this.officeInput(), onOffice: (cx) => this.sayOffice(cx), now });
   }
 
   // 傳話: what you type goes straight into the picked agent's terminal (hc send; core queues it for one that is

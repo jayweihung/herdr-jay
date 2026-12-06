@@ -86,6 +86,8 @@ globalThis.__stubs = {
   },
   appHome: () => H.appHome ?? "/Users/amy/.config/herdr-app",
   openOverlay: (o) => { H.overlays.push(o); return "o1"; }, closeOverlay: (id) => { H.closed.push(id); }, notify: (n) => H.notes.push(n),
+  // the keys (keys.json kit.<command>) a test gives in H.commands; none left: the loop ends, as when its copy closes
+  nextCommand: async () => { if (H.commands?.length) return H.commands.shift(); throw new Error("no command"); },
   panes: () => H.panes, spaces: () => H.spaces, machines: () => H.machines, agents: () => H.agents ?? [], terminals: () => H.terminals ?? [], focused: () => null,
 };
 
@@ -105,7 +107,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), timeline: await at("timeline.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), tasks: await at("tasks.js") };
+    relaunch: await at("relaunch.js"), tasks: await at("tasks.js"), office: await at("office.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -783,7 +785,7 @@ test("context window: the bar, the shares, the footer line, the chip's numbers (
 // roles
 test("roles: each part by props.role, the older names too; no role: a header on a pane, else the repository; a misspelled one: a card", async (M) => {
   const { main } = M;
-  for (const r of ["repo", "repo-toggle", "agent", "space", "editor", "agents", "agents-toggle", "header", "context"]) assert.equal(main.roleOf({ role: r }), r);
+  for (const r of ["repo", "repo-toggle", "agent", "space", "editor", "agents", "agents-toggle", "header", "context", "office-say", "office"]) assert.equal(main.roleOf({ role: r }), r);
   assert.deepEqual(["panel", "toggle", "pane"].map((r) => main.roleOf({ role: r })), ["repo", "repo-toggle", "agent"]);
   assert.equal(main.roleOf({ pane: "p1", terminal: "t1" }), "header");
   assert.equal(main.roleOf({ role: "header", pane: "p1", terminal: "t1" }), "header");
@@ -1579,6 +1581,67 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   H.store["kit.machines.v1"] = rows("1.30", [card({ id: 3, title: "修 parser 的 bug", tabs: ["t2"] })]);
   out = render(head);
   assert.doesNotMatch(out, /#3|開成任務/);
+});
+test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: the Agents button), kit.office-window shows / hides the 任務 window", async (M) => {
+  fresh(); fakeKit({ api: "1.31" });
+  const said = [], base = H.answer;
+  let sayAnswer = { id: 9, boss: "boss", tab: "t3", sent: true };
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "office" && a[1] === "say") { said.push(a); return sayAnswer instanceof Error ? { code: 1, stdout: JSON.stringify({ error: { code: "error", message: sayAnswer.message } }), stderr: "" } : { code: 0, stdout: JSON.stringify(sayAnswer), stderr: "" }; }
+    return base(argv, on);
+  };
+  H.commands = ["office"];
+  view(M, { role: "header", pane: "p1", terminal: "t1" }); view(M, { role: "repo-toggle" }); await settle();
+  assert.deepEqual(H.commands, ["office"], "only the Agents button listens");
+  view(M, { role: "agents-toggle" }); await settle();
+  assert.deepEqual(H.overlays.map((o) => [o.props.role, o.kind, o.width, o.modal]), [["office-say", "dialog", 480, false]]);
+  // the dialog: kit's answer under the line; gone 1.5 s after it went; a failure keeps the line
+  H.props = { role: "office-say", overlay: "o1" };
+  const d = view(M, H.props); await settle();
+  let out = render(d);
+  assert.match(out, /交給主管/); assert.doesNotMatch(out, /0\.26\.0/);
+  d.part.input.set_value("-看一下 CI"); H.clicks["kit-office-send"]({}, cx); await settle();
+  assert.deepEqual(said.pop(), ["office", "say", "--json", "--", "-看一下 CI"]);
+  assert.match(render(d), /開了任務 #9，交給主管 boss（t3）/); assert.equal(d.part.input.value(), "");
+  for (const f of H.afters.splice(0)) f(cx);
+  assert.deepEqual(H.closed, ["o1"], "closed after 1.5 s");
+  H.closed = []; sayAnswer = new Error("kit 忙");
+  d.part.input.set_value("第二件"); H.clicks["kit-office-send"]({}, cx); await settle();
+  assert.match(render(d), /沒送出：kit 忙/); assert.equal(d.part.input.value(), "第二件", "kept");
+  for (const f of H.afters.splice(0)) f(cx);
+  assert.deepEqual(H.closed, [], "a failure stays open");
+  sayAnswer = { id: 10, boss: "boss", tab: null, sent: false };
+  H.clicks["kit-office-send"]({}, cx); await settle();
+  assert.match(render(d), /開了任務 #10，還沒有主管格（office.conf 設 boss=）/);
+  // ⌘K again while it is open: closed
+  H.commands = ["office"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.deepEqual(H.closed, ["o1"]); await d.close(cx);
+  // an older kit: says so, no line
+  fresh(); fakeKit({ api: "1.30" });
+  const old = view(M, { role: "office-say", overlay: "o1" }); await settle();
+  out = render(old);
+  assert.match(out, /這台 kit 要 0\.26\.0 才能交給主管/); assert.ok(!H.clicks["kit-office-send"]);
+  await old.close(cx);
+  // the window: kept, its own key; the 任務 view (主管, 交給主管, 卡住的) as 關係 has it; the key again hides it
+  fresh(); fakeKit({ api: "1.31" });
+  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.deepEqual(H.overlays.map((o) => [o.props.role, o.kind, o.key, o.keep, o.width, o.height]), [["office", "window", "kit-office", true, 0.45, 0.8]]);
+  const now = Date.now();
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [],
+    tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now, at: now, private: false }]),
+    office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "ask", since: now, text: "x" }] }] };
+  H.props = { role: "office", overlay: "o2" };
+  const w = view(M, H.props); await settle();
+  out = render(w);
+  for (const x of ["辦公室", "主管：boss（t3）", "交給主管", "卡住的", "#5 修 CI"]) assert.ok(out.includes(x), x);
+  H.clicks["kit-task-here#5"]({}, cx); await settle();
+  assert.equal(w.part.taskOpen, "here#5", "a card opens in place");
+  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.deepEqual(H.closed, ["o2"], "the key again: hidden");
+  await w.close(cx);
+  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.equal(H.overlays.length, 2, "closed: the key opens it again");
 });
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);

@@ -1482,15 +1482,19 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   H.calls = [];
   await Promise.all([M.common.kit(["office", "patrol", "--json"], 5000), M.common.kit(["office", "patrol", "--json"], 5000)]);
   assert.equal(kitCalls("office").length, 1, "patrol is a read: two at once share one run");
-  const tasks = tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now - 100 * MIN, at: now - 90 * MIN, private: false }]);
+  const tasks = tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now - 100 * MIN, at: now - 90 * MIN, private: false },
+    { id: 8, title: "換金鑰", state: "doing", agents: ["ops"], tabs: [], since: now - 100 * MIN, at: now - 90 * MIN, private: false, asks: [{ id: "a" }, { id: "b" }] }]);
   const row = { key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [], tasks,
-    office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "ask", since: now - 90 * MIN, text: "x" }, { id: 6, why: "idle", since: now - 3 * 60 * MIN, text: "別台的" }, { id: 7, why: "meet", since: now - 3 * 60 * MIN, text: "拆 parser" }] };
+    office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "act", since: now - 90 * MIN, text: "x" }, { id: 6, why: "idle", since: now - 3 * 60 * MIN, text: "別台的" }, { id: 7, why: "meet", since: now - 3 * 60 * MIN, text: "拆 parser" },
+      { id: 8, why: "ask", since: now - 2 * 60 * MIN, text: "換金鑰" }] };
   H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [row] };
   localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.view", "tasks");
   const v = view(M, { role: "agents" }); await settle();
   let out = render(v);
   assert.match(out, /主管：boss（t3）/); assert.match(out, /交給主管/); assert.match(out, /卡住的/);
-  assert.match(out, /#5 修 CI\n等你同意超過 1 小時\n2 小時前/, "its title from the list"); assert.match(out, /#6 別台的\n很久沒動靜\n3 小時前/); assert.match(out, /#7 拆 parser\n會議等回覆\n/, "kit api 1.32: a meeting waits for replies");
+  assert.match(out, /#5 修 CI\n行動該開始了\n2 小時前/, "its title from the list");
+  assert.ok(!H.clicks["kit-stuck-8"], "an ask: not in 卡住的, it is on its card with its buttons"); assert.doesNotMatch(out, /等你同意超過/);
+  assert.match(out, /主管：boss（t3）\n等你 2 件/, "a quiet count of the asks by the 主管 line"); assert.match(out, /#6 別台的\n很久沒動靜\n3 小時前/); assert.match(out, /#7 拆 parser\n會議等回覆\n/, "kit api 1.32: a meeting waits for replies");
   assert.ok(out.indexOf("卡住的") < out.indexOf("在做"), "above the list");
   assert.ok(!H.clicks["kit-stuck-6"], "not in the list: no click");
   H.calls = [];
@@ -1511,6 +1515,10 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   set({ office: { boss: "boss", tab: null }, stuck: [] });
   out = render(v);
   assert.match(out, /還沒有主管/); assert.doesNotMatch(out, /卡住的/);
+  set({ stuck: [{ id: 8, why: "ask", since: now - 2 * 60 * MIN, text: "換金鑰" }] });
+  assert.doesNotMatch(render(v), /卡住的/, "asks only: no 卡住的");
+  set({ tasks: tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }]) });
+  assert.doesNotMatch(render(v), /等你 \d+ 件/, "no asks: no count");
   set({ api: "1.30" });
   out = render(v);
   assert.doesNotMatch(out, /主管/); assert.ok(!H.clicks["kit-office-say"], "kit api 1.30: no box");

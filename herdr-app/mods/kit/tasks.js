@@ -59,7 +59,7 @@ export async function sayOffice(text) {
   return tab ? { ok: d.sent !== false, kept: true, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
     : { ok: false, kept: true, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
 }
-const WHY = { idle: "很久沒動靜", ask: "等你同意超過 1 小時", act: "行動該開始了", meet: "會議等回覆" };
+const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆" };
 
 // list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
 // input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
@@ -68,13 +68,17 @@ const WHY = { idle: "很久沒動靜", ask: "等你同意超過 1 小時", act: 
 export function tasksView(t, z, list, { loading = false, open = null, shown = null, input = null, onToggle, onSay, office = null, officeInput = null, onOffice, asks = null, onAnswer, inline = true, now = Date.now() } = {}) {
   const box = v_flex().px(10).py(4).gap(2);
   if (office) {
-    box.child(div().text_size(z - 2).text_color(t.muted).child(office.tab ? `主管：${office.boss ?? "?"}（${office.tab}）` : "還沒有主管"));
+    const waits = (list ?? []).reduce((n, x) => n + (x.asks ?? 0), 0);   // the asks on the cards below, answered there
+    box.child(h_flex().gap(6).items_center().text_size(z - 2)
+      .child(div().flex_1().min_w(0).text_color(t.muted).child(office.tab ? `主管：${office.boss ?? "?"}（${office.tab}）` : "還沒有主管"))
+      .when(waits > 0, (el) => el.child(div().flex_none().text_color(t.dim).child(`等你 ${waits} 件`))));
     if (officeInput) box.child(h_flex().pb(4).gap(6).items_center()
       .child(Input.new(officeInput).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
       .child(btn(t, z, "kit-office-say", "交給主管", { small: true, kind: "primary", on: (cx) => onOffice?.(cx) })));
-    if (office.stuck.length) {
+    const stuck = office.stuck.filter((s) => s.why !== "ask");   // an ask is on its card with its buttons (kit 0.27.1's patrol leaves it too)
+    if (stuck.length) {
       box.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("卡住的"));
-      for (const s of office.stuck) {
+      for (const s of stuck) {
         const task = (list ?? []).find((x) => x.key === `here#${s.id}`);   // this computer's card, as the list has it
         box.child(h_flex().id(`kit-stuck-${s.id}`).px(6).py(2).gap(6).items_center().rounded(6).text_size(z - 1.5)
           .when(Boolean(task), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => onToggle?.(task, cx)))

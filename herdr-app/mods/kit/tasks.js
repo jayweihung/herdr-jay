@@ -9,14 +9,15 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, focused } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs } from "./common.js";
-import { agoText, lineOf, actsOf, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
 // what a line of the talk says, by its kind (the rest, reply / fyi / notice and newer ones: its text)
 const SAYS = { new: (x) => `開了這張：${x.text}`, set: (x) => `把${x.extra ?? ""}改成：${x.text}`, take: () => "接下了", off: () => "放下了",
-  done: (x) => `做完了${x.text ? `，下次：${x.text}` : ""}`, act: (x) => `記下行動：${x.text}`, actdone: (x) => `行動做完：${x.text}` };
+  done: (x) => `做完了${x.text ? `，下次：${x.text}` : ""}`, act: (x) => `記下行動：${x.text}`, actdone: (x) => `行動做完：${x.text}`,
+  meet: (x) => `開會：${x.text}${x.extra ? `（${x.extra.split(",").map((a) => a.trim()).filter(Boolean).join("、")}）` : ""}`, meetend: (x) => `會議結論：${x.text}` };
 export const lineText = (x) => (SAYS[x.kind] ?? ((y) => y.text))(x);
 // who said it: its agent, else its tab, else you
 export const whoOf = (x) => x.agent ?? x.tab ?? "你";
@@ -32,13 +33,13 @@ export function groupTasks(list) {
   return [...groups];
 }
 
-// kit task show <id> --json on its machine -> { goal, verify, acts, thread } or { error }
+// kit task show <id> --json on its machine -> { goal, verify, acts, meets, thread } or { error }
 export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
   const d = j.data;
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
-    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, acts: actsOf(d.acts),
+    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, acts: actsOf(d.acts), meets: meetsOf(d.meets),
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [] };
 }
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
@@ -58,7 +59,7 @@ export async function sayOffice(text) {
   return tab ? { ok: d.sent !== false, kept: true, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
     : { ok: false, kept: true, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
 }
-const WHY = { idle: "很久沒動靜", ask: "等你同意超過 1 小時", act: "行動該開始了" };
+const WHY = { idle: "很久沒動靜", ask: "等你同意超過 1 小時", act: "行動該開始了", meet: "會議等回覆" };
 
 // list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
 // input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
@@ -104,6 +105,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
         .when(x.asks > 0, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.ansi1)))
         .when(Boolean(x.acts?.some((a) => !a.done)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted)
           .child(`行動 ${x.acts.filter((a) => a.done).length}/${x.acts.length}`)))
+        .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child("開會中")))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now))));
       for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])
@@ -115,7 +117,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
   return box;
 }
 
-// one task's talk, goal, verify and acts, and the say box (the 任務 view opens it in place, role "task" in a window)
+// one task's talk, goal, verify, meetings and acts, and the say box (the 任務 view opens it in place, role "task" in a window)
 export function cardView(t, z, x, shown, input, onSay, now) {
   const v = v_flex().ml(14).mb(6).px(8).py(6).gap(3).rounded(6).border_1().border_color(t.border);
   if (shown.loading) v.child(waiting(t, z - 1, "讀取中…"));
@@ -124,6 +126,12 @@ export function cardView(t, z, x, shown, input, onSay, now) {
     const d = shown.data;
     if (d.goal) v.child(div().text_size(z - 1.5).text_color(t.muted).child(`目標：${d.goal}`));
     if (d.verify) v.child(div().text_size(z - 1.5).text_color(t.muted).child(`怎麼驗證：${d.verify}`));
+    if (d.meets.length) v.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("會議"));
+    for (const m of d.meets)
+      v.child(h_flex().gap(6).items_start().text_size(z - 1.5)
+        .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.dim)
+          .child([`#${m.m} ${m.topic}`, m.with.join("、"), `回了 ${m.replies}/${m.with.length}`].filter(Boolean).join(" · ")))
+        .child(div().flex_none().text_color(m.open ? t.muted : t.dim).child(m.open ? "進行中" : "已結論")));
     const acts = d.acts;
     if (acts.length) v.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("行動"));
     for (const a of acts) {

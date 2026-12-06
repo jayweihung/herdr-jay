@@ -65,6 +65,7 @@ export function agoText(at, now = Date.now()) {
 const str = (v, max) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null);
 const sha = (v) => (typeof v === "string" && /^[0-9a-f]{7,64}$/i.test(v) ? v.toLowerCase() : null);
 const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+const ms = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 // kit status --json (or a report file, the same JSON) -> only the fields this tab uses, each checked; null: not it
 export function readStatus(j) {
   if (!j || typeof j !== "object" || Array.isArray(j)) return null;
@@ -77,8 +78,23 @@ export function readStatus(j) {
     self: repo(j.self),
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
-    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks),
+    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office),
   };
+}
+// kit status's office (kit api 1.31): the supervisor's agent and its tab there (tab null: no supervisor's tab); older: null
+export function officeOf(o) {
+  return o && typeof o === "object" && !Array.isArray(o) ? { boss: str(o.boss, 64), tab: str(o.tab, 64) } : null;
+}
+// kit office patrol --json's stuck (kit api 1.31): [{ id, why: idle | ask | act, since, text }], each checked
+export function stuckOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 20).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0)
+    .map((x) => ({ id: x.id, why: str(x.why, 20) ?? "?", since: ms(x.since), text: typeof x.text === "string" ? x.text.slice(0, 300) : "" }));
+}
+// this computer's office, when its kit has one (kit api 1.31): { boss, tab, stuck }; else null
+export function officeRow(rows) {
+  const r = (rows ?? []).find((x) => x.here && x.state === "ok");
+  return r && apiCmp(apiOf(r.api) ?? [0, 0], [1, 31]) >= 0 ? { boss: r.office?.boss ?? null, tab: r.office?.tab ?? null, stuck: r.stuck ?? [] } : null;
 }
 // kit status's pending (kit api 1.6): what waits for a person, each checked; none (an older kit): []
 //   { kind: "sign", name, what, commits, head, since, machine }   new commits of a source waiting for kit approve
@@ -97,7 +113,6 @@ export function pendingOf(list) {
     head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
   })).filter((p) => p.what || p.name);
 }
-const ms = (v) => (Number.isFinite(v) && v > 0 ? v : null);
 // one line of a task card's talk (kit task show's thread, kit status's last), each field checked; null: not one
 export function lineOf(x) {
   if (!x || typeof x !== "object" || Array.isArray(x)) return null;
@@ -242,7 +257,10 @@ export async function askKit(machine) {
   const r = await kit(["status", "--json"], ASK_TTL, machine);
   if (r.missing || r.timedOut) return { state: "down", why: clean(r.err) };
   const j = kitJson(r, "kit status --json"), s = j.data ? readStatus(j.data) : null;
-  if (s) return { state: "ok", ...s, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
+  // this computer's kit api 1.31: what its office's patrol finds stuck (a read: kit office patrol without --nudge)
+  const stuck = s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0
+    ? stuckOf(kitJson(await kit(["office", "patrol", "--json"], ASK_TTL), "kit office patrol").data?.stuck) : null;
+  if (s) return { state: "ok", ...s, stuck, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
   // an older kit, without kit status: its version and api only
   const [a, v] = await Promise.all([kit(["api"], OLD_TTL, machine), kit(["--version"], OLD_TTL, machine)]);
   if (a.missing || a.timedOut) return { state: "down", why: clean(a.err) };
@@ -286,7 +304,7 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null };
+          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null };
         } catch {}
       }));
       const now = machinesData();

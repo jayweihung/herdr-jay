@@ -22,7 +22,7 @@
 // a still picture; in its page drawn live (it says hello).
 // Two tabs: 定義 (the above) and 關係 (graph.js): the agents running now and who talks to whom, as a drawing or a
 // timeline (timeline.js, from the event log events.js that the Agents button keeps while Herdr runs), or the task
-// cards of every machine (tasks.js: kit task show / say on the card's machine).
+// cards of every machine (tasks.js: kit task show / say on the card's machine; kit office say / patrol on this one).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
@@ -38,8 +38,8 @@ import { logTick, eventLog, downMachines } from "./events.js";
 import { SAID, SUBS, BG, STEPS, saidTick, saidNow, asks } from "./said.js";
 import { timelineView, timelineHeight, SPANS } from "./timeline.js";
 import { sidebarNames } from "./names.js";
-import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows } from "./machines.js";
-import { tasksView, showTask, sayTask } from "./tasks.js";
+import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows, officeRow } from "./machines.js";
+import { tasksView, showTask, sayTask, sayOffice } from "./tasks.js";
 
 const PANEL = NODES.agents;
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
@@ -446,7 +446,8 @@ export class Agents {
     if (this.view === "tasks") {
       const d = machinesData();
       return body.child(tasksView(t, z, taskRows(d?.rows), { loading: !d?.done, open: this.taskOpen, shown: this.taskShown, input: this.taskInput(),
-        onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx), now }));
+        onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx),
+        office: officeRow(d?.rows), officeInput: this.officeInput(), onOffice: (cx) => this.sayOffice(cx), now }));
     }
     if (this.view === "time") {
       const span = SPANS.find(([k]) => k === this.span) ?? SPANS[1];
@@ -498,6 +499,24 @@ export class Agents {
   taskInput() {
     if (!this.taskIn) { this.taskIn = InputState.new({ placeholder: "在任務上說一句…" }); this.taskIn.on("submit", (_e, cx) => this.taskOpen && this.sayTask(this.taskOpenTask, cx)); }
     return this.taskIn;
+  }
+  // 交給主管: a line to this computer's supervisor (kit office say makes it a task); given back when it didn't go
+  officeInput() {
+    if (!this.officeIn) { this.officeIn = InputState.new({ placeholder: "丟一句話給主管…" }); this.officeIn.on("submit", (_e, cx) => this.sayOffice(cx)); }
+    return this.officeIn;
+  }
+  sayOffice(cx) {
+    const text = this.officeInput().value().trim();
+    if (!text) return;
+    this.officeInput().set_value("");
+    cx.spawn(async (cx) => {
+      const r = await sayOffice(text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
+      setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
+      if (!r.kept) { if (!this.officeInput().value()) this.officeInput().set_value(text); }
+      else refreshPending(cx);   // the new task in the list
+      cx.notify();
+    });
+    cx.notify();
   }
   toggleTask(x, cx) {
     if (this.taskOpen === x.key) { this.taskOpen = null; cx.notify(); return; }

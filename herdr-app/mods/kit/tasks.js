@@ -1,6 +1,8 @@
 // The 關係 tab's 任務 view (agents.js): the task cards (kit task, kit 0.23.0 / api 1.28) of every machine, from the
 // same kit status --json the 各機器 load reads (machines.js taskRows), grouped by channel, one line each. A click opens
 // one in place: its talk (kit task show <id> --json on its machine) and a box to say a line on it (kit task say).
+// This computer's kit api 1.31 (its office): a box at the top hands a line to the supervisor (kit office say, a new
+// task), the supervisor named above it, and what its patrol finds stuck (machines.js officeRow) below it.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
 import { kit, kitJson, btn, waiting, stop } from "./common.js";
@@ -43,10 +45,38 @@ export async function sayTask(task, text) {
   return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${to.length ? `（送給 ${to.join("、")}）` : ""}` };
 }
 
+// kit office say "<text>" --json on this computer -> { ok, kept, text } (kept: a task was made), like sayTask's
+export async function sayOffice(text) {
+  const j = kitJson(await kit(["office", "say", "--json", "--", text], SAY_TTL), "kit office say");
+  if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
+  const d = j.data, id = Number.isInteger(d.id) ? d.id : "?", boss = typeof d.boss === "string" ? d.boss : "", tab = typeof d.tab === "string" ? d.tab : null;
+  return tab ? { ok: d.sent !== false, kept: true, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
+    : { ok: false, kept: true, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
+}
+const WHY = { idle: "很久沒動靜", ask: "等你同意超過 1 小時", act: "行動該開始了" };
+
 // list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
-// input: the say box's InputState; onToggle(task, cx), onSay(task, cx)
-export function tasksView(t, z, list, { loading = false, open = null, shown = null, input = null, onToggle, onSay, now = Date.now() } = {}) {
+// input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
+// shown), officeInput: its box's InputState, onOffice(cx)
+export function tasksView(t, z, list, { loading = false, open = null, shown = null, input = null, onToggle, onSay, office = null, officeInput = null, onOffice, now = Date.now() } = {}) {
   const box = v_flex().px(10).py(4).gap(2);
+  if (office) {
+    box.child(div().text_size(z - 2).text_color(t.muted).child(office.tab ? `主管：${office.boss ?? "?"}（${office.tab}）` : "還沒有主管"));
+    if (officeInput) box.child(h_flex().pb(4).gap(6).items_center()
+      .child(Input.new(officeInput).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
+      .child(btn(t, z, "kit-office-say", "交給主管", { small: true, kind: "primary", on: (cx) => onOffice?.(cx) })));
+    if (office.stuck.length) {
+      box.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("卡住的"));
+      for (const s of office.stuck) {
+        const task = (list ?? []).find((x) => x.key === `here#${s.id}`);   // this computer's card, as the list has it
+        box.child(h_flex().id(`kit-stuck-${s.id}`).px(6).py(2).gap(6).items_center().rounded(6).text_size(z - 1.5)
+          .when(Boolean(task), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => onToggle?.(task, cx)))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`#${s.id} ${task?.title ?? s.text}`))
+          .child(div().flex_none().text_color(t.blocked).child(WHY[s.why] ?? s.why))
+          .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(s.since ? agoText(s.since, now) : "")));
+      }
+    }
+  }
   if (!list) return box.child(loading ? waiting(t, z - 1, "讀取中…") : div().text_size(z - 1.5).text_color(t.dim).child("這台的 kit 還沒有任務卡（要 0.23.0）"));
   if (!list.length) return box.child(div().text_size(z - 1.5).text_color(t.dim).child("現在沒有還沒做完的任務（agent 用 kit task new 開一張）"));
   const color = { new: t.muted, doing: t.working, review: t.blocked, verify: t.accent, done: t.done };

@@ -1444,6 +1444,65 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.match(render(v), /這台的 kit 還沒有任務卡（要 0.23.0）/);
   localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
 });
+test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {
+  const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
+  const MIN = 60000, now = Date.now();
+  assert.deepEqual(officeOf({ boss: "boss", tab: null }), { boss: "boss", tab: null }); assert.equal(officeOf(undefined), null);
+  assert.deepEqual(stuckOf([{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }, { id: "x" }, null]), [{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }]);
+  assert.deepEqual(readStatus({ kit: "0.26.0", api: "1.31", office: { boss: "boss", tab: "t3" } }).office, { boss: "boss", tab: "t3" });
+  assert.equal(officeRow([{ key: "here", here: true, state: "ok", api: "1.30", office: null }]), null, "kit api 1.30: no office");
+  fresh(); fakeKit();
+  const base = H.answer, said = [];
+  let sayAnswer = { id: 9, boss: "boss", tab: "t3", sent: true };
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "status") return { code: 0, stdout: JSON.stringify({ kit: "0.26.0", api: "1.31", office: { boss: "boss", tab: "t3" }, tasks: [] }), stderr: "" };
+    if (a[0] === "office" && a[1] === "patrol") return { code: 0, stdout: JSON.stringify({ stuck: [{ id: 5, why: "ask", since: now - 90 * MIN, text: "x" }] }), stderr: "" };
+    if (a[0] === "office" && a[1] === "say") { said.push(a); return sayAnswer instanceof Error ? { code: 1, stdout: JSON.stringify({ error: { code: "error", message: sayAnswer.message } }), stderr: "" } : { code: 0, stdout: JSON.stringify(sayAnswer), stderr: "" }; }
+    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ id: 5, title: "修 CI", thread: [] }), stderr: "" };
+    return base(argv, on);
+  };
+  H.calls = [];
+  assert.deepEqual((await askKit(null)).stuck.map((x) => [x.id, x.why]), [[5, "ask"]], "this computer: patrolled");
+  assert.equal((await askKit("srv")).stuck, null, "another machine: not patrolled");
+  assert.deepEqual(kitCalls("office").map((c) => [c.on, c.argv.slice(1)]), [[null, ["office", "patrol", "--json"]]]);
+  H.calls = [];
+  await Promise.all([M.common.kit(["office", "patrol", "--json"], 5000), M.common.kit(["office", "patrol", "--json"], 5000)]);
+  assert.equal(kitCalls("office").length, 1, "patrol is a read: two at once share one run");
+  const tasks = tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now - 100 * MIN, at: now - 90 * MIN, private: false }]);
+  const row = { key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [], tasks,
+    office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "ask", since: now - 90 * MIN, text: "x" }, { id: 6, why: "idle", since: now - 3 * 60 * MIN, text: "別台的" }] };
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [row] };
+  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.view", "tasks");
+  const v = view(M, { role: "agents" }); await settle();
+  let out = render(v);
+  assert.match(out, /主管：boss（t3）/); assert.match(out, /交給主管/); assert.match(out, /卡住的/);
+  assert.match(out, /#5 修 CI\n等你同意超過 1 小時\n2 小時前/, "its title from the list"); assert.match(out, /#6 別台的\n很久沒動靜\n3 小時前/);
+  assert.ok(out.indexOf("卡住的") < out.indexOf("在做"), "above the list");
+  assert.ok(!H.clicks["kit-stuck-6"], "not in the list: no click");
+  H.calls = [];
+  H.clicks["kit-stuck-5"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("task").map((c) => [c.on, c.argv.slice(1)]), [[null, ["task", "show", "5", "--json"]]], "opens the card like its row");
+  assert.equal(v.part.taskOpen, "here#5");
+  v.part.officeInput().set_value("-看一下 CI 為什麼紅");
+  H.clicks["kit-office-say"]({}, cx); await settle();
+  assert.deepEqual(said.pop(), ["office", "say", "--json", "--", "-看一下 CI 為什麼紅"]);
+  assert.match(render(v), /開了任務 #9，交給主管 boss（t3）/); assert.equal(v.part.officeInput().value(), "");
+  sayAnswer = { id: 10, boss: "boss", tab: null, sent: false };
+  v.part.officeInput().set_value("再一件"); H.clicks["kit-office-say"]({}, cx); await settle();
+  assert.match(render(v), /開了任務 #10，還沒有主管格（office.conf 設 boss=）/);
+  sayAnswer = new Error("kit 忙");
+  v.part.officeInput().set_value("第三件"); H.clicks["kit-office-say"]({}, cx); await settle();
+  assert.match(render(v), /沒送出：kit 忙/); assert.equal(v.part.officeInput().value(), "第三件", "given back");
+  const set = (x) => { H.store["kit.machines.v1"].rows = [{ ...row, ...x }]; };   // (a refresh after say put a new row there)
+  set({ office: { boss: "boss", tab: null }, stuck: [] });
+  out = render(v);
+  assert.match(out, /還沒有主管/); assert.doesNotMatch(out, /卡住的/);
+  set({ api: "1.30" });
+  out = render(v);
+  assert.doesNotMatch(out, /主管/); assert.ok(!H.clicks["kit-office-say"], "kit api 1.30: no box");
+  localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
+});
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
   const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });
@@ -3612,7 +3671,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null });
   // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },

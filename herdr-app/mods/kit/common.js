@@ -404,7 +404,8 @@ const TIMED_OUT = /took longer than/;
 // a change there (markChanged, or any other kit command finished) isn't shared after it: the change generation moved.
 // Module state: one per version, shared by every copy. Actions (add, rm, sync, push, collect …) are never shared.
 const READS = new Set(["list", "used", "status", "statusline", "agents", "api", "context", "usage", "outdated", "--version"]);
-const isRead = (args) => READS.has(args[0]) || ((args[0] === "tab" || args[0] === "task") && (args[1] === "list" || args[1] === "show"));   // kit tab rm / keep change
+const isRead = (args) => READS.has(args[0]) || ((args[0] === "tab" || args[0] === "task") && (args[1] === "list" || args[1] === "show"))   // kit tab rm / keep change
+  || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"));
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);
 export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes up after each kit change there (not a read)

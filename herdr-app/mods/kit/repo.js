@@ -1261,8 +1261,8 @@ export class Repo {
   // needs: "missing" (放進上排) or "old" (更新版面), from layoutNeeds
   moveBanner(t, z, needs) {
     const say = needs === "old"
-      ? "這個版面還有舊版 kit 的東西（kit-agents、kit-pane，或不是 kit 的 pane 標題列）。按下面的按鈕換成現在的：Agents、Kit 兩顆按鈕留在上排，每個 agent 視窗上是 Kit 按鈕。"
-      : "這個面板還在版面最外面。按下面的按鈕，會放進上排（Agents、Kit 兩顆按鈕，按了開關面板），每個 agent 視窗上也會有 Kit 按鈕。";
+      ? "這個版面還少「格子｜辦公室」切換，或還有舊版 kit 的東西（kit-agents、kit-pane，或不是 kit 的 pane 標題列）。按下面的按鈕換成現在的：Agents、Kit 按鈕和「格子｜辦公室」切換在上排，每個 agent 視窗上是 Kit 按鈕。"
+      : "這個面板還在版面最外面。按下面的按鈕，會放進上排（Agents、Kit 按鈕開關面板，「格子｜辦公室」切換整塊中間），每個 agent 視窗上也會有 Kit 按鈕。";
     return v_flex().flex_none().px(12).py(10).gap(6).bg(t.raised).border_b(1).border_color(t.border)
       .child(div().text_size(z - 1).text_color(this.moveErr ? t.blocked : t.muted).child(this.moveErr ?? say))
       .child(h_flex().child(btn(t, z, "move", needs === "old" ? "更新版面" : "放進上排", { kind: "primary", on: (cx) => cx.spawn(async (cx) => moveIntoBar(this, cx)) })));

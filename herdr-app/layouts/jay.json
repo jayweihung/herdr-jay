@@ -117,6 +117,19 @@
               }
             },
             {
+              "id": "kit-office-toggle",
+              "type": "block",
+              "content": {
+                "mod": "kit",
+                "props": {
+                  "role": "office-toggle"
+                }
+              },
+              "size": {
+                "px": 140
+              }
+            },
+            {
               "id": "gerrit-toggle",
               "type": "block",
               "content": {

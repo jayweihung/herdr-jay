@@ -14,7 +14,8 @@
 //   context          the popup the context chip opens: where the agent's tokens go                          header.js
 //   relaunch-ask     the window that asks once per kit change whether to close and resume agents         relaunch.js
 //   office-say       ⌘K's dialog: one line handed to the supervisor (kit office say)                        office.js
-//   office           ⌘⇧O's 辦公室 window: the 任務 view on its own                                           office.js
+//   office           辦公室's main area (the office layout's): the 任務 view, the open task on the right     office.js
+//   office-toggle    the tab-bar switch 格子｜辦公室 (how many wait for you), ⌘⇧O does the same             office.js
 // Older names still work: panel = repo, toggle = repo-toggle, pane = agent. A copy without a role but with a pane
 // (Herdr gives a pane header { pane, terminal }) is a header; without either, the repository. Any other role: a card
 // that says so. Where it all sits in a layout: layout.js; what every part shares: common.js.
@@ -26,13 +27,13 @@ import { AgentPopup } from "./agent.js";
 import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
-import { OfficeSay, Office, officeKeys } from "./office.js";
+import { OfficeSay, Office, OfficeToggle, officeKeys } from "./office.js";
 import { fs } from "./common.js";
 import { TaskPart } from "./tasks.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
 Object.assign(PARTS, { task: TaskPart, newtask: TaskPart });   // a task card in a window; 開成任務's dialog (tasks.js, from header.js)
-Object.assign(PARTS, { "office-say": OfficeSay, office: Office });   // ⌘K's dialog, ⌘⇧O's 辦公室 window (office.js)
+Object.assign(PARTS, { "office-say": OfficeSay, office: Office, "office-toggle": OfficeToggle });   // ⌘K's dialog, 辦公室 and its switch (office.js)
 const OLD_NAMES = { panel: "repo", toggle: "repo-toggle", pane: "agent" };
 const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
 // the part a copy is: its role (or what an older name means now), "unknown" for a role this mod doesn't have

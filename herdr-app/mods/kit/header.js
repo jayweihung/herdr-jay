@@ -36,7 +36,7 @@ import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry } from "./relaunch.js";
 import { tabTick } from "./place.js";
 import { machinesData } from "./machines.js";
-import { paneTask, openTask, openNewTask, STATES } from "./tasks.js";
+import { paneTask, openTask, openNewTask, STATES, toOffice } from "./tasks.js";
 
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
 const STALE = 60000, LOAD_TTL = 90000;   // look again after a minute; a load longer than this is taken as lost
@@ -544,14 +544,15 @@ export class Header {
     }), e.cmd);
   }
 
-  // [#3 修 parser 的 bug 在做]: the task this terminal took (kit api 1.31; tasks.js paneTask); a click opens its card
+  // [#3 修 parser 的 bug 在做]: the task this terminal took (kit api 1.31; tasks.js paneTask); a click switches to 辦公室
+  // with its card open (a layout with no terminals' block to give it: the card in a window)
   taskChip(t, p, pt) {
     const x = pt.task;
     return h_flex().id(`kit-task-chip-${p.pane}`).flex_none().max_w(260).h(22).px(6).gap(5).items_center().rounded(6)
       .bg(t.surface).border_1().border_color(t.border).text_size(11).cursor_pointer()
       .hover((st) => st.bg(t.hover).border_color(t.accent))
       .on_mouse_down("left", stop)
-      .on_click((_e, cx) => { cx.stop_propagation(); openTask(pt.host, x.id); }).tooltip("這格在做的任務，按一下打開")
+      .on_click((_e, cx) => { cx.stop_propagation(); if (!toOffice({ host: pt.host, id: x.id })) openTask(pt.host, x.id); }).tooltip("這格在做的任務，按一下到辦公室打開")
       .child(div().min_w(0).truncate().text_color(t.foreground).child(x.private ? `#${x.id}（私人）` : `#${x.id} ${x.title}`))
       .child(div().flex_none().text_color(t.dim).child(STATES[x.state] ?? x.state));
   }

@@ -545,7 +545,7 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
     // 放行 (the commit hook's allow-<repo>): the Kit panel, where it is decided, not the agent that pushed
     const allow = /^allow-/.test(p.id ?? "");
     items.push({ id: `pending-${i}`, text, color: p.signed != null ? t.dim : hot ? t.ansi1 : t.blocked, hot: Boolean(hot), who: allow ? null : p.who ?? null,
-      panel: p.panel ?? (p.kind === "sign" ? "machines" : allow ? "repo" : null), answer: p.kind === "owner" && p.id && p.answer && !allow ? p : null });
+      panel: p.panel ?? (p.kind === "sign" ? "machines" : allow ? "repo" : null), answer: answerable(p) ? p : null });
   }
   for (const n of (g.nodes ?? []).filter((x) => x.limit && x.status !== "working" && !x.down)) {
     const l = n.limit, at = whenText(l.until, now);
@@ -587,8 +587,10 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
 }
 
 const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
-// a waiting item's text, and under it one button per answer it offers and 你自己決定 (kit pending answer)
-function answerBox(t, z, p, text, onAnswer) {
+// a pending you answer in one click (kit pending answer, kit api 1.27): an owner's OK, not 放行 (decided in the Kit panel)
+export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
+// a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js)
+export function answerBox(t, z, p, text, onAnswer) {
   const row = h_flex().gap(4).flex_wrap();
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { tiny: true, on: (cx) => onAnswer(p, c, cx) }));
   row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { tiny: true, on: (cx) => onAnswer(p, SELF, cx) }));

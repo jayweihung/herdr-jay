@@ -90,11 +90,11 @@ herdr-app check "$h\mods\kit" | Out-Host       # check passed
 
 **Your own layout instead of jay's**: the first time Herdr sees `mods/kit` it docks the repository panel on the right
 of the layout in use (not on Herdr's own `main`, `terminals`, `win98`: duplicate one first from the command palette).
-The panel then shows 「放進上排」: it puts the Agents and Kit buttons in the tab bar (after it on a Mac, before it where
+The panel then shows 「放進上排」: it puts the Agents and Kit buttons and the 格子｜辦公室 switch in the tab bar (after it on a Mac, before it where
 the bar draws the window buttons), both panels beside the work area, and kit's header on every pane. A layout that
-already has the Kit button but still an older kit's pieces (`kit-agents`, `kit-pane`) or a pane header that isn't
+already has the Kit button but no 格子｜辦公室 switch, or still an older kit's pieces (`kit-agents`, `kit-pane`) or a pane header that isn't
 kit's gets 「更新版面」 instead: the same, done again. Neither ever shows on a layout that is already right (jay's).
-The nodes are `kit-agents-toggle`, `kit-toggle`, `kit-panel`, `kit-agents-panel`; to arrange them by hand, these are
+The nodes are `kit-agents-toggle`, `kit-toggle`, `kit-office-toggle`, `kit-panel`, `kit-agents-panel`; to arrange them by hand, these are
 the blocks:
 自己的 layout：Herdr 第一次看到 `mods/kit` 會把倉庫面板放在右邊，面板上的「放進上排」會把按鈕和面板放好；版面裡還有舊 kit 的東西時，按「更新版面」。要自己排的話，用這些區塊：
 
@@ -104,6 +104,7 @@ the blocks:
 | its tab-bar button / Kit 按鈕 | `{ "mod": "kit", "props": { "role": "repo-toggle" } }` |
 | Agents panel | `{ "mod": "kit", "props": { "role": "agents" } }` |
 | its tab-bar button / Agents 按鈕 | `{ "mod": "kit", "props": { "role": "agents-toggle" } }` |
+| 格子｜辦公室 switch / 切換 (⌘⇧O) | `{ "mod": "kit", "props": { "role": "office-toggle" } }` (辦公室 is the layout `office`, made from the shown one at each switch) |
 | every pane's header / 每個窗格的標題列 | in the tab block: `"pane": { "header": { "content": { "mod": "kit", "props": { "role": "header" } } } }` |
 
 The roles' older names still work (`panel` = `repo`, `toggle` = `repo-toggle`, `pane` = `agent`, the popup). A role

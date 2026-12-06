@@ -47,6 +47,7 @@ export const NODES = {
   agentsToggle: "kit-agents-toggle",  // the tab-bar button of Agents (role agents-toggle)
   agents: "kit-agents-panel",         // the column that holds Agents (role agents), hidden until its button is pressed
   agentsBlock: "kit-agents",          // the block in it
+  officeToggle: "kit-office-toggle",  // the tab-bar button of the 辦公室 window (role office-toggle, office.js)
   tabsRow: "kit-tabs-row",            // a row put around a tab bar that stood in a column, so the buttons fit beside it
 };
 

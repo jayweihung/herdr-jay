@@ -1,4 +1,4 @@
-// Where the kit mod sits in a layout: two buttons in the tab bar (Agents, Kit), their panels beside the work area, kit's
+// Where the kit mod sits in a layout: three buttons in the tab bar (Agents, Kit, 辦公室), their panels beside the work area, kit's
 // header on every pane. placed() makes that from any layout with a tab bar; layoutNeeds() says whether the current one
 // still has to be changed (the repository panel's 放進上排 / 更新版面, repo.js); moveIntoBar() does it.
 import { run, layout, shared, window } from "herdr";
@@ -12,6 +12,7 @@ const REPO_NODE = { id: NODES.repo, type: "column", children: [{ id: NODES.repoB
 const AGENTS_TOGGLE = { id: NODES.agentsToggle, type: "block", content: { mod: "kit", props: { role: "agents-toggle" } }, size: { px: 66 } };
 const AGENTS_NODE = { id: NODES.agents, type: "column", children: [{ id: NODES.agentsBlock, type: "block", content: { mod: "kit", props: { role: "agents" } } }],
   size: { px: 420 }, min: 320, max: 800, hidden: true };
+const OFFICE_TOGGLE = { id: NODES.officeToggle, type: "block", content: { mod: "kit", props: { role: "office-toggle" } }, size: { px: 140 } };
 export const HEADER = { mod: "kit", props: { role: "header" } };
 // the mods an older kit had (before they became roles of this one), and the pane headers kit's header replaces:
 // Herdr's own ("pane") and the older kit's ("kit-pane")
@@ -43,10 +44,11 @@ function withKitHeaders(node) {
   return out;
 }
 
-// What the layout still needs: "missing" (no Kit button in the tab bar: 放進上排), "old" (it has one, but also an older
-// kit's mods or pane headers that aren't kit's: 更新版面), or null (nothing).
+// What the layout still needs: "missing" (no Kit button in the tab bar: 放進上排), "old" (it has one, but no 辦公室
+// button, or an older kit's mods or pane headers that aren't kit's: 更新版面), or null (nothing).
 export function layoutNeeds(root) {
   if (!find(root, NODES.repoToggle)) return "missing";
+  if (!find(root, NODES.officeToggle)) return "old";
   return contents(root).some((c) => OLD_MODS.includes(c.mod) || OTHER_HEADERS.includes(c.mod)) ? "old" : null;
 }
 
@@ -76,8 +78,8 @@ export function placed(root, buttons = Boolean(window()?.buttons)) {
   }
   const at = bar.children.findIndex((c) => c.content?.mod === "tabs");
   const copy = (n) => JSON.parse(JSON.stringify(n));
-  if (buttons) bar.children.splice(at, 0, copy(AGENTS_TOGGLE), copy(REPO_TOGGLE));
-  else bar.children.splice(at + 1, 0, copy(AGENTS_TOGGLE), copy(REPO_TOGGLE));
+  const kits = [AGENTS_TOGGLE, REPO_TOGGLE, OFFICE_TOGGLE].map(copy);
+  bar.children.splice(buttons ? at : at + 1, 0, ...kits);
   body.children.push(copy(REPO_NODE), copy(AGENTS_NODE));
   return tree;
 }

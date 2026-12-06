@@ -437,8 +437,7 @@ export class Agents {
           on: () => openOverlay({ mod: "kit", props: { role: "agents", big: true, scope: this.scope }, kind: "window", key: "kit-agents-big", width: 0.9, height: 0.85 }) }))))
       .child(alertsView(t, z, g, now, select, { nudged: this.nudged, onNudge: (w, cx) => this.nudge(g, w, cx), pending,
         // the owner's answer: kit records it and sends it to the agent that asked, on the machine it waits on
-        onAnswer: (p, text, cx) => kitAction(this, cx, { label: "回答", args: ["pending", "answer", p.id, text], msg: AGENTS_MSG, machine: p.host ?? null,
-          okText: `已回答：${text}`, after: (cx) => refreshPending(cx) }),
+        onAnswer: (p, text, cx) => this.answer(p, text, cx),
         // the Kit panel, shown if it was hidden (never hidden by a click here)
         onPanel: (panel) => {
           if (panel === "machines" || panel === "skill") setShared(KIT_TAB, panel);   // the panel shows that tab (各機器, 技能)
@@ -462,12 +461,20 @@ export class Agents {
       .when(Boolean(this.sel), (el) => el.child(this.dmBox(t, z, g)));
   }
 
-  // 任務 (tasks.js): here in 關係, and in the 辦公室 window (office.js)
-  tasksBody(t, z, now) {
+  // the owner's answer (等你同意's buttons): kit records it and sends it to the agent that asked, on the machine it waits on
+  answer(p, text, cx) {
+    kitAction(this, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
+      okText: `已回答：${text}`, after: (cx) => refreshPending(cx) });
+  }
+
+  // 任務 (tasks.js): here in 關係, and in 辦公室 (office.js), whose rows also answer their questions and whose open task
+  // is drawn beside the list, not under its row (answers)
+  tasksBody(t, z, now, answers = false) {
     const d = machinesData();
     return tasksView(t, z, taskRows(d?.rows), { loading: !d?.done, open: this.taskOpen, shown: this.taskShown, input: this.taskInput(),
       onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx),
-      office: officeRow(d?.rows), officeInput: this.officeInput(), onOffice: (cx) => this.sayOffice(cx), now });
+      office: officeRow(d?.rows), officeInput: this.officeInput(), onOffice: (cx) => this.sayOffice(cx), now,
+      ...(answers ? { asks: pendingRows(d?.rows), onAnswer: (p, text, cx) => this.answer(p, text, cx), inline: false } : {}) });
   }
 
   // 傳話: what you type goes straight into the picked agent's terminal (hc send; core queues it for one that is

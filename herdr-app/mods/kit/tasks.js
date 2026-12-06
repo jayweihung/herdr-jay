@@ -7,9 +7,10 @@
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, theme, hc, shared, setShared, openOverlay, closeOverlay } from "herdr";
+import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, focused } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs } from "./common.js";
 import { agoText, lineOf, actsOf, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
+import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
@@ -61,8 +62,9 @@ const WHY = { idle: "很久沒動靜", ask: "等你同意超過 1 小時", act: 
 
 // list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
 // input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
-// shown), officeInput: its box's InputState, onOffice(cx)
-export function tasksView(t, z, list, { loading = false, open = null, shown = null, input = null, onToggle, onSay, office = null, officeInput = null, onOffice, now = Date.now() } = {}) {
+// shown), officeInput: its box's InputState, onOffice(cx); asks: pendingRows (the 辦公室 window), each task's questions
+// with their answer buttons under its row, onAnswer(pending, text, cx); inline: the open one's card under its row
+export function tasksView(t, z, list, { loading = false, open = null, shown = null, input = null, onToggle, onSay, office = null, officeInput = null, onOffice, asks = null, onAnswer, inline = true, now = Date.now() } = {}) {
   const box = v_flex().px(10).py(4).gap(2);
   if (office) {
     box.child(div().text_size(z - 2).text_color(t.muted).child(office.tab ? `主管：${office.boss ?? "?"}（${office.tab}）` : "還沒有主管"));
@@ -86,6 +88,8 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
   const color = { new: t.muted, doing: t.working, review: t.blocked, verify: t.accent, done: t.done };
   const label = (text, bg) => div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(bg).child(text);
   const many = new Set(list.map((x) => x.where)).size > 1;   // say the machine only when there is more than one
+  const qs = new Map();   // "<host>#<task>" -> its questions you can answer here
+  for (const p of asks ?? []) if (p.task && answerable(p)) { const k = `${p.host ?? ""}#${p.task}`; qs.set(k, [...(qs.get(k) ?? []), p]); }
   for (const [channel, tasks] of groupTasks(list)) {
     box.child(div().pt(6).pb(2).text_size(z - 2).font_semibold().text_color(t.muted).child(channel === "還沒分" ? channel : `#${channel}`));
     for (const x of tasks) {
@@ -102,7 +106,10 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
           .child(`行動 ${x.acts.filter((a) => a.done).length}/${x.acts.length}`)))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now))));
-      if (isOpen) box.child(cardView(t, z, x, shown?.key === x.key ? shown : { loading: true }, input, onSay, now));
+      for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])
+        box.child(h_flex().ml(14).mb(2).px(8).py(4).rounded(6).border_1().border_color(t.blocked).text_size(z - 1.5)
+          .child(answerBox(t, z, p, String(p.what ?? "").replace(/^要你同意[：:]\s*/, ""), onAnswer)));
+      if (isOpen && inline) box.child(cardView(t, z, x, shown?.key === x.key ? shown : { loading: true }, input, onSay, now));
     }
   }
   return box;
@@ -153,6 +160,55 @@ export function paneTask(rows, machine, term) {
 }
 export const openTask = (host, id, msg = null) =>
   openOverlay({ kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host, id, ...(msg ? { msg } : {}) }, width: 420, height: 0.7 });
+// ---------- 辦公室, the office layout (office.js): 格子 <-> 辦公室 in the same window ----------
+export const OFFICE = "office";          // the layout's name
+const BACK = "kit.office.back";          // the grid layout 辦公室 was entered from
+export const OPEN = "kit.office.open";   // { host, id }: the task open in 辦公室, kept across switches
+
+// a grid layout -> the office layout: its terminals' block (content.tab) replaced by the office view; null: it has none
+export function officeTree(root) {
+  const tree = JSON.parse(JSON.stringify(root ?? {}));
+  let done = false;
+  const walk = (n) => (n.children ?? []).forEach((c, i) => {
+    if (done) return;
+    if (c.content?.tab != null) { n.children[i] = { id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } }, ...(c.size ? { size: c.size } : {}) }; done = true; }
+    else walk(c);
+  });
+  walk(tree);
+  return done ? tree : null;
+}
+// the task the focused terminal took (the header's chip), as { host, id }; null: none
+function focusedTask() {
+  const term = focused()?.terminal;
+  if (!term) return null;
+  const pt = paneTask(machinesData()?.rows, term.includes("/") ? term.split("/")[0] : null, term);
+  return pt?.task ? { host: pt.host, id: pt.task.id } : null;
+}
+// 格子 -> 辦公室 (task: the one to open there, else the focused terminal's, else the one open last time). The commands
+// queue in order, so the layout set is the office one even though this copy goes with the switch.
+export function toOffice(task = focusedTask()) {
+  const now = shared("layout");
+  if (now === OFFICE) return true;
+  const tree = officeTree(layout());
+  if (!tree) return false;
+  setShared(BACK, now);
+  if (task) setShared(OPEN, task);
+  if ((layouts() ?? []).includes(OFFICE)) run("layout.switch", { name: OFFICE });
+  else run("layout.clone", { name: now, as: OFFICE });   // the first time: the grid's look and clicks too
+  run("layout.set", { layout: tree });
+  return true;
+}
+// 辦公室 -> 格子: the layout it came from (else jay, else the first other), its open task's terminal focused
+export function toGrid() {
+  const names = layouts() ?? [], back = shared(BACK);
+  const name = [back, "jay"].find((n) => typeof n === "string" && n !== OFFICE && names.includes(n)) ?? names.find((n) => n !== OFFICE);
+  if (!name) return;
+  run("layout.switch", { name });
+  const o = shared(OPEN), x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
+  if (x?.tabs?.[0]) run("pane.focus", { terminal: x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0] });
+}
+export const switchOffice = () => (shared("layout") === OFFICE ? toGrid() : toOffice());
+
 // props: { host, term (its terminal), address (hc's), name }
 export const openNewTask = (target) => openOverlay({ kind: "dialog", modal: true, mod: "kit", props: { role: "newtask", ...target }, width: 420, height: 170 });
 // kit task new --json -- <text> on that machine -> { id } or { error }

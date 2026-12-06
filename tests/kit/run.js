@@ -88,7 +88,8 @@ globalThis.__stubs = {
   openOverlay: (o) => { H.overlays.push(o); return "o1"; }, closeOverlay: (id) => { H.closed.push(id); }, notify: (n) => H.notes.push(n),
   // the keys (keys.json kit.<command>) a test gives in H.commands; none left: the loop ends, as when its copy closes
   nextCommand: async () => { if (H.commands?.length) return H.commands.shift(); throw new Error("no command"); },
-  panes: () => H.panes, spaces: () => H.spaces, machines: () => H.machines, agents: () => H.agents ?? [], terminals: () => H.terminals ?? [], focused: () => null,
+  panes: () => H.panes, spaces: () => H.spaces, machines: () => H.machines, agents: () => H.agents ?? [], terminals: () => H.terminals ?? [], focused: () => H.focused ?? null,
+  layouts: () => H.layoutNames ?? ["main", "jay"],
 };
 
 // Load the mod (every .js in its folder, side by side in a temp folder) with its imports swapped for the stubs.
@@ -135,6 +136,7 @@ function fresh() {
   H.store = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
+  H.layoutNames = null; H.focused = null;
   delete globalThis.__stubs.nextDrop;   // an older Herdr: no drag API
   timers.length = 0; skew = 0;
   for (const k of ["kit.agents.open", "kit.agents.sel"]) localStorage.removeItem(k);   // what the last test left open
@@ -785,7 +787,7 @@ test("context window: the bar, the shares, the footer line, the chip's numbers (
 // roles
 test("roles: each part by props.role, the older names too; no role: a header on a pane, else the repository; a misspelled one: a card", async (M) => {
   const { main } = M;
-  for (const r of ["repo", "repo-toggle", "agent", "space", "editor", "agents", "agents-toggle", "header", "context", "office-say", "office"]) assert.equal(main.roleOf({ role: r }), r);
+  for (const r of ["repo", "repo-toggle", "agent", "space", "editor", "agents", "agents-toggle", "header", "context", "office-say", "office", "office-toggle"]) assert.equal(main.roleOf({ role: r }), r);
   assert.deepEqual(["panel", "toggle", "pane"].map((r) => main.roleOf({ role: r })), ["repo", "repo-toggle", "agent"]);
   assert.equal(main.roleOf({ pane: "p1", terminal: "t1" }), "header");
   assert.equal(main.roleOf({ role: "header", pane: "p1", terminal: "t1" }), "header");
@@ -1374,11 +1376,11 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   H.calls = [];
   H.clicks["kit-graph-answer-up-1"]({}, cx); await settle();
   const c = kitCalls("pending");
-  assert.deepEqual(c.map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "先不要"]]]);
+  assert.deepEqual(c.map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "先不要"]]]);
   assert.match(render(v), /已回答：先不要/);
   H.calls = [];
   H.clicks["kit-graph-answer-up-self"]({}, cx); await settle();
-  assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-4), ["pending", "answer", "up", "照 decide-yourself 規則自己決定，做完說一聲"]);
+  assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-6), ["pending", "answer", "up", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]);
 });
 test("關係 任務 (kit api 1.28): every machine's task cards grouped by channel; a click opens one (kit task show there), say a line (kit task say there); private and older kits", async (M) => {
   const { tasksOf, taskRows } = M.machines;
@@ -1539,6 +1541,12 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   assert.match(render(head), /#7 別台的/, "another machine's pane: that machine's tasks");
   H.clicks["kit-task-chip-p3"]({}, cx);
   assert.equal(H.overlays.at(-1).props.host, "box");
+  // a grid layout (a terminals' block to give): the chip switches to 辦公室 with that task open, no window
+  H.layout = gridLayout(); H.store.layout = "jay"; H.runs = []; const opened = H.overlays.length;
+  H.clicks["kit-task-chip-p3"]({}, cx);
+  assert.deepEqual(H.store["kit.office.open"], { host: "box", id: 7 }); assert.deepEqual(H.runs.map((r) => r[0]), ["layout.clone", "layout.set"]);
+  assert.equal(H.overlays.length, opened);
+  H.layout = { id: "root", children: [] };
   // the window: the card read on its machine, a line said there
   const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await settle();
   out = render(w);
@@ -1582,7 +1590,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   out = render(head);
   assert.doesNotMatch(out, /#3|開成任務/);
 });
-test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: the Agents button), kit.office-window shows / hides the 任務 window", async (M) => {
+test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: the Agents button)", async (M) => {
   fresh(); fakeKit({ api: "1.31" });
   const said = [], base = H.answer;
   let sayAnswer = { id: 9, boss: "boss", tab: "t3", sent: true };
@@ -1623,25 +1631,82 @@ test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: t
   out = render(old);
   assert.match(out, /這台 kit 要 0\.26\.0 才能交給主管/); assert.ok(!H.clicks["kit-office-send"]);
   await old.close(cx);
-  // the window: kept, its own key; the 任務 view (主管, 交給主管, 卡住的) as 關係 has it; the key again hides it
+  await settle();
+});
+// a grid layout as jay's: the tab bar with kit's buttons, the terminals' block (with kit's pane header), a side panel
+const gridLayout = () => ({ id: "root", type: "row", children: [{ id: "sidebar", type: "column", children: [{ id: "spaces", type: "block", content: { mod: "spaces" } }] },
+  { id: "work", type: "column", children: [
+    { id: "tabs-row", type: "row", children: [{ id: "tabs", type: "block", content: { mod: "tabs" } }, { id: "kit-office-toggle", type: "block", content: { mod: "kit", props: { role: "office-toggle" } } }] },
+    { id: "work-body", type: "row", children: [{ id: "main", type: "block", content: { tab: "active", pane: { header: { content: { mod: "kit", props: { role: "header" } } } } }, size: { weight: 1 } },
+      { id: "kit-panel", type: "column", hidden: true, children: [{ id: "kit", type: "block", content: { mod: "kit" } }] }] }] }] });
+test("辦公室 in the same window: 格子｜辦公室 (and ⌘⇧O) switch layouts; office is the grid with its terminals' block given to the office view; back to the layout it came from", async (M) => {
+  const { officeTree, OFFICE } = M.tasks;
+  const grid = gridLayout(), tree = officeTree(grid);
+  assert.deepEqual(tree.children[1].children[1].children.map((c) => c.id), ["kit-office", "kit-panel"]);
+  assert.deepEqual(tree.children[1].children[1].children[0], { id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } }, size: { weight: 1 } });
+  assert.deepEqual(tree.children[0], grid.children[0], "the sidebar as it was"); assert.deepEqual(tree.children[1].children[0], grid.children[1].children[0], "the top bar too");
+  assert.equal(officeTree({ id: "root", children: [{ id: "x", type: "block", content: { mod: "files" } }] }), null, "no terminals' block: nothing to give");
+  assert.ok(grid.children[1].children[1].children[0].content.tab, "the grid itself untouched");
   fresh(); fakeKit({ api: "1.31" });
-  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
-  assert.deepEqual(H.overlays.map((o) => [o.props.role, o.kind, o.key, o.keep, o.width, o.height]), [["office", "window", "kit-office", true, 0.45, 0.8]]);
   const now = Date.now();
-  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [],
-    tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now, at: now, private: false }]),
-    office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "ask", since: now, text: "x" }] }] };
-  H.props = { role: "office", overlay: "o2" };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.31", hasStatus: true, pending: [],
+    tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: ["t7"], since: now, at: now, private: false }]) }] };
+  // the first time: the grid cloned as office (its look and clicks), then the office tree set on it; the focused terminal's task kept to open
+  H.layout = grid; H.store.layout = "mine"; H.layoutNames = ["main", "jay", "mine"]; H.focused = { terminal: "srv/t7" };
+  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.deepEqual(H.runs, [["layout.clone", { name: "mine", as: "office" }], ["layout.set", { layout: tree }]]);
+  assert.deepEqual(H.store["kit.office.open"], { host: "srv", id: 5 });
+  // later: switched to (it is there), the tree made again from the grid shown
+  H.runs = []; H.layoutNames.push("office"); H.focused = null;
+  const b = view(M, { role: "office-toggle" });
+  let out = render(b);
+  assert.match(out, /格子\n辦公室/); assert.doesNotMatch(out, /辦公室\n\d/, "nothing waits: no number");
+  H.clicks["toggle-kit-office"]({}, cx);
+  assert.deepEqual(H.runs, [["layout.switch", { name: "office" }], ["layout.set", { layout: tree }]]);
+  assert.ok(!H.clicks["toggle-kit-grid"], "格子 is the one shown: not a button");
+  // in office: 格子 goes back to the layout it came from, to the open task's terminal
+  H.runs = []; H.store.layout = OFFICE; H.layout = tree;
+  render(b); assert.ok(!H.clicks["toggle-kit-office"]);
+  H.clicks["toggle-kit-grid"]({}, cx);
+  assert.deepEqual(H.runs, [["layout.switch", { name: "mine" }], ["pane.focus", { terminal: "srv/t7" }]]);
+  // ⌘⇧O in office does the same; a grid layout gone: jay
+  H.runs = []; H.layoutNames = ["main", "jay", "office"];
+  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.deepEqual(H.runs[0], ["layout.switch", { name: "jay" }]);
+  // a pane header's task chip: to office with that task
+  H.runs = []; H.store.layout = "jay"; H.layout = grid; H.store["kit.office.open"] = null;
+  M.tasks.toOffice({ host: null, id: 3 });
+  assert.deepEqual(H.store["kit.office.open"], { host: null, id: 3 }); assert.equal(H.runs[0][0], "layout.switch");
+});
+test("辦公室: the number of things waiting on 辦公室; the task kept open on the right, not under its row; rows answer their questions in one click", async (M) => {
+  fresh(); fakeKit({ api: "1.31" });
+  const now = Date.now();
+  const own = (id, task, choices) => ({ kind: "owner", id, what: `要你同意：${id} 要上嗎`, since: now - 60000, machine: "q", task, choices });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.31", hasStatus: true, pending: [own("up", 5, ["升", "先不要"]), own("other", null, [])],
+      tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now, at: now, private: false, asks: [{ id: "up" }] }]) },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [{ kind: "sign", name: "lib", what: "等核准" }],
+      tasks: M.machines.tasksOf([{ id: 5, title: "這台的 #5", state: "new", agents: [], tabs: [], since: now, at: now, private: false }]), office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+  assert.match(render(view(M, { role: "office-toggle" })), /辦公室\n3/, "two asks on srv and a signature here");
+  H.store["kit.office.open"] = { host: "srv", id: 5 };
+  H.props = { role: "office" };
   const w = view(M, H.props); await settle();
-  out = render(w);
-  for (const x of ["辦公室", "主管：boss（t3）", "交給主管", "卡住的", "#5 修 CI"]) assert.ok(out.includes(x), x);
-  H.clicks["kit-task-here#5"]({}, cx); await settle();
-  assert.equal(w.part.taskOpen, "here#5", "a card opens in place");
-  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
-  assert.deepEqual(H.closed, ["o2"], "the key again: hidden");
+  let out = render(w);
+  for (const x of ["辦公室", "主管：boss（t3）", "交給主管"]) assert.ok(out.includes(x), x);
+  assert.equal(w.part.taskOpen, "m:srv#5", "the one kept open");
+  assert.ok(out.indexOf("修 CI") < out.indexOf("up 要上嗎") && out.indexOf("up 要上嗎") < out.indexOf("這台的 #5"), "the question under its own task's row, not this computer's #5");
+  assert.ok(out.indexOf("這台的 #5") < out.lastIndexOf("關掉"), "the card after the whole list: on the right, not under its row");
+  assert.ok(H.clicks["kit-office-card-close"], "the card on the right has 關掉");
+  assert.doesNotMatch(out, /other 要上嗎/, "not on a task: not on a row");
+  assert.deepEqual(Object.keys(H.clicks).filter((k) => k.startsWith("kit-graph-answer-")).sort(), ["kit-graph-answer-up-0", "kit-graph-answer-up-1", "kit-graph-answer-up-self"]);
+  H.calls = [];
+  H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("pending").filter((c) => c.argv.includes("answer")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "升"]]]);
+  assert.match(render(w), /已回答：升/);
+  assert.ok(kitCalls("status").length > 0, "read again after the answer");
+  render(w); H.clicks["kit-office-card-close"]({}, cx);
+  assert.equal(H.store["kit.office.open"], null, "closed: none kept");
   await w.close(cx);
-  H.commands = ["office-window"]; view(M, { role: "agents-toggle" }); await settle();
-  assert.equal(H.overlays.length, 2, "closed: the key opens it again");
 });
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
@@ -3697,18 +3762,18 @@ const userLayout = (paneHeader = { content: { mod: "pane" } }) => ({ id: "root",
   { id: "bar", type: "row", children: [{ id: "tabs", type: "block", content: { mod: "tabs" }, size: { weight: 1 } }], size: { px: 42 } },
   { id: "body", type: "row", children: [{ id: "main", type: "block", content: { tab: "active", pane: { header: paneHeader } } },
     { id: "old-agents", type: "column", children: [{ id: "x", type: "block", content: { mod: "kit-agents" } }] }] }] });
-test("放進上排: Agents and Kit buttons after the tab bar (Mac) or before it (window buttons in the bar); kit's pane headers; old mods gone", ({ layout: panel }) => {
+test("放進上排: Agents, Kit and 辦公室 buttons after the tab bar (Mac) or before it (window buttons in the bar); kit's pane headers; old mods gone", ({ layout: panel }) => {
   let t = panel.placed(userLayout(), false);
   const bar = t.children[0], body = t.children[1];
-  assert.deepEqual(bar.children.map((c) => c.id), ["tabs", "kit-agents-toggle", "kit-toggle"]);
-  assert.deepEqual(bar.children.slice(1).map((c) => c.content), [{ mod: "kit", props: { role: "agents-toggle" } }, { mod: "kit", props: { role: "repo-toggle" } }]);
+  assert.deepEqual(bar.children.map((c) => c.id), ["tabs", "kit-agents-toggle", "kit-toggle", "kit-office-toggle"]);
+  assert.deepEqual(bar.children.slice(1).map((c) => c.content), [{ mod: "kit", props: { role: "agents-toggle" } }, { mod: "kit", props: { role: "repo-toggle" } }, { mod: "kit", props: { role: "office-toggle" } }]);
   assert.deepEqual(body.children.map((c) => c.id), ["main", "kit-panel", "kit-agents-panel"]);
   assert.deepEqual(body.children[2].children[0].content, { mod: "kit", props: { role: "agents" } });
   assert.equal(body.children[2].hidden, true);
   assert.deepEqual(body.children[0].content.pane.header.content, { mod: "kit", props: { role: "header" } });
   assert.doesNotMatch(JSON.stringify(t), /kit-pane"|"kit-agents"\}/);
   t = panel.placed(userLayout({ content: { mod: "kit-pane" } }), true);
-  assert.deepEqual(t.children[0].children.map((c) => c.id), ["kit-agents-toggle", "kit-toggle", "tabs"]);
+  assert.deepEqual(t.children[0].children.map((c) => c.id), ["kit-agents-toggle", "kit-toggle", "kit-office-toggle", "tabs"]);
   assert.deepEqual(t.children[1].children[0].content.pane.header.content, { mod: "kit", props: { role: "header" } });
   // a tab bar in a column (Herdr's own layouts): a row around it, its size kept
   const col = { id: "root", type: "column", children: [{ id: "status", type: "block", content: { mod: "status" } },
@@ -3716,7 +3781,7 @@ test("放進上排: Agents and Kit buttons after the tab bar (Mac) or before it 
   t = panel.placed(col, false);
   const row = t.children[1];
   assert.equal(row.id, "kit-tabs-row"); assert.deepEqual(row.size, { px: 42 });
-  assert.deepEqual(row.children.map((c) => c.id), ["tabs", "kit-agents-toggle", "kit-toggle"]);
+  assert.deepEqual(row.children.map((c) => c.id), ["tabs", "kit-agents-toggle", "kit-toggle", "kit-office-toggle"]);
   // placed again: not twice
   const again = panel.placed(t, false);
   assert.equal(JSON.stringify(again).split('"kit-toggle"').length - 1, 1);
@@ -3739,6 +3804,11 @@ test("更新版面: a layout with Kit's button but an older kit's kit-pane / kit
   const agentsOnly = JSON.parse(JSON.stringify(current));
   agentsOnly.children[0].children[1].content = { mod: "kit-agents", props: { role: "toggle" } };
   assert.equal(layoutNeeds(agentsOnly), "old");
+  // Agents and Kit there, no 辦公室 button (a layout placed before kit mod 1.35): 更新版面 puts it in
+  const noOffice = JSON.parse(JSON.stringify(current));
+  noOffice.children[0].children = noOffice.children[0].children.filter((c) => c.id !== "kit-office-toggle");
+  assert.equal(layoutNeeds(noOffice), "old");
+  assert.deepEqual(placed(noOffice, false).children[0].children.map((c) => c.id), ["tabs", "kit-agents-toggle", "kit-toggle", "kit-office-toggle"]);
   // the repository panel: 更新版面, and pressing it sets the layout placed() makes
   fresh(); fakeKit(); H.layout = old; H.window = { platform: "macos" };
   H.store.layout = "mine";
@@ -3757,7 +3827,7 @@ test("更新版面: a layout with Kit's button but an older kit's kit-pane / kit
 
 // the files around the mod
 test("layouts: jay.json and jay-win.json are JSON, use mod kit with its roles; buttons right of the tabs (Mac), left (Windows)", () => {
-  for (const [f, order] of [["jay.json", ["tabs", "kit-agents-toggle", "kit-toggle", "gerrit-toggle", "trend-toggle"]], ["jay-win.json", ["kit-agents-toggle", "kit-toggle", "gerrit-toggle", "trend-toggle", "tabs"]]]) {
+  for (const [f, order] of [["jay.json", ["tabs", "kit-agents-toggle", "kit-toggle", "kit-office-toggle", "gerrit-toggle", "trend-toggle"]], ["jay-win.json", ["kit-agents-toggle", "kit-toggle", "kit-office-toggle", "gerrit-toggle", "trend-toggle", "tabs"]]]) {
     const text = readFileSync(join(ROOT, "herdr-app", "layouts", f), "utf8");
     const l = JSON.parse(text);
     assert.doesNotMatch(text, /"mod": "kit-(agents|pane|panel)"/, f);
@@ -3767,6 +3837,7 @@ test("layouts: jay.json and jay-win.json are JSON, use mod kit with its roles; b
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
     assert.deepEqual(byId["kit-agents-toggle"].content, { mod: "kit", props: { role: "agents-toggle" } }, f);
     assert.deepEqual(byId["kit-toggle"].content, { mod: "kit", props: { role: "repo-toggle" } }, f);
+    assert.deepEqual(byId["kit-office-toggle"].content, { mod: "kit", props: { role: "office-toggle" } }, f);
     assert.deepEqual(byId.kit.content, { mod: "kit" }, f);
     assert.deepEqual(byId["kit-agents"].content, { mod: "kit", props: { role: "agents" } }, f);
     assert.deepEqual(byId.main.content.pane.header.content, { mod: "kit", props: { role: "header" } }, f);

@@ -787,7 +787,7 @@ test("context window: the bar, the shares, the footer line, the chip's numbers (
 // roles
 test("roles: each part by props.role, the older names too; no role: a header on a pane, else the repository; a misspelled one: a card", async (M) => {
   const { main } = M;
-  for (const r of ["repo", "repo-toggle", "agent", "space", "editor", "agents", "agents-toggle", "header", "context", "office-say", "office", "office-toggle"]) assert.equal(main.roleOf({ role: r }), r);
+  for (const r of ["repo", "repo-toggle", "agent", "space", "editor", "agents", "agents-toggle", "header", "context", "office-say", "office", "office-nav", "office-toggle"]) assert.equal(main.roleOf({ role: r }), r);
   assert.deepEqual(["panel", "toggle", "pane"].map((r) => main.roleOf({ role: r })), ["repo", "repo-toggle", "agent"]);
   assert.equal(main.roleOf({ pane: "p1", terminal: "t1" }), "header");
   assert.equal(main.roleOf({ role: "header", pane: "p1", terminal: "t1" }), "header");
@@ -1476,13 +1476,22 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   const show = kitCalls("task");
   assert.deepEqual(show.map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "show", "3", "--json"]]], "on the card's machine");
   out = render(v);
-  assert.match(out, /目標：parser 不再當掉/); assert.match(out, /開了這張：修 parser 的 bug/); assert.match(out, /接下了/); assert.match(out, /你/);
-  assert.match(out, /#1 寫測試\ndev\n做完/); assert.match(out, /#2 改 parser\n#3 上線/, "no agent, no wait: nothing"); assert.match(out, /#3 上線\nops\n等 #2\n/, "waits only on the undone");
-  assert.ok(out.indexOf("#3 上線") < out.indexOf("開了這張"), "acts above the talk");
-  assert.match(out, /記下行動：上線/); assert.match(out, /行動做完：寫測試/); assert.match(out, /行動 #3 可以開始了/);
+  // the card (the office plan's 畫面 4-1): labelled rows, acts with ✓ and who they wait for, then the talk folded to its last 6 lines
+  assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.match(out, /還沒寫\n怎麼證明/, "no verify yet: said");
+  assert.match(out, /✓\n1 寫測試\ndev\n/); assert.match(out, /○\n2 改 parser\n○\n3 上線/, "no agent, no wait: nothing"); assert.match(out, /3 上線\nops\n等 2\n/, "waits only on the undone");
+  assert.match(out, /行動 1\/3\n/, "the acts' row says done/total");
   assert.match(out, /#1 parser 怎麼拆 · dev、ops · 回了 1\/2\n進行中/); assert.match(out, /#2 要不要先上線 · ops · 回了 1\/1\n已結論/);
-  assert.ok(out.indexOf("會議") < out.indexOf("#1 寫測試") && out.indexOf("#1 parser") < out.indexOf("行動\n"), "meetings above the acts");
+  assert.ok(out.indexOf("1 寫測試") < out.indexOf("#1 parser") && out.indexOf("#1 parser") < out.indexOf("討論串"), "acts, then meetings, then the talk");
+  assert.match(out, /先修再上線\n決定/, "the meetings' conclusions: 決定");
+  assert.match(out, /記下行動：上線/); assert.match(out, /行動做完：寫測試/); assert.match(out, /行動 #3 可以開始了/);
   assert.match(out, /開會：parser 怎麼拆（dev、ops）/); assert.match(out, /會議結論：先修再上線/);
+  assert.doesNotMatch(out, /開了這張/, "folded: the first lines wait behind 看全部");
+  assert.match(out, /看全部（8）/);
+  H.clicks["kit-task-all-m:srv#3"]({}, cx);
+  out = render(v);
+  assert.match(out, /開了這張：修 parser 的 bug/); assert.match(out, /接下了/); assert.match(out, /收起/);
+  H.clicks["kit-task-all-m:srv#3"]({}, cx);
+  assert.ok(out.indexOf("3 上線") < out.indexOf("開了這張"), "acts above the talk");
   H.calls = [];
   v.part.taskInput().set_value("記得補測試");
   H.clicks["kit-task-say-m:srv#3"]({}, cx); await settle();
@@ -1607,7 +1616,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   // the window: the card read on its machine, a line said there
   const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await settle();
   out = render(w);
-  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /目標：parser 不再當掉/); assert.match(out, /還沒有人說話/);
+  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /parser 不再當掉\n還沒寫\n怎麼證明/); assert.match(out, /還沒有人說話/);
   w.part.input.set_value("-補測試"); H.clicks["kit-task-say-here#3"]({}, cx); await settle();
   assert.ok(kitCalls("task").some((c) => c.argv.slice(1).join(" ") === "task say 3 --json -- -補測試"));
   assert.match(render(w), /記在任務 #3 了（送給 t1）/);
@@ -1701,7 +1710,21 @@ test("辦公室 in the same window: 格子｜辦公室 (and ⌘⇧O) switch layo
   const grid = gridLayout(), tree = officeTree(grid);
   assert.deepEqual(tree.children[1].children[1].children.map((c) => c.id), ["kit-office", "kit-panel"]);
   assert.deepEqual(tree.children[1].children[1].children[0], { id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } }, size: { weight: 1 } });
-  assert.deepEqual(tree.children[0], grid.children[0], "the sidebar as it was"); assert.deepEqual(tree.children[1].children[0], grid.children[1].children[0], "the top bar too");
+  // the whole window turns: the sidebar's lists become the office's own left column, the panels beside it are hidden
+  assert.deepEqual(tree.children[0].children, [{ id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } }]);
+  assert.deepEqual(tree.children[1].children[0], grid.children[1].children[0], "the top bar as it was");
+  const jay = officeTree({ id: "root", type: "row", children: [
+    { id: "sidebar", type: "column", children: [{ id: "brand", type: "block", content: { mod: "workspace-chrome" } },
+      { id: "sidebar-lists", type: "column", children: [{ id: "spaces", type: "block", content: { mod: "spaces" }, size: { weight: 1 } }, { id: "agents", type: "block", content: { mod: "agents" }, size: { weight: 1 } }] }] },
+    { id: "work", type: "column", children: [{ id: "tabs", type: "block", content: { mod: "tabs" } },
+      { id: "work-body", type: "row", children: [{ id: "main", type: "block", content: { tab: "active" } }, { id: "other-panel", type: "column", children: [] }] },
+      { id: "status", type: "block", content: { mod: "workspace-status" } }] }] });
+  assert.deepEqual(jay.children[0].children.map((c) => c.id), ["brand", "sidebar-lists"], "the brand stays");
+  assert.deepEqual(jay.children[0].children[1].children.map((c) => c.id), ["kit-office-nav"], "Herdr's spaces and agents lists out, the office's in");
+  assert.equal(jay.children[1].children[1].children[1].hidden, true, "another mod's panel beside it: hidden (its button shows it again)");
+  assert.ok(!jay.children[1].children[0].hidden && !jay.children[1].children[2].hidden, "bars above and below: not hidden");
+  const bare = officeTree({ id: "root", type: "column", children: [{ id: "tabs", type: "block", content: { mod: "terminals-bar" } }, { id: "main", type: "block", content: { tab: "active" } }] });
+  assert.ok(!bare.children[0].hidden, "a bar in a column with it: kept"); assert.equal(JSON.stringify(bare).includes("office-nav"), false, "no sidebar: no left column");
   assert.equal(officeTree({ id: "root", children: [{ id: "x", type: "block", content: { mod: "files" } }] }), null, "no terminals' block: nothing to give");
   assert.ok(grid.children[1].children[1].children[0].content.tab, "the grid itself untouched");
   fresh(); fakeKit({ api: "1.31" });
@@ -1735,35 +1758,112 @@ test("辦公室 in the same window: 格子｜辦公室 (and ⌘⇧O) switch layo
   M.tasks.toOffice({ host: null, id: 3 });
   assert.deepEqual(H.store["kit.office.open"], { host: null, id: 3 }); assert.equal(H.runs[0][0], "layout.switch");
 });
-test("辦公室: the number of things waiting on 辦公室; the task kept open on the right, not under its row; rows answer their questions in one click", async (M) => {
+test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column changes the middle; 首頁 等你 → 在做 → 卡住 with 主管早報; 任務 by state with channel chips; a channel; a role; any row opens the card on the right, Esc closes it", async (M) => {
   fresh(); fakeKit({ api: "1.31" });
-  const now = Date.now();
-  const own = (id, task, choices) => ({ kind: "owner", id, what: `要你同意：${id} 要上嗎`, since: now - 60000, machine: "q", task, choices });
+  const now = Date.now(), MIN = 60000;
+  const own = (id, task, choices, since) => ({ kind: "owner", id, what: `要你同意：${id} 要上嗎`, since, machine: "q", task, choices });
+  const card = (x) => ({ title: "", channel: null, state: "doing", agents: [], tabs: [], since: now, at: now, private: false, ...x });
+  const base = H.answer;
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ id: 5, title: "修 CI", goal: "CI 綠", verify: "重跑三次都綠",
+      acts: [{ k: 1, text: "找出哪步紅", agent: "ci", after: [], done: true }, { k: 2, text: "修好", agent: "ci", after: [1], done: false }], meets: [],
+      thread: Array.from({ length: 9 }, (_, i) => ({ at: now - (9 - i) * MIN, kind: "fyi", tab: "t7", text: `第 ${i + 1} 句` })) }), stderr: "" };
+    return base(argv, on);
+  };
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
-    { key: "m:srv", machine: "srv", state: "ok", api: "1.31", hasStatus: true, pending: [own("up", 5, ["升", "先不要"]), own("other", null, [])],
-      tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now, at: now, private: false, asks: [{ id: "up" }] }]) },
-    { key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [{ kind: "sign", name: "lib", what: "等核准" }],
-      tasks: M.machines.tasksOf([{ id: 5, title: "這台的 #5", state: "new", agents: [], tabs: [], since: now, at: now, private: false }]), office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.31", hasStatus: true, pending: [own("up", 5, ["升", "先不要"], now - 5 * MIN), own("other", null, [], now - 90 * MIN)],
+      tasks: M.machines.tasksOf([card({ id: 5, title: "修 CI", channel: "herdr", tabs: ["t7"], asks: [{ id: "up" }], last: { at: now - MIN, kind: "fyi", tab: "t7", text: "等 CI（a3f91c2）" } })]) },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [{ kind: "sign", name: "lib", what: "lib 有 1 個新 commit 等核准", since: now - 30 * MIN }],
+      tasks: M.machines.tasksOf([card({ id: 5, title: "這台的 #5", channel: "qt-app", tabs: ["t3"] }), card({ id: 6, title: "K 線頁手勢", channel: "qt-app", state: "review", agents: ["front"], last: { at: now - MIN, kind: "fyi", agent: "front", text: "送審了（7c2e1d4）" } }),
+        card({ id: 7, title: "成交量對不齊", state: "new", meets: [{ m: 1, topic: "怎麼修", with: ["front"], open: true }], agents: ["boss"] }),
+        card({ id: 8, title: "還沒人接的", channel: "qt-app", state: "new" })]),
+      office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "idle", since: now - 3 * 60 * MIN, text: "x" }] }] };
+  H.spaces = [{ id: "s1", name: "web", tabs: [{ id: "tab1", name: "主管", named: true }] }, { id: "s2", name: "srv", machine: "srv", tabs: [{ id: "tab2", name: "ci", named: true }] }];
+  H.agents = [{ address: "t3", tab: "tab1", space_name: "web", status: "working", title: "boss" }, { address: "srv/t7", tab: "tab2", space_name: "srv", status: "blocked", title: "ci" }];
+  H.store["kit.note.v1"] = { "x|t3": { text: "排早報；下一步巡邏" } };
   assert.match(render(view(M, { role: "office-toggle" })), /辦公室\n3/, "two asks on srv and a signature here");
-  H.store["kit.office.open"] = { host: "srv", id: 5 };
+  // the left column
+  const nav = view(M, { role: "office-nav" });
+  let out = render(nav);
+  for (const x of ["首頁", "任務", "# herdr", "# qt-app", "還沒分", "主管", "ci"]) assert.ok(out.includes(x), x);
+  assert.ok(out.indexOf("# herdr") < out.indexOf("# qt-app") && out.indexOf("# qt-app") < out.indexOf("還沒分"), "channels by name, 還沒分 last");
+  // 首頁 (nothing picked yet)
+  H.store["kit.office.open"] = null; H.layout = { id: "root", children: [{ id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } } }] };
   H.props = { role: "office" };
   const w = view(M, H.props); await settle();
-  let out = render(w);
-  for (const x of ["辦公室", "主管：boss（t3）", "交給主管"]) assert.ok(out.includes(x), x);
-  assert.equal(w.part.taskOpen, "m:srv#5", "the one kept open");
-  assert.ok(out.indexOf("修 CI") < out.indexOf("up 要上嗎") && out.indexOf("up 要上嗎") < out.indexOf("這台的 #5"), "the question under its own task's row, not this computer's #5");
-  assert.ok(out.indexOf("這台的 #5") < out.lastIndexOf("關掉"), "the card after the whole list: on the right, not under its row");
-  assert.ok(H.clicks["kit-office-card-close"], "the card on the right has 關掉");
-  assert.doesNotMatch(out, /other 要上嗎/, "not on a task: not on a row");
-  assert.deepEqual(Object.keys(H.clicks).filter((k) => k.startsWith("kit-graph-answer-")).sort(), ["kit-graph-answer-up-0", "kit-graph-answer-up-1", "kit-graph-answer-up-self"]);
+  out = render(w);
+  assert.match(out, /首頁\n\d+\/\d+ 星期. \d\d:\d\d/, "首頁 and the date"); assert.match(out, /跟主管說…\n⌘K/);
+  const at = (x) => { const i = out.indexOf(x); assert.ok(i >= 0, x); return i; };
+  assert.ok(at("等你 3") < at("在做 4") && at("在做 4") < at("卡住 1"), "等你 → 在做 → 卡住");
+  assert.ok(at("other 要上嗎") < at("lib 有 1 個新 commit") && at("lib 有 1 個新 commit") < at("up 要上嗎"), "oldest first");
+  assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-office-sign-lib"], "buttons on their rows: answer, 到 Kit 簽");
+  assert.match(out, /#5 修 CI · srv · 5 分鐘前/, "under a question: its task, where, since when");
+  assert.ok(at("# herdr") < out.lastIndexOf("修 CI") && out.lastIndexOf("修 CI") < at("# qt-app") && at("# qt-app") < at("K 線頁手勢"), "在做 by project");
+  assert.match(out, /K 線頁手勢\nfront\n送審了（7c2e1d4）/, "a short state: its last line"); assert.match(out, /修 CI\nci\n等你 1 題/, "one with questions: those first"); assert.match(out, /還有 1 件新的沒人接 → 任務/);
+  assert.match(out, /#5 這台的 #5\n巡邏：很久沒動靜/);
+  assert.match(out, /主管早報/); assert.match(out, /要你按 3 題（左邊最上面）。/); assert.match(out, /巡邏發現：#5 很久沒動靜/); assert.match(out, /主管在做：排早報；下一步巡邏/);
+  assert.ok(!H.clicks["kit-office-go-home"], "the left column is there: no 首頁 / 任務 buttons up here");
+  H.clicks["kit-office-say-open"]({}, cx);
+  assert.equal(H.overlays.at(-1).props.role, "office-say", "跟主管說… is ⌘K's dialog");
+  // an answer from its row
   H.calls = [];
   H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending").filter((c) => c.argv.includes("answer")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "升"]]]);
   assert.match(render(w), /已回答：升/);
-  assert.ok(kitCalls("status").length > 0, "read again after the answer");
-  render(w); H.clicks["kit-office-card-close"]({}, cx);
-  assert.equal(H.store["kit.office.open"], null, "closed: none kept");
+  // a row opens its card on the right (in place of 主管早報); Esc closes it
+  render(w); H.clicks["kit-task-m:srv#5"]({}, cx); await settle();
+  out = render(w);
+  assert.equal(w.part.taskOpen, "m:srv#5"); assert.deepEqual(H.store["kit.office.open"], { host: "srv", id: 5 });
+  assert.doesNotMatch(out, /主管早報/); assert.match(out, /關掉 Esc/); assert.match(out, /# herdr · ci · srv/);
+  assert.match(out, /目標\nCI 綠/); assert.match(out, /怎麼證明\n重跑三次都綠/); assert.match(out, /✓\n1 找出哪步紅/); assert.match(out, /○\n2 修好\nci/);
+  assert.match(out, /行動 1\/2/); assert.match(out, /看全部（9）/); assert.doesNotMatch(out, /第 3 句/, "the talk folded to its last 6"); assert.match(out, /第 9 句/);
+  assert.ok(H.clicks["kit-task-cell-srv/t7"], "格子: its terminal, a click goes there");
+  H.runs = []; H.clicks["kit-task-cell-srv/t7"]({}, cx);
+  assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "srv/t7" }]);
+  w.part.render(cx);   // the key handler: the root's
+  w.part.closeCard(cx);
+  assert.equal(H.store["kit.office.open"], null, "closed: none kept"); assert.match(render(w), /主管早報/);
+  // the left column changes the middle: 任務 by state, a channel's chip filters
+  render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
+  assert.deepEqual(H.store["kit.office.view"], { v: "tasks", ch: null });
+  out = render(w);
+  assert.match(out, /全部 5/); assert.match(out, /#herdr 1/); assert.match(out, /#qt-app 3/); assert.match(out, /還沒分 1/);
+  assert.ok(at("還在討論 1") < at("已派出 1") && at("已派出 1") < at("等審查 1") && at("等審查 1") < at("卡住 1") && at("卡住 1") < at("新的沒人接 1"), "by state");
+  assert.match(out, /#7 · 還沒分\n成交量對不齊/); assert.match(out, /#6 · #qt-app\nK 線頁手勢\nfront/);
+  H.clicks["kit-office-chip-qt-app"]({}, cx);
+  out = render(w);
+  assert.doesNotMatch(out, /修 CI|成交量對不齊/); assert.match(out, /K 線頁手勢/);
+  w.part.find.set_value("#8"); out = render(w);
+  assert.match(out, /還沒人接的/); assert.doesNotMatch(out, /K 線頁手勢/);
+  w.part.find.set_value("");
+  // a channel: its members, its tasks by state, its latest lines
+  render(nav); H.clicks["kit-office-nav-ch-herdr"]({}, cx);
+  out = render(w);
+  assert.match(out, /# herdr/); assert.match(out, /成員 1/); assert.ok(H.clicks["kit-office-member-srv/t7"]);
+  assert.match(out, /最近的話 1/); assert.match(out, /#5\nci\n等 CI（a3f91c2）/);
+  // a role: what it does, what it asks, its tasks
+  render(nav); H.clicks["kit-office-nav-role-srv/t7"]({}, cx);
+  out = render(w);
+  assert.match(out, /等你 · srv\/t7 · srv/); assert.match(out, /任務 1/); assert.match(out, /修 CI/);
+  H.runs = []; H.clicks["kit-office-role-open"]({}, cx);
+  assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "srv/t7" }]);
+  H.store["kit.office.view"] = { v: "role", a: "gone" };
+  assert.match(render(w), /gone 現在不在/);
   await w.close(cx);
+  // no left column in the layout: 首頁 / 任務 up here
+  H.layout = { id: "root", children: [] }; H.store["kit.office.view"] = null;
+  const w2 = view(M, { role: "office" }); await settle();
+  render(w2); assert.ok(H.clicks["kit-office-go-tasks"]);
+  await w2.close(cx);
+  // an office layout an older kit mod made (Herdr's sidebar lists in it): turned at once
+  H.store.layout = "office"; H.runs = [];
+  H.layout = { id: "root", type: "row", children: [{ id: "sidebar", type: "column", children: [{ id: "spaces", type: "block", content: { mod: "spaces" } }, { id: "agents", type: "block", content: { mod: "agents" } }] },
+    { id: "work-body", type: "row", children: [{ id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } } }, { id: "other-panel", type: "column", children: [] }] }] };
+  const w3 = view(M, { role: "office" }); await settle();
+  const set = H.runs.find((r) => r[0] === "layout.set");
+  assert.deepEqual(set[1].layout.children[0].children.map((c) => c.id), ["kit-office-nav"]); assert.equal(set[1].layout.children[1].children[1].hidden, true);
+  await w3.close(cx);
 });
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);

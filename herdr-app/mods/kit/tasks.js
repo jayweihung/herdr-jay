@@ -59,7 +59,7 @@ export async function sayOffice(text) {
   return tab ? { ok: d.sent !== false, kept: true, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
     : { ok: false, kept: true, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
 }
-const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆" };
+export const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆" };
 
 // list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
 // input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
@@ -114,40 +114,70 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now))));
       for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])
         box.child(h_flex().ml(14).mb(2).px(8).py(4).rounded(6).border_1().border_color(t.blocked).text_size(z - 1.5)
-          .child(answerBox(t, z, p, String(p.what ?? "").replace(/^要你同意[：:]\s*/, ""), onAnswer)));
+          .child(answerBox(t, z, p, askText(p), onAnswer)));
       if (isOpen && inline) box.child(cardView(t, z, x, shown?.key === x.key ? shown : { loading: true }, input, onSay, now));
     }
   }
   return box;
 }
 
-// one task's talk, goal, verify, meetings and acts, and the say box (the 任務 view opens it in place, role "task" in a window)
-export function cardView(t, z, x, shown, input, onSay, now) {
+// one task's card (the office plan's 畫面 4-1): 目標, 怎麼證明, 行動 (✓ done, 等 who), its questions with their answer
+// buttons (asks: pendingRows of this task, onAnswer), 會議, 格子 (cells: [{ name, address }], onCell opens one), 決定
+// (the meetings' conclusions), then the talk (畫面 5-1) folded to its last lines (看全部 unfolds it), and the say box.
+// The 任務 view opens it in place, 辦公室 on the right, role "task" in a window.
+const FOLD = 6;
+const unfolded = new Set();   // the task keys whose whole talk is shown (module code: shared by every copy)
+export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null } = {}) {
   const v = v_flex().ml(14).mb(6).px(8).py(6).gap(3).rounded(6).border_1().border_color(t.border);
+  // a labelled row: the label in a narrow column, what it says beside it
+  const field = (label, body) => h_flex().gap(8).items_start().text_size(z - 1.5)
+    .child(div().flex_none().w(z * 4.6).pt(1).text_size(z - 2).font_semibold().text_color(t.muted).child(label))
+    .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
+  const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   if (shown.loading) v.child(waiting(t, z - 1, "讀取中…"));
   else if (shown.error) v.child(div().text_size(z - 1.5).text_color(t.ansi1).child(shown.error));
   else {
     const d = shown.data;
-    if (d.goal) v.child(div().text_size(z - 1.5).text_color(t.muted).child(`目標：${d.goal}`));
-    if (d.verify) v.child(div().text_size(z - 1.5).text_color(t.muted).child(`怎麼驗證：${d.verify}`));
-    if (d.meets.length) v.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("會議"));
-    for (const m of d.meets)
-      v.child(h_flex().gap(6).items_start().text_size(z - 1.5)
-        .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.dim)
-          .child([`#${m.m} ${m.topic}`, m.with.join("、"), `回了 ${m.replies}/${m.with.length}`].filter(Boolean).join(" · ")))
-        .child(div().flex_none().text_color(m.open ? t.muted : t.dim).child(m.open ? "進行中" : "已結論")));
-    const acts = d.acts;
-    if (acts.length) v.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("行動"));
+    v.child(field("目標", d.goal || none("還沒寫（開會後才有）")));
+    v.child(field("怎麼證明", d.verify || none("還沒寫")));
+    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(2);
     for (const a of acts) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done);
-      v.child(h_flex().gap(6).items_start().text_size(z - 1.5)
-        .child(div().flex_1().min_w(0).text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
+      list.child(h_flex().gap(6).items_start()
+        .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
+        .child(div().flex_1().min_w(0).text_color(a.done ? t.dim : t.foreground).child(`${a.k} ${a.text}`))
         .when(Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
-        .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.map((n) => `#${n}`).join("、")}`)))
-        .when(a.done, (el) => el.child(div().flex_none().text_color(t.dim).child("做完"))));
+        .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
     }
+    v.child(field(acts.length ? `行動 ${acts.filter((a) => a.done).length}/${acts.length}` : "行動", acts.length ? list : none("還沒拆（開會後才有）")));
+    if (asks.length && onAnswer) {
+      const qs = v_flex().flex_1().min_w(0).gap(3);
+      for (const p of asks) qs.child(h_flex().px(8).py(4).rounded(6).border_1().border_color(t.blocked).child(answerBox(t, z, p, askText(p), onAnswer)));
+      v.child(field("等你", qs));
+    }
+    if (d.meets.length) {
+      const ms = v_flex().flex_1().min_w(0).gap(2);
+      for (const m of d.meets)
+        ms.child(h_flex().gap(6).items_start()
+          .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.dim)
+            .child([`#${m.m} ${m.topic}`, m.with.join("、"), `回了 ${m.replies}/${m.with.length}`].filter(Boolean).join(" · ")))
+          .child(div().flex_none().text_color(m.open ? t.muted : t.dim).child(m.open ? "進行中" : "已結論")));
+      v.child(field("會議", ms));
+    }
+    if (cells) {
+      const cs = h_flex().flex_1().min_w(0).gap(4).flex_wrap().items_center();
+      for (const c of cells) cs.child(onCell ? btn(t, z, `kit-task-cell-${c.address}`, c.name, { tiny: true, on: (cx) => onCell(c.address, cx) }) : div().child(c.name));
+      v.child(field("格子", cells.length ? cs : none("還沒有格子接")));
+    }
+    const decided = d.thread.filter((l) => l.kind === "meetend");
+    if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));
+    const all = unfolded.has(x.key), lines = all ? d.thread : d.thread.slice(-FOLD);
+    v.child(h_flex().pt(6).gap(6).items_center()
+      .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${d.thread.length ? ` ${d.thread.length}` : ""}`))
+      .when(d.thread.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${d.thread.length}）`,
+        { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
     if (!d.thread.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
-    for (const l of d.thread)
+    for (const l of lines)
       v.child(h_flex().gap(6).items_start().text_size(z - 1.5)
         .child(div().flex_none().font_semibold().text_color(whoOf(l) === "你" ? t.accent : t.foreground).child(whoOf(l)))
         .child(div().flex_1().min_w(0).text_color(["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted).child(lineText(l)))
@@ -158,6 +188,8 @@ export function cardView(t, z, x, shown, input, onSay, now) {
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { small: true, kind: "primary", on: (cx) => onSay?.(x, cx) })));
   return v;
 }
+// a question's text without kit's 要你同意： in front
+export const askText = (p) => String(p.what ?? p.name ?? "").replace(/^要你同意[：:]\s*/, "");
 
 // ---------- a pane's task (header.js) and the roles "task" and "newtask" (main.js) ----------
 const MADE = "kit.task.made";   // { "<machine>|<terminal>": id }: what 開成任務 just made, on that header until its tab takes it
@@ -177,15 +209,32 @@ export const OFFICE = "office";          // the layout's name
 const BACK = "kit.office.back";          // the grid layout 辦公室 was entered from
 export const OPEN = "kit.office.open";   // { host, id }: the task open in 辦公室, kept across switches
 
-// a grid layout -> the office layout: its terminals' block (content.tab) replaced by the office view; null: it has none
+export const VIEW = "kit.office.view";   // what 辦公室's middle shows: { v: "home" } | { v: "tasks", ch } | { v: "role", a: address }
+export const NAV = { id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } };
+
+// a grid layout -> the office layout, the whole window turned to the office: its terminals' block (content.tab) given to
+// the office view, the sidebar's lists (Herdr's spaces and agents) to the office's own left column (首頁, 任務, 頻道, 角色;
+// role "office-nav"; the brand and footer around them stay), and the panels beside the work area hidden (their buttons
+// still show them). null: no terminals' block.
 export function officeTree(root) {
   const tree = JSON.parse(JSON.stringify(root ?? {}));
-  let done = false;
-  const walk = (n) => (n.children ?? []).forEach((c, i) => {
-    if (done) return;
-    if (c.content?.tab != null) { n.children[i] = { id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } }, ...(c.size ? { size: c.size } : {}) }; done = true; }
-    else walk(c);
-  });
+  let done = false, nav = false;
+  const walk = (n) => {
+    const kids = n.children ?? [];
+    const work = kids.findIndex((c) => c.content?.tab != null || c.id === "kit-office");   // an older office tree: made again
+    if (!done && work >= 0) {
+      kids[work] = { id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } }, ...(kids[work].size ? { size: kids[work].size } : {}) };
+      if (n.type === "row") kids.forEach((c, i) => { if (i !== work && c.type === "column") c.hidden = true; });   // panels beside it, not a bar
+      done = true;
+    }
+    const sp = kids.findIndex((c) => c.content?.mod === "spaces");
+    if (!nav && sp >= 0) {
+      kids[sp] = JSON.parse(JSON.stringify(NAV));
+      n.children = kids.filter((c) => c.content?.mod !== "agents");
+      nav = true;
+    }
+    (n.children ?? []).forEach(walk);
+  };
   walk(tree);
   return done ? tree : null;
 }
@@ -210,12 +259,13 @@ export function toOffice(task = focusedTask()) {
   run("layout.set", { layout: tree });
   return true;
 }
-// 辦公室 -> 格子: the layout it came from (else jay, else the first other), its open task's terminal focused
-export function toGrid() {
+// 辦公室 -> 格子: the layout it came from (else jay, else the first other), that terminal (else the open task's) focused
+export function toGrid(terminal = null) {
   const names = layouts() ?? [], back = shared(BACK);
   const name = [back, "jay"].find((n) => typeof n === "string" && n !== OFFICE && names.includes(n)) ?? names.find((n) => n !== OFFICE);
   if (!name) return;
   run("layout.switch", { name });
+  if (terminal) { run("pane.focus", { terminal }); return; }
   const o = shared(OPEN), x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
   if (x?.tabs?.[0]) run("pane.focus", { terminal: x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0] });
 }

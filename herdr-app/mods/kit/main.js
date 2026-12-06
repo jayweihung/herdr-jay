@@ -14,7 +14,8 @@
 //   context          the popup the context chip opens: where the agent's tokens go                          header.js
 //   relaunch-ask     the window that asks once per kit change whether to close and resume agents         relaunch.js
 //   office-say       ⌘K's dialog: one line handed to the supervisor (kit office say)                        office.js
-//   office           辦公室's main area (the office layout's): the 任務 view, the open task on the right     office.js
+//   office           辦公室's middle (the office layout's): 首頁, 任務, a channel, a role; the task card on the right  office.js
+//   office-nav       辦公室's left column (in place of the sidebar's lists): 首頁, 任務, 頻道, 角色           office.js
 //   office-toggle    the tab-bar switch 格子｜辦公室 (how many wait for you), ⌘⇧O does the same             office.js
 // Older names still work: panel = repo, toggle = repo-toggle, pane = agent. A copy without a role but with a pane
 // (Herdr gives a pane header { pane, terminal }) is a header; without either, the repository. Any other role: a card
@@ -27,13 +28,13 @@ import { AgentPopup } from "./agent.js";
 import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
-import { OfficeSay, Office, OfficeToggle, officeKeys } from "./office.js";
+import { OfficeSay, Office, OfficeNav, OfficeToggle, officeKeys } from "./office.js";
 import { fs } from "./common.js";
 import { TaskPart } from "./tasks.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
 Object.assign(PARTS, { task: TaskPart, newtask: TaskPart });   // a task card in a window; 開成任務's dialog (tasks.js, from header.js)
-Object.assign(PARTS, { "office-say": OfficeSay, office: Office, "office-toggle": OfficeToggle });   // ⌘K's dialog, 辦公室 and its switch (office.js)
+Object.assign(PARTS, { "office-say": OfficeSay, office: Office, "office-nav": OfficeNav, "office-toggle": OfficeToggle });   // ⌘K's dialog, 辦公室, its left column and its switch (office.js)
 const OLD_NAMES = { panel: "repo", toggle: "repo-toggle", pane: "agent" };
 const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
 // the part a copy is: its role (or what an older name means now), "unknown" for a role this mod doesn't have

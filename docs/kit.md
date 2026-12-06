@@ -104,7 +104,7 @@ the blocks:
 | its tab-bar button / Kit 按鈕 | `{ "mod": "kit", "props": { "role": "repo-toggle" } }` |
 | Agents panel | `{ "mod": "kit", "props": { "role": "agents" } }` |
 | its tab-bar button / Agents 按鈕 | `{ "mod": "kit", "props": { "role": "agents-toggle" } }` |
-| 格子｜辦公室 switch / 切換 (⌘⇧O) | `{ "mod": "kit", "props": { "role": "office-toggle" } }` (辦公室 is the layout `office`, made from the shown one at each switch) |
+| 格子｜辦公室 switch / 切換 (⌘⇧O) | `{ "mod": "kit", "props": { "role": "office-toggle" } }` (辦公室 is the layout `office`, made from the shown one at each switch: the terminals' block becomes `office`, the sidebar's spaces and agents lists become `office-nav`, the panels beside it are hidden) |
 | every pane's header / 每個窗格的標題列 | in the tab block: `"pane": { "header": { "content": { "mod": "kit", "props": { "role": "header" } } } }` |
 
 The roles' older names still work (`panel` = `repo`, `toggle` = `repo-toggle`, `pane` = `agent`, the popup). A role

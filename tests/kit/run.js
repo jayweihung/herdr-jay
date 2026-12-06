@@ -1071,6 +1071,14 @@ test("關係 tab: the cards and lines drawn, a click says one card's lines in wo
   assert.match(out, /→ 傳給 前端（t1） · 1 次/);
   assert.match(out, /→ 傳給 t9（不在這裡） · 2 次/);
   assert.match(out, /最後一則：好了/);
+  // 傳話: the picked agent gets what you type (hc send --json; core queues it for a blocked one)
+  assert.ok(H.clicks["kit-dm-send"], "a 傳話 box under the picked agent");
+  H.calls = []; v.part.dm.set_value("看一下 log"); H.clicks["kit-dm-send"]({}, cx); await settle();
+  assert.deepEqual(H.calls.find((c) => c.argv[1] === "send")?.argv, ["hc", "send", "--json", "t2", "看一下 log"]);
+  assert.match(render(v), /已傳給 t2/);
+  assert.equal(v.part.dm.value(), "", "the box empties once sent");
+  H.calls = []; H.clicks["kit-dm-send"]({}, cx); await settle();
+  assert.equal(H.calls.length, 0, "nothing typed: nothing sent");
   H.clicks["kit-graph"]({}, cx);
   // 提醒它回 from the panel: hc send --if idle (not run(): that takes the app's commands only), said on top
   H.agents = [ag("t1", "idle", { tab_name: "問" }), ag("t2", "idle", { tab_name: "答" })];

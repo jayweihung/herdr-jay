@@ -363,7 +363,7 @@ export class Agents {
     if (!a && changesOpen()) root.child(changesBox(t, z, "kit-agents-changes").mt(8));
     if (!a && !this.edit) root.child(this.tabs(t, z));
     if (!a && !this.edit && this.tab === "rel") {   // 關係 says its own news too (提醒它回 went out or didn't)
-      if (msg && msg.label === "提醒") root.child(this.message(t, z, msg));
+      if (msg && (msg.label === "提醒" || msg.label === "傳話")) root.child(this.message(t, z, msg));
       return root.child(this.relations(t, z));
     }
     const api = apiState(null);
@@ -450,7 +450,37 @@ export class Agents {
       .child(legendView(t, z))
       .child(div().id("kit-graph-scroll").flex_none().w_full().h(layoutOf(g.cols, this.width ?? 0).h + 12).overflow_x_scrollbar()
         .child(graphView(t, z, g, this.sel, { now, width: this.width ?? 0, onSelect: (a, cx) => { this.sel = a; localSet("kit.agents.sel", a ?? ""); cx.notify(); } })))
-      .child(edgeList(t, z, g, this.sel, now));
+      .child(edgeList(t, z, g, this.sel, now))
+      .when(Boolean(this.sel), (el) => el.child(this.dmBox(t, z, g)));
+  }
+
+  // 傳話: what you type goes straight into the picked agent's terminal (hc send; core queues it for one that is
+  // waiting on a dialog). No HC_TERMINAL_ID here, so it reaches the agent as the owner's words, not another agent's.
+  dmInput() {
+    if (!this.dm) { this.dm = InputState.new({ placeholder: "傳話給它，Enter 送出" }); this.dm.on("submit", (_e, cx) => this.sendDm(cx)); }
+    return this.dm;
+  }
+  dmBox(t, z, g) {
+    const who = g.nodes.find((n) => n.address === this.sel)?.name ?? this.sel;
+    return h_flex().px(12).pb(10).gap(6).items_center()
+      .child(Input.new(this.dmInput()).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
+      .child(btn(t, z, "kit-dm-send", `傳給 ${who}`, { small: true, kind: "primary", on: (cx) => this.sendDm(cx) }));
+  }
+  sendDm(cx) {
+    const to = this.sel, text = this.dmInput().value().trim();
+    if (!to || !text) return;
+    this.dmInput().set_value("");
+    cx.spawn(async (cx) => {
+      let r;
+      try { r = await hc(["send", "--json", to, text]); } catch (e) { r = { code: 1, stderr: String(e?.message ?? e) }; }
+      if (r?.code === 0) setShared(AGENTS_MSG, { ok: true, label: "傳話", text: `已傳給 ${to}`, at: Date.now() });
+      else {
+        setShared(AGENTS_MSG, { ok: false, label: "傳話", text: `沒送出：${String(r?.stderr || r?.stdout || r?.code).trim()}`, at: Date.now() });
+        if (!this.dmInput().value()) this.dmInput().set_value(text);   // given back to send again
+      }
+      cx.notify();
+    });
+    cx.notify();
   }
 
   // 提醒它回: typed into the agent that stopped without answering, only while it is idle (never into one at work or

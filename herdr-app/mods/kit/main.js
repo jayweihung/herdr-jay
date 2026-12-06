@@ -25,8 +25,10 @@ import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
 import { fs } from "./common.js";
+import { TaskPart } from "./tasks.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
+Object.assign(PARTS, { task: TaskPart, newtask: TaskPart });   // a task card in a window; 開成任務's dialog (tasks.js, from header.js)
 const OLD_NAMES = { panel: "repo", toggle: "repo-toggle", pane: "agent" };
 const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
 // the part a copy is: its role (or what an older name means now), "unknown" for a role this mod doesn't have

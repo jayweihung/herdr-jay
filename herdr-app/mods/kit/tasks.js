@@ -3,10 +3,13 @@
 // one in place: its talk (kit task show <id> --json on its machine) and a box to say a line on it (kit task say).
 // This computer's kit api 1.31 (its office): a box at the top hands a line to the supervisor (kit office say, a new
 // task), the supervisor named above it, and what its patrol finds stuck (machines.js officeRow) below it.
+// kit api 1.31, a pane's header (header.js): the task its terminal took (paneTask), a click opens the card in a window
+// (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Input } from "gpui-base";
-import { kit, kitJson, btn, waiting, stop } from "./common.js";
-import { agoText, lineOf, actsOf } from "./machines.js";
+import { v_flex, h_flex, Input, InputState } from "gpui-base";
+import { props, theme, hc, shared, setShared, openOverlay, closeOverlay } from "herdr";
+import { kit, kitJson, btn, waiting, stop, fs } from "./common.js";
+import { agoText, lineOf, actsOf, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
@@ -33,7 +36,8 @@ export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
   const d = j.data;
-  return { goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, acts: actsOf(d.acts),
+  return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
+    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, acts: actsOf(d.acts),
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [] };
 }
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
@@ -104,7 +108,8 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
   return box;
 }
 
-function cardView(t, z, x, shown, input, onSay, now) {
+// one task's talk, goal, verify and acts, and the say box (the 任務 view opens it in place, role "task" in a window)
+export function cardView(t, z, x, shown, input, onSay, now) {
   const v = v_flex().ml(14).mb(6).px(8).py(6).gap(3).rounded(6).border_1().border_color(t.border);
   if (shown.loading) v.child(waiting(t, z - 1, "讀取中…"));
   else if (shown.error) v.child(div().text_size(z - 1.5).text_color(t.ansi1).child(shown.error));
@@ -133,4 +138,112 @@ function cardView(t, z, x, shown, input, onSay, now) {
     .child(Input.new(input).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { small: true, kind: "primary", on: (cx) => onSay?.(x, cx) })));
   return v;
+}
+
+// ---------- a pane's task (header.js) and the roles "task" and "newtask" (main.js) ----------
+const MADE = "kit.task.made";   // { "<machine>|<terminal>": id }: what 開成任務 just made, on that header until its tab takes it
+const madeKey = (host, term) => `${host ?? ""}|${String(term ?? "").split("/").pop()}`;
+// the task a pane's terminal works on, from the kit status the 各機器 load keeps (machines.js; no kit call): that
+// machine's row, kit api 1.31 or newer -> { host, task } (task null: none); null: an older kit, or not read yet
+export function paneTask(rows, machine, term) {
+  const r = (rows ?? []).find((x) => x.state === "ok" && !x.reported && (machine ? x.machine === machine : x.here));
+  if (!r || apiCmp(apiOf(r.api) ?? [0, 0], [1, 31]) < 0 || !Array.isArray(r.tasks)) return null;
+  const id = String(term ?? "").split("/").pop(), made = (shared(MADE) ?? {})[madeKey(machine, term)];
+  return { host: machine ?? null, task: r.tasks.find((x) => x.tabs.includes(id)) ?? r.tasks.find((x) => x.id === made) ?? null };
+}
+export const openTask = (host, id, msg = null) =>
+  openOverlay({ kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host, id, ...(msg ? { msg } : {}) }, width: 420, height: 0.7 });
+// props: { host, term (its terminal), address (hc's), name }
+export const openNewTask = (target) => openOverlay({ kind: "dialog", modal: true, mod: "kit", props: { role: "newtask", ...target }, width: 420, height: 170 });
+// kit task new --json -- <text> on that machine -> { id } or { error }
+export async function newTask(host, text) {
+  const j = kitJson(await kit(["task", "new", "--json", "--", text], SAY_TTL, host), "kit task new");
+  if (j.error) return { error: j.error.message };
+  return Number.isInteger(j.data.id) ? { id: j.data.id } : { error: "kit task new 沒說編號" };
+}
+
+// role "task": one card in a window (props { host, id, msg }); role "newtask": 開成任務's dialog
+export class TaskPart {
+  constructor(role) { this.role = role; }
+  close() {}
+  init(_p, cx) {
+    const p = props() ?? {};
+    this.host = typeof p.host === "string" ? p.host : null;
+    this.msg = p.msg && typeof p.msg.text === "string" ? p.msg : null;
+    this.busy = false;
+    const newOne = this.role === "newtask";
+    this.input = InputState.new({ placeholder: newOne ? "這格在做的事，一句話" : "在任務上說一句…" });
+    this.input.on("submit", (_e, cx) => (newOne ? this.make(cx) : this.say(cx)));
+    if (newOne) { try { this.input.focus(); } catch {} return; }
+    this.id = Number.isInteger(p.id) ? p.id : 0;
+    this.load(cx);
+  }
+  // as the list has it (title, state), else enough to ask its machine
+  task() {
+    const key = `${this.host ?? "here"}#${this.id}`;
+    return (taskRows(machinesData()?.rows) ?? []).find((x) => x.host === this.host && x.id === this.id) ?? { id: this.id, host: this.host, key, title: "", state: null };
+  }
+  load(cx) {
+    this.shown ??= { loading: true };
+    cx.spawn(async (cx) => {
+      const got = await showTask(this.task()).catch((e) => ({ error: String(e?.message ?? e) }));
+      this.shown = got.error ? { error: got.error } : { data: got };
+      cx.notify();
+    });
+  }
+  say(cx) {
+    const text = this.input.value().trim();
+    if (!text) return;
+    this.input.set_value("");
+    cx.spawn(async (cx) => {
+      const r = await sayTask(this.task(), text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
+      this.msg = { ok: r.ok, text: r.text };
+      if (!r.kept) { if (!this.input.value()) this.input.set_value(text); }   // given back to send again
+      else { this.load(cx); refreshPending(cx); }
+      cx.notify();
+    });
+  }
+  // kit task new there, then ask that tab to take it (kit task take works only in the tab itself: no --tab)
+  make(cx) {
+    const text = this.input.value().trim(), p = props() ?? {};
+    if (!text || this.busy) return;
+    this.busy = true; this.msg = null;
+    cx.spawn(async (cx) => {
+      const r = await newTask(this.host, text).catch((e) => ({ error: String(e?.message ?? e) }));
+      if (r.error) { this.busy = false; this.msg = { ok: false, text: `沒開成：${r.error}` }; cx.notify(); return; }
+      setShared(MADE, { ...(shared(MADE) ?? {}), [madeKey(this.host, p.term)]: r.id });
+      let s;
+      try { s = await hc(["send", "--json", String(p.address ?? p.term), `請 kit task take ${r.id}（站長把你在做的開成任務 #${r.id}）`]); }
+      catch (e) { s = { code: 1, stderr: String(e?.message ?? e) }; }
+      const why = s?.code === 0 ? null : String(s?.stderr || s?.stdout || s?.code).trim();
+      refreshPending(cx);
+      closeOverlay(p.overlay);
+      openTask(this.host, r.id, why == null ? { ok: true, text: `開了任務 #${r.id}；已請那格跑 kit task take ${r.id}` }
+        : { ok: false, text: `開了任務 #${r.id}；請那格跑 kit task take ${r.id}（沒傳到那格：${why}）` });
+    });
+    cx.notify();
+  }
+  render() {
+    const t = theme(), z = fs(), close = () => closeOverlay(props()?.overlay);
+    const box = v_flex().size_full().p(12).gap(8).bg(t.surface).text_size(z - 1).text_color(t.foreground);
+    const note = this.msg ? div().whitespace_normal().text_size(z - 1.5).text_color(this.msg.ok ? t.done : t.ansi1).child(this.msg.text) : null;
+    if (this.role === "newtask") {
+      const name = typeof props()?.name === "string" ? props().name : "這格";
+      return box.child(div().font_semibold().child(`把 ${name} 在做的事開成任務`))
+        .child(Input.new(this.input).w_full().h(30).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
+        .when(Boolean(note), (el) => el.child(note))
+        .child(h_flex().gap(6).pt(2)
+          .child(btn(t, z, "kit-newtask-ok", "開成任務", { small: true, kind: "primary", off: this.busy, on: (cx) => this.make(cx) }))
+          .child(btn(t, z, "kit-newtask-cancel", "取消", { small: true, on: close })));
+    }
+    const x = this.task(), d = this.shown?.data, state = x.state ?? d?.state;
+    return box.child(h_flex().gap(6).items_center()
+      .child(div().flex_none().text_color(t.dim).child(`#${this.id}`))
+      .child(div().flex_1().min_w(0).truncate().font_semibold().child(d?.title || x.title || "（沒有標題）"))
+      .when(Boolean(state), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child(STATES[state] ?? state)))
+      .child(btn(t, z, "kit-task-close", "關掉", { tiny: true, on: close })))
+      .when(Boolean(note), (el) => el.child(note))
+      .child(div().id("kit-task-body").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(cardView(t, z, x, this.shown ?? { loading: true }, this.input, (_x, cx) => this.say(cx), Date.now())));
+  }
 }

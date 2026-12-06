@@ -45,7 +45,7 @@ export function apiOf(s) {
   const m = String(s ?? "").trim().match(/^(\d+)(?:\.(\d+))?$/);
   return m ? [Number(m[1]), Number(m[2] ?? 0)] : null;
 }
-const apiCmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]);
+export const apiCmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]);
 // kit versions "0.4.1" vs "0.4.0": < 0, 0, > 0 (missing parts are 0; "dev" is older than any number)
 export function verCmp(a, b) {
   const p = (v) => String(v ?? "").split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : -1));

@@ -1503,6 +1503,83 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   assert.doesNotMatch(out, /主管/); assert.ok(!H.clicks["kit-office-say"], "kit api 1.30: no box");
   localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
 });
+test("header (kit api 1.31): the task its terminal took (from the kept kit status, no kit call) as #N 標題 + state, a click opens it in a window (role task: kit task show / say there); 開成任務 on hover: kit task new -- <text>, hc asks that tab to take it; an older kit: nothing", async (M) => {
+  const { tasksOf } = M.machines, now = Date.now();
+  fresh(); fakeKit({ api: "1.31" });
+  const base = H.answer, made = [];
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ id: Number(a[2]), title: "修 parser 的 bug", state: "doing", goal: "parser 不再當掉", thread: [] }), stderr: "" };
+    if (a[0] === "task" && a[1] === "say") return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t1"] }), stderr: "" };
+    if (a[0] === "task" && a[1] === "new") { made.push([on, a]); return { code: 0, stdout: JSON.stringify({ id: 9, title: a.at(-1), state: "new" }), stderr: "" }; }
+    return base(argv, on);
+  };
+  const card = (x) => ({ title: "", channel: null, state: "doing", agents: [], tabs: [], since: now, at: now, private: false, ...x });
+  const rows = (api, tasks) => ({ done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [
+    { key: "here", machine: null, here: true, state: "ok", api, hasStatus: true, pending: [], tasks: tasksOf(tasks) },
+    { key: "m:box", machine: "box", state: "ok", api: "1.31", hasStatus: true, pending: [], tasks: tasksOf([card({ id: 7, title: "別台的", tabs: ["t1"] })]) }] });
+  H.store["kit.machines.v1"] = rows("1.31", [card({ id: 3, title: "修 parser 的 bug", tabs: ["t1"] }), card({ id: 4, private: true, tabs: ["t2"] })]);
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }, { id: "s2", machine: "box", tabs: [{ id: "tab2" }] }];
+  H.panes = [{ pane: "p1", terminal: "t1", tab: "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" },
+    { pane: "p2", terminal: "t2", tab: "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" },
+    { pane: "p3", terminal: "box/t1", tab: "tab2", cwd: "/y", status: "idle", program: { agent: true, name: "Codex" }, app: "codex" }];
+  H.agents = [{ pane: "p2", address: "t2", status: "idle" }];
+  const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
+  H.calls = [];
+  let out = render(head);
+  assert.match(out, /#3 修 parser 的 bug\n在做/); assert.doesNotMatch(out, /開成任務/);
+  assert.equal(H.calls.length, 0, "render asks nothing");
+  H.clicks["kit-task-chip-p1"]({}, cx);
+  assert.deepEqual(H.overlays.at(-1), { kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host: null, id: 3 }, width: 420, height: 0.7 });
+  H.props = { role: "header", pane: "p2", terminal: "t2" };
+  assert.match(render(head), /#4（私人）\n在做/);
+  H.props = { role: "header", pane: "p3", terminal: "box/t1" };
+  assert.match(render(head), /#7 別台的/, "another machine's pane: that machine's tasks");
+  H.clicks["kit-task-chip-p3"]({}, cx);
+  assert.equal(H.overlays.at(-1).props.host, "box");
+  // the window: the card read on its machine, a line said there
+  const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await settle();
+  out = render(w);
+  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /目標：parser 不再當掉/); assert.match(out, /還沒有人說話/);
+  w.part.input.set_value("-補測試"); H.clicks["kit-task-say-here#3"]({}, cx); await settle();
+  assert.ok(kitCalls("task").some((c) => c.argv.slice(1).join(" ") === "task say 3 --json -- -補測試"));
+  assert.match(render(w), /記在任務 #3 了（送給 t1）/);
+  H.clicks["kit-task-close"]({}, cx);
+  assert.deepEqual(H.closed, ["o7"]);
+  // no task: 開成任務 on hover, a modal dialog
+  H.props = { role: "header", pane: "p2", terminal: "t2" };
+  H.store["kit.machines.v1"] = rows("1.31", []);
+  head.part.hovered = false;
+  assert.ok(!H.clicks["kit-newtask-p2"] && render(head).includes("開成任務"), "laid out, not clickable until hovered");
+  head.part.hovered = true; render(head);
+  H.clicks["kit-newtask-p2"]({}, cx);
+  assert.deepEqual(H.overlays.at(-1), { kind: "dialog", modal: true, mod: "kit", props: { role: "newtask", host: null, term: "t2", address: "t2", name: "Claude Code" }, width: 420, height: 170 });
+  const d = view(M, { ...H.overlays.at(-1).props, overlay: "o8" });
+  assert.match(render(d), /把 Claude Code 在做的事開成任務/);
+  H.calls = []; H.overlays = []; H.closed = [];
+  d.part.input.set_value("-修 CI 紅燈"); H.clicks["kit-newtask-ok"]({}, cx); await settle();
+  assert.deepEqual(made, [[null, ["task", "new", "--json", "--", "-修 CI 紅燈"]]]);
+  assert.deepEqual(H.calls.find((c) => c.argv[0] === "hc").argv, ["hc", "send", "--json", "t2", "請 kit task take 9（站長把你在做的開成任務 #9）"]);
+  assert.deepEqual(H.closed, ["o8"]);
+  assert.deepEqual(H.overlays.at(-1).props, { role: "task", host: null, id: 9, msg: { ok: true, text: "開了任務 #9；已請那格跑 kit task take 9" } });
+  H.store["kit.machines.v1"] = rows("1.31", [card({ id: 9, title: "-修 CI 紅燈", state: "new" })]);
+  H.props = { role: "header", pane: "p2", terminal: "t2" };
+  assert.match(render(head), /#9 -修 CI 紅燈\n新的/, "the new one shows before its tab takes it");
+  // hc can't reach it: said, in red
+  H.hcAnswer = () => ({ code: 1, stdout: "", stderr: "no such terminal" });
+  const d2 = view(M, { role: "newtask", host: null, term: "t5", address: "t5", overlay: "o9" });
+  d2.part.input.set_value("x"); render(d2); H.clicks["kit-newtask-ok"]({}, cx); await settle();
+  assert.equal(H.overlays.at(-1).props.msg.text, "開了任務 #9；請那格跑 kit task take 9（沒傳到那格：no such terminal）");
+  // kit task new fails: kept in the dialog
+  H.answer = (argv, on) => ((argv[0] === "sh" ? argv[4] : argv[1]) === "task" ? { code: 1, stdout: JSON.stringify({ error: { code: "usage", message: "壞了" } }), stderr: "" } : base(argv, on));
+  const d3 = view(M, { role: "newtask", host: null, term: "t6", address: "t6", overlay: "o10" });
+  d3.part.input.set_value("y"); render(d3); H.clicks["kit-newtask-ok"]({}, cx); await settle();
+  assert.match(render(d3), /沒開成：壞了/); assert.equal(d3.part.input.value(), "y");
+  // an older kit: the header as before
+  H.store["kit.machines.v1"] = rows("1.30", [card({ id: 3, title: "修 parser 的 bug", tabs: ["t2"] })]);
+  out = render(head);
+  assert.doesNotMatch(out, /#3|開成任務/);
+});
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
   const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });

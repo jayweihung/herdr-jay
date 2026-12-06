@@ -35,6 +35,8 @@ import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctx
 import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry } from "./relaunch.js";
 import { tabTick } from "./place.js";
+import { machinesData } from "./machines.js";
+import { paneTask, openTask, openNewTask, STATES } from "./tasks.js";
 
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
 const STALE = 60000, LOAD_TTL = 90000;   // look again after a minute; a load longer than this is taken as lost
@@ -542,6 +544,26 @@ export class Header {
     }), e.cmd);
   }
 
+  // [#3 修 parser 的 bug 在做]: the task this terminal took (kit api 1.31; tasks.js paneTask); a click opens its card
+  taskChip(t, p, pt) {
+    const x = pt.task;
+    return h_flex().id(`kit-task-chip-${p.pane}`).flex_none().max_w(260).h(22).px(6).gap(5).items_center().rounded(6)
+      .bg(t.surface).border_1().border_color(t.border).text_size(11).cursor_pointer()
+      .hover((st) => st.bg(t.hover).border_color(t.accent))
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); openTask(pt.host, x.id); }).tooltip("這格在做的任務，按一下打開")
+      .child(div().min_w(0).truncate().text_color(t.foreground).child(x.private ? `#${x.id}（私人）` : `#${x.id} ${x.title}`))
+      .child(div().flex_none().text_color(t.dim).child(STATES[x.state] ?? x.state));
+  }
+  // 開成任務: an agent's terminal without a task; seen on hover like split / zoom (always laid out: nothing moves)
+  newTaskButton(t, p, pt, name, live) {
+    const b = div().id(`kit-newtask-${p.pane}`).flex_none().h(22).px(6).flex().items_center().rounded(6).border_1().border_color(t.border)
+      .text_size(11).text_color(t.dim).child("開成任務");
+    if (!live) return b.invisible();
+    return b.cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).tooltip("把這格在做的事開成一張任務")
+      .on_click((_e, cx) => { cx.stop_propagation(); openNewTask({ host: pt.host, term: p.terminal, address: agentOf(p)?.address ?? p.terminal, name }); });
+  }
+
   kitButton(t, p) {
     const w = placeOf(p), s = this.kitSummary(p);
     const color = s.level === "bad" ? t.blocked : t.dim;
@@ -569,6 +591,7 @@ export class Header {
     if (p.terminal && p.program?.agent) this.menuPick(p);
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
+    const pt = p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
     const ctxOn = agent && apiState(placeOf(p).machine)?.ok !== false, rl = p.terminal
       ? relaunchWords((shared(RELAUNCH) ?? {})[p.terminal], { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
     // the status in a small box of one width (a red "!" for Needs you, a dot when done, else nothing): the header never moves
@@ -590,6 +613,8 @@ export class Header {
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name))
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
+      .when(Boolean(pt?.task), (el) => el.child(this.taskChip(t, p, pt)))
+      .when(Boolean(agent && pt && !pt.task), (el) => el.child(this.newTaskButton(t, p, pt, name, live)))
       .when(agent && !rl && Boolean(shared(reloadKey(p.terminal))), (el) => el.child(div().flex_none().text_color(t.dim)
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again

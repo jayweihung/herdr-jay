@@ -23,6 +23,7 @@ const KIT_ROLES = {
   repo: {}, "repo-toggle": { role: "repo-toggle" }, editor: { role: "editor", item: { path: "/tmp/x.md", name: "x", kind: "rule" } },
   agent: { role: "agent", target }, space: { role: "space", space: "s1", folder: "/tmp", machine: null, overlay: "o1" }, agents: { role: "agents" }, "agents-toggle": { role: "agents-toggle" },
   header: { role: "header", pane: "p1", terminal: "t1" }, context: { role: "context", target }, "relaunch-ask": { role: "relaunch-ask", overlay: "o1" },
+  task: { role: "task", host: null, id: 1, overlay: "o1" }, newtask: { role: "newtask", host: null, term: "t1", address: "t1", name: "Claude Code", overlay: "o1" },
   "older name panel": { role: "panel" }, "older name pane": { role: "pane", target }, "a misspelled role": { role: "agnets" },
 };
 // every file's `import { ..., props [as x], ... } from "herdr";`: props becomes a function that answers these props

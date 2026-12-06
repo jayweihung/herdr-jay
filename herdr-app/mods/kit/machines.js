@@ -101,7 +101,8 @@ export function officeRow(rows) {
 //   { kind: "owner", id, what, since, machine, dir, pid, up }      an agent or service waiting for the owner's OK (up, kit
 //                                                                  api 1.8: its process and the ones above it, for its terminal;
 //                                                                  choices, kit api 1.27: the answers it offers;
-//                                                                  task, kit api 1.29: the task card it is for)
+//                                                                  task, kit api 1.29: the task card it is for;
+//                                                                  sign, kit api 1.34: answered only with a fingerprint)
 // since: Unix ms. Another kind: said by its what.
 export function pendingOf(list) {
   if (!Array.isArray(list)) return [];
@@ -111,6 +112,7 @@ export function pendingOf(list) {
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],
     head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
+    sign: p.sign === true,
   })).filter((p) => p.what || p.name);
 }
 // one line of a task card's talk (kit task show's thread, kit status's last), each field checked; null: not one

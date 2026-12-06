@@ -25,7 +25,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run } from "herdr";
-import { stop, icon, spin, btn, copyOnRight, shortDir } from "./common.js";
+import { stop, icon, spin, btn, copyOnRight, shortDir, isWindows, NO_SIGN } from "./common.js";
 import { shortSpan } from "./names.js";
 import { noteView, limitOf, whenText } from "./context.js";
 import { saidNow, subsNow, STEPS, asks } from "./said.js";
@@ -589,9 +589,12 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
 const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
 // a pending you answer in one click (kit pending answer, kit api 1.27): an owner's OK, not 放行 (decided in the Kit panel)
 export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
-// a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js)
+// a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js).
+// One to sign (kit api 1.34's sign): 要按指紋 by them; Windows has no herdr-sign: no buttons, where to answer it
 export function answerBox(t, z, p, text, onAnswer) {
-  const row = h_flex().gap(4).flex_wrap();
+  const row = h_flex().gap(4).flex_wrap().items_center();
+  if (p.sign && isWindows()) return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN)));
+  if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { tiny: true, on: (cx) => onAnswer(p, c, cx) }));
   row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { tiny: true, on: (cx) => onAnswer(p, SELF, cx) }));
   return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(row);

@@ -29,7 +29,7 @@ import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverla
 import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn,
   busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor,
   localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox,
-  apiAtLeast, tabList } from "./common.js";
+  apiAtLeast, tabList, takeBusy, signAnswer, SIGN_WAIT } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -463,6 +463,16 @@ export class Agents {
 
   // the owner's answer (等你同意's buttons): kit records it and sends it to the agent that asked, on the machine it waits on
   answer(p, text, cx) {
+    if (p.sign) {   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
+      this.mine = takeBusy("回答", 2 * 60000 + SIGN_WAIT);
+      if (!this.mine) return;
+      setShared(AGENTS_MSG, { ok: true, plain: true, label: "回答", text: "請按指紋…", at: Date.now() }); cx.notify();
+      cx.spawn(async (cx) => {
+        try { setShared(AGENTS_MSG, { ...(await signAnswer(p, text, p.host ?? null)), plain: true, label: "回答", at: Date.now() }); }
+        finally { giveBusy(this.mine); this.mine = null; refreshPending(cx); cx.notify(); }
+      });
+      return;
+    }
     kitAction(this, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
       okText: `已回答：${text}`, after: (cx) => refreshPending(cx) });
   }

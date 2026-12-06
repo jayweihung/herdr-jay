@@ -262,6 +262,30 @@ export function kitAction(owner, cx, { label, args, msg, ttl = 120000, machine =
   return true;
 }
 
+// ---------- a --sign ask's answer (kit api 1.35): signed here with a fingerprint ----------
+// kit on the ask's machine builds the message (kit pending sign-message, with this Mac's time and name), herdr-sign signs
+// it here (Touch ID; it is in ~/.local/bin, not on Herdr's PATH), and kit there takes the answer with that signature and
+// the same --at / --host. Nothing is answered unless it was signed. -> { ok, text }
+export const NO_SIGN = "這台不能簽，到 Mac 回";
+const SIGN_SH = 'PATH="$HOME/.local/bin:$PATH"; command -v herdr-sign >/dev/null 2>&1 || exit 127; [ -f "$HOME/.config/herdr-app/sign/key.blob" ] || exit 126;'
+  + ' [ "$1" = host ] && exec hostname -s; printf %s "$2" | herdr-sign sign';
+export const SIGN_WAIT = 120000;   // how long the fingerprint may take
+export async function signAnswer(p, text, machine = null) {
+  if (isWindows()) return { ok: false, text: NO_SIGN };
+  const sh = (...a) => exec("sh", ["-c", SIGN_SH, "sh", ...a], { timeout: SIGN_WAIT }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) }));
+  const h = await sh("host"), host = String(h.stdout ?? "").trim();
+  if (h.code === 127) return { ok: false, text: NO_SIGN };
+  if (h.code === 126) return { ok: false, text: "這台還沒有簽章的鑰匙（要先跑 herdr-sign init），沒送出" };
+  if (h.code !== 0 || !host) return { ok: false, text: `讀不到這台的名字，沒送出${h.stderr ? `（${clean(h.stderr)}）` : ""}` };
+  const at = String(Math.floor(Date.now() / 1000)), tail = ["--at", at, "--host", host, "--json", "--", text];
+  const m = kitJson(await kit(["pending", "sign-message", p.id, ...tail], 60000, machine), "kit pending sign-message");
+  if (m.error || typeof m.data.message !== "string") return { ok: false, text: m.error?.message ?? "kit pending sign-message 的輸出讀不懂（那台 kit 要 0.28.1）" };
+  const s = await sh("sign", m.data.message), sig = String(s.stdout ?? "").trim();
+  if (s.code !== 0 || !sig) return { ok: false, text: `沒簽成（指紋取消或失敗），回答沒送出${s.stderr ? `：${clean(s.stderr)}` : ""}` };
+  const r = await kit(["pending", "answer", p.id, "--sig", sig, ...tail], 60000, machine);
+  return r.code === 0 ? { ok: true, text: `已回答（按過指紋）：${text}` } : { ok: false, text: kitJson(r, "kit pending answer").error?.message ?? `失敗（${r.code}）` };
+}
+
 // ---------- after a kit change: the agents already open pick it up (what each tool needs: context.js) ----------
 // kit list --json there now (null when it can't be read)
 const listNow = (machine) => kit(["list", "--json"], 60000, machine).then((r) => kitJson(r, "kit list --json").data ?? null, () => null);

@@ -1382,6 +1382,46 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   H.clicks["kit-graph-answer-up-self"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-6), ["pending", "answer", "up", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]);
 });
+test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprint: kit there builds the message, herdr-sign signs it here, kit there takes it with the same --at / --host; no herdr-sign or key: nothing sent; Windows: no buttons", async (M) => {
+  const { pendingOf } = M.machines;
+  assert.deepEqual([true, "yes", undefined].map((sign) => pendingOf([{ kind: "owner", id: "a", what: "x", sign }])[0].sign), [true, false, false]);
+  fresh(); fakeKit();
+  const MSG = "herdr-decision-v1\nbuy\n-\n要你同意：買\n買\n1765000000\nmac1", kitAnswer = H.answer;
+  let hs = 0;   // herdr-sign's exit here (127: none, 126: no key yet, 1: the fingerprint cancelled)
+  H.answer = (argv) => {
+    if (argv[0] === "sh" && /herdr-sign/.test(argv[2] ?? "")) return argv[4] === "host" ? { code: hs === 1 ? 0 : hs, stdout: hs > 1 ? "" : "mac1\n", stderr: "" }
+      : { code: hs, stdout: hs ? "" : "MEUCIQ==\n", stderr: hs ? "canceled\n" : "" };
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "pending" && a[1] === "sign-message") return { code: 0, stdout: `${JSON.stringify({ message: MSG, at: 1765000000, host: "mac1" })}\n`, stderr: "" };
+    return kitAnswer(argv);
+  };
+  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
+  H.agents = [ag("t9", "idle")]; H.terminals = [{ address: "t9", status_ms: Date.now() - 60000 }];
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.35",
+    pending: [{ kind: "owner", id: "buy", what: "要你同意：買", since: Date.now() - 60000, machine: "q", choices: ["買", "不買"], sign: true }] }] };
+  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
+  const v = view(M, { role: "agents" }); await settle();
+  assert.match(render(v), /要按指紋/);
+  H.calls = [];
+  H.clicks["kit-graph-answer-buy-0"]({}, cx); await settle();
+  const sh = H.calls.filter((c) => c.argv[0] === "sh" && /herdr-sign/.test(c.argv[2]));
+  assert.deepEqual(sh.map((c) => [c.on, c.argv.slice(4)]), [[null, ["host"]], [null, ["sign", MSG]]], "signed here, the message as kit built it");
+  const c = kitCalls("pending").map((x) => [x.on, x.argv.slice(5)]), at = c[0]?.[1][3];
+  assert.match(String(at), /^\d{10}$/);
+  assert.deepEqual(c, [["srv", ["sign-message", "buy", "--at", at, "--host", "mac1", "--json", "--", "買"]],
+    ["srv", ["answer", "buy", "--sig", "MEUCIQ==", "--at", at, "--host", "mac1", "--json", "--", "買"]]], "on the ask's machine, the same time and name");
+  assert.match(render(v), /已回答（按過指紋）：買/);
+  for (const [code, said] of [[127, /這台不能簽，到 Mac 回/], [126, /herdr-sign init/], [1, /沒簽成/]]) {
+    hs = code; H.calls = [];
+    render(v); H.clicks["kit-graph-answer-buy-1"]({}, cx); await settle();
+    assert.match(render(v), said, String(code));
+    assert.ok(!kitCalls("pending").some((x) => x.argv.includes("answer")), `${code}: not answered`);
+  }
+  H.window = { platform: "windows" };
+  const out = render(v);
+  assert.match(out, /這台不能簽，到 Mac 回/);
+  assert.ok(!Object.keys(H.clicks).some((k) => k.startsWith("kit-graph-answer-buy")), "no buttons on Windows");
+});
 test("關係 任務 (kit api 1.28): every machine's task cards grouped by channel; a click opens one (kit task show there), say a line (kit task say there); private and older kits", async (M) => {
   const { tasksOf, taskRows } = M.machines;
   const MIN = 60000, now = Date.now();
@@ -3905,8 +3945,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [] },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [] }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

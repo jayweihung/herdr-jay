@@ -10,6 +10,8 @@
 // so the panel reads it again. Everything goes through kit:
 //   kit agents --json                              every agent and what it uses, what there is to add
 //   kit agent <name> add|rm rule|skill|mcp <item>  change an agent (its file in the source)
+//   kit new agent <name> [--to <source>]           ＋ 新增 agent: a new one, then its file opens here to write
+//   kit agent <name> delete                        刪除 (kit 0.21.0, api 1.26): its file out of its source
 //   kit run <name> --tool claude|codex|omp         open it (in a new tab); kit 0.17.0 (api 1.22) here: kit open <tool>
 //                                                  --agent <name> --tab-env HC_TERMINAL_ID instead (the tab its own copy)
 //   kit open <tool> --agent <name> --tab-env HC_TERMINAL_ID   on the space's machine, in a new tab in its folder
@@ -21,7 +23,7 @@
 // Two tabs: 定義 (the above) and 關係 (graph.js): the agents running now and who talks to whom, as a drawing or a
 // timeline (timeline.js, from the event log events.js that the Agents button keeps while Herdr runs).
 import { div } from "gpui-kit";
-import { v_flex, h_flex, Editor } from "gpui-base";
+import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
 import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn,
   busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor,
@@ -379,7 +381,7 @@ export class Agents {
     const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent · 用 kit run 開` : "Kit 來源裡定義好的 agent";
     const overlay = props()?.overlay;
     return h_flex().flex_none().px(10).py(8).gap(8).items_center().border_b(1).border_color(t.border)
-      .when(Boolean(a) && !this.edit, (el) => el.child(btn(t, z, "back", "← 回去", { small: true, on: (cx) => { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; cx.notify(); } })))
+      .when(Boolean(a) && !this.edit, (el) => el.child(btn(t, z, "back", "← 回去", { small: true, on: (cx) => { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; this.deleting = null; cx.notify(); } })))
       .when(!a, (el) => el.child(div().size(32).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().font_semibold().text_size(z - 4).child("agent")))
       .child(v_flex().flex_1().min_w(0)
         .child(a ? copyOnRight(div().truncate().font_semibold().child(a.name), a.name) : h_flex().gap(6).items_center().min_w(0).child(div().truncate().font_semibold().child("Agents")).child(versionLabel(t, z, "kit-agents-version")))
@@ -490,7 +492,10 @@ export class Agents {
     // named: a scroll area without a name starts at the top again when a message appears above it
     const body = v_flex().id("kit-agents-list").flex_1().min_h(0).overflow_y_scrollbar().px(10).py(8).gap(2);
     const ags = [...(d.agents ?? [])].sort((x, y) => x.name.localeCompare(y.name));
-    if (!ags.length) return body.child(div().p(8).text_color(t.muted).child("來源裡還沒有 agent。在終端機打  kit new agent <名字>  寫一個。"));
+    body.child(h_flex().px(8).pb(4).child(div().flex_1())
+      .child(btn(t, z, "new-agent", "＋ 新增 agent", { small: true, on: (cx) => { this.making = this.making ? null : { source: (shared(DATA)?.sources ?? [])[0]?.name ?? null }; if (this.making) this.nameInput().focus(); cx.notify(); } })));
+    if (this.making) body.child(this.maker(t, z));
+    if (!ags.length) return body.child(div().p(8).text_color(t.muted).child("來源裡還沒有 agent：按上面的「＋ 新增 agent」寫一個。"));
     // opening an agent in a space: drag (a newer Herdr), or the button (an older one only)
     body.child(div().px(8).pb(4).text_size(z - 2).text_color(t.dim).child(canDrag()
       ? "把 agent 拖到 Agents 或 Spaces 面板的 space 上（放在哪一列就排在那裡）：在那個 space 的資料夾開一個新分頁跑它（kit open），分頁有自己一份它的規則、技能、MCP。"
@@ -500,7 +505,7 @@ export class Agents {
       const counts = `規則 ${(a.rules ?? []).length} · 技能 ${(a.skills ?? []).length} · MCP ${(a.mcp ?? []).length} · 外掛 ${(a.plugins ?? []).length}`;
       body.child(draggable(h_flex().id(`ag-${a.name}`).gap(10).items_center().px(8).py(6).rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => { this.open = a.name; localSet("kit.agents.open", a.name); this.adding = {}; this.picking = false; this.liveBot(cx); setShared(AGENTS_MSG, null); cx.notify(); })
+        .on_click((_e, cx) => { this.open = a.name; localSet("kit.agents.open", a.name); this.adding = {}; this.picking = false; this.deleting = null; this.liveBot(cx); setShared(AGENTS_MSG, null); cx.notify(); })
         .child(botIcon(t, botOf(a), 44))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(h_flex().gap(5).items_center().min_w(0)
@@ -514,6 +519,61 @@ export class Agents {
       if (this.placing === a.name) body.child(this.spacePicker(t, z, a));
     }
     return body;
+  }
+
+  // ＋ 新增 agent: a name and which source (as the repository's ＋ 新增); kit new agent makes the file, then it opens
+  // here to write (its description, rules, skills, prompt); 送出 in the repository sends it
+  nameInput() {
+    if (!this.newName) {
+      this.newName = InputState.new({ placeholder: "名字：小寫英文、數字和 -" });
+      this.newName.on("submit", (_e, cx) => this.make(cx));
+      this.newName.on("change", (_e, cx) => cx.notify());   // the path it will make follows the name
+    }
+    return this.newName;
+  }
+  maker(t, z) {
+    const m = this.making, srcs = shared(DATA)?.sources ?? [], src = srcs.find((x) => x.name === m.source) ?? null;
+    const note = (text, color) => div().text_size(z - 1.5).text_color(color ?? t.muted).child(text);
+    const name = this.nameInput().value().trim() || "名字";
+    const box = v_flex().flex_none().mx(8).mb(8).p(10).gap(8).rounded(8).bg(t.raised)
+      .child(div().font_semibold().child("新增 agent"))
+      .child(v_flex().gap(3).child(note("名字（小寫英文、數字和 -）", t.dim))
+        .child(Input.new(this.nameInput()).h(30).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(z - 1).text_color(t.foreground)));
+    if (srcs.length > 1) box.child(v_flex().gap(4).child(note("放在哪個倉", t.dim))
+      .child(h_flex().gap(4).flex_wrap().children(srcs.map((x) => div().id(`new-to-${x.name}`).px(8).py(3).rounded(5).text_size(z - 1.5).cursor_pointer()
+        .bg(x.name === m.source ? t.selected : t.surface).text_color(x.name === m.source ? t.foreground : t.muted).border_1().border_color(x.name === m.source ? t.accent : t.border)
+        .on_mouse_down("left", stop).on_click((_e, cx) => { m.source = x.name; cx.notify(); }).child(x.name)))));
+    box.child(note(src?.dir ? `會建立 ${shortDir(src.dir)}/agents/${name}.md，然後在這裡打開讓你寫說明、規則、技能和 prompt。` : `會建立 agents/${name}.md，然後在這裡打開讓你寫。`, t.foreground))
+      .child(note("寫完存檔 → 倉庫的「送出」送上去，別台同步後就有。"));
+    return box.child(h_flex().gap(6)
+      .child(btn(t, z, "make-agent", "建立並打開", { small: true, kind: "primary", off: Boolean(this.busy), on: (cx) => this.make(cx) }))
+      .child(btn(t, z, "make-agent-cancel", "取消", { small: true, on: (cx) => { this.making = null; cx.notify(); } })));
+  }
+  make(cx) {
+    const name = this.nameInput().value().trim(), to = this.making?.source;
+    if (!name || !this.making) return;
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) { setShared(AGENTS_MSG, { ok: false, label: "新增", text: "名字只能用小寫英文、數字和 -", at: Date.now() }); cx.notify(); return; }
+    kitAction(this, cx, { label: "新增", args: ["new", "agent", name, ...(to ? ["--to", to] : [])], msg: AGENTS_MSG, ttl: SHORT, after: (cx) => {
+      markRepoStale();
+      if (!shared(AGENTS_MSG)?.ok) return;
+      this.making = null; this.nameInput().set_value("");
+      this.open = name; localSet("kit.agents.open", name); this.adding = {};
+      cx.spawn(async (cx) => {
+        const d = await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents);
+        this.liveBot();
+        const a = (d?.agents ?? []).find((x) => x.name === name);
+        if (a) await this.editFile(a, cx);
+        cx.notify();
+      });
+    } });
+  }
+  // 刪除: asked once more, then kit agent <name> delete (out of its source; 送出 sends it); back to the list when it went
+  remove(a, cx) {
+    kitAction(this, cx, { label: "刪除", args: ["agent", a.name, "delete"], msg: AGENTS_MSG, ttl: SHORT, after: (cx) => {
+      this.deleting = null;
+      if (shared(AGENTS_MSG)?.ok) { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; }
+      this.changed(cx);
+    } });
   }
 
   // the tool chosen for opening (one this computer's kit writes for), the same for 開啟 and a space
@@ -562,9 +622,17 @@ export class Agents {
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.tool = tool; localSet("kit.agents.tool", tool); cx.notify(); })
         .child(TOOL_NAMES[tool] ?? tool)) : [])
       .child(div().flex_1())
+      .when(apiAtLeast(null, 26), (el) => el.child(btn(t, z, "delete", "刪除", { small: true, off: busy, on: (cx) => { this.deleting = this.deleting === a.name ? null : a.name; cx.notify(); } })))
       .child(btn(t, z, "edit", "編輯檔案", { small: true, on: (cx) => cx.spawn(async (cx) => { await this.editFile(a, cx); cx.notify(); }) }))
       .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))
       .child(btn(t, z, "run", "開啟", { small: true, kind: "primary", on: (cx) => this.openAgent(a.name, cx) })));
+    if (this.deleting === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.ansi1)
+      .child(div().font_semibold().child(`刪掉 agent ${a.name}？`))
+      .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-delete-${a.name}`,
+        `會從 ${a.source} 拿掉它的檔案（${shortDir(a.path)}）。按倉庫的「送出」後，別台同步時也會拿掉；送出前還拿得回來。開著的格子不受影響。`)))
+      .child(h_flex().gap(6)
+        .child(btn(t, z, "delete-yes", "確定刪除", { small: true, kind: "danger", off: busy, on: (cx) => this.remove(a, cx) }))
+        .child(btn(t, z, "delete-no", "取消", { small: true, on: (cx) => { this.deleting = null; cx.notify(); } }))));
     if (this.placing === a.name) body.child(this.spacePicker(t, z, a));
     // tools it may use
     const only = a.tools_only ?? [], deny = a.tools_deny ?? [];

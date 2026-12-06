@@ -1882,6 +1882,56 @@ test("agents: 換 logo — an animal / color click writes bot: into the agent's 
   assert.equal(H.files[path], orig);
   assert.equal(agent().bot, null);
 });
+test("agents: ＋ 新增 agent — a name, which source, kit new agent --to, then its file opens to write; 刪除 (kit api 1.26) asks once more, kit agent <name> delete, back to the list", async (M) => {
+  fresh();
+  const path = "/s/agents/reviewer.md", npath = "/home/u/lib/agents/helper.md";
+  H.files = { [path]: "---\nname: reviewer\n---\nx\n", [npath]: "---\nname: helper\ndescription: （這個 agent 做什麼）\n---\n" };
+  const ags = { kit: "0.21.0", tools: ["claude"], available: {}, agents: [{ name: "reviewer", description: "看 PR", rules: [], skills: [], mcp: [], source: "team", path }] };
+  fakeKit({ api: "1.26", agents: ags });
+  const base = H.answer;
+  H.answer = (argv) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "new" && a[2] === "helper") ags.agents = [...ags.agents, { name: "helper", description: "", rules: [], skills: [], mcp: [], source: "lib", path: npath, git: "new" }];
+    if (a[0] === "agent" && a[2] === "delete") ags.agents = ags.agents.filter((x) => x.name !== a[1]);
+    return base(argv);
+  };
+  H.store["kit.data.v2"] = { sources: [{ name: "team", dir: "/s", push: "pr", changed: [] }, { name: "lib", dir: "/home/u/lib", push: "direct", changed: [] }] };
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  render(v); H.clicks["new-agent"]({}, cx);
+  let out = render(v);
+  assert.match(out, /新增 agent/);
+  assert.ok(H.clicks["new-to-lib"], "more than one source: pick one");
+  H.clicks["new-to-lib"]({}, cx);
+  v.part.newName.set_value("Bad Name"); render(v); H.clicks["make-agent"]({}, cx); await settle();
+  assert.equal(kitCalls("new").length, 0, "a bad name: not run");
+  assert.match(render(v), /名字只能用小寫英文、數字和 -/);
+  v.part.newName.set_value("helper"); out = render(v);
+  assert.match(out, /會建立 \/home\/u\/lib\/agents\/helper\.md/);
+  H.clicks["make-agent"]({}, cx); await settle(); await settle();
+  const nc = kitCalls("new");
+  assert.deepEqual(nc.at(-1).argv.slice(nc.at(-1).argv[0] === "sh" ? 4 : 1), ["new", "agent", "helper", "--to", "lib"]);
+  assert.equal(v.part.open, "helper", "the new one is open");
+  assert.equal(v.part.edit?.path, npath, "its file is open to write");
+  assert.equal(v.part.making, null);
+  v.part.closeFile(cx);
+  // 刪除: not before asking; then kit agent helper delete, back to the list
+  out = render(v);
+  H.clicks["delete"]({}, cx);
+  assert.equal(kitCalls("agent").length, 0, "the first click only asks");
+  assert.match(render(v), /刪掉 agent helper？/);
+  H.clicks["delete-yes"]({}, cx); await settle(); await settle();
+  const dc = kitCalls("agent").at(-1);
+  assert.deepEqual(dc.argv.slice(dc.argv[0] === "sh" ? 4 : 1), ["agent", "helper", "delete"]);
+  assert.equal(v.part.open, null, "back to the list");
+  out = render(v);
+  assert.ok(!H.clicks["ag-helper"], "gone from the list");
+  assert.ok(H.clicks["ag-reviewer"]);
+  // an older kit (api < 1.26): no 刪除
+  fresh(); fakeKit({ api: "1.25", agents: { kit: "0.20.0", tools: ["claude"], available: {}, agents: [{ name: "reviewer", rules: [], skills: [], mcp: [], source: "team", path }] } });
+  const old = view(M, { role: "agents" }); await settle(); await tick();
+  render(old); H.clicks["ag-reviewer"]({}, cx); render(old);
+  assert.ok(!H.clicks["delete"], "kit too old to delete: no button");
+});
 test("agents toggle: shows / hides the Agents panel; without one in the layout, opens the Agents window (mod kit, role agents)", async (M) => {
   fresh(); fakeKit();
   const v = view(M, { role: "agents-toggle" });

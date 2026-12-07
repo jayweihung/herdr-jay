@@ -23,6 +23,23 @@ function title(tab, l) {
   return (tab.name === prog || !tab.named) && telling ? live : tab.name;
 }
 
+// Claude in front of a terminal (its argv, or the version it names itself, 2.1.x)
+export const claudeInFront = (t) => { const fg = t?.foreground ?? {}, a0 = fg.argv?.[0];
+  return a0 ? /^claude(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()) : /^(claude|\d+\.\d+\.\d+)$/i.test(String(fg.name ?? "")); };
+// this computer's terminals with Claude in front that Herdr doesn't list as agents (no status: a resumed big
+// conversation stays silent, #86), shaped as agents() rows with silent: true, so 角色 still lists them (jay 12/8: 站長
+// 看不到就等於不見). Only to show: hc send still asks Herdr's own agent check
+export function silentClaudes(list, terms, panes, spaces) {
+  const have = new Set((list ?? []).map((a) => a.address)), prog = (list ?? []).find((a) => a.app === "claude-code")?.program ?? null;
+  const tabs = new Map((spaces ?? []).flatMap((s) => (s.tabs ?? []).map((tab) => [tab.id, { tab, space: s }])));
+  return (terms ?? []).filter((t) => t?.address && !String(t.address).includes("/") && !have.has(t.address) && (t.state ?? "live") === "live" && !t.status && claudeInFront(t))
+    .map((t) => {
+      const p = (panes ?? []).find((x) => x.terminal === t.address), at = p ? tabs.get(p.tab) : null;
+      return { address: t.address, app: "claude-code", program: prog, status: null, silent: true, title: t.title ?? null,
+        pane: p?.pane ?? null, tab: p?.tab ?? null, tab_name: at?.tab.name ?? null, space: at?.space.id ?? null, space_name: at?.space.name ?? null };
+    });
+}
+
 // list: agents(); panes: panes(); spaces: spaces() -> address -> name
 export function sidebarNames(list, panes, spaces) {
   list = list ?? [];

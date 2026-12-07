@@ -110,7 +110,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), timeline: await at("timeline.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), tasks: await at("tasks.js"), office: await at("office.js") };
+    relaunch: await at("relaunch.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -1203,6 +1203,21 @@ const TERMS = [
   { address: "box/t7", parent: "t1", created_ms: 100 },
   { address: "t3", sent: [{ to: "t1", count: 1, last_ms: 1, text: "a shell" }] },
 ];
+test("角色 (#86): a Claude in front with no status (a resumed big conversation, Herdr lists no agent) still listed, said 沒回報狀態; a shell, another machine's, a listed one: not", (M) => {
+  fresh();
+  const claude = { key: "claude", name: "Claude Code", icon: "c.svg" };
+  H.agents = [{ address: "t1", app: "claude-code", status: "idle", program: claude, space_name: "全域" }];
+  H.terminals = [{ address: "t1", state: "live", status: "idle", foreground: { argv: ["claude"] } },
+    { address: "t2", state: "live", status: null, title: "◑ 設計", foreground: { argv: ["claude", "--resume", "x"], name: "2.1.337" } },
+    { address: "t3", state: "live", status: null, foreground: { name: "2.1.337" } }, { address: "t4", state: "live", status: null, foreground: { argv: ["zsh"] } },
+    { address: "srv/t5", state: "live", status: null, foreground: { argv: ["claude"] } }, { address: "t6", state: "dead", foreground: { argv: ["claude"] } }];
+  H.panes = [{ pane: "p2", terminal: "t2", tab: "tb2" }]; H.spaces = [{ id: "s1", name: "全域", tabs: [{ id: "tb2", name: "herdr-app 設計" }] }];
+  const s = M.names.silentClaudes(H.agents, H.terminals, H.panes, H.spaces);
+  assert.deepEqual(s.map((a) => a.address), ["t2", "t3"], "Claude in front by argv or by its version name; not a shell, another machine's, a dead one, one Herdr lists");
+  assert.deepEqual([s[0].silent, s[0].status, s[0].program, s[0].tab_name, s[0].space_name, s[0].pane], [true, null, claude, "herdr-app 設計", "全域", "p2"], "shaped as Herdr's rows, its tab and space");
+  const D = M.office.officeData();
+  assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t3"], "角色 lists them after Herdr's own");
+});
 test("關係: a column per space as the Agents list groups them, its names (sidebarNames); lines between shown agents, the rest listed; CLI and model from the header's ask", (M) => {
   const { graphData, modelOf, cliOf, agoText } = M.graph;
   const ctx = { "|/w|t1": { model: "claude-opus-5-5" }, "|/w|t2": { model: "anthropic/claude-sonnet-5-5" }, "box|/srv|box/t7": { model: "gpt-5.5-codex" } };

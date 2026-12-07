@@ -15,6 +15,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, focused, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
 import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit } from "./common.js";
+import { claudeInFront } from "./names.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
   resumeFailed, updateMenu, questionOn, feedbackMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
 
@@ -131,8 +132,6 @@ export async function relaunchFromKit(rows, machine) {
 // silence (seen again only after a status showed). Looked at once a minute (any copy); this computer only (another
 // machine's Herdr looks after its own). shared SILENT: { at, seen: address -> { since, queued? } }
 const SILENT = "kit.relaunch.silent", SILENT_EVERY = 60000, SILENT_FOR = 600000;
-const claudeInFront = (t) => { const fg = t?.foreground ?? {}, a0 = fg.argv?.[0];
-  return a0 ? /^claude(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()) : /^(claude|\d+\.\d+\.\d+)$/i.test(String(fg.name ?? "")); };
 // it speaks again (a status between two looks): a later silence counts from its start
 const unsee = (addr) => { const s = shared(SILENT); if (s?.seen?.[addr]) { const seen = { ...s.seen }; delete seen[addr]; setShared(SILENT, { ...s, seen }); } };
 function silentTick(now, list) {

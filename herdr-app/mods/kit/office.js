@@ -5,13 +5,13 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, panes, spaces, layout, run, hc, window } from "herdr";
+import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson, isWindows } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
-import { sidebarNames } from "./names.js";
+import { sidebarNames, silentClaudes } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { Agents, whoOf as askerOf, undoAnswer } from "./agents.js";
 
@@ -163,7 +163,8 @@ const commitsOf = (list) => (Array.isArray(list) ? list.slice(0, 50) : []).filte
 // Herdr's agents and their sidebar names
 export function officeData(now = Date.now()) {
   const d = machinesData(), rows = d?.rows, tasks = taskRows(rows) ?? [], office = officeRow(rows);
-  const ags = agents() ?? [];
+  let ags = agents() ?? [];
+  try { ags = [...ags, ...silentClaudes(ags, terminals(), panes(), spaces())]; } catch {}
   let names = {};
   try { names = shortNames(sidebarNames(ags, panes(), spaces())); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
@@ -479,7 +480,7 @@ export class Office extends Agents {
     const title = v.v === "tasks" ? "任務" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
     const note = v.v === "home" ? `${d.getMonth() + 1}/${d.getDate()} 星期${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`
       : v.v === "tasks" ? `${D.tasks.length} 件，照狀態分組` : v.v === "channel" ? this.channelNote(D, v.ch, list)
-      : a ? `${SHOWN[a.status] ?? a.status} · ${a.address}${a.space_name ? ` · ${a.space_name}` : ""}` : "";
+      : a ? `${a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}${a.space_name ? ` · ${a.space_name}` : ""}` : "";
     const bar = h_flex().flex_none().h(56).px(S.pad).gap(8).items_center().border_b(1).border_color(T(t, 0.08))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(S.title).font_bold().child(title))

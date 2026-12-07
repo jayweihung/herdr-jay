@@ -212,7 +212,8 @@ export function shasOf(x) {
   if (!x || typeof x !== "object" || (!h(x.sent) && !h(x.reviewed))) return null;
   // kit 0.32.1: live is each machine's [{ machine, sha, tree, same }] (same: kit compared trees)
   const each = Array.isArray(x.live) ? x.live.filter((y) => y && str(y.machine, 64)).slice(0, 12)
-    .map((y) => ({ machine: y.machine, sha: h(y.sha), same: y.same === true, file: y.kind === "file" })) : null;   // file: a script's sha256, its first 8
+    .map((y) => ({ machine: y.machine, sha: h(y.sha), same: y.same === true, file: y.kind === "file",
+      reported: y.how === "reported" })) : null;   // file: a script's sha256, its first 8; reported: said by who installed it, not read
   return { sent: h(x.sent), reviewed: h(x.reviewed), live: each ? null : h(x.live), each, ok: x.ok === true, same: x.same === true };
 }
 // kit status's tasks (kit api 1.28): the task cards not done yet, newest first, each checked; an older kit: null

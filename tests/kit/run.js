@@ -1583,12 +1583,17 @@ test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in w
   out = card({ shas: shas({ sent: "a3f91c2aa", reviewed: "a3f91c2aa", live: null, ok: true, same: false }) });
   assert.match(out, /送審\na3f91c2\n審查 OK\na3f91c2\n✓\n實際裝的\n—\n審查看過的就是送審的那個，還沒裝\n放行/);
   assert.match(card({ shas: shas({ sent: "7c2e1d4", reviewed: "a3f91c2", live: "a3f91c2", ok: false, same: false }) }), /審查 OK 的不是最新送審的，要重看/);
+  { const k = "h#3", out = card({ shas: shas({ sent: "a3f91c2aa", reviewed: "a3f91c2aa", live: "7c2e1d4ff", ok: true, same: false }) });
+    assert.match(out, /裝的跟審查看過的不一樣/, "installed not the reviewed: the worst, said");
+    H.clicks[`kit-task-sha-${k}-live`]({}, cx); assert.equal(H.clipboard.at(-1), "7c2e1d4ff", "a click copies the whole sha");
+    assert.match(card({ shas: shas({ sent: "a3f91c2aa", reviewed: "a3f91c2aa", live: "7c2e1d4ff", ok: true, same: false }) }), /已複製/); }
   assert.match(card({ shas: shas({ sent: "a3f91c2", reviewed: "a3f91c2", live: "a3f91c2", ok: true, same: true }) }), /裝的就是審查看過的/);
   assert.match(card({ shas: shas({ sent: "a3f91c2", reviewed: "a3f91c2", live: "7c2e1d4", ok: true, same: false }) }), /裝的跟審查看過的不一樣/, "installed not the reviewed: said (red)");
   // kit 0.32.1: each machine's: all the same says how many; one that differs is named
   const each = (live) => shas({ sent: "a3f91c2", reviewed: "a3f91c2", live, ok: true, same: false });
+  assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true, how: "reported" }]) }), /實際裝的 · 1 台 · 有回報的/, "kit 0.32.1: one reported, not read: said");
   assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", tree: "t", same: true }, { machine: "home", sha: "b1b1b1b", tree: "t", same: true }]) }), /實際裝的 · 2 台\na3f91c2\n✓\n2 台裝的都是審查看過的/);
-  assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true }, { machine: "win-trade", sha: "7c2e1d4ff", same: false }]) }), /win-trade：7c2e1d4 跟審查看過的不一樣/);
+  assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true }, { machine: "win-trade", sha: "7c2e1d4ff", same: false }]) }), /win-trade：7c2e1d4 裝的跟審查看過的不一樣/);
   assert.match(card({ shas: each([{ machine: "home", sha: "9e8d7c6b5a", kind: "file", same: true }]) }), /實際裝的（檔案 sha256） · 1 台\n9e8d7c6b\n/, "a host script's: its file's sha256, 8 of it, said so");
   assert.doesNotMatch(card({ meets: M.machines.meetsOf([{ m: 1, topic: "x", with: ["a"], open: true, replies: 0 }]) }), /先問清楚/, "an older kit: no steps");
 });

@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
-import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList } from "./common.js";
+import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit } from "./common.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
   resumeFailed, updateMenu, questionOn, relaunchStep, compactKey, compactLive, reloadKey } from "./context.js";
 
@@ -128,7 +128,10 @@ function skip(e, why) {
   return null;
 }
 // closed, not back: the shell is there, the line to type is said (the header: 接不回, a click types it again)
+// a toast goes by unseen (12/7: five tabs stayed at their shell): the supervisor is handed it too, to get that tab back
+const tellBoss = (text) => { kit(["office", "say", text]).catch(() => {}); };
 function failed(addr, e, why, cmd) {
+  tellBoss(`接回失敗：${e.name}（${addr}）${why}。${cmd ? `在那一格打：${cmd}` : "請到那一格自己接回"}`);
   notify({ title: "接不回", level: "error", action: { name: "pane.focus", args: { terminal: addr } },
     body: `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? `在那一格打 ${cmd}（標題列「接不回」按一下重試，右鍵複製）` : "在那一格自己接回"}` });
   return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null };
@@ -136,6 +139,7 @@ function failed(addr, e, why, cmd) {
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
 function asking(addr, e, q) {
   if (e.state === "asking") return { ...e, lock: 0 };
+  tellBoss(`接回了但停在問題上：${e.name}（${addr}）在問：${q || "（看那一格）"}，沒人回答它不會動`);
   notify({ title: "接回了，在問你", level: "warning", action: { name: "pane.focus", args: { terminal: addr } },
     body: `${e.name} 接回了，但它在問你：${q || "（看那一格）"}。請到那一格回答` });
   return { ...e, state: "asking", question: q, lock: 0 };

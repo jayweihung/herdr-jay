@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:10:07 +0800
-Subject: [PATCH 21/32] build: ghostty patch for the Windows cross-build (cargo
+Subject: [PATCH 21/33] build: ghostty patch for the Windows cross-build (cargo
  xwin)
 
 translate-c in Ghostty's wuffs package only finds a libc on Darwin, so on Linux building x86_64-windows-msvc it can't find MSVC's stdlib.h (home-ci, ci/t12). The patch hands it ZIG_LIBC or zig build --libc. vendor/ghostty stays upstream Ghostty, so the cross-build applies this file; native builds don't.

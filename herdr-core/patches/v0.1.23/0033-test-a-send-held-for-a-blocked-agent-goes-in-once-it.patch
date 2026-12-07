@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 10:13:08 +0800
+Subject: [PATCH 33/33] test: a send held for a blocked agent goes in once it
+ is back at its input; hc ls shows how many wait
+
+The blocked-send test now runs a program named claude (a held send has no
+--force, so only an agent in front takes it) and checks that both held
+messages are typed in order after the dialog is answered, and the queue
+empties. hc ls adds ", N queued" after the status word.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 24
+---
+ crates/herdr-core/src/cli/output.rs |  6 +++++-
+ crates/herdr-core/tests/m4.rs       | 15 +++++++++++++--
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/cli/output.rs b/crates/herdr-core/src/cli/output.rs
+index 2001303..d5460bc 100644
+--- a/crates/herdr-core/src/cli/output.rs
++++ b/crates/herdr-core/src/cli/output.rs
+@@ -126,7 +126,11 @@ pub(super) fn items(terminals: &[Value], header: bool) -> Vec<picker::Item> {
+         parent: None,
+     });
+     let rows = terminals.iter().zip(cells).map(|(t, row)| {
+-        let (word, dot) = status(t);
++        let (mut word, dot) = status(t);
++        match t["queued"].as_array().into_iter().flatten().filter(|q| q["state"] == "queued").count() {
++            0 => {}
++            n => word.push_str(&format!(", {n} queued")),
++        }
+         let place = place(t).unwrap_or_else(|| format!("{} \u{b7} {}", row[1], row[3]));
+         let short =
+             [row[0].as_str(), &place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index 0b91a14..684a9cc 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -140,8 +140,13 @@ fn a_bad_timeout_is_refused_before_anything_is_typed() {
+ #[test]
+ fn send_queues_for_a_blocked_program_and_checks_status_atomically() {
+     let s = session();
+-    let agent =
+-        run(&s, "r state=blocked:kind=permission; stty -echo; read -r l; echo answered:$l; r state=idle; sleep 100");
++    // Named claude: a queued send goes in without --force only to an agent in front.
++    let claude = s.root.join("claude");
++    std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
++    let body = "r(){ printf '\\033]7501;%s\\033\\\\' \"$1\"; }; r state=blocked:kind=permission; stty -echo; \
++                read -r l; echo answered:$l; r state=idle; \
++                while read -r l; do r state=working; echo got:$l; r state=idle; done";
++    let agent = s.json(&["run", "--bg", claude.to_str().unwrap(), "-c", body])["address"].as_str().unwrap().to_string();
+     wait_until("blocked", || status(&s, &agent) == "blocked");
+     let (code, err) = s.err(&["send", "--wait", &agent, "y"]);
+     assert_eq!((code, err["error"]["kind"].as_str()), (9, Some("blocked")), "--wait is about now: refused");
+@@ -158,6 +163,12 @@ fn send_queues_for_a_blocked_program_and_checks_status_atomically() {
+     assert!(!text(&s, &agent).contains("answered"), "nothing typed into its dialog");
+     s.json(&["send", "--force", &agent, "y"]);
+     shows(&s, &agent, "answered:y");
++    // Back at its input: the held ones go in, in order, each after the turn the one before started.
++    shows(&s, &agent, "got:later two");
++    let screen = text(&s, &agent);
++    let (one, two) = (screen.find("got:later one"), screen.find("got:later two"));
++    assert!(one.is_some() && one < two, "{screen}");
++    wait_until("queue empty", || get(&s, &agent).get("queued").is_none());
+ 
+     wait_until("idle", || status(&s, &agent) == "idle");
+     let (code, err) = s.err(&["send", "--force", "--if", "working", &agent, "nope"]);

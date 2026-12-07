@@ -14,6 +14,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify } from "herdr";
 import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows } from "./common.js";
+import { relaunchFromKit } from "./relaunch.js";
 
 export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, settingsError }
 export const SETTINGS_FILE = "kit-machines.json";
@@ -360,6 +361,7 @@ export async function askKit(machine) {
   // this computer's kit api 1.31: what its office's patrol finds stuck (a read: kit office patrol without --nudge)
   const stuck = s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0
     ? stuckOf(kitJson(await kit(["office", "patrol", "--json"], ASK_TTL), "kit office patrol").data?.stuck) : null;
+  if (s && j.data.relaunch) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto)
   if (s) return { state: "ok", ...s, stuck, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
   // an older kit, without kit status: its version and api only
   const [a, v] = await Promise.all([kit(["api"], OLD_TTL, machine), kit(["--version"], OLD_TTL, machine)]);

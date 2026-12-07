@@ -596,6 +596,21 @@ test("自動重開接回 (relaunch.js): only told for kit run, Windows, another 
   assert.match(await M.common.reloadAfter(["add", "rule", "r"], null), /^t3 已收到規則/, "a rule added: a message, as before (no relaunch)");
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.what], ["queued", "MCP"]);
 });
+test("kit api 1.49 (relaunch.js): the agents kit status lists in relaunch are queued without asking; a failed try isn't tried again", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH; fakeTerm("claude", `ok\nsession {"sessionId":"${SID}"}\ntranscript\n`);
+  H.agents = [{ address: "t3", app: "claude-code", status: "idle", tab_name: "review" }]; H.terminals = [{ address: "t3", cwd: "/p" }];
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則" }, { tool: "claude" }, null], null);
+  assert.deepEqual([H.overlays.length, H.store[RL].t3.state, H.store[RL].t3.what, H.store[RL].t3.name], [0, "queued", "規則", "review（t3）"]);
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "MCP" }], null);
+  assert.equal(H.store[RL].t3.what, "規則、MCP", "still queued: the kinds added");
+  H.store[RL] = { t3: { state: "failed", at: 0, tool: "claude", name: "t3", what: "規則" } };
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則" }], null);
+  assert.equal(H.store[RL].t3.state, "failed", "never a second try by itself");
+  H.store[RL] = { t3: { state: "done", at: Date.now() - 300000, tool: "claude", name: "t3", what: "規則" } };
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "MCP" }], null);
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.what], ["queued", "MCP"], "done a while ago and listed again: a newer change");
+});
 test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the printed line, Esc on its update menu", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("codex");

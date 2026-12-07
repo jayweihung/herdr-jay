@@ -96,12 +96,29 @@ export async function offerRelaunch(list) {
     if (f.why) out[x.address] = f.why; else go.push(x);
   }
   if (!go.length) return out;
-  if (shared(RELAUNCH_AUTO) === true) { for (const x of go) { queue(x); out[x.address] = "queued"; } return out; }
+  // kit api 1.49: relaunch=auto is kit's default (jay 12/7: 這種就自動換吧), kit status lists them and they're done without asking
+  if (shared(RELAUNCH_AUTO) === true || apiAtLeast(null, 49)) { for (const x of go) { queue(x); out[x.address] = "queued"; } return out; }
   const rows = [...(shared(RELAUNCH_ASK)?.rows ?? []).filter((r) => !go.some((x) => x.address === r.address)), ...go];
   setShared(RELAUNCH_ASK, { at: Date.now(), rows });
   openOverlay({ mod: "kit", props: { role: "relaunch-ask" }, kind: "window", key: "kit-relaunch-ask", width: 460, height: 230 });
   for (const x of go) out[x.address] = "asked";
   return out;
+}
+
+// kit api 1.49: the agents kit status --json lists in "relaunch" (a kit sync anywhere changed what they read only when
+// started) queued here as 以後都直接做 does. Not again after a try that failed (never a second try by itself), nor while one
+// is under way; a done one listed again (2 minutes on: an older read) is a newer change. machine: their computer (null here)
+export async function relaunchFromKit(rows, machine) {
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r?.address || !r.tool) continue;
+    const address = machine && !String(r.address).includes("/") ? `${machine}/${r.address}` : String(r.address);
+    const e = all()[address];
+    if (e && !(e.state === "done" && Date.now() - e.at > 120000) && e.state !== "queued") continue;
+    if (!(await relaunchFacts(address, r.tool)).why) {
+      const a = agents().find((x) => x.address === address);
+      queue({ address, tool: r.tool, name: a ? agentName(a) : address, what: r.what || "設定" });
+    }
+  }
 }
 
 // ---------- the steps (relaunchStep says which; any header's tick walks them, one copy at a time per agent) ----------

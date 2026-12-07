@@ -164,7 +164,8 @@ const commitsOf = (list) => (Array.isArray(list) ? list.slice(0, 50) : []).filte
 export function officeData(now = Date.now()) {
   const d = machinesData(), rows = d?.rows, tasks = taskRows(rows) ?? [], office = officeRow(rows);
   let ags = agents() ?? [];
-  try { ags = [...ags, ...silentClaudes(ags, terminals(), panes(), spaces())]; } catch {}
+  // each under its own space (角色 groups by space as it goes): after the last of that space, else at the end
+  try { for (const s of silentClaudes(ags, terminals(), panes(), spaces())) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
   let names = {};
   try { names = shortNames(sidebarNames(ags, panes(), spaces())); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");

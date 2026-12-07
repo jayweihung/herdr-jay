@@ -1215,8 +1215,9 @@ test("角色 (#86): a Claude in front with no status (a resumed big conversation
   const s = M.names.silentClaudes(H.agents, H.terminals, H.panes, H.spaces);
   assert.deepEqual(s.map((a) => a.address), ["t2", "t3"], "Claude in front by argv or by its version name; not a shell, another machine's, a dead one, one Herdr lists");
   assert.deepEqual([s[0].silent, s[0].status, s[0].program, s[0].tab_name, s[0].space_name, s[0].pane], [true, null, claude, "herdr-app 設計", "全域", "p2"], "shaped as Herdr's rows, its tab and space");
+  H.agents.push({ address: "t9", app: "claude-code", status: "idle", program: claude, space_name: "QT" });
   const D = M.office.officeData();
-  assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t3"], "角色 lists them after Herdr's own");
+  assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t9", "t3"], "角色: each under its own space (t2 in 全域 after t1), one with no space at the end");
 });
 test("關係: a column per space as the Agents list groups them, its names (sidebarNames); lines between shown agents, the rest listed; CLI and model from the header's ask", (M) => {
   const { graphData, modelOf, cliOf, agoText } = M.graph;

@@ -658,6 +658,11 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   // to the supervisor with a failure in the same 30 s: not all 接不回
   assert.equal(M.relaunch.bossText([{ who: "a（t1）", why: "Claude 沒回報狀態，自動重開接回", info: true }, { who: "b（t2）", why: "接回指令沒打進去" }]),
     "自動重開 2 格：a（t1） Claude 沒回報狀態，自動重開接回、b（t2） 接回指令沒打進去。接不回的到各格按標題列「接不回」重試");
+  // one stopped on a question (#149): not told to press retry, told to answer there
+  assert.equal(M.relaunch.bossText([{ who: "a（t1）", why: "接回的程式沒有起來" }, { who: "b（t2）", why: "停在問題上", ask: true }]),
+    "自動重開 2 格：a（t1） 接回的程式沒有起來、b（t2） 停在問題上。接不回的到各格按標題列「接不回」重試；停在問題或選單上的，到那一格回答");
+  assert.equal(M.relaunch.bossText([{ who: "b（t2）", why: "停在問題上", ask: true }, { who: "c（t3）", why: "等你選", ask: true }]),
+    "自動重開 2 格：b（t2） 停在問題上、c（t3） 等你選。停在問題或選單上的，到那一格回答");
 });
 test("自動重開接回 (relaunch.js): a question after it came back (Claude's CLAUDE.md imports) is not answered: 在等你回答 and a notice; done once its prompt shows", async (M) => {
   fresh();

@@ -188,9 +188,11 @@ function bossFlush(now) {
 export function bossText(it) {
   if (it.length === 1) return clip(it[0].line, 300);
   // info: not a failure (a silent Claude being closed and resumed, #86)
-  const bad = it.filter((x) => !x.info).length;
+  // ask: it waits on an answer or a pick in its tab (a question, a menu), never a retry (#149)
+  const bad = it.filter((x) => !x.info && !x.ask).length, asks = it.some((x) => x.ask);
   const head = bad === it.length ? `自動重開有 ${it.length} 格接不回：` : `自動重開 ${it.length} 格：`;
-  const tail = bad === it.length ? "。到各格按標題列「接不回」重試" : bad ? "。接不回的到各格按標題列「接不回」重試" : "";
+  const tail = (bad === it.length ? "。到各格按標題列「接不回」重試" : bad ? "。接不回的到各格按標題列「接不回」重試" : "")
+    + (asks ? `${bad ? "；" : "。"}停在問題或選單上的，到那一格回答` : "");
   let body = "";
   for (let i = 0; i < it.length; i++) {
     const part = `${i ? "、" : ""}${it[i].who}${it[i].why ? ` ${it[i].why}` : ""}`, rest = it.length - i - 1;
@@ -213,7 +215,7 @@ function clip(s, n) {
 const who = (e, addr) => (String(e.name).includes(addr) ? e.name : `${e.name}（${addr}）`);
 // stop: it waits on you (a menu only you answer): said as 等你選, never 重試 (t56k, #94)
 function failed(addr, e, why, cmd, stop = null) {
-  tellBoss({ who: who(e, addr), why, line: stop ? `等 jay 選：${who(e, addr)}${why}` : `接回失敗：${who(e, addr)}${why}。${cmd ? "到那一格按標題列「接不回」重試" : "請到那一格自己接回"}` });   // (not the whole resume line: t56k, #91)
+  tellBoss({ who: who(e, addr), why, ...(stop ? { ask: true } : {}), line: stop ? `等 jay 選：${who(e, addr)}${why}` : `接回失敗：${who(e, addr)}${why}。${cmd ? "到那一格按標題列「接不回」重試" : "請到那一格自己接回"}` });   // (not the whole resume line: t56k, #91)
   notify({ title: stop ? "等你選" : "接不回", level: stop ? "warning" : "error", action: { name: "pane.focus", args: { terminal: addr } },
     body: stop ? `${e.name}：${why}。點這則跳到那一格` : `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? "標題列「接不回」按一下重試（右鍵複製接回指令）" : "在那一格自己接回"}` });
   return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null, ...(stop ? { stop } : {}) };
@@ -223,7 +225,7 @@ const stopped = (addr, e) => failed(addr, e, "停在 Claude 的問題回報選�
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
 function asking(addr, e, q) {
   if (e.state === "asking") return { ...e, lock: 0 };
-  tellBoss({ who: who(e, addr), why: "停在問題上", line: `接回了但停在問題上：${who(e, addr)}在問：${q || "（看那一格）"}，沒人回答它不會動` });
+  tellBoss({ who: who(e, addr), why: "停在問題上", ask: true, line: `接回了但停在問題上：${who(e, addr)}在問：${q || "（看那一格）"}，沒人回答它不會動` });
   notify({ title: "接回了，在問你", level: "warning", action: { name: "pane.focus", args: { terminal: addr } },
     body: `${e.name} 接回了，但它在問你：${q || "（看那一格）"}。請到那一格回答` });
   return { ...e, state: "asking", question: q, lock: 0 };

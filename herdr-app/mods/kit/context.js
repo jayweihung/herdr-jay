@@ -374,6 +374,9 @@ export function relaunchWords(e, f = {}) {
   if (e.state === "queued") return { text: "等它停下來就重開接回", level: "dim", tip: `${e.silent ? "它 10 分鐘以上沒回報狀態" : `kit 改了${e.what ?? ""}`}：等它這一輪做完，自動關掉再接回同一個對話` };
   if (e.state === "asking") return { text: "接回了，在等你回答它的問題", level: "ask", tip: `${e.question ? `它問：${e.question}\n` : ""}在這格回答後就好了（不會替你回答）` };
   if (e.state === "done") return { text: "已接回", level: "ok", tip: "已接回同一個對話" };
+  // stopped on a menu only you answer (relaunch.js stop): yours to pick, then a click resumes it (#94)
+  if (e.state === "failed" && e.stop) return { text: "等你選", level: "ask",
+    tip: `${e.why ?? "停在一個選單"}\n在這格選好、它關掉後，按一下這裡接回同一個對話${e.cmd ? "（右鍵複製接回指令）" : ""}` };
   if (e.state === "failed") return { text: "接不回", level: "bad",
     tip: `${e.why ?? "沒接回"}${e.cmd ? `\n接回指令：${e.cmd}\n按一下：在這格重試；右鍵：複製指令` : ""}\n對話紀錄在磁碟上，不會丟` };
   return { text: "套用 kit 的改動中… 關掉 → 接回同一個對話", level: "dim", tip: "先不要在這格打字，好了會通知你" };

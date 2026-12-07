@@ -204,14 +204,15 @@ function clip(s, n) {
   return s;
 }
 const who = (e, addr) => (String(e.name).includes(addr) ? e.name : `${e.name}（${addr}）`);
-function failed(addr, e, why, cmd) {
-  tellBoss({ who: who(e, addr), why, line: `接回失敗：${who(e, addr)}${why}。${cmd ? "到那一格按標題列「接不回」重試" : "請到那一格自己接回"}` });   // (not the whole resume line: t56k, #91)
-  notify({ title: "接不回", level: "error", action: { name: "pane.focus", args: { terminal: addr } },
-    body: `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? "標題列「接不回」按一下重試（右鍵複製接回指令）" : "在那一格自己接回"}` });
-  return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null };
+// stop: it waits on you (a menu only you answer): said as 等你選, never 重試 (t56k, #94)
+function failed(addr, e, why, cmd, stop = null) {
+  tellBoss({ who: who(e, addr), why, line: stop ? `等 jay 選：${who(e, addr)}${why}` : `接回失敗：${who(e, addr)}${why}。${cmd ? "到那一格按標題列「接不回」重試" : "請到那一格自己接回"}` });   // (not the whole resume line: t56k, #91)
+  notify({ title: stop ? "等你選" : "接不回", level: stop ? "warning" : "error", action: { name: "pane.focus", args: { terminal: addr } },
+    body: stop ? `${e.name}：${why}。點這則跳到那一格` : `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? "標題列「接不回」按一下重試（右鍵複製接回指令）" : "在那一格自己接回"}` });
+  return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null, ...(stop ? { stop } : {}) };
 }
 // closing, it asks whether to send Anthropic a feedback report: not answered for you; 接不回 with why (stop: the header's 等你選)
-const stopped = (addr, e) => ({ ...failed(addr, e, "停在 Claude 的問題回報選單：請到那一格選（送不送你決定），選完它就關掉", byHand(e)), stop: "feedback" });
+const stopped = (addr, e) => failed(addr, e, "停在 Claude 的問題回報選單：送不送你決定，選完它就關掉", byHand(e), "feedback");
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
 function asking(addr, e, q) {
   if (e.state === "asking") return { ...e, lock: 0 };

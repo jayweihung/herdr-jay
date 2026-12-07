@@ -586,7 +586,7 @@ export class Header {
     const el = div().id(`kit-rl-${p.pane}`).flex_none().max_w(320).truncate().px(bad ? 6 : 0).rounded(4)
       .text_color(bad ? t.background : w.level === "ok" ? t.done : w.level === "ask" ? t.blocked : t.dim).when(bad, (d) => d.bg(t.blocked).font_semibold())
       .tooltip(w.tip).child(w.text);
-    if (!bad || !e?.cmd) return el;
+    if (!(bad || e?.stop) || !e?.cmd) return el;   // 等你選 (#94): after you pick, the same click resumes it
     return copyOnRight(el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => {
       cx.stop_propagation();
       cx.spawn(async () => { const why = await relaunchRetry(p.terminal); if (why) notify({ title: "沒有重試", body: why, level: "warning", timeout: 5000 }); });

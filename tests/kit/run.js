@@ -628,6 +628,11 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.stop, t.sent], ["failed", "feedback", []], "the feedback menu: left to you");
   assert.match(H.store[RL].t3.why, /^停在 Claude 的問題回報選單/);
+  // said as yours to pick, never 重試 (t56k, #94): the notice, the header's words
+  assert.deepEqual([H.notes.at(-1).title, /重試/.test(H.notes.at(-1).body ?? "")], ["等你選", false], "the notice: 等你選, no 重試");
+  const sw = M.context.relaunchWords(H.store[RL].t3);
+  assert.deepEqual([sw.text, sw.level, /重試/.test(sw.tip)], ["等你選", "ask", false], "the header: 等你選 in the asking color");
+  assert.equal(M.context.relaunchWords({ ...H.store[RL].t3, stop: undefined }).text, "接不回", "without stop: 接不回 as before");
   assert.equal(M.context.feedbackMenu("❯ Not now\n  Send feedback"), true); assert.equal(M.context.feedbackMenu("❯ "), false);
   // its shell in front (a prompt that looks like one: ❯ ), no status: still 接不回, never counted back (t1h, #91)
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };

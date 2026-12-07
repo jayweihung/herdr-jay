@@ -1,0 +1,347 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 02:51:10 +0800
+Subject: [PATCH 41/41] report: hc report <state> sets a terminal's status as
+ its program writing OSC 7501 would
+
+A hook that cannot write to its terminal (Claude Code's on Windows runs in a
+hidden console of its own) reports for it: terminal.report builds the same
+StatusReport the 7501 parser does and applies it through report_status, so
+status, turn, events and saving behave exactly as for one parsed from output.
+The terminal defaults to HC_TERMINAL_ID; --to names another, here or on a machine.
+
+Task: 86
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md         |  2 +
+ crates/herdr-core/src/api.rs           | 32 +++++++++++
+ crates/herdr-core/src/api/types.rs     | 13 +++++
+ crates/herdr-core/src/cli.rs           | 16 +++++-
+ crates/herdr-core/src/help.txt         |  1 +
+ crates/herdr-core/src/remote.rs        |  1 +
+ crates/herdr-core/src/runtime/tests.rs | 27 +++++++++
+ docs/commands.md                       | 18 ++++++
+ schema/hc.openrpc.json                 | 77 ++++++++++++++++++++++++++
+ 9 files changed, 185 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index bc5b3fb..b46f5dd 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -191,6 +191,8 @@ Use the returned address to wait/read it; don't launch a duplicate.
+ A direct link with chunk support times out per piece. On a multi-hop route,
+ a core sending the whole file to a relay applies its machine timeout to that call.
+ `hc label <t> key=value` adds labels.
++`hc report <state> --app <app>` sets your own terminal's status (`--to <t>` another's),
++as if its program wrote OSC 7501: for hooks that cannot write to the terminal.
+ 
+ ## Other machines and files
+ 
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 84541d2..70353ad 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -105,6 +105,9 @@ methods! { Ctx<'_>;
+     "terminal.label" => terminal_label, LabelParams => Public,
+         "Set or remove labels (free-form `key=value`, never interpreted).",
+         errors ["not_found", "machine_unknown", "invalid_params", "unavailable"];
++    "terminal.report" => terminal_report, ReportParams => Public,
++        "Report a live terminal's status for its program, as if it wrote OSC 7501 (`state`, `app`): for a program that cannot write to its terminal.",
++        errors ["not_found", "machine_unknown", "finished", "invalid_params", "unavailable"];
+     "terminal.read" => terminal_read, ReadParams => ReadResult,
+         "The screen plus `lines` of history as text, live or finished.",
+         errors ["not_found", "machine_unknown"];
+@@ -423,6 +426,35 @@ async fn terminal_label(core: Ctx<'_>, p: LabelParams) -> Result<Public, RpcErro
+     result
+ }
+ 
++async fn terminal_report(core: Ctx<'_>, p: ReportParams) -> Result<Public, RpcError> {
++    const STATES: [&str; 6] = ["idle", "working", "done", "blocked", "error", "clear"];
++    let Some(state) = STATES.into_iter().find(|s| *s == p.state) else {
++        return Err(RpcError::invalid_params(format!("state must be one of {}", STATES.join(", "))));
++    };
++    let id = resolve(core, &p.terminal)?;
++    {
++        let mut st = core.lock();
++        if !st.reg.terminals[&id].is_live() {
++            let at = crate::terminals::address(id);
++            return Err(RpcError::new("finished", format!("{at} has finished"), "report for a live terminal"));
++        }
++        // The same report its program would write, down the same path as one parsed from its output.
++        let report = ghostty_vt::StatusReport {
++            state,
++            kind: None,
++            progress: None,
++            id: String::new(),
++            app: p.app,
++            title: String::new(),
++            message: String::new(),
++        };
++        core.report_status(&mut st, id, &[report]);
++    }
++    let result = record(core, id).map(Public);
++    core.flush_saved().await?;
++    result
++}
++
+ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcError> {
+     let id = resolve(core, &p.terminal)?;
+     core.saw(p.caller.as_deref(), id);
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 2c8cc42..94fdaa2 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -366,6 +366,19 @@ pub struct LabelParams {
+     pub labels: Vec<Label>,
+ }
+ 
++#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
++pub struct ReportParams {
++    /// idle, working, done, blocked, error, or clear (removes it): OSC 7501's words.
++    pub state: String,
++    /// Who reports, as 7501's `app` (`claude-code`).
++    #[arg(long, default_value = "", hide_default_value = true)]
++    #[serde(default, skip_serializing_if = "String::is_empty")]
++    pub app: String,
++    /// The terminal: `t7`, a name, or `machine/t7` (default: this one, `HC_TERMINAL_ID`).
++    #[arg(long = "to", value_name = "TERMINAL", default_value = "", hide_default_value = true)]
++    pub terminal: String,
++}
++
+ #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+ pub struct KeepParams {
+     /// The terminal: `t7`, a name, or `machine/t7`.
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 57d39d8..65f86ff 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -1,8 +1,8 @@
+ //! `hc`: one API call per command. Tables for people, JSON when piped or `--json`.
+ 
+ use crate::api::{
+-    AttachParams, ExecParams, InterruptParams, KeysParams, LabelParams, ListParams, PutParams, ReadParams, RunParams,
+-    SendParams, SubscribeParams, TerminalParams, UnqueueParams, WaitParams,
++    AttachParams, ExecParams, InterruptParams, KeysParams, LabelParams, ListParams, PutParams, ReadParams,
++    ReportParams, RunParams, SendParams, SubscribeParams, TerminalParams, UnqueueParams, WaitParams,
+ };
+ use crate::client;
+ use crate::paths::Paths;
+@@ -59,6 +59,8 @@ enum Cmd {
+     Rm(TerminalParams),
+     /// Set labels (key=value; key= removes).
+     Label(LabelParams),
++    /// Report this terminal's status for its program, as OSC 7501 would (--to another).
++    Report(ReportParams),
+     /// Keep a live terminal after loss (--off disables).
+     Keep(crate::api::KeepParams),
+     /// Paste text into a terminal and press Enter (waits for a person's unfinished draft).
+@@ -509,6 +511,15 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             let human = describe(&r);
+             Out { json: r, human }
+         }
++        Cmd::Report(mut p) => {
++            if p.terminal.is_empty() {
++                p.terminal = client::terminal_id()
++                    .ok_or_else(|| RpcError::invalid_params("not in an hc terminal: name one with --to"))?;
++            }
++            let r = call("terminal.report", to(&p))?;
++            let human = describe(&r);
++            Out { json: r, human }
++        }
+         Cmd::Read(mut p) => {
+             p.terminal = pick(p.terminal)?;
+             p.caller = Some(caller());
+@@ -856,6 +867,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
+     ("kill", "terminal.kill"),
+     ("rm", "terminal.rm"),
+     ("label", "terminal.label"),
++    ("report", "terminal.report"),
+     ("keep", "terminal.keep"),
+     ("send", "terminal.send"),
+     ("unqueue", "terminal.unqueue"),
+diff --git a/crates/herdr-core/src/help.txt b/crates/herdr-core/src/help.txt
+index ef5a563..24b4450 100644
+--- a/crates/herdr-core/src/help.txt
++++ b/crates/herdr-core/src/help.txt
+@@ -14,6 +14,7 @@ Terminals
+   kill <t>                    end its program
+   rm <t>                      remove a finished terminal
+   label <t> k=v...            set labels
++  report <state> [--app a]    report this terminal's status as OSC 7501 would (--to t)
+   keep <t> [--off]            recover lost terminals in place (also run --keep)
+                               signal death recovers too; streams end on loss, reattach
+ 
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 6edf5bd..05661a9 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -881,6 +881,7 @@ const ON_A_TERMINAL: &[&str] = &[
+     "terminal.kill",
+     "terminal.rm",
+     "terminal.label",
++    "terminal.report",
+     "terminal.keep",
+     "terminal.read",
+     "terminal.send",
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index 5583247..d52ec54 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -430,6 +430,33 @@ async fn label_and_kill_reply_with_the_record_observed_before_flushing() {
+     }
+ }
+ 
++#[tokio::test]
++async fn a_report_sets_status_as_its_program_writing_7501_would() {
++    let (core, root) = test_core();
++    let id = core
++        .lock()
++        .reg
++        .create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, now_ms());
++    let id = id.unwrap();
++    let at = crate::terminals::address(id);
++    let call = crate::api::Call { core: &core, conn: None, plain: None };
++    let reply =
++        crate::api::dispatch(&call, "terminal.report", json!({"terminal": at, "state": "idle", "app": "claude-code"}))
++            .await
++            .unwrap();
++    assert_eq!(reply["status"]["state"], "idle", "{reply}");
++    assert_eq!(reply["status"]["app"], "claude-code", "{reply}");
++    let listed = crate::api::dispatch(&call, "terminal.list", json!({})).await.unwrap();
++    assert_eq!(listed["terminals"][0]["status"]["state"], "idle", "{listed}");
++    let bad = crate::api::dispatch(&call, "terminal.report", json!({"terminal": at, "state": "zsh"})).await;
++    assert_eq!(bad.unwrap_err().kind, "invalid_params");
++    let cleared =
++        crate::api::dispatch(&call, "terminal.report", json!({"terminal": at, "state": "clear"})).await.unwrap();
++    assert!(cleared["status"].is_null(), "{cleared}");
++    drop(core);
++    remove_root(&root);
++}
++
+ #[cfg(unix)]
+ #[test]
+ fn a_blocked_registry_write_does_not_hold_the_core_lock() {
+diff --git a/docs/commands.md b/docs/commands.md
+index 3dc7b13..f0edd18 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -24,6 +24,7 @@ Terminals
+   kill <t>                    end its program
+   rm <t>                      remove a finished terminal
+   label <t> k=v...            set labels
++  report <state> [--app a]    report this terminal's status as OSC 7501 would (--to t)
+   keep <t> [--off]            recover lost terminals in place (also run --keep)
+                               signal death recovers too; streams end on loss, reattach
+ 
+@@ -552,6 +553,23 @@ Options:
+   -h, --help          Print help
+ ```
+ 
++## hc report
++
++```text
++Report this terminal's status for its program, as OSC 7501 would (--to another)
++
++Usage: hc report [OPTIONS] <STATE>
++
++Arguments:
++  <STATE>  idle, working, done, blocked, error, or clear (removes it): OSC 7501's words
++
++Options:
++      --app <APP>      Who reports, as 7501's `app` (`claude-code`)
++      --json           JSON output even in a terminal
++      --to <TERMINAL>  The terminal: `t7`, a name, or `machine/t7` (default: this one, `HC_TERMINAL_ID`)
++  -h, --help           Print help
++```
++
+ ## hc rm
+ 
+ ```text
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 087dcea..1219735 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -2949,6 +2949,83 @@
+         }
+       }
+     },
++    {
++      "description": "Report a live terminal's status for its program, as if it wrote OSC 7501 (`state`, `app`): for a program that cannot write to its terminal.",
++      "errors": [
++        {
++          "code": -32000,
++          "data": {
++            "kind": "not_found"
++          },
++          "message": "not_found"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "machine_unknown"
++          },
++          "message": "machine_unknown"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "finished"
++          },
++          "message": "finished"
++        },
++        {
++          "code": -32602,
++          "data": {
++            "kind": "invalid_params"
++          },
++          "message": "invalid_params"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "unavailable"
++          },
++          "message": "unavailable"
++        }
++      ],
++      "name": "terminal.report",
++      "paramStructure": "by-name",
++      "params": [
++        {
++          "description": "Who reports, as 7501's `app` (`claude-code`).",
++          "name": "app",
++          "required": false,
++          "schema": {
++            "description": "Who reports, as 7501's `app` (`claude-code`).",
++            "type": "string"
++          }
++        },
++        {
++          "description": "idle, working, done, blocked, error, or clear (removes it): OSC 7501's words.",
++          "name": "state",
++          "required": true,
++          "schema": {
++            "description": "idle, working, done, blocked, error, or clear (removes it): OSC 7501's words.",
++            "type": "string"
++          }
++        },
++        {
++          "description": "The terminal: `t7`, a name, or `machine/t7` (default: this one, `HC_TERMINAL_ID`).",
++          "name": "terminal",
++          "required": true,
++          "schema": {
++            "description": "The terminal: `t7`, a name, or `machine/t7` (default: this one, `HC_TERMINAL_ID`).",
++            "type": "string"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/Terminal"
++        }
++      }
++    },
+     {
+       "description": "The screen plus `lines` of history as text, live or finished.",
+       "errors": [

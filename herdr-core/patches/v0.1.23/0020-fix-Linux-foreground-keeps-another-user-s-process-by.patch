@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 04:29:23 +0800
-Subject: [PATCH 20/40] fix: Linux foreground keeps another user's process by
+Subject: [PATCH 20/41] fix: Linux foreground keeps another user's process by
  its command line (sudo claude)
 
 /proc/<pid>/cwd of a root process can't be read by the core's user, so the whole foreground went None and hc send refused an agent run as sudo claude (home/t2; t10v). The command line and name still read; the folder is left empty and last_cwd keeps the one before.

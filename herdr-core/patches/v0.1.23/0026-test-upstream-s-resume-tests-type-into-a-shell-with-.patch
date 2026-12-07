@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 20:11:39 +0800
-Subject: [PATCH 26/40] test: upstream's resume tests type into a shell with
+Subject: [PATCH 26/41] test: upstream's resume tests type into a shell with
  send --force (jay's send refuses a shell without it); schema regenerated for
  lost_front
 

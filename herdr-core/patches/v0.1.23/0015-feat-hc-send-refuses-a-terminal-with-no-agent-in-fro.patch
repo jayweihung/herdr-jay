@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 03:54:25 +0800
-Subject: [PATCH 15/40] feat: hc send refuses a terminal with no agent in front
+Subject: [PATCH 15/41] feat: hc send refuses a terminal with no agent in front
  unless --force (not_agent)
 
 A shell types what it is sent as commands, as this user: a relayed CI notice with a PR title in it ran in one (11/29). An agent in front: a known coding agent past runners (claude, codex, omp, ...), or a program that reports a status and isn't a shell or a bare runner; with no foreground known, one that reports a status. A template's first task still goes (the runner chose the program). Tests that type into shells say --force.

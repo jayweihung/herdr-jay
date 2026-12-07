@@ -1499,8 +1499,16 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.ok(kitCalls("task").some((c) => c.argv.includes("show")), "the card read again");
   out = render(v);
   assert.match(out, /記在任務 #3 了（送給 t7）/); assert.match(out, /記得補測試/);
+  // the open card read again every 5 s: an answer someone wrote meanwhile shows without a click; one read at a time
+  const again = timers.filter((f) => f.ms === 5000).at(-1);
+  talk.push({ at: Date.now(), kind: "reply", agent: "boss", tab: "t4", text: "主管回了", extra: null });
+  H.calls = []; again(cx); again(cx); await settle();
+  assert.equal(kitCalls("task").filter((c) => c.argv.includes("show")).length, 1, "read again once, not twice at a time");
+  assert.match(render(v), /主管回了/, "the answer shows on the open card");
   H.clicks["kit-task-m:srv#3"]({}, cx);
   assert.doesNotMatch(render(v), /記得補測試/, "a second click closes it");
+  H.calls = []; again(cx); await settle();
+  assert.equal(kitCalls("task").length, 0, "a closed card is not read");
   // no machine's kit has task cards: said once
   H.store["kit.machines.v1"].rows = [{ key: "here", machine: null, here: true, state: "ok", api: "1.27", hasStatus: true, pending: [], tasks: null }];
   assert.match(render(v), /這台的 kit 還沒有任務卡（要 0.23.0）/);

@@ -230,6 +230,8 @@ export class Agents {
     this.first = true;     // loads once when it opens, whatever is in AGENTS_DATA
     tick(cx);
     cx.timer.every(2000, tick);
+    // the open task card read again every 5 s (others answer on it while it shows); not while a read is under way
+    cx.timer.every(5000, (cx) => { if (this.taskOpen && this.taskOpenTask?.key === this.taskOpen && !this.taskReading) this.loadTask(this.taskOpenTask, cx); });
   }
 
   async close(_cx) {
@@ -549,9 +551,15 @@ export class Agents {
   }
   loadTask(x, cx) {
     if (this.taskShown?.key !== x.key) this.taskShown = { key: x.key, loading: true };
+    const seq = (this.taskSeq = (this.taskSeq ?? 0) + 1);
+    this.taskReading = true;
     cx.spawn(async (cx) => {
       const got = await showTask(x).catch((e) => ({ error: String(e?.message ?? e) }));
-      if (this.taskOpen === x.key) this.taskShown = got.error ? { key: x.key, error: got.error } : { key: x.key, data: got };
+      if (seq !== this.taskSeq) return;   // a newer read (the one after you said a line) wins
+      this.taskReading = false;
+      const had = this.taskShown?.key === x.key && this.taskShown.data;
+      // a read again that failed keeps what the card showed
+      if (this.taskOpen === x.key && !(got.error && had)) this.taskShown = got.error ? { key: x.key, error: got.error } : { key: x.key, data: got };
       cx.notify();
     });
     cx.notify();

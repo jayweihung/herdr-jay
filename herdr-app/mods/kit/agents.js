@@ -162,8 +162,35 @@ export function answerPending(owner, p, text, cx) {
     });
     return;
   }
+  if (p.from) return answerFrom(owner, p, text, cx);
   kitAction(owner, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
     okText: `已回答：${text}`, after: (cx) => refreshPending(cx) });
+}
+// kit api 1.46: said as the desktop's answer, and taken back (收回) until kit's undo time: the message keeps that time
+function answerFrom(owner, p, text, cx) {
+  owner.mine = takeBusy("回答", 120000);
+  if (!owner.mine) return;
+  setShared(AGENTS_MSG, null); cx.notify();
+  cx.spawn(async (cx) => {
+    try {
+      const j = kitJson(await kit(["pending", "answer", p.id, "--from", "desktop", "--json", "--", text], 120000, p.host ?? null), "kit pending answer");
+      const until = Number.isFinite(j.data?.undo) && j.data.undo > Date.now() ? j.data.undo : null;
+      setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.message, at: Date.now() }
+        : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now(), undo: until ? { id: p.id, host: p.host ?? null, until, text } : null });
+    } finally { giveBusy(owner.mine); owner.mine = null; refreshPending(cx); cx.notify(); }
+  });
+}
+// 收回 (kit pending undo, kit api 1.46): the answer back, the question waiting again
+export function undoAnswer(owner, u, cx) {
+  owner.mine = takeBusy("收回", 60000);
+  if (!owner.mine) return;
+  cx.spawn(async (cx) => {
+    try {
+      const j = kitJson(await kit(["pending", "undo", u.id, "--from", "desktop", "--json"], 60000, u.host), "kit pending undo");
+      setShared(AGENTS_MSG, j.error ? { ok: false, label: "收回", text: j.error.message, at: Date.now() }
+        : { ok: true, plain: true, label: "收回", text: `收回了「${u.text}」，這題又在等你`, at: Date.now() });
+    } finally { giveBusy(owner.mine); owner.mine = null; refreshPending(cx); cx.notify(); }
+  });
 }
 
 export class Agents {

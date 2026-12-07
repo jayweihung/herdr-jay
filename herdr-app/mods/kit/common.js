@@ -306,7 +306,7 @@ export async function signAnswer(p, text, machine = null) {
   if (m.error || typeof m.data.message !== "string") return { ok: false, text: m.error?.message ?? "kit pending sign-message 的輸出讀不懂（那台 kit 要 0.28.1）" };
   const s = await sh("sign", m.data.message), sig = String(s.stdout ?? "").trim();
   if (s.code !== 0 || !sig) return { ok: false, text: `沒簽成（指紋取消或失敗），回答沒送出${s.stderr ? `：${clean(s.stderr)}` : ""}` };
-  const r = await kit(["pending", "answer", p.id, "--sig", sig, ...tail], 60000, machine);
+  const r = await kit(["pending", "answer", p.id, "--sig", sig, ...(p.from ? ["--from", "desktop"] : []), ...tail], 60000, machine);
   return r.code === 0 ? { ok: true, text: `已回答（按過指紋）：${text}` } : { ok: false, text: kitJson(r, "kit pending answer").error?.message ?? `失敗（${r.code}）` };
 }
 
@@ -454,7 +454,8 @@ const TIMED_OUT = /took longer than/;
 // Module state: one per version, shared by every copy. Actions (add, rm, sync, push, collect …) are never shared.
 const READS = new Set(["list", "used", "status", "statusline", "agents", "api", "context", "usage", "outdated", "--version"]);
 const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].includes(args[0]) && (args[1] === "list" || args[1] === "show"))   // kit tab rm / keep change
-  || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"));
+  || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"))
+  || (args[0] === "office" && args[1] === "report" && args.slice(2).every((a) => a === "--json"));   // reading the morning report
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);
 export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes up after each kit change there (not a read)

@@ -1571,7 +1571,7 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   assert.deepEqual(officeOf({ boss: "boss", tab: null }), { boss: "boss", tab: null }); assert.equal(officeOf(undefined), null);
   { const { channelsOf } = M.machines;
     assert.deepEqual(channelsOf([{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d", 3], configured: true }, { repos: [] }]),
-      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true, lead: null }], "kit status channels: kept, bad entries and names dropped");
+      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true, lead: null, leadTab: null }], "kit status channels: kept, bad entries and names dropped");
     assert.equal(channelsOf([{ name: "qt-app", lead: "t1d6" }])[0].lead, "t1d6", "kit api 1.44: its lead");
     assert.equal(channelsOf(undefined), null); }
   assert.deepEqual(stuckOf([{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }, { id: "x" }, null]), [{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }]);
@@ -2027,6 +2027,50 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   const w2 = view(M, { role: "office" }); await settle();
   render(w2); assert.ok(H.clicks["kit-office-go-tasks"]);
   await w2.close(cx);
+});
+test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop and 收回 shows until kit's undo time; 看就好 is not counted and 知道了 takes it off; a channel line says where it went (delivered) and whom it was relayed for; the lead is kit's lead_tab", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), MIN = 60000, ran = [], base = H.answer;
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "office" && a[1] === "report") return { code: 0, stdout: JSON.stringify({ at: Math.floor(now / 1000) - 3600, agent: "boss", tab: "t3", text: "今天先修 CI，再上線" }), stderr: "" };
+    if (a[0] === "pending" && ["answer", "undo", "done"].includes(a[1])) { ran.push([on, a]);
+      return { code: 0, stdout: a[1] === "answer" ? JSON.stringify({ id: a[2], answer: a.at(-1), sent: true, undo: Date.now() + 10000, from: "desktop", host: "srv", tab: null }) : "{}", stderr: "" }; }
+    if (a[0] === "channel" && a[1] === "show") return { code: 0, stdout: JSON.stringify([
+      { id: 1, from: null, for: null, at: Math.floor((now - 9 * MIN) / 1000), text: "可以上線了嗎？", reply_to: null, answered: false, delivered: { to: "ci", tab: "t7", state: "queued" } },
+      { id: 2, from: "t7", for: "t9", at: Math.floor((now - 5 * MIN) / 1000), text: "t9 說它在跑測試", reply_to: null, answered: false, delivered: null },
+      { id: 3, from: null, for: null, at: Math.floor((now - 2 * MIN) / 1000), text: "那 Windows 呢？", reply_to: null, answered: false, delivered: { to: "nobody", tab: null, state: "failed" } }]), stderr: "" };
+    return base(argv, on);
+  };
+  const own = (id, fyi = false) => ({ kind: "owner", id, what: `要你同意：${id}`, since: now - MIN, machine: "srv", choices: ["好"], fyi });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true,
+    pending: [own("up"), own("note", true)], tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", channel: "herdr", state: "doing", agents: [], tabs: ["t7"], since: now, at: now, private: false }]),
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["ci"], configured: true, lead: "ci", lead_tab: "t7" }]) },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+  H.spaces = [{ id: "s2", name: "srv", machine: "srv", tabs: [{ id: "tab2", name: "ci", named: true }, { id: "tab9", name: "test", named: true }] }];
+  H.agents = [{ address: "srv/t7", tab: "tab2", space_name: "srv", status: "idle", title: "ci" }, { address: "srv/t9", tab: "tab9", space_name: "srv", status: "idle", title: "test" }];
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { home: { v: "home" }, channel: { v: "channel", ch: "herdr" } };
+  const w = view(M, { role: "office" }); await settle();
+  let out = render(w);
+  assert.match(out, /早報\n今天先修 CI，再上線\nboss · 1 小時前\n巡邏發現/, "the morning report (kit office report) above the patrol's");
+  assert.match(out, /等你\n1\n/, "看就好 not counted"); { const i = out.indexOf("看就好"); assert.ok(i >= 0, "看就好 section"); assert.match(out.slice(i), /^看就好\n1\n不用按，知道就好\n/, JSON.stringify(out.slice(i, i + 120))); }
+  H.clicks["kit-office-fyi-ok-srv-note"]({}, cx); await settle();
+  assert.deepEqual(ran.at(-1), ["srv", ["pending", "done", "note"]], "知道了: kit pending done");
+  H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
+  assert.deepEqual(ran.at(-1), ["srv", ["pending", "answer", "up", "--from", "desktop", "--json", "--", "好"]], "said as the desktop's");
+  out = render(w); assert.match(out, /已回：好 · [^\n]*\n\d+s\n收回/, "收回 with the seconds left");
+  H.clicks["kit-office-undo-srv|up"]({}, cx); await settle();
+  assert.deepEqual(ran.at(-1), ["srv", ["pending", "undo", "up", "--from", "desktop", "--json"]]); assert.match(H.store["kit.agents.msg"].text, /收回了「好」/);
+  await w.close(cx);
+  // the channel: kit's lead_tab, each line's where it went and whom it was relayed for
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const wc = view(M, { role: "office", page: "channel" }); await settle();
+  out = render(wc);
+  assert.match(out, /負責 ci\n/, "the lead by kit's lead_tab");
+  assert.match(out, /可以上線了嗎？\n已送到 ci（t7） · 對方在忙，排隊中/); assert.match(out, /ci（代 test）\n[^\n]+\nt9 說它在跑測試/);
+  assert.match(out, /那 Windows 呢？\n沒送到 nobody/);
+  await wc.close(cx);
 });
 test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks there (kit channel say), the talk as messages with answers under their question, one not answered waits for the lead, 開成任務 #N opens that card; an older kit: the box hands it to the supervisor with --channel", async (M) => {
   fresh(); fakeKit({ api: "1.44" });
@@ -4265,8 +4309,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

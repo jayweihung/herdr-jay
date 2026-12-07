@@ -85,7 +85,8 @@ export function readStatus(j) {
 export function channelsOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.slice(0, 100).map((x) => str(x, 128)).filter(Boolean) : []);
-  return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true, lead: str(c.lead, 128) }));
+  return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true, lead: str(c.lead, 128),
+    leadTab: str(c.lead_tab, 128) }));   // kit api 1.46: the lead's tab, as kit matched it
 }
 // kit channel show <ch> --json (kit api 1.44): its messages (an array, or { messages }) -> [{ id, from, at (ms), text,
 // replyTo, answered }], each checked, oldest first; anything else: null
@@ -95,7 +96,14 @@ export function talkOf(d) {
   const when = (v) => (Number.isFinite(v) && v > 0 ? (v < 1e12 ? v * 1000 : v) : null);
   const id = (v) => (Number.isInteger(v) || (typeof v === "string" && v.length <= 64) ? v : null);
   return list.slice(-200).filter((m) => m && typeof m === "object" && id(m.id) != null && typeof m.text === "string")
-    .map((m) => ({ id: m.id, from: str(m.from, 128) ?? null, at: when(m.at), text: m.text.slice(0, 2000), replyTo: id(m.reply_to), answered: m.answered === true }));
+    .map((m) => ({ id: m.id, from: str(m.from, 128) ?? null, at: when(m.at), text: m.text.slice(0, 2000), replyTo: id(m.reply_to), answered: m.answered === true,
+      // kit api 1.46: for, the tab an agent relayed it for (from null and for null: the owner); delivered: where it went
+      for: str(m.for, 128) ?? null, delivered: deliveredOf(m.delivered) }));
+}
+const DELIVERED = new Set(["sent", "queued", "failed", "answered"]);
+function deliveredOf(d) {
+  if (!d || typeof d !== "object" || !DELIVERED.has(d.state)) return null;
+  return { to: str(d.to, 128), tab: str(d.tab, 128), state: d.state };
 }
 // kit status's office (kit api 1.31): the supervisor's agent and its tab there (tab null: no supervisor's tab); older: null
 export function officeOf(o) {
@@ -128,7 +136,7 @@ export function pendingOf(list) {
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],
     head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
-    sign: p.sign === true,
+    sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
   })).filter((p) => p.what || p.name);
 }
 // one line of a task card's talk (kit task show's thread, kit status's last), each field checked; null: not one
@@ -215,7 +223,9 @@ export function taskRows(rows) {
 // takes kit pending answer (api 1.27; not a report file's, that is another account's kit)
 export const pendingRows = (rows) => (rows ?? []).filter((r) => r.state === "ok")
   .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here),
-    answer: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 27]) >= 0 })));
+    answer: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 27]) >= 0,
+    // kit api 1.46: an answer says where it came from (--from) and can be taken back for a few seconds (kit pending undo)
+    from: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 })));
 // a report file's text -> { status } or { why }
 export function readReport(text, file) {
   if (text == null) return { why: `還沒有回報檔 ${file}` };

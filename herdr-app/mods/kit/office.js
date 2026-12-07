@@ -6,14 +6,14 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, panes, spaces, layout, run, hc, window } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin } from "./common.js";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow } from "./graph.js";
 import { sidebarNames } from "./names.js";
 import { notesByAddr } from "./events.js";
-import { Agents, whoOf as askerOf } from "./agents.js";
+import { Agents, whoOf as askerOf, undoAnswer } from "./agents.js";
 
 // the open dialog's overlay id (module code is shared by copies), so ⌘K shows or hides it
 const open = { say: null };
@@ -150,21 +150,29 @@ export function officeData(now = Date.now()) {
   let names = {};
   try { names = shortNames(sidebarNames(ags, panes(), spaces())); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
-  return { d, tasks, ...chanSource(rows), asks: pendingRows(rows), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
+  const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
+  return { d, tasks, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now, manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
 }
 // the channels (kit channel, kit api 1.38: members; 1.44: lead and talk) from the machine whose kit has them: chans,
 // host (that machine, null: this one), talk (its kit has kit channel say / show)
 export function chanSource(rows) {
   const r = (rows ?? []).find((x) => Array.isArray(x.channels) && x.channels.length);
-  return { chans: r?.channels ?? [], chanHost: r?.machine ?? null, talk: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 44]) >= 0 };
+  return { chans: r?.channels ?? [], chanHost: r?.machine ?? null, talk: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 44]) >= 0,
+    talkWho: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 };   // kit api 1.46: every line says who (for) and where it went
 }
 // Herdr's own title says the program after the name (boss（Claude Code））; the face already does: the office shows the name
 const PROGRAM = /\s*[（(](Claude Code|Codex|omp|OMP|Gemini( CLI)?|Cursor)[)）]\s*$/;
 export const shortNames = (names) => Object.fromEntries(Object.entries(names).map(([k, n]) => [k, String(n).replace(PROGRAM, "") || n]));
 // a channel's lead as an address: kit may name it by the agent's name (herdr-design), the office by its address (t56k)
 const leadAddr = (lead, ags, names) => (!lead || ags.some((g) => g.address === lead) ? lead : ags.find((g) => names[g.address] === lead)?.address ?? lead);
-const leadOf = (D, ch) => (D.talk ? leadAddr(D.chans.find((c) => c.name === ch)?.lead ?? null, D.ags, D.names) : null);
+// a tab on the channels' machine as an address here (that machine's tabs are machine/tab)
+const chanAddr = (D, tab) => (tab && D.chanHost && !tab.includes("/") ? `${D.chanHost}/${tab}` : tab);
+const leadOf = (D, ch) => {
+  if (!D.talk) return null;
+  const c = D.chans.find((x) => x.name === ch);
+  return c?.leadTab ? chanAddr(D, c.leadTab) : leadAddr(c?.lead ?? null, D.ags, D.names);   // kit api 1.46 matched it; older: by name
+};
 // [[channel, tasks]], by name, 還沒分 last
 export function channelsOf(tasks) {
   return groupTasks(tasks).sort(([a], [b]) => (a === NONE) - (b === NONE) || a.localeCompare(b));
@@ -306,7 +314,7 @@ export class Office extends Agents {
     this.showOpen(cx);
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
-    nameOfficePanes(); this.liveNow();
+    nameOfficePanes(); this.liveNow(); this.readReport(cx); cx.timer.every(60000, (cx) => this.readReport(cx));
     // a window not in front (Windows: minimised, behind) skips it: no redraw while nobody looks (win-build's ask)
     cx.timer.every(2000, (cx) => { if (!moving()) return; nameOfficePanes(); this.liveNow(); this.wantedCard(cx); cx.notify(); });
   }
@@ -345,6 +353,18 @@ export class Office extends Agents {
       if (this.talk?.ch !== v.ch) return;
       this.talk = { ch: v.ch, list: r.list ?? this.talk.list, error: r.error ?? null, at: Date.now(), loading: false };
       cx.notify();
+    });
+  }
+  // the supervisor's morning report (kit office report, kit api 1.46: kept in kit), read here a minute apart, not while drawing
+  readReport(cx) {
+    const here = (machinesData()?.rows ?? []).find((r) => r.here);
+    if (this.reportBusy || !moving() || apiCmp(apiOf(here?.api) ?? [0, 0], [1, 46]) < 0) return;
+    this.reportBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const j = kitJson(await kit(["office", "report", "--json"], 30000), "kit office report");
+        if (!j.error) this.report = typeof j.data?.text === "string" && j.data.text.trim() ? { text: j.data.text.slice(0, 4000), at: Number(j.data.at) || null, agent: j.data.agent ?? null } : null;
+      } finally { this.reportBusy = false; cx.notify(); }
     });
   }
   liveNow() { const D = officeData(); this.atWork = liveOf(D); this.feedRows = feedOf(D); }
@@ -563,14 +583,29 @@ export class Office extends Agents {
     (this.answered ??= new Map()).set(`${p.host ?? ""}|${p.id ?? p.name}`, { p, text: /decide-yourself/.test(text) ? "你自己決定" : text, at: Date.now() });
     super.answer(p, text, cx);
   }
+  // what you just answered, a moment: with 收回 while kit still takes it back (kit api 1.46's undo time)
   answeredRows(t, S, D) {
-    const out = [];
+    const out = [], u = shared(AGENTS_MSG)?.undo;
     for (const [k, a] of this.answered ?? []) {
-      if (D.now - a.at > 10000) { this.answered.delete(k); continue; }
+      const back = u && `${u.host ?? ""}|${u.id}` === k && D.now < u.until ? u : null;
+      if (D.now - a.at > 10000 && !back) { this.answered.delete(k); continue; }
       out.push(h_flex().id(`kit-office-answered-${k}`).px(S.pad).h(S.line).flex_none().gap(8).items_center().border_b(1).border_color(T(t, 0.06))
-        .child(dotEl(t.done)).child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(`已回：${a.text} · ${askText(a.p)}`)));
+        .child(dotEl(t.done)).child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(`已回：${a.text} · ${askText(a.p)}`))
+        .when(Boolean(back), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(`${Math.ceil((back.until - D.now) / 1000)}s`))
+          .child(btn(t, S.small, `kit-office-undo-${k}`, "收回", { small: true, kind: "outline", on: (cx) => {
+            this.answered.delete(k); setShared(AGENTS_MSG, { ...shared(AGENTS_MSG), undo: null }); undoAnswer(this, back, cx); } }))));
     }
     return out;
+  }
+  // 看就好 (kit api 1.46's fyi): notices, nothing to press; 知道了 takes one off (kit pending done)
+  fyiBox(t, S, D, box) {
+    if (!D.fyi?.length) return;
+    box.child(this.section(t, S, "看就好", D.fyi.length, "不用按，知道就好"));
+    for (const p of D.fyi) box.child(h_flex().id(`kit-office-fyi-${p.host ?? ""}-${p.id}`).px(S.pad).h(S.row).flex_none().gap(10).items_center().border_b(1).border_color(T(t, 0.06))
+      .child(dotEl(t.dim)).child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(t.muted).child(String(p.what ?? "").replace(/^[^：:]{1,8}[：:]\s*/, "")))
+      .child(div().flex_none().text_size(S.small).text_color(t.dim).child([p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ")))
+      .child(btn(t, S.small, `kit-office-fyi-ok-${p.host ?? ""}-${p.id}`, "知道了", { small: true, kind: "text", on: (cx) =>
+        kitAction(this, cx, { label: "知道了", args: ["pending", "done", p.id], msg: AGENTS_MSG, machine: p.host ?? null, after: (cx) => refreshPending(cx) }) })));
   }
   kitPanel(tab) {
     if (tab) setShared(KIT_TAB, tab);
@@ -618,6 +653,7 @@ export class Office extends Agents {
         .child(div().child(old ? "更早（超過 3 天）" : label)).child(div().font_family(mono()).text_size(S.meta).child(String(list.length))));
       if (open) for (const p of list) box.child(this.askRow(t, S, D, p));
     }
+    this.fyiBox(t, S, D, box);
     box.child(this.section(t, S, "在做", doing.length));
     if (this.notReady(t, S, D, box)) return box;
     if (!doing.length) box.child(this.quiet(t, S, "現在沒有在做的任務"));
@@ -771,23 +807,34 @@ export class Office extends Agents {
     if (!tk || (tk.loading && !tk.list)) return box.child(div().px(S.pad).child(waiting(t, S.body, "讀取中…")));
     if (tk.error) box.child(div().px(S.pad).text_size(S.small).text_color(t.ansi1).child(`讀不到對話：${tk.error}`));
     if (!msgs.length && !tk.error) return box.child(this.quiet(t, S, "還沒有人在這個頻道問過；在下面問一句"));
-    // no sender: you said it from your own box; or a line relayed for an agent, its text starting with its address (home/t2：…).
-    // shortcut: guessed from the text, until kit channel show says who for every line (asked of kit)
-    const name = (from, text) => (from ? D.names[from] ?? from : ((a) => (a ? D.names[a] ?? a : "你"))(/^([\w.-]+\/[\w.-]+|t[0-9a-z]{1,4})[：:]/.exec(text ?? "")?.[1]));
+    // who said it: kit api 1.46 says (from null and for null: you; for: an agent relayed it for that tab: dev（代 t9））.
+    // An older kit: no sender is you, or a line relayed for an agent, its text starting with its address (home/t2：…)
+    const nm = (a) => D.names[chanAddr(D, a)] ?? D.names[a] ?? a;
+    const who = (m) => (D.talkWho ? (m.for ? `${m.from ? nm(m.from) : "你"}（代 ${nm(m.for)}）` : m.from ? nm(m.from) : "你")
+      : m.from ? nm(m.from) : ((a) => (a ? nm(a) : "你"))(/^([\w.-]+\/[\w.-]+|t[0-9a-z]{1,4})[：:]/.exec(m.text ?? "")?.[1]));
+    // where your question went (kit api 1.46): sent, queued (it is busy), failed (and to whom kit sent it then), answered
+    const went = (m) => {
+      const d = m.delivered;
+      if (!d || d.state === "answered" || m.answered) return null;
+      const to = d.tab ? `${nm(d.tab)}（${d.tab}）` : d.to ?? "?";
+      return d.state === "failed" ? [`沒送到 ${to}`, t.ansi1] : d.state === "queued" ? [`已送到 ${to} · 對方在忙，排隊中`, t.working]
+        : [`已送到 ${to}${D.ags.find((g) => g.address === chanAddr(D, d.tab))?.status === "working" ? " · 在跑，等它回" : " · 等它回"}`, t.muted];
+    };
     const face = (from) => { const g = D.ags.find((y) => y.address === from); return g ? { program: g.program } : null; };
     const leadBusy = D.ags.find((g) => g.address === lead)?.status === "working";
     const row = (m, i, same) => {
       const n = /開成任務 #(\d+)/.exec(m.text)?.[1], task = n ? D.tasks.find((x) => x.id === Number(n) && sameHost(x.host, D.chanHost)) : null;
       // not answered yet: whether the lead is at it now (its turn runs) or not yet
-      const wait = m.replyTo == null && !m.answered && leadName ? (leadBusy ? `${leadName} 在跑，等它回` : `等 ${leadName} 回`) : null;
-      return msgRow(t, `kit-office-talk-${m.id}`, { name: name(m.from, m.text), face: face(m.from), at: m.at, now: D.now, same, body: m.text,
-        sub: [wait, task ? `→ 任務 #${task.id} ${task.title}（點一下打開）` : null].filter(Boolean).join(" · ") || null, subColor: wait ? (leadBusy ? t.working : t.blocked) : null,
+      const g = m.replyTo == null ? went(m) : null;
+      const wait = g ? g[0] : m.replyTo == null && !m.answered && leadName && !m.delivered ? (leadBusy ? `${leadName} 在跑，等它回` : `等 ${leadName} 回`) : null;
+      return msgRow(t, `kit-office-talk-${m.id}`, { name: who(m), face: face(m.from ? chanAddr(D, m.from) : null), at: m.at, now: D.now, same, body: m.text,
+        sub: [wait, task ? `→ 任務 #${task.id} ${task.title}（點一下打開）` : null].filter(Boolean).join(" · ") || null, subColor: g ? g[1] : wait ? (leadBusy ? t.working : t.blocked) : null,
         click: task ? (cx) => this.openTask(task, cx) : null });
     };
     const ids = new Set(msgs.map((m) => m.id)), tops = msgs.filter((m) => m.replyTo == null || !ids.has(m.replyTo));
     tops.forEach((q, i) => {
-      box.child(row(q, i, i > 0 && name(tops[i - 1].from, tops[i - 1].text) === name(q.from, q.text) && !msgs.some((r) => r.replyTo === tops[i - 1].id)));
-      msgs.filter((r) => r.replyTo === q.id && r !== q).forEach((r, j, rs) => box.child(div().pl(44).child(row(r, j, j > 0 && name(rs[j - 1].from, rs[j - 1].text) === name(r.from, r.text)))));
+      box.child(row(q, i, i > 0 && who(tops[i - 1]) === who(q) && !msgs.some((r) => r.replyTo === tops[i - 1].id)));
+      msgs.filter((r) => r.replyTo === q.id && r !== q).forEach((r, j, rs) => box.child(div().pl(44).child(row(r, j, j > 0 && who(rs[j - 1]) === who(r)))));
     });
     return this.typing(t, S, D, v.ch, box);
   }
@@ -852,6 +899,9 @@ export class Office extends Agents {
     const box = v_flex().w(320).flex_none().h_full().px(S.pad).py(16).gap(4).border_l(1).border_color(T(t, 0.08))
       .child(h_flex().items_center().child(div().flex_1().text_size(S.title).font_semibold().child("主管早報"))
         .child(div().text_size(S.small).text_color(t.dim).child(o?.boss ? `${o.boss}${o.tab ? ` · ${o.tab}` : "（沒開格）"}` : "還沒有主管")));
+    // the supervisor's own words this morning (kit office report), above what the patrol found
+    if (this.report) box.child(head("早報")).child(div().text_size(S.body).line_height(1.5).child(this.report.text))
+      .child(div().text_size(S.small).text_color(t.dim).child([this.report.agent, this.report.at ? agoText(this.report.at < 1e12 ? this.report.at * 1000 : this.report.at, D.now) : null].filter(Boolean).join(" · ")));
     box.child(head("巡邏發現"));
     if (!D.stuck.length) box.child(div().text_size(S.small).text_color(t.dim).child(D.office ? "沒找到卡住的" : "這台還沒有主管巡邏"));
     for (const s of D.stuck) {

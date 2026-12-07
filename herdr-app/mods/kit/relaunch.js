@@ -139,11 +139,24 @@ function bossFlush(now) {
   const q = shared(BOSS_Q);
   if (!q?.items?.length || now - (q.at ?? 0) < BOSS_WAIT) return;
   setShared(BOSS_Q, null);
-  const text = q.items.length === 1 ? q.items[0] : `自動重開有 ${q.items.length} 格出問題：${q.items.join("；")}`;
-  kit(["office", "say", text]).catch(() => {});
+  const text = clip(q.items.length === 1 ? q.items[0] : `自動重開有 ${q.items.length} 格出問題：${q.items.join("；")}`, 300);
+  // kit office say refuses past 300 bytes (too-long, swallowed: the supervisor got nothing); the herdr channel, else its own pick
+  const say = (ch) => kit(["office", "say", ...ch, "--", text]).then((r) => { if (r?.code) throw new Error("say"); });
+  say(["--channel", "herdr"]).catch(() => say([])).catch(() => {});
 }
+// at most N bytes of UTF-8, … at the end when cut (the 自動重開 line is in each tab's header anyway)
+function clip(s, n) {
+  let b = 0, o = "";
+  for (const ch of s) {
+    const c = ch.codePointAt(0), w = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    if (b + w > n - 3) return `${o}…`;
+    b += w; o += ch;
+  }
+  return s;
+}
+const who = (e, addr) => (String(e.name).includes(addr) ? e.name : `${e.name}（${addr}）`);
 function failed(addr, e, why, cmd) {
-  tellBoss(`接回失敗：${e.name}（${addr}）${why}。${cmd ? `在那一格打：${cmd}` : "請到那一格自己接回"}`);
+  tellBoss(`接回失敗：${who(e, addr)}${why}。${cmd ? `在那一格打：${cmd}` : "請到那一格自己接回"}`);
   notify({ title: "接不回", level: "error", action: { name: "pane.focus", args: { terminal: addr } },
     body: `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? `在那一格打 ${cmd}（標題列「接不回」按一下重試，右鍵複製）` : "在那一格自己接回"}` });
   return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null };
@@ -151,7 +164,7 @@ function failed(addr, e, why, cmd) {
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
 function asking(addr, e, q) {
   if (e.state === "asking") return { ...e, lock: 0 };
-  tellBoss(`接回了但停在問題上：${e.name}（${addr}）在問：${q || "（看那一格）"}，沒人回答它不會動`);
+  tellBoss(`接回了但停在問題上：${who(e, addr)}在問：${q || "（看那一格）"}，沒人回答它不會動`);
   notify({ title: "接回了，在問你", level: "warning", action: { name: "pane.focus", args: { terminal: addr } },
     body: `${e.name} 接回了，但它在問你：${q || "（看那一格）"}。請到那一格回答` });
   return { ...e, state: "asking", question: q, lock: 0 };

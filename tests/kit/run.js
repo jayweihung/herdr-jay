@@ -2130,6 +2130,32 @@ test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop an
   assert.match(out, /那 Windows 呢？\n沒送到 nobody/);
   await wc.close(cx);
 });
+test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits that name a task card, all and each repo's (under 90% marked); 停下來就重開 lists the agents kit restarts by itself, a click goes to the cell", async (M) => {
+  fresh(); fakeKit({ api: "1.49" });
+  const now = Date.now(), base = H.answer;
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "office" && a[1] === "report") return { code: 0, stdout: JSON.stringify({ at: null, agent: null, tab: null, text: null,
+      commits: [{ repo: "herdr-jay", task: 9, all: 9 }, { repo: "qt-app", task: 12, all: 14 }, { repo: "bad", task: 3, all: 2 }] }), stderr: "" };
+    return base(argv, on);
+  };
+  assert.deepEqual(M.machines.relaunchOf([{ address: "t7", tool: "claude", what: "MCP、規則" }, { tool: "x" }, null]), [{ address: "t7", tool: "claude", what: "MCP、規則" }], "one with no address dropped");
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [],
+      relaunch: M.machines.relaunchOf([{ address: "t7", tool: "claude", what: "MCP、規則" }]) },
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], relaunch: M.machines.relaunchOf([{ address: "t2", tool: "codex", what: null }]) }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { home: { v: "home" } };
+  const w = view(M, { role: "office" }); await settle();
+  const out = render(w);
+  assert.doesNotMatch(out, /(^|\n)早報\n/, "no words this morning: no 早報 head");
+  assert.match(out, /commit 對到任務卡\n昨天 21\/23（91%）\nherdr-jay\n9\/9\nqt-app\n12\/14\n/, "all, then each repo; a bad count dropped");
+  assert.match(out, /停下來就重開\n2\n等它做完這一輪，kit 自動重開、接回同一段對話\n/);
+  assert.match(out, /t7\n重開後讀到新的MCP、規則\nclaude\n/); assert.match(out, /srv\/t2\n重開後讀到新的設定\ncodex/, "another machine's, addressed from here");
+  H.clicks["kit-office-relaunch-srv/t2"]({}, cx);
+  assert.ok(H.calls.some((c) => c.action === "pane.focus" && c.args?.terminal === "srv/t2") || H.runs?.some?.((r) => r[0] === "pane.focus" && r[1]?.terminal === "srv/t2"), "goes to that cell");
+  await w.close(cx);
+});
 test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks there (kit channel say), the talk as messages with answers under their question, one not answered waits for the lead, 開成任務 #N opens that card; an older kit: the box hands it to the supervisor with --channel", async (M) => {
   fresh(); fakeKit({ api: "1.44" });
   const now = Date.now(), MIN = 60000, said = [], base = H.answer;
@@ -4377,7 +4403,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [] });
   // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },

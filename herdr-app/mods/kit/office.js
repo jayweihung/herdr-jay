@@ -142,6 +142,10 @@ const sameHost = (a, b) => (a ?? null) === (b ?? null);
 const chOf = (x) => x.channel ?? NONE;
 const chName = (ch) => (ch === NONE ? NONE : `# ${ch}`);
 
+// kit office report's commits (kit api 1.49): [{ repo, task, all }], counts; a bad one dropped
+const commitsOf = (list) => (Array.isArray(list) ? list.slice(0, 50) : []).filter((c) => c && typeof c.repo === "string" && Number.isInteger(c.task) && Number.isInteger(c.all) && c.all >= c.task && c.task >= 0)
+  .map((c) => ({ repo: c.repo.slice(0, 100), task: c.task, all: c.all }));
+
 // what every part of 辦公室 reads, once per render: kit's tasks and questions (every machine), this computer's office,
 // Herdr's agents and their sidebar names
 export function officeData(now = Date.now()) {
@@ -153,6 +157,8 @@ export function officeData(now = Date.now()) {
   const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
   return { d, tasks, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now,
+    // kit api 1.49: agents kit restarts by itself once they stop (relaunch=auto), each machine's, addressed from here
+    relaunch: (rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.relaunch ?? []).map((x) => ({ ...x, addr: r.here || !r.machine || x.address.includes("/") ? x.address : `${r.machine}/${x.address}` }))),
     // machines not read this time (kit too slow there): what was read before is shown, and said so
     stale: (rows ?? []).filter((r) => r.state === "ok" && r.stale).map((r) => ({ where: r.here ? "這台" : r.machine ?? r.label ?? "?", since: r.stale.since })), manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
 }
@@ -366,7 +372,10 @@ export class Office extends Agents {
     cx.spawn(async (cx) => {
       try {
         const j = kitJson(await kit(["office", "report", "--json"], 30000), "kit office report");
-        if (!j.error) this.report = typeof j.data?.text === "string" && j.data.text.trim() ? { text: j.data.text.slice(0, 4000), at: Number(j.data.at) || null, agent: j.data.agent ?? null } : null;
+        if (!j.error) {
+          const text = typeof j.data?.text === "string" && j.data.text.trim() ? j.data.text.slice(0, 4000) : null, commits = commitsOf(j.data?.commits);
+          this.report = text || commits.length ? { text, at: Number(j.data.at) || null, agent: j.data.agent ?? null, commits } : null;
+        }
       } finally { this.reportBusy = false; cx.notify(); }
     });
   }
@@ -678,6 +687,27 @@ export class Office extends Agents {
       .child(btn(t, S.small, `kit-office-fyi-ok-${p.host ?? ""}-${p.id}`, "知道了", { small: true, kind: "text", on: (cx) =>
         kitAction(this, cx, { label: "知道了", args: ["pending", "done", p.id], msg: AGENTS_MSG, machine: p.host ?? null, after: (cx) => refreshPending(cx) }) })));
   }
+  // 停下來就重開 (kit api 1.49, relaunch=auto): nothing to press; who, and what it will read once restarted
+  relaunchBox(t, S, D, box) {
+    if (!D.relaunch?.length) return;
+    box.child(this.section(t, S, "停下來就重開", D.relaunch.length, "等它做完這一輪，kit 自動重開、接回同一段對話"));
+    for (const x of D.relaunch) box.child(h_flex().id(`kit-office-relaunch-${x.addr}`).px(S.pad).h(S.row).flex_none().gap(10).items_center().border_b(1).border_color(T(t, 0.06))
+      .cursor_pointer().hover((s) => s.bg(T(t, 0.04))).on_mouse_down("left", stop).on_click(() => focusCell(x.addr))
+      .child(dotEl(t.dim)).child(div().flex_none().text_size(S.body).font_medium().child(D.names[x.addr] ?? x.addr))
+      .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(t.muted).child(x.what ? `重開後讀到新的${x.what}` : "重開後讀到新的設定"))
+      .child(div().flex_none().text_size(S.small).text_color(t.dim).child(x.tool ?? "")));
+  }
+  // the morning report's commits (kit api 1.49): yesterday's commits that name a task card, all and each repo's;
+  // under 90% (the aim on its card) in the blocked colour
+  commitsBox(t, S, box, head) {
+    const cs = this.report.commits, task = cs.reduce((n, c) => n + c.task, 0), all = cs.reduce((n, c) => n + c.all, 0);
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : 100), low = (a, b) => pct(a, b) < 90;
+    box.child(head("commit 對到任務卡"))
+      .child(div().text_size(S.body).text_color(low(task, all) ? t.blocked : t.foreground).child(`昨天 ${task}/${all}（${pct(task, all)}%）`));
+    for (const c of cs) box.child(h_flex().id(`kit-office-commits-${c.repo}`).gap(8).items_center().text_size(S.small)
+      .child(div().flex_1().min_w(0).truncate().font_family(mono()).text_color(t.muted).child(c.repo))
+      .child(div().flex_none().font_family(mono()).text_color(low(c.task, c.all) ? t.blocked : t.dim).child(`${c.task}/${c.all}`)));
+  }
   kitPanel(tab) {
     if (tab) setShared(KIT_TAB, tab);
     const n = find(layout(), NODES.repo);
@@ -726,6 +756,7 @@ export class Office extends Agents {
       if (open) for (const p of list) { keyed.push(p); box.child(this.askRow(t, S, D, p)); }
     }
     this.fyiBox(t, S, D, box);
+    this.relaunchBox(t, S, D, box);
     box.child(this.section(t, S, "在做", doing.length));
     if (this.notReady(t, S, D, box)) return box;
     if (!doing.length) box.child(this.quiet(t, S, "現在沒有在做的任務"));
@@ -972,8 +1003,9 @@ export class Office extends Agents {
       .child(h_flex().items_center().child(div().flex_1().text_size(S.title).font_semibold().child("主管早報"))
         .child(div().text_size(S.small).text_color(t.dim).child(o?.boss ? `${o.boss}${o.tab ? ` · ${o.tab}` : "（沒開格）"}` : "還沒有主管")));
     // the supervisor's own words this morning (kit office report), above what the patrol found
-    if (this.report) box.child(head("早報")).child(div().text_size(S.body).line_height(1.5).child(this.report.text))
+    if (this.report?.text) box.child(head("早報")).child(div().text_size(S.body).line_height(1.5).child(this.report.text))
       .child(div().text_size(S.small).text_color(t.dim).child([this.report.agent, this.report.at ? agoText(this.report.at < 1e12 ? this.report.at * 1000 : this.report.at, D.now) : null].filter(Boolean).join(" · ")));
+    if (this.report?.commits.length) this.commitsBox(t, S, box, head);
     box.child(head("巡邏發現"));
     if (!D.stuck.length) box.child(div().text_size(S.small).text_color(t.dim).child(D.office ? "沒找到卡住的" : "這台還沒有主管巡邏"));
     for (const s of D.stuck) {

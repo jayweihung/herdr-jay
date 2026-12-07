@@ -79,7 +79,13 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
+    relaunch: relaunchOf(j.relaunch),
   };
+}
+// kit api 1.49 (office.conf relaunch=auto): the agents kit restarts once they stop, to read what changed: [{ address, tool, what }]
+export function relaunchOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 100).filter((x) => x && typeof x === "object" && str(x.address, 128)).map((x) => ({ address: x.address, tool: str(x.tool, 64), what: str(x.what, 200) }));
 }
 // kit status's channels (kit api 1.38, as kit channel list --json): [{ name, repos, agents }]; older or bad: null
 export function channelsOf(list) {
@@ -398,7 +404,7 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, channels: s.channels ?? null };
+          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, channels: s.channels ?? null, relaunch: s.relaunch ?? [] };
         } catch {}
       }));
       const now = machinesData();

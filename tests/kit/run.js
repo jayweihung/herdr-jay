@@ -1589,6 +1589,7 @@ test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in w
   const each = (live) => shas({ sent: "a3f91c2", reviewed: "a3f91c2", live, ok: true, same: false });
   assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", tree: "t", same: true }, { machine: "home", sha: "b1b1b1b", tree: "t", same: true }]) }), /實際裝的 · 2 台\na3f91c2\n✓\n2 台裝的都是審查看過的/);
   assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true }, { machine: "win-trade", sha: "7c2e1d4ff", same: false }]) }), /win-trade：7c2e1d4 跟審查看過的不一樣/);
+  assert.match(card({ shas: each([{ machine: "home", sha: "9e8d7c6b5a", kind: "file", same: true }]) }), /實際裝的（檔案 sha256） · 1 台\n9e8d7c6b\n/, "a host script's: its file's sha256, 8 of it, said so");
   assert.doesNotMatch(card({ meets: M.machines.meetsOf([{ m: 1, topic: "x", with: ["a"], open: true, replies: 0 }]) }), /先問清楚/, "an older kit: no steps");
 });
 test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {

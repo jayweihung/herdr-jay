@@ -87,19 +87,20 @@ const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).p
 // same compares commits, not trees (Windows CI tests a patch): a false red there until kit 0.32.1 gives each machine's
 // installed sha and tree (it compares trees)
 function shasBox(t, S, h) {
-  const cell = (label, v, mark) => v_flex().flex_1().min_w(0).px(8).py(6).rounded(6).bg(tint(t.foreground, 0.05))
+  const cell = (label, v, mark, n = 7) => v_flex().flex_1().min_w(0).px(8).py(6).rounded(6).bg(tint(t.foreground, 0.05))
     .child(div().text_size(S.meta).text_color(t.dim).child(label))
-    .child(h_flex().gap(6).font_family(mono()).text_size(S.meta).child(div().text_color(v ? t.foreground : t.dim).child(v?.slice(0, 7) ?? "—")).when(Boolean(mark), (el) => el.child(div().text_color(t.done).child("✓"))));
+    .child(h_flex().gap(6).font_family(mono()).text_size(S.meta).child(div().text_color(v ? t.foreground : t.dim).child(v?.slice(0, n) ?? "—")).when(Boolean(mark), (el) => el.child(div().text_color(t.done).child("✓"))));
   // each machine's (kit 0.32.1): one sha when they all have the same, else only the ones that differ, by name
   const off = (h.each ?? []).filter((y) => !y.same), on = (h.each ?? []).filter((y) => y.same);
   const [text, c] = !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.ansi1]
     : h.each ? (!h.each.length ? ["審查看過的就是送審的那個，還沒裝", t.done] : off.length
-      ? [off.map((y) => `${y.machine}：${y.sha?.slice(0, 7) ?? "沒裝"}`).join("、") + " 跟審查看過的不一樣", t.ansi1] : [`${on.length} 台裝的都是審查看過的`, t.done])
+      ? [off.map((y) => `${y.machine}：${y.sha?.slice(0, y.file ? 8 : 7) ?? "沒裝"}`).join("、") + " 跟審查看過的不一樣", t.ansi1] : [`${on.length} 台裝的都是審查看過的`, t.done])
     : !h.live ? ["審查看過的就是送審的那個，還沒裝", t.done] : h.same ? ["裝的就是審查看過的", t.done] : ["裝的跟審查看過的不一樣", t.ansi1];
-  const live = h.each ? (on[0]?.sha ?? off[0]?.sha ?? null) : h.live;
+  const first = on[0] ?? off[0], live = h.each ? first?.sha ?? null : h.live;
+  // what kind installed is: a commit, or (a host's script) its file's sha256 (t2: say which)
   return v_flex().flex_1().min_w(0).gap(4)
     .child(h_flex().gap(4).child(cell("送審", h.sent)).child(cell("審查 OK", h.reviewed, h.ok))
-      .child(cell(h.each?.length ? `實際裝的 · ${h.each.length} 台` : "實際裝的", live, h.each ? h.each.length > 0 && !off.length : h.same)))
+      .child(cell(`實際裝的${first?.file ? "（檔案 sha256）" : ""}${h.each?.length ? ` · ${h.each.length} 台` : ""}`, live, h.each ? h.each.length > 0 && !off.length : h.same, first?.file ? 8 : 7)))
     .child(h_flex().gap(8).items_center().text_size(S.small).text_color(c === t.ansi1 ? t.ansi1 : t.muted).child(div().size(8).rounded(4).bg(c)).child(text));
 }
 

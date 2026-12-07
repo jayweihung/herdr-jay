@@ -71,7 +71,8 @@ function meetBox(t, S, x, m) {
   for (const p of shown) box.child(h_flex().gap(8).items_start().text_size(S.small)
     .child(div().flex_none().pt(5).child(p.replied ? div().size(8).rounded(4).bg(t.done) : div().size(8).rounded(4).border_1().border_color(t.dim)))
     .child(div().flex_none().w(96).truncate().child(p.agent))
-    .child(div().flex_1().min_w(0).truncate().text_color(p.replied ? t.muted : t.dim).child(p.replied ? p.text ?? "交了" : "還沒交"))
+    .child(div().flex_none().text_color(p.replied ? t.done : t.dim).child(p.replied ? "交了" : "還沒交"))   // words, not only the dot's color
+    .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.replied ? p.text ?? "" : ""))
     .when(Boolean(p.at), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(clock(p.at)))));
   if (m.members.length > shown.length) box.child(div().text_size(S.small).text_color(t.dim).child(`還有 ${m.members.length - shown.length} 人`));
   for (const o of m.options) box.child(h_flex().gap(8).items_center().text_size(S.small)
@@ -83,8 +84,8 @@ function meetBox(t, S, x, m) {
 const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 // 放行 (畫面 6-1): the 3 shas side by side and one line: the reviewed one is the one sent (and installed), or what differs.
 // Only kit's ok / same say same or not (kit compares). shortcut: kit api 1.46's live is one sha for every machine and
-// same compares commits, not trees (Windows CI tests a patch): a live that differs is said, not red, until kit gives each
-// machine's installed sha and tree (asked of kit)
+// same compares commits, not trees (Windows CI tests a patch): a false red there until kit 0.32.1 gives each machine's
+// installed sha and tree (it compares trees)
 function shasBox(t, S, h) {
   const cell = (label, v, mark) => v_flex().flex_1().min_w(0).px(8).py(6).rounded(6).bg(tint(t.foreground, 0.05))
     .child(div().text_size(S.meta).text_color(t.dim).child(label))
@@ -94,7 +95,7 @@ function shasBox(t, S, h) {
   const [text, c] = !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.ansi1]
     : h.each ? (!h.each.length ? ["審查看過的就是送審的那個，還沒裝", t.done] : off.length
       ? [off.map((y) => `${y.machine}：${y.sha?.slice(0, 7) ?? "沒裝"}`).join("、") + " 跟審查看過的不一樣", t.ansi1] : [`${on.length} 台裝的都是審查看過的`, t.done])
-    : !h.live ? ["審查看過的就是送審的那個，還沒裝", t.done] : h.same ? ["裝的就是審查看過的", t.done] : ["記下裝的跟審查看過的不是同一個 commit", t.muted];
+    : !h.live ? ["審查看過的就是送審的那個，還沒裝", t.done] : h.same ? ["裝的就是審查看過的", t.done] : ["裝的跟審查看過的不一樣", t.ansi1];
   const live = h.each ? (on[0]?.sha ?? off[0]?.sha ?? null) : h.live;
   return v_flex().flex_1().min_w(0).gap(4)
     .child(h_flex().gap(4).child(cell("送審", h.sent)).child(cell("審查 OK", h.reviewed, h.ok))

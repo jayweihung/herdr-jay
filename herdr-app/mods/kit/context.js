@@ -361,7 +361,8 @@ export function relaunchStep(e, f, now = Date.now()) {
       if (f?.shell) return "fail";
       return f?.shell === false && waits ? "check" : null;
     case "done": return now - (e.at ?? 0) > RELAUNCH_DONE ? "clear" : null;
-    case "failed": return f?.shell === false && Boolean(f?.status) ? "clear" : null;
+    case "failed": return !e.stop && f?.shell === false && Boolean(f?.status) ? "clear" : null;   // stop: kept (its menu is up, it isn't back) until you pick and click
+
     default: return null;
   }
 }

@@ -83,6 +83,7 @@ function put(addr, e) {
 // one per agent: a second change while one waits adds its kinds
 function queue(x) {
   const e = all()[x.address];
+  if (e?.state === "failed" && e.stop) return;   // it waits on your pick (#94): never closed and resumed again until you do
   if (e && e.state !== "done" && e.state !== "failed") {
     if (e.state === "queued") put(x.address, { ...e, what: [...new Set([...e.what.split("、"), ...x.what.split("、")])].join("、") });
     return;
@@ -165,7 +166,14 @@ function skip(e, why) {
 // Gathered for 30 s (shared, any copy) and said once: five tabs failing together are one card, not five (relaunchTick)
 const BOSS_Q = "kit.relaunch.boss", BOSS_WAIT = 30000;
 // an item: { who, why, line } (line: the whole sentence for one tab alone, its resume line in it)
-const tellBoss = (item) => { const q = shared(BOSS_Q); setShared(BOSS_Q, { at: q?.at ?? Date.now(), items: [...(q?.items ?? []), item] }); };
+// the same tab for the same reason within 30 min: not handed over again (#94: one card a minute for t1cy's menu)
+const BOSS_SENT = "kit.relaunch.boss.sent", BOSS_AGAIN = 1800000;
+const tellBoss = (item) => {
+  const now = Date.now(), k = `${item.who}\t${item.why}`, s = shared(BOSS_SENT) ?? {};
+  if (now - (s[k] ?? 0) < BOSS_AGAIN) return;
+  setShared(BOSS_SENT, { ...Object.fromEntries(Object.entries(s).filter(([, at]) => now - at < BOSS_AGAIN)), [k]: now });
+  const q = shared(BOSS_Q); setShared(BOSS_Q, { at: q?.at ?? now, items: [...(q?.items ?? []), item] });
+};
 function bossFlush(now) {
   const q = shared(BOSS_Q);
   if (!q?.items?.length || now - (q.at ?? 0) < BOSS_WAIT) return;

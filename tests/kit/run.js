@@ -633,6 +633,15 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   const sw = M.context.relaunchWords(H.store[RL].t3);
   assert.deepEqual([sw.text, sw.level, /重試/.test(sw.tip)], ["等你選", "ask", false], "the header: 等你選 in the asking color");
   assert.equal(M.context.relaunchWords({ ...H.store[RL].t3, stop: undefined }).text, "接不回", "without stop: 接不回 as before");
+  // the loop it made (#94, one card a minute): kept while its menu is up, never queued again, handed over once in 30 min
+  assert.equal(M.context.relaunchStep(H.store[RL].t3, { shell: false, status: "idle" }), null, "stop: not cleared by a status (its menu is up)");
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則" }], null);
+  assert.equal(H.store[RL].t3.stop, "feedback", "a kit change: not queued again");
+  const boss = () => (H.store["kit.relaunch.boss"]?.items ?? []).filter((x) => /問題回報/.test(x.why ?? "")).length, before = boss();
+  assert.equal(before, 1, "handed over once already");
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: M.common.BUILD } };
+  skew += 1501; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.stop, boss()], ["feedback", before], "the same tab, the same reason: not handed to the boss again");
   assert.equal(M.context.feedbackMenu("❯ Not now\n  Send feedback"), true); assert.equal(M.context.feedbackMenu("❯ "), false);
   // its shell in front (a prompt that looks like one: ❯ ), no status: still 接不回, never counted back (t1h, #91)
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };

@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 21:47:21 +0800
+Subject: [PATCH 37/40] queue: sends waiting for the same terminal go in
+ together, not one per turn
+
+A busy agent got queued messages one per turn: the next waited for the turn the last one started to end,
+so the fourth of four reviews sent at once arrived over an hour later. Now all queued (same force) are
+typed in as one message; a /command still goes alone, so /compact keeps working.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 71
+---
+ CHANGELOG.md                     |  1 +
+ crates/herdr-core/src/queue.rs   | 30 ++++++++++++++++++++----------
+ crates/herdr-core/tests/queue.rs | 22 ++++++++++++++++++++++
+ 3 files changed, 43 insertions(+), 10 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index c851fd2..cc3ec84 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -4,6 +4,7 @@
+ 
+ ### New
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
++- **Queued sends that wait together go in together.** When a busy agent stops, every send queued for it is typed in as one message (a `/command` still goes alone), instead of one per turn: before, the last of several waited through each earlier one's turn and could arrive an hour late.
+ 
+ ## [0.1.23] - 2026-12-01
+ 
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 8f451ee..1d00ba7 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -1,5 +1,5 @@
+ //! Sends that wait until the program stops working (`hc send --queue --key k`):
+-//! one per key, typed in when it is no longer working or blocked, then kept as
++//! one per key, typed in (all waiting ones together) when it is no longer working or blocked, then kept as
+ //! `sent` until that turn ends, so every panel can show "compacting" the same way.
+ 
+ use crate::runtime::{Core, now_ms};
+@@ -56,17 +56,19 @@ impl Core {
+     pub async fn send_queued(self: Arc<Self>) {
+         loop {
+             let changed = self.changed.notified();
+-            for (id, key, text, force) in self.due() {
++            for (id, keys, text, force) in self.due() {
+                 // Typed like any send (waits for a person's draft); a refusal leaves it queued for the next change.
+                 if let Ok(sent) = self.send(id, &text, force, None).await {
+                     let mut st = self.lock();
+                     let Some(t) = st.reg.terminals.get_mut(&id) else { continue };
+                     if sent.status.is_none() {
+-                        t.queued.retain(|q| q.key != key); // it never reports a turn ending: done once typed
+-                    } else if let Some(q) = t.queued.iter_mut().find(|q| q.key == key) {
+-                        q.state = "sent".into();
+-                        q.turn = Some(sent.turn);
+-                        q.at_ms = now_ms();
++                        t.queued.retain(|q| !keys.contains(&q.key)); // it never reports a turn ending: done once typed
++                    } else {
++                        for q in t.queued.iter_mut().filter(|q| keys.contains(&q.key)) {
++                            q.state = "sent".into();
++                            q.turn = Some(sent.turn);
++                            q.at_ms = now_ms();
++                        }
+                     }
+                     self.queued_changed(&mut st, id);
+                 }
+@@ -75,8 +77,9 @@ impl Core {
+         }
+     }
+ 
+-    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl.
+-    fn due(&self) -> Vec<(u32, String, String, bool)> {
++    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl. All that wait
++    /// go in together, one turn (one each, a busy agent got the last of several an hour late); a command (`/…`) alone.
++    fn due(&self) -> Vec<(u32, Vec<String>, String, bool)> {
+         let mut st = self.lock();
+         let now = now_ms();
+         let mut due = Vec::new();
+@@ -100,7 +103,14 @@ impl Core {
+                 && !t.queued.iter().any(|q| q.state == "sent")
+                 && let Some(q) = t.queued.iter().find(|q| q.state == "queued")
+             {
+-                due.push((*id, q.key.clone(), q.text.clone(), q.force));
++                let cmd = |x: &crate::terminals::Queued| x.text.starts_with('/');
++                let group: Vec<_> = if cmd(q) {
++                    vec![q]
++                } else {
++                    t.queued.iter().filter(|x| x.state == "queued" && !cmd(x) && x.force == q.force).collect()
++                };
++                let text = group.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n\n");
++                due.push((*id, group.iter().map(|x| x.key.clone()).collect(), text, q.force));
+             }
+         }
+         for id in touched {
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index c7b414a..baafa1c 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -34,6 +34,28 @@ fn a_queued_send_waits_until_work_stops_keeps_one_per_key_and_clears_when_its_tu
+     wait_until("cleared", || get(&s, &t).get("queued").is_none());
+ }
+ 
++#[test]
++fn queued_sends_waiting_together_go_in_as_one_turn_a_command_alone() {
++    let s = session();
++    let body = "r state=working; w a; r state=done; IFS= read -r l1; echo \"got1 $l1\"; r state=working; w b; r state=done; \
++                while IFS= read -r l; do echo \"got $l\"; done";
++    let t = s.json(&["run", "--bg", "sh", "-c", &script(&s, body)])["address"].as_str().unwrap().to_string();
++    wait_until("working", || get(&s, &t)["status"]["state"] == "working");
++    s.json(&["send", "--force", "--queue", "--key", "compact", &t, "/compact"]);
++    s.json(&["send", "--force", "--queue", "--key", "m1", &t, "first"]);
++    s.json(&["send", "--force", "--queue", "--key", "m2", &t, "second"]);
++
++    touch(&s, "a"); // the command first, alone
++    wait_until("command", || text(&s, &t).contains("got1 /compact"));
++    assert!(!text(&s, &t).contains("first"), "nothing else with the command");
++    touch(&s, "b"); // its turn ends: both messages in one go
++    wait_until("both", || text(&s, &t).contains("got first") && text(&s, &t).contains("got second"));
++    let q = get(&s, &t)["queued"].clone();
++    let sent: Vec<_> =
++        q.as_array().into_iter().flatten().filter(|x| x["state"] == "sent").map(|x| x["key"].clone()).collect();
++    assert_eq!(sent, vec![serde_json::json!("m1"), serde_json::json!("m2")], "{q}");
++}
++
+ #[test]
+ fn a_queued_send_past_its_ttl_is_dropped_and_never_typed_in() {
+     let s = session();

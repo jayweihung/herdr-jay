@@ -405,11 +405,14 @@ const SID = "6d3b5c1e-1111-2222-3333-444455556666";
 // every hc send / keys is recorded (sent: [["send", text] | ["keys", key]]); the probe (exec sh) answers t.probe
 function fakeTerm(tool, probe = "ok\n") {
   const t = { front: "tool", screen: "", sent: [], probe };
-  H.hcAnswer = (args) => {
+  H.hcAnswer = (args0) => {
+    const force = args0[0] === "send" && args0[1] === "--force", args = force ? [args0[0], ...args0.slice(2)] : args0;
     const [cmd, addr, ...rest] = args;
     if (cmd === "get") return { code: 0, stderr: "", stdout: JSON.stringify({ address: addr, pid: 10, keep: true, argv: ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", tool], records: {},
       foreground: t.front === "tool" ? { pid: 50, argv: [tool] } : { pid: 10, argv: ["-zsh"] } }) };
     if (cmd === "read") return { code: 0, stdout: t.screen, stderr: "" };
+    // as herdr-core (95dcb07): text to a terminal with its shell in front only with --force (not_agent)
+    if (cmd === "send" && !force && t.front !== "tool") return { code: 1, stdout: "", stderr: "not_agent: runs no agent now" };
     if (cmd === "send" || cmd === "keys") t.sent.push([cmd, ...rest]);
     return { code: 0, stdout: "", stderr: "" };
   };

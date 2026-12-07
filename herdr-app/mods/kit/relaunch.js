@@ -45,6 +45,9 @@ async function getJson(addr) {
 }
 const screen = (addr) => hc(["read", addr, "--lines", "60"]).then((r) => (r?.code === 0 ? String(r.stdout ?? "") : ""), () => "");
 const send = (addr, text) => hc(["send", addr, text]).then((r) => r?.code === 0, () => false);
+// the resume line into its shell (checked in front first): hc refuses text to a terminal with no agent unless forced
+// (herdr-core 95dcb07, 11/29), so without --force every 自動重開 failed with 接回指令沒打進去 since then
+const typeLine = (addr, text) => hc(["send", "--force", addr, text]).then((r) => r?.code === 0, () => false);
 const keys = (addr, k) => hc(["keys", addr, k]).then((r) => r?.code === 0, () => false);
 // kit 0.17 (api 1.22) there and kit tab list has this terminal: kit open started it
 async function kitTab(addr) {
@@ -179,7 +182,7 @@ const STEPS = {
     if (!r) return failed(addr, e, "畫面上找不到它印的接回指令", by);
     if (r.id !== e.id) return failed(addr, e, "畫面上的接回指令不是原本那個對話，沒有打", by);
     const cmd = resumeTyped(e.tool, e.tab ? tabResume(e.tool, r.cmd) : r.cmd);
-    if (!(await send(addr, cmd))) return failed(addr, e, "接回指令沒打進去", cmd);
+    if (!(await typeLine(addr, cmd))) return failed(addr, e, "接回指令沒打進去", cmd);
     return { ...e, state: "starting", cmd, sent: Date.now(), lock: 0 };
   },
   async menu(addr, e) {   // Codex: its update menu, as it opens
@@ -245,7 +248,7 @@ export async function relaunchRetry(addr) {
   if (e?.state !== "failed" || !e.cmd) return "沒有接回指令可以打";
   const g = await getJson(addr);
   if (!g || !shellBack(g)) return "那一格現在不是 shell，沒有打";
-  if (!(await send(addr, e.cmd))) return "沒打進去";
+  if (!(await typeLine(addr, e.cmd))) return "沒打進去";
   put(addr, { ...e, state: "starting", sent: Date.now(), build: BUILD, lock: 0 });
   return null;
 }

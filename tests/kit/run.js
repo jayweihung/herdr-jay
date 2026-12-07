@@ -622,6 +622,11 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   assert.equal(H.store[RL].t3.state, "starting", "not yet: 3 s");
   skew += 7000; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3.state, H.notes.at(-1).title], ["done", "已接回"], "no status, its prompt waits: back, not 接不回");
+  // its shell in front (a prompt that looks like one: ❯ ), no status: still 接不回, never counted back (t1h, #91)
+  H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };
+  t.front = "shell"; t.screen = "─\n❯ \n─"; skew += 3001; await relaunchStep(M); skew += 7001; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.why], ["failed", "接回的程式沒有起來"], "zsh in front: 接不回");
+  t.front = "tool";
   // to the supervisor with a failure in the same 30 s: not all 接不回
   assert.equal(M.relaunch.bossText([{ who: "a（t1）", why: "Claude 沒回報狀態，自動重開接回", info: true }, { who: "b（t2）", why: "接回指令沒打進去" }]),
     "自動重開 2 格：a（t1） Claude 沒回報狀態，自動重開接回、b（t2） 接回指令沒打進去。接不回的到各格按標題列「接不回」重試");

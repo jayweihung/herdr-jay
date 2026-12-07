@@ -416,19 +416,27 @@ export function loadMachines(cx) {
   cx.spawn(async (cx) => {
     const known = await knownMachines();
     const home = appHome(), settings = readSettings(await readTextFile(`${home}${sepOf(home)}${SETTINGS_FILE}`).catch(() => null));
+    const before = new Map((machinesData()?.rows ?? []).filter((r) => r.state === "ok" && r.hasStatus).map((r) => [r.key, r]));
     const rows = [{ key: "here", machine: null, here: true, state: "loading" },
       ...[...known].sort(([a], [b]) => a.localeCompare(b)).map(([m, why]) => ({ key: `m:${m}`, machine: m, state: why ? "down" : "loading", why })),
       ...settings.reported.map((x, i) => {
         const why = x.machine && !known.has(x.machine) ? `這個 Herdr 不認得 ${x.machine}，不讀` : x.machine ? known.get(x.machine) : null;
         return { key: `r:${i}`, ...x, reported: true, state: why ? "down" : "loading", why };
-      })];
+      })].map((r) => {
+        // read before: shown as it was while read again (else every reload, a busy machine's tasks and asks went to 0)
+        const was = before.get(r.key);
+        return r.state === "loading" && was ? { ...was, ...r, state: "ok", again: true } : r;
+      });
     put((d) => ({ ...d, rows, settingsError: settings.error, at: Date.now() }));
     cx.notify();
-    await Promise.all(rows.filter((r) => r.state === "loading").map(async (row) => {
+    await Promise.all(rows.filter((r) => r.state === "loading" || r.again).map(async (row) => {
       let got;
       try { got = row.reported ? await askReport(row) : await askKit(row.machine); }
       catch (e) { got = { state: "error", why: String(e?.message ?? e) }; }
-      put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key === row.key ? { ...r, ...got, asked: Date.now() } : r)) }));
+      // not read this time (kit too slow on a busy machine): what was read stays, saying since when and why
+      const keep = row.again && !(got.state === "ok" && got.hasStatus);
+      put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key !== row.key ? r : keep ? { ...r, again: false, stale: { why: got.why ?? "讀不到", since: r.asked ?? null } }
+        : { ...r, ...got, asked: Date.now(), again: false, stale: null })) }));
       cx.notify();
     }));
     put((d) => ({ ...d, done: true, at: Date.now() }));
@@ -464,7 +472,7 @@ function machineRow(t, z, r, top, rows) {
   const ap = r.approvals, at = atApproved(r);
   const approval = !r.hasStatus || !ap ? "—" : !ap.valid ? "簽章不對" : ap.serial == null ? "—" : `#${ap.serial}${at === true ? " ✓" : at === false ? " ⚠" : ""}`;
   const apColor = ap && !ap.valid ? t.ansi1 : at === false ? t.working : fg;
-  const when = r.reported ? (r.reportedAt ? `${agoText(r.reportedAt)}（自己回報）` : "—") : r.asked ? agoText(r.asked) : "—";
+  const when = r.reported ? (r.reportedAt ? `${agoText(r.reportedAt)}（自己回報）` : "—") : r.asked ? `${agoText(r.asked)}${r.stale ? "（這次沒讀到）" : ""}` : "—";   // kit mod 1.50: kept from before
   const old = r.reported && r.reportedAt && Date.now() - r.reportedAt > 172800000;
   const feat = r.state !== "ok" ? div().text_color(dim).child("—")
     : gap.lacks.length ? div().text_color(t.working).child(`沒有：${gap.lacks.map((f) => f.name).join("、")}`)

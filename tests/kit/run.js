@@ -4501,6 +4501,28 @@ machinesTest("各機器: this computer's kit without kit status: 核准 and 來�
   assert.equal(kitCalls("status").filter((c) => c.on === "slow").length, 1, "no second try after a timeout");
 });
 
+machinesTest("各機器 (kit mod 1.50): read again, a machine keeps what was read before; not read this time (kit too slow): it stays, said in 辦公室's head", async (M) => {
+  fresh();
+  const tasks = [{ id: 5, title: "修 CI", channel: "herdr", state: "doing", agents: [], tabs: [], since: Date.now(), at: Date.now(), private: false }];
+  fleet({ "": { status: STATUS({ api: "1.47", kit: "0.32.1", tasks, pending: [{ kind: "owner", id: "up", what: "要你同意：上線", choices: ["好"] }] }) } });
+  const { open } = await machinesPanel(M); await open();
+  assert.equal(rowOf("here").tasks.length, 1);
+  fleet({ "": new Error("kit took longer than 20 s and was stopped") });
+  M.machines.loadMachines(cx);
+  assert.equal(rowOf("here").state, "ok", "while read again: what was read stays"); assert.equal(rowOf("here").tasks.length, 1);
+  await settle();
+  const here = rowOf("here");
+  assert.equal(here.state, "ok"); assert.equal(here.tasks.length, 1, "not read this time: the tasks stay"); assert.match(here.stale.why, /沒在 20 秒內回應/);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const w = view(M, { role: "office" }); await settle();
+  const out = render(w);
+  assert.match(out, /這台 這次沒讀到（kit 太慢），顯示 剛剛讀到的/); assert.match(out, /等你\n1\n/, "its asks still counted");
+  await w.close(cx);
+  fleet({ "": { status: STATUS({ api: "1.47", kit: "0.32.1", tasks: [], pending: [] }) } });
+  M.machines.loadMachines(cx); await settle();
+  assert.equal(rowOf("here").stale, null, "read again: fresh"); assert.equal(rowOf("here").tasks.length, 0);
+});
+
 machinesTest("各機器: a broken kit-machines.json says so and the other rows still load (Windows: the settings file by appHome's own separator)", async (M) => {
   fresh();
   fleet({ "": { status: STATUS() } });

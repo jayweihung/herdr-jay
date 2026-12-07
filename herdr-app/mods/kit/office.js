@@ -152,7 +152,9 @@ export function officeData(now = Date.now()) {
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
   const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
   return { d, tasks, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
-    notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now, manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
+    notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now,
+    // machines not read this time (kit too slow there): what was read before is shown, and said so
+    stale: (rows ?? []).filter((r) => r.state === "ok" && r.stale).map((r) => ({ where: r.here ? "這台" : r.machine ?? r.label ?? "?", since: r.stale.since })), manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
 }
 // the channels (kit channel, kit api 1.38: members; 1.44: lead and talk) from the machine whose kit has them: chans,
 // host (that machine, null: this one), talk (its kit has kit channel say / show)
@@ -451,6 +453,9 @@ export class Office extends Agents {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(S.title).font_bold().child(title))
         .when(Boolean(note), (el) => el.child(div().truncate().text_size(S.small).text_color(t.muted).child(note))));
+    if (D.stale?.length) bar.child(h_flex().id("kit-office-stale").flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
+      .child(dotEl(t.blocked))
+      .child(`${D.stale.map((x) => x.where).join("、")} 這次沒讀到（kit 太慢），顯示${(() => { const o = Math.min(...D.stale.map((x) => x.since ?? D.now)); return o < D.now ? ` ${agoText(o, D.now)}` : "上次"; })()}讀到的`));
     const lead = v.v === "channel" ? leadOf(D, v.ch) : null;
     if (lead) bar.child(h_flex().id("kit-office-lead").flex_none().gap(8).items_center()
       .child(avatar(t, S.face, { program: D.ags.find((g) => g.address === lead)?.program, name: D.names[lead] ?? lead }))

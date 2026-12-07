@@ -708,6 +708,13 @@ test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the p
   skew += 15001; await relaunchStep(M);
   assert.deepEqual([t.sent, H.store[RL].t4, H.notes.at(-1).title], [[["send", "/status"]], undefined, "沒有重開接回"]);
 });
+test("header (mod_costs): one header runs the ticks for every pane; another takes over 5 s after it stops", async (M) => {
+  delete H.store["kit.header.lead"];
+  const t0 = 1e12, lead = M.header.leads;
+  assert.deepEqual([lead("pA", t0), lead("pB", t0 + 100), lead("pA", t0 + 1500), lead("pB", t0 + 3000)], [true, false, true, false]);
+  assert.equal(lead("pB", t0 + 1500 + 5001), true, "pA quiet 5 s: pB leads");
+  assert.equal(lead("pA", t0 + 1500 + 5100), false);
+});
 test("compact (context window and header): pressed while it works, queued once; the header types it in when it stops; kit's compacted ends it; a turn or a timeout too", async (M) => {
   fresh(); fakeKit();
   const plain = H.answer;

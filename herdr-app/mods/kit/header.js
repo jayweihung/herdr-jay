@@ -326,6 +326,15 @@ export function reloadTick(now = Date.now()) {
   }
 }
 
+// One header runs the ticks for every pane (reload, relaunch, tabs, space menu): the one that holds kit.header.lead, kept
+// fresh each tick; gone 5 s (its pane closed, Herdr asleep there): the next header to tick takes it
+const LEAD = "kit.header.lead";
+export function leads(pane, now) {
+  const l = shared(LEAD);
+  if (l && l.pane !== pane && now - (l.at ?? 0) <= 5000) return false;
+  if (!l || l.pane !== pane || now - (l.at ?? 0) >= 2000) setShared(LEAD, { pane, at: now });
+  return true;
+}
 export class Header {
   constructor(role) { this.role = role; }
 
@@ -352,10 +361,12 @@ export class Header {
   // ask kit when there is no answer, it is a minute old, or someone asked for a fresh one; one ask at a time per agent.
   // First whether kit there is new enough (kit api): until it is, nothing else is asked.
   tick(cx) {
-    reloadTick();
-    relaunchTick();
-    tabTick(cx);   // kit 0.17: a closed tab's own copy goes (place.js)
-    offerSpaceMenu();
+    if (leads(props()?.pane, Date.now())) {   // the work for every pane: one header does it, not each (mod_costs, 12/7)
+      reloadTick();
+      relaunchTick();
+      tabTick(cx);   // kit 0.17: a closed tab's own copy goes (place.js)
+      offerSpaceMenu();
+    }
     const p = this.me();
     if (!p?.terminal || !p.program?.agent) return;
     checkPage(cx);

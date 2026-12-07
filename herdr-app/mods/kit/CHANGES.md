@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.75（2026-12-08）
+- 自動重開接回 Claude：照那一格的 shell 打接回指令，PowerShell 打 `$env:CLAUDE_CODE_CHILD_SESSION=$null; claude --resume …`、cmd 打 `set CLAUDE_CODE_CHILD_SESSION=& claude --resume …`，不再對沒有 env 的 Windows 格打 `env -u`（卡 #151）
+
 ## 1.74（2026-12-08）
 - 自動重開幾格一起交給主管的那句：停在問題或選單上的格不再算「接不回」、不叫人按重試，改寫「停在問題或選單上的，到那一格回答」（#149：home/t1h 停在信任資料夾提示，卻被寫成到各格按「接不回」重試）
 

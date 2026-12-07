@@ -283,8 +283,15 @@ export function statusId(text) {
   const all = [...String(text ?? "").matchAll(/Session(?: id)?:\s*([0-9a-f]{8}-[0-9a-f-]{27,})/gi)];
   return all.length ? all[all.length - 1][1] : null;
 }
-// what is typed in the shell: Claude without CLAUDE_CODE_CHILD_SESSION (else its conversation is not saved from then on)
-export const resumeTyped = (tool, cmd) => (tool === "claude" ? `env -u CLAUDE_CODE_CHILD_SESSION ${cmd}` : cmd);
+// what is typed in the shell: Claude without CLAUDE_CODE_CHILD_SESSION (else its conversation is not saved from then on),
+// written for that pane's shell (g: hc get --json; PowerShell and cmd have no env, #151)
+export function resumeTyped(tool, cmd, g) {
+  if (tool !== "claude") return cmd;
+  const sh = progName(g?.foreground ?? { argv: g?.argv }).toLowerCase();
+  if (sh === "pwsh" || sh === "powershell") return `$env:CLAUDE_CODE_CHILD_SESSION=$null; ${cmd}`;
+  if (sh === "cmd") return `set CLAUDE_CODE_CHILD_SESSION=& ${cmd}`;   // no space before &: else it is set to " "
+  return `env -u CLAUDE_CODE_CHILD_SESSION ${cmd}`;
+}
 // a tab kit open started (kit 0.17, in kit tab list): the same resume through kit open, so the tab keeps its own copy:
 // claude --model x --resume <id> -> kit open claude --tab-env HC_TERMINAL_ID -- --model x --resume <id>
 export const tabResume = (tool, cmd) => (cmd ? `kit open ${tool} --tab-env HC_TERMINAL_ID -- ${String(cmd).trim().split(/\s+/).slice(1).join(" ")}` : cmd);
@@ -295,9 +302,10 @@ export function shellBack(g) {
   const fg = g?.foreground;
   if (!fg) return true;
   if (fg.pid != null && fg.pid === g.pid) return true;
-  const base = String(fg.argv?.[0] ?? fg.name ?? "").split(/[\\/]/).pop().replace(/^-/, "");
-  return /^(zsh|bash|sh|fish|dash|ksh|tcsh|nu|pwsh|powershell|cmd)(\.exe)?$/i.test(base);   // (Windows' shells: t18)
+  return /^(zsh|bash|sh|fish|dash|ksh|tcsh|nu|pwsh|powershell|cmd)$/i.test(progName(fg));   // (Windows' shells: t18)
 }
+// a process's program name: its argv[0] without the path, a login shell's "-" or ".exe"
+const progName = (p) => String(p?.argv?.[0] ?? p?.name ?? "").split(/[\\/]/).pop().replace(/^-/, "").replace(/\.exe$/i, "");
 // hc get --json: the program leaves a shell when it ends (Herdr's shell wrapper `"$@"; exec "$0" -li`, or a kept terminal)
 export const shellStays = (g) => Boolean(g?.keep) || (g?.argv ?? []).some((a) => /exec "\$0"/.test(String(a)));
 // hc get --json: a helper it started still works (a sub-agent)

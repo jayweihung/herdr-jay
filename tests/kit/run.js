@@ -450,6 +450,12 @@ test("自動重開接回 (context.js): who is closed and opened again and why no
   assert.equal(X.statusId(`│  Session:                  ${id}   │`), id); assert.equal(X.statusId("Session: none"), null);
   assert.equal(X.resumeTyped("claude", "claude --resume x"), "env -u CLAUDE_CODE_CHILD_SESSION claude --resume x", "else Claude doesn't save the conversation");
   assert.equal(X.resumeTyped("codex", "codex resume x"), "codex resume x");
+  // that pane's shell (hc get): PowerShell and cmd have no env (#151: win-trade's PowerShell tab got env -u)
+  const fg = (argv) => ({ pid: 10, foreground: { pid: 10, argv } });
+  assert.deepEqual([["C:\\Program Files\\PowerShell\\7\\pwsh.exe"], ["powershell.exe"], ["C:\\Windows\\system32\\cmd.exe"], ["-zsh"]].map((argv) => X.resumeTyped("claude", "claude --resume x", fg(argv))),
+    ["$env:CLAUDE_CODE_CHILD_SESSION=$null; claude --resume x", "$env:CLAUDE_CODE_CHILD_SESSION=$null; claude --resume x", "set CLAUDE_CODE_CHILD_SESSION=& claude --resume x", "env -u CLAUDE_CODE_CHILD_SESSION claude --resume x"]);
+  assert.equal(X.resumeTyped("claude", "claude --resume x", { pid: 10, argv: ["pwsh.exe"] }), "$env:CLAUDE_CODE_CHILD_SESSION=$null; claude --resume x", "no foreground: the terminal's own program");
+  assert.equal(X.resumeTyped("codex", "codex resume x", fg(["pwsh.exe"])), "codex resume x");
   assert.deepEqual(["claude", "codex", "omp"].map((t) => X.resumeByHand(t, "x")), ["claude --resume x", "codex resume x", "omp --resume x"]);
   assert.equal(X.resumeByHand("claude", null), null);
   // hc get: the shell in front again; a shell left when it ends; a helper at work

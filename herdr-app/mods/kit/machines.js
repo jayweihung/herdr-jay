@@ -80,9 +80,18 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
-    relaunch: relaunchOf(j.relaunch),
+    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact),
   };
 }
+// kit api 1.53 (kit compact): where each agent's 自動壓縮 is, the last 30 minutes: [{ address, state, at (ms) }]
+export function compactsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 200).filter((x) => x && str(x.address, 128) && ["queued", "sent", "done"].includes(x.state) && Number.isFinite(x.at) && x.at > 0)
+    .map((x) => ({ address: x.address, state: x.state, at: x.at * 1000 }));
+}
+// the chip's words for a compact: 排了自動壓縮 → 壓縮中 → 剛壓縮 N 分鐘前; "" without one
+export const compactChipText = (e, now = Date.now()) => (!e ? "" : e.state === "queued" ? "排了自動壓縮" : e.state === "sent" ? "壓縮中…"
+  : e.state === "done" && now - e.at < 1800000 ? `剛壓縮 ${agoText(e.at, now)}`.replace("剛壓縮 剛剛", "剛壓縮好") : "");
 // kit api 1.49 (office.conf relaunch=auto): the agents kit restarts once they stop, to read what changed: [{ address, tool, what }]
 export function relaunchOf(list) {
   if (!Array.isArray(list)) return [];
@@ -415,7 +424,7 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, channels: s.channels ?? null, relaunch: s.relaunch ?? [] };
+          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, channels: s.channels ?? null, relaunch: s.relaunch ?? [], compact: s.compact ?? [] };
         } catch {}
       }));
       const now = machinesData();

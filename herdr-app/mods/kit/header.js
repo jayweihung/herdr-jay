@@ -35,7 +35,7 @@ import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctx
 import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry } from "./relaunch.js";
 import { tabTick } from "./place.js";
-import { machinesData, pendingRows } from "./machines.js";
+import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, STATES, toOffice } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
 import { whoOf, answerPending } from "./agents.js";
@@ -469,6 +469,7 @@ export class Header {
     if (lim) return this.limitChip(t, p, lim);
     const { has, pct, nums: n, copy, loading } = chipNumbers(c);
     const nums = c?.user && !has ? `${c.user} · 看不到` : n;   // run as another user: kit can't read it
+    const cw = this.compactText(p);
     const color = pct == null ? t.dim : levelColor(t, pct);
     const chip = h_flex().id(`kit-ctx-${p.pane}`).flex_none().w(CTX_FULL).h(22).pl(2).pr(6).gap(5).items_center().rounded(6)
       .bg(t.surface).border_1().border_color(pct != null && pct >= 90 ? t.blocked : t.border).text_size(11).cursor_pointer()
@@ -480,8 +481,19 @@ export class Header {
       // no number yet: "讀取中", breathing like a card at work
       .when(pct == null, (el) => el.child(div().id(`kit-ctx-wait-${p.pane}`).flex_none().min_w(0).truncate().text_color(t.dim)
         .child(nums).when(loading, (d) => d.loop("opacity", { from: 0.3, to: 1, period: 1400 }))))
-      .when(pct != null, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(nums)));
+      // a 自動壓縮 in the numbers' place (the chip keeps its width): 排了 → 壓縮中 → 剛壓縮 N 分鐘前
+      .when(pct != null, (el) => el.child(div().id(`kit-ctx-nums-${p.pane}`).min_w(0).truncate().text_color(cw ? t.working : t.dim).child(cw || nums)
+        .when(cw === "壓縮中…", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1400 }))));
     return has ? copyOnRight(chip, copy) : chip;
+  }
+  // this agent's 自動壓縮 in a few words: queued / sent from here first (Herdr's shared, at once), else what kit keeps
+  // (kit api 1.53, on its machine's status: done stays 30 minutes, and another machine's shows too)
+  compactText(p) {
+    const local = !placeOf(p).machine && p.terminal ? shared(compactKey(p.terminal)) : null;
+    if (compactLive(local)) return compactChipText(local);
+    const m = placeOf(p).machine, addr = String(p.terminal ?? "").replace(m ? `${m}/` : "", "");
+    const row = (machinesData()?.rows ?? []).find((r) => (m ? r.machine === m : r.here));
+    return compactChipText((row?.compact ?? []).find((x) => x.address === addr));
   }
 
   // [上限 00:10 恢復]: in the context chip's place while the agent is stopped at its plan's usage limit (red); once it

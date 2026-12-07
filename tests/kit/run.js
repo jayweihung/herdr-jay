@@ -718,6 +718,31 @@ test("自動壓縮 (context.js): at 60 % or more while it waits, none live, not 
   assert.equal(X.autoCompactText("claude", CMDS.claude), "/compact", "kit's own commands first, nothing to keep");
   assert.deepEqual([X.autoCompactText(null), X.autoCompactText("bash"), X.autoCompactText("claude", {})], [null, null, null], "no compact command: nothing");
 });
+test("自動壓縮 in the context chip (kit api 1.53): 排了 → 壓縮中 → 剛壓縮 N 分鐘前 in the numbers' place, gone after 30 minutes; a bad item dropped", async (M) => {
+  const { compactsOf, compactChipText } = M.machines, now = Date.now();
+  assert.deepEqual(compactsOf([{ address: "t7", state: "sent", at: 100 }, { address: "t8", state: "x", at: 1 }, { state: "done", at: 1 }, null]), [{ address: "t7", state: "sent", at: 100000 }]);
+  assert.equal(compactsOf("x").length, 0);
+  assert.equal(compactChipText({ state: "queued", at: now }), "排了自動壓縮"); assert.equal(compactChipText({ state: "sent", at: now }), "壓縮中…");
+  assert.equal(compactChipText({ state: "done", at: now - 3 * 60000 }, now), "剛壓縮 3 分鐘前"); assert.equal(compactChipText({ state: "done", at: now - 5000 }, now), "剛壓縮好");
+  assert.equal(compactChipText({ state: "done", at: now - 31 * 60000 }, now), "", "kit keeps it 30 minutes; so does the chip");
+  assert.equal(compactChipText(undefined), "");
+  // drawn: this machine's shared one at once; else what kit status keeps (done: 剛壓縮)
+  const chip = async (store) => {
+    fresh(); fakeKit({ api: "1.53" }); const plain = H.answer;
+    H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+      return a[0] === "context" ? { code: 0, stdout: JSON.stringify({ tool: "claude", used: 200000, window: 400000, pct: 50, source: "statusline", model: "m" }), stderr: "" } : plain(argv, on); };
+    H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }];
+    H.panes = [{ pane: "p1", terminal: "t1", tab: "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code", key: "claude" }, app: "claude-code" }];
+    H.agents = [{ address: "t1", pane: "p1", status: "idle", title: "api", app: "claude-code" }];
+    Object.assign(H.store, store);
+    const w = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle(); await tick(); await settle();
+    const out = render(w); await w.close(cx); return out;
+  };
+  assert.match(await chip({ "compact/t1": { state: "sent", at: now, sent: now, text: "/compact" } }), /context\n50%\n壓縮中…/, "sent from here: at once");
+  assert.match(await chip({ "kit.machines.v1": { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.53", hasStatus: true,
+    pending: [], tasks: [], compact: [{ address: "t1", state: "done", at: now - 3 * 60000 }] }] } }), /context\n50%\n剛壓縮/, "done: what kit status keeps (the office's read, in shared)");
+  assert.match(await chip({}), /context\n50%\n200k\/400k/, "none: the numbers");
+});
 test("自動壓縮 (header): at 60 % once it waits, typed in as 壓縮 is, said once; not again until the number drops, then again; a failed send not tried again", async (M) => {
   fresh(); fakeKit();
   const plain = H.answer;
@@ -4539,7 +4564,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [] });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [] });
   // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },

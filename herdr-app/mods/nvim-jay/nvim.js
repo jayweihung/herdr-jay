@@ -352,10 +352,16 @@ pcall(function()
   if not r then return end
   local text = vim.uv.fs_read(r, st.size - from, from) or ""
   vim.uv.fs_close(r)
+  -- a notice no one answers: said so, or what kit and app-ci send by themselves (a wake, an event, CI queued or green, an
+  -- answer kept), relayed by another agent too; one that asks something (？) still wants an answer (win-trade/t5, #152)
+  local NOTICE = { "自動通知", "等的事到了", "等的時間到了", "事件：", "站長答了", "[你的回答]", "已排第", "開始跑", "全部通過", "記在任務" }
   local function no_reply(s)
     local l = s:lower()
-    return l:find("不用回", 1, true) or l:find("不用再回", 1, true) or l:find("不必回", 1, true) or l:find("不必再回", 1, true)
-      or l:find("[fyi]", 1, true)
+    if l:find("不用回", 1, true) or l:find("不用再回", 1, true) or l:find("不必回", 1, true) or l:find("不必再回", 1, true)
+      or l:find("[fyi]", 1, true) then return true end
+    if s:find("？", 1, true) or s:find("?", 1, true) then return false end
+    for _, w in ipairs(NOTICE) do if s:find(w, 1, true) then return true end end
+    return false
   end
   -- Only what really came in: a prompt that starts with the tag (typed in by herdr-core, or queued while the agent
   -- worked); never the tag inside a tool's output or the agent's own code. Answers: hc send in a command it ran.
@@ -493,7 +499,8 @@ pcall(function()
   -- its status.json not written since the last stop (or never written): keep it going once to write it. Only where
   -- this user has Herdr's folder (~/.config/herdr-app, or HERDR_APP_HOME; pages_here above).
   local tid, root = pages_here()
-  if worked >= 3 and tid then
+  -- kit writes the page (kit note --page): a tab with no kit (an account it is not installed for) is not asked (win-trade/t5, #152)
+  if worked >= 3 and tid and vim.fn.executable("kit") == 1 then
     local file = root .. "/" .. tid .. "/status.json"
     local s = vim.uv.fs_stat(file)
     local function at(x) return x.mtime.sec + (x.mtime.nsec or 0) / 1e9 end

@@ -1003,8 +1003,9 @@ test("reply hook: agent-page 進度", function()
   local file = app .. "/mods/agent-page/.pages/t5/status.json"
   local function tool(cmd) return vim.json.encode({ type = "assistant", message = { content = { { type = "tool_use", name = "Bash", input = { command = cmd } } } } }) .. "\n" end
   local function add(text) local f = assert(io.open(tr, "ab")) f:write(text) f:close() end
-  local function run(active)
-    local r = vim.system({ vim.v.progpath, "--clean", "-l", hook }, { env = { HC_TERMINAL_ID = "t5" },
+  local kitbin = ROOT .. "/fakekit"; vim.fn.mkdir(kitbin, "p"); write(kitbin .. "/kit", "#!/bin/sh\n"); vim.uv.fs_chmod(kitbin .. "/kit", 493)
+  local function run(active, path)
+    local r = vim.system({ vim.v.progpath, "--clean", "-l", hook }, { env = { HC_TERMINAL_ID = "t5", PATH = path or (kitbin .. ":" .. vim.env.PATH) },
       stdin = vim.json.encode({ session_id = "pg1", transcript_path = tr, stop_hook_active = active or false }), text = true }):wait(20000)
     local ok, out = pcall(vim.json.decode, r.stdout ~= "" and r.stdout or "null")
     return ok and out ~= vim.NIL and out or nil
@@ -1035,6 +1036,20 @@ test("reply hook: agent-page 進度", function()
     .. vim.json.encode({ type = "user", message = { content = '<hc from="t6 ci">[#qt #9] 綠了</hc>' } }) .. "\n" .. tool("kit task say 9 --to t6 '收到'") .. tool("ls"))
   out = run()
   check("answered on the card (kit task say N --kind reply on the card it named, kit task say N --to it): no reply reminder", out == nil or not out.reason:find("[Herdr 回覆檢查]", 1, true), out)
+  -- what kit and app-ci send by themselves, relayed by another agent too: a notice, not asked again (win-trade/t5, #152)
+  vim.uv.sleep(1100)
+  write(file, "{}")
+  add(vim.json.encode({ type = "user", message = { content = '<hc from="t7 x">（app-ci 自動通知）kit 測試 abc：全部通過</hc>' } }) .. "\n"
+    .. vim.json.encode({ type = "user", message = { content = '<hc from="t8 y">[#herdr #86] 等的事到了：ci abc 綠 → 行動 #6</hc>' } }) .. "\n" .. tool("ls"))
+  out = run()
+  check("a CI notice, a wake from kit: no reply reminder", out == nil or not out.reason:find("[Herdr 回覆檢查]", 1, true), out)
+  vim.uv.sleep(1100)
+  add(vim.json.encode({ type = "user", message = { content = '<hc from="t9 z">（app-ci 自動通知）紅了，誰修？</hc>' } }) .. "\n" .. tool("ls"))
+  out = run()
+  check("a notice that asks something: still reminded", out and out.reason:find("[Herdr 回覆檢查]", 1, true) and out.reason:find("t9 z", 1, true), out)
+  vim.uv.sleep(1100)
+  add(tool("ls") .. tool("ls") .. tool("ls"))
+  check("no kit on this account (win-trade's trade): the page not asked for", run(false, "/usr/bin:/bin") == nil)
   vim.fn.delete(app, "rf")
   write(app .. "/settings.json", "{}")
   vim.uv.sleep(1100)

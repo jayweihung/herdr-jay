@@ -33,13 +33,15 @@ export function groupTasks(list) {
   return [...groups];
 }
 
-// kit task show <id> --json on its machine -> { goal, verify, acts, meets, thread } or { error }
+// kit task show <id> --json on its machine -> { goal, verify, why, bounds, acts, meets, thread } or { error } (why, bounds:
+// kit api 1.43; an older kit: null)
 export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
   const d = j.data;
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
-    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, acts: actsOf(d.acts), meets: meetsOf(d.meets),
+    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
+    why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts: actsOf(d.acts), meets: meetsOf(d.meets),
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [] };
 }
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
@@ -121,7 +123,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
   return box;
 }
 
-// one task's card (the office plan's 畫面 4-1): 目標, 怎麼證明, 行動 (✓ done, 等 who), its questions with their answer
+// one task's card (the office plan's 畫面 4-1): 目標, 為什麼 and 邊界 (when written), 怎麼證明, 行動 (✓ done, 等 who), its questions with their answer
 // buttons (asks: pendingRows of this task, onAnswer), 會議, 格子 (cells: [{ name, address }], onCell opens one), 決定
 // (the meetings' conclusions), then the talk (畫面 5-1) folded to its last lines (看全部 unfolds it), and the say box.
 // The 任務 view opens it in place, 辦公室 on the right, role "task" in a window.
@@ -139,6 +141,8 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   else {
     const d = shown.data;
     v.child(field("目標", d.goal || none("還沒寫（開會後才有）")));
+    if (d.why) v.child(field("為什麼", d.why));
+    if (d.bounds) v.child(field("邊界", d.bounds));
     v.child(field("怎麼證明", d.verify || none("還沒寫")));
     const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(2);
     for (const a of acts) {

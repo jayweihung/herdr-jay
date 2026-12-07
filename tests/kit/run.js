@@ -1537,6 +1537,12 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   assert.match(out, /1 推 ci\n等 CI 34be41c · 排第 2，約 03:40（3 分鐘前） · 超過預計 10 分\ndev\n/);
   assert.match(out, /2 上線\n行動 0\/2/, "no wait: nothing more");
 });
+test("任務卡 (kit api 1.43): 為什麼 and 邊界 after 目標 when written; none (an older kit): no rows", async (M) => {
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };
+  assert.match(card({ why: "使用者卡住", bounds: "不改畫面" }), /目標\ng\n為什麼\n使用者卡住\n邊界\n不改畫面\n/);
+  assert.doesNotMatch(card({ why: null, bounds: null }), /為什麼|邊界/);
+});
 test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {
   const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
   const MIN = 60000, now = Date.now();

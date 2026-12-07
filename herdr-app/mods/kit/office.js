@@ -384,9 +384,11 @@ export class Office extends Agents {
         const ch = this.kind === "channel" && v.ch && v.ch !== NONE ? v.ch : null, C = chanSource(machinesData()?.rows);
         r = await (ch && C.talk ? channelSay(C.chanHost, ch, text) : sayOffice(text, ch)).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
         if (ch && C.talk && r.kept) this.loadTalk(cx, true);
+        // asked in a channel: the talk shows it with whom it waits for, so no second line above (only a failure says so)
+        if (ch && C.talk && r.ok) r.quiet = true;
       }
       this.sending = false;
-      setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
+      if (!r.quiet) setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
       if (!r.kept) { if (!this.say.value()) this.say.set_value(text); } else refreshPending(cx);
       if (Number.isInteger(r.id) && this.kind !== "role") this.wanted = { id: r.id, until: Date.now() + 30000 };   // its card opens on the right once listed
       cx.notify();

@@ -2062,7 +2062,7 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   // the box asks in the channel, and the talk is read again
   w.part.say.set_value("Windows 也紅"); render(w); H.clicks["kit-office-send-line"]({}, cx); await settle();
   assert.deepEqual(said, [["srv", ["channel", "say", "herdr", "--json", "--", "Windows 也紅"]]]);
-  assert.equal(shows().length, 2); assert.match(render(w), /問了 #herdr，srv\/t7 會回/);
+  assert.equal(shows().length, 2); assert.doesNotMatch(render(w), /問了 #herdr/, "asked: the talk says it, no second line above (kit mod 1.48)");
   await w.close(cx);
   // an older kit (api 1.43): no lead, no talk, only the tasks; the box goes to the supervisor as a task of this channel
   said.length = 0; H.calls = [];

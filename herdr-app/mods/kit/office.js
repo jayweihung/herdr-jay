@@ -324,6 +324,7 @@ export class Office extends Agents {
     // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once
     const n = shared(OPEN);
     if (this.kind === "home" && n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx); cx.notify(); }
+    if (this.kind === "home") this.typeBoxes(cx);
     if (this.kind !== "channel") return;
     this.loadTalk(cx);
     // the box's words name the channel and who answers: a new box when they change (an InputState can't be made while
@@ -575,6 +576,39 @@ export class Office extends Agents {
     if (e.key === "escape" && this.pick.armed) { this.pick.armed = null; return done(); }
     return false;
   }
+  // 等你 by typing (kit mod 1.52): every question that takes an answer has a box under it; Enter or 送出 sends the words
+  // as the answer (kit pending answer takes any text). An InputState can't be made while it draws: made here, per tick,
+  // for the questions drawn (keyAsks). shortcut: a gone question's box is dropped, not released (the last frame may
+  // still hold it); a few per day, fine until questions come by the hundred
+  typeBoxes(cx) {
+    const want = new Map((this.keyAsks ?? []).filter((p) => this.askChoices(p).length).map((p) => [`${p.host ?? ""}|${p.id ?? p.name}`, p]));
+    const had = this.typed ??= new Map();
+    for (const k of [...had.keys()]) if (!want.has(k)) had.delete(k);
+    for (const [k, p] of want) {
+      if (had.has(k)) { had.get(k).p = p; continue; }
+      try {
+        const box = { state: InputState.new({ placeholder: "或打你自己的回答，Enter 送出" }), p, text: "" };
+        box.state.on("change", (_e, cx) => { box.text = box.state.value(); cx.notify(); });
+        box.state.on("submit", (_e, cx) => this.sendTyped(k, cx));
+        had.set(k, box);
+      } catch { return; }
+      cx.notify();
+    }
+  }
+  sendTyped(k, cx) {
+    const box = this.typed?.get(k), text = box?.state.value().trim();
+    if (!text) return;
+    box.state.set_value(""); box.text = "";
+    this.answer(box.p, text, cx);
+    cx.notify();
+  }
+  typeRow(t, S, hk) {
+    const box = this.typed?.get(hk);
+    if (!box) return null;
+    return h_flex().id(`kit-office-type-${hk}`).gap(8).items_center()
+      .child(Input.new(box.state).flex_1().h(30).px(10).rounded(6).border_1().border_color(T(t, 0.16)).bg(t.background).text_size(S.small).text_color(t.foreground))
+      .when(Boolean(box.text.trim()), (el) => el.child(btn(t, S.small, `kit-office-type-send-${hk}`, "送出", { roomy: true, kind: "primary", on: (cx) => this.sendTyped(hk, cx) })));
+  }
   askRow(t, S, D, p) {
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null, who = askerOf(p);
     const fresh = !p.since || D.now - p.since <= 3 * DAY, key = p.id ?? p.name;
@@ -582,6 +616,7 @@ export class Office extends Agents {
     const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const sub = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where].filter(Boolean).join(" · ");
+    const typed = this.typeRow(t, S, hk);
     const go = (label, id, on) => btn(t, S.small, id, label, { roomy: true, kind: "outline", on });
     const acts = answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
@@ -599,6 +634,7 @@ export class Office extends Agents {
         .when(Boolean(task), (r) => r.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(task, cx)))
         .child(div().truncate().child(sub))))
       .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)))
+      .when(Boolean(typed), (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
       .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));
   }
   // what you just answered stays 10 s, saying so (else the row was gone at once and a press looked like nothing)
@@ -674,7 +710,7 @@ export class Office extends Agents {
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
     box.child(this.tiles(t, S, D, mine, doing));
     this.nowBox(t, S, D, box);
-    box.child(this.section(t, S, "等你", mine.length, div().text_size(S.small).text_color(t.dim).child(mine.length ? "只有你按的才算同意 · 點一題可用鍵盤回答" : "只有你按的才算同意")));
+    box.child(this.section(t, S, "等你", mine.length, div().text_size(S.small).text_color(t.dim).child(mine.length ? "只有你按的才算同意 · 每題下面可以打你自己的回答" : "只有你按的才算同意")));
     for (const r of this.answeredRows(t, S, D)) box.child(r);
     if (!mine.length) box.child(this.quiet(t, S, "沒有要你按的"));
     const age = (p) => D.now - (p.since ?? D.now);

@@ -43,7 +43,7 @@ const el = new Proxy(function () {}, {
   },
   apply: () => el,
 });
-const inputState = () => { let v = ""; return { value: () => v, set_value: (x) => { v = x; }, focus() {}, on() {}, release() {} }; };
+const inputState = (o = {}) => { let v = o.value ?? ""; const hs = {}; return { hs, placeholder: o.placeholder, value: () => v, set_value: (x) => { v = x; }, focus() {}, on(e, h) { hs[e] = h; return true; }, release() {} }; };   // hs: its handlers, for a test to type
 const unescape = (md) => md.replace(/\\\n/g, "\n").replace(/\\(.)/g, "$1").replace(/\u00a0/g, " ");
 // a path: every builder call chains, build() gives a token; window.paint_path (a global, as in Herdr) records it
 const pathOps = [];
@@ -2108,6 +2108,18 @@ test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop an
     key("escape"); assert.match(render(w), /按 1–2 選答案/, "Esc lets the answer go, the question stays picked");
     key("2"); key("enter"); await settle();
     assert.deepEqual(ran.at(-1), ["srv", ["pending", "answer", "up", "--from", "desktop", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]], "Enter sends the armed one"); }
+  // 等你 by typing (kit mod 1.52): a box under each question; 送出 shows once there are words; Enter or 送出 sends them
+  { w.part.answered.clear(); render(w); w.part.tick(cx); out = render(w);
+    const box = w.part.typed?.get("srv|up");
+    assert.ok(box, "a box for the question"); assert.equal(box.state.placeholder, "或打你自己的回答，Enter 送出");
+    assert.match(out, /每題下面可以打你自己的回答/); assert.ok(!("kit-office-type-send-srv|up" in H.clicks), "no 送出 while empty");
+    const n0 = ran.length; box.state.hs.submit({}, cx); await settle(); assert.equal(ran.length, n0, "empty Enter sends nothing");
+    box.state.set_value("  先上 staging 看一天  "); box.state.hs.change({}, cx); render(w);
+    H.clicks["kit-office-type-send-srv|up"]({}, cx); await settle();
+    assert.deepEqual(ran.at(-1), ["srv", ["pending", "answer", "up", "--from", "desktop", "--json", "--", "先上 staging 看一天"]], "the typed words, as the desktop's");
+    assert.equal(box.state.value(), "", "the box emptied");
+    box.state.set_value("改用方案 B"); box.state.hs.submit({}, cx); await settle();
+    assert.equal(ran.at(-1)[1].at(-1), "改用方案 B", "Enter sends too"); }
   await w.close(cx);
   // the channel: kit's lead_tab, each line's where it went and whom it was relayed for
   H.layout = { id: "root", children: [NAV_BLOCK] };

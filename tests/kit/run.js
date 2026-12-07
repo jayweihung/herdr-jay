@@ -455,6 +455,7 @@ test("自動重開接回 (context.js): who is closed and opened again and why no
   // hc get: the shell in front again; a shell left when it ends; a helper at work
   assert.equal(X.shellBack({ pid: 10, foreground: { pid: 50, argv: ["claude"], name: "2.1.330" } }), false);
   assert.deepEqual([{ pid: 10, foreground: { pid: 10, argv: ["/bin/zsh"] } }, { pid: 10, foreground: { pid: 77, argv: ["-zsh"] } }, { pid: 10 }].map(X.shellBack), [true, true, true]);
+  assert.deepEqual([["C:\\Program Files\\PowerShell\\7\\pwsh.exe"], ["powershell.exe"], ["cmd.exe"], ["claude.exe"], ["node.exe"]].map((argv) => X.shellBack({ pid: 10, foreground: { pid: 50, argv } })), [true, true, true, false, false], "Windows' shells (t18)");
   assert.equal(X.shellStays({ argv: ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", "claude"] }), true, "Herdr's shell wrapper");
   assert.deepEqual([X.shellStays({ keep: true, argv: ["claude"] }), X.shellStays({ argv: ["claude"] })], [true, false]);
   assert.deepEqual([X.helpersWork({ records: { a: { state: "idle" }, b: { state: "working" } } }), X.helpersWork({})], [true, false]);
@@ -547,7 +548,7 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   skew += 999999; await relaunchStep(M);
   { const a = kitCalls("office").at(-1)?.argv ?? [];
     assert.deepEqual(a.slice(-6, -1), ["office", "say", "--channel", "herdr", "--"], "to the herdr channel");
-    assert.match(a.at(-1) ?? "", /^接回失敗：api（t3）[^（].*在那一格打：claude --resume /, "a toast goes by unseen: the supervisor is handed it too, once 30 s gathered it, its address once");
+    assert.match(a.at(-1) ?? "", /^接回失敗：api（t3）[^（].*到那一格按標題列「接不回」重試$/, "a toast goes by unseen: the supervisor is handed it too, once 30 s gathered it, its address once");
     assert.ok(new TextEncoder().encode(a.at(-1)).length <= 300, "kit office say takes 300 bytes at most"); }
   assert.equal(H.store[RL].t3.state, "failed", "never tried again by itself");
   assert.equal(await M.relaunch.relaunchRetry("t3"), null);
@@ -612,9 +613,15 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 60001; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.why, H.notes.at(-1).title], ["failed", "接回後 60 秒還是沒回報狀態", "接不回"]);
   skew += 31000; await relaunchStep(M); await settle();
-  assert.match(kitCalls("office").at(-1)?.argv.at(-1) ?? "", /^接回失敗：api（t3）接回後 60 秒還是沒回報狀態。在那一格打：c/);
+  assert.match(kitCalls("office").at(-1)?.argv.at(-1) ?? "", /^接回失敗：api（t3）接回後 60 秒還是沒回報狀態。到那一格按標題列「接不回」重試$/);
   skew += 20 * MIN; await relaunchStep(M); skew += 20 * MIN; await relaunchStep(M);
   assert.equal(H.store[RL].t3.state, "failed", "never a second try by itself");
+  // a relaunch (not silent) whose Claude comes back without a status (#91): its empty prompt 10 s after it was typed is enough
+  H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };
+  t.screen = "─\n❯ \n─"; skew += 3001; await relaunchStep(M);
+  assert.equal(H.store[RL].t3.state, "starting", "not yet: 3 s");
+  skew += 7000; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.state, H.notes.at(-1).title], ["done", "已接回"], "no status, its prompt waits: back, not 接不回");
   // to the supervisor with a failure in the same 30 s: not all 接不回
   assert.equal(M.relaunch.bossText([{ who: "a（t1）", why: "Claude 沒回報狀態，自動重開接回", info: true }, { who: "b（t2）", why: "接回指令沒打進去" }]),
     "自動重開 2 格：a（t1） Claude 沒回報狀態，自動重開接回、b（t2） 接回指令沒打進去。接不回的到各格按標題列「接不回」重試");

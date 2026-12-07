@@ -295,8 +295,8 @@ export function shellBack(g) {
   const fg = g?.foreground;
   if (!fg) return true;
   if (fg.pid != null && fg.pid === g.pid) return true;
-  const base = String(fg.argv?.[0] ?? fg.name ?? "").split("/").pop().replace(/^-/, "");
-  return /^(zsh|bash|sh|fish|dash|ksh|tcsh|nu)$/.test(base);
+  const base = String(fg.argv?.[0] ?? fg.name ?? "").split(/[\\/]/).pop().replace(/^-/, "");
+  return /^(zsh|bash|sh|fish|dash|ksh|tcsh|nu|pwsh|powershell|cmd)(\.exe)?$/i.test(base);   // (Windows' shells: t18)
 }
 // hc get --json: the program leaves a shell when it ends (Herdr's shell wrapper `"$@"; exec "$0" -li`, or a kept terminal)
 export const shellStays = (g) => Boolean(g?.keep) || (g?.argv ?? []).some((a) => /exec "\$0"/.test(String(a)));

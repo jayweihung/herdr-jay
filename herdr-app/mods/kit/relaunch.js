@@ -205,9 +205,9 @@ function clip(s, n) {
 }
 const who = (e, addr) => (String(e.name).includes(addr) ? e.name : `${e.name}（${addr}）`);
 function failed(addr, e, why, cmd) {
-  tellBoss({ who: who(e, addr), why, line: `接回失敗：${who(e, addr)}${why}。${cmd ? `在那一格打：${cmd}` : "請到那一格自己接回"}` });
+  tellBoss({ who: who(e, addr), why, line: `接回失敗：${who(e, addr)}${why}。${cmd ? "到那一格按標題列「接不回」重試" : "請到那一格自己接回"}` });   // (not the whole resume line: t56k, #91)
   notify({ title: "接不回", level: "error", action: { name: "pane.focus", args: { terminal: addr } },
-    body: `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? `在那一格打 ${cmd}（標題列「接不回」按一下重試，右鍵複製）` : "在那一格自己接回"}` });
+    body: `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? "標題列「接不回」按一下重試（右鍵複製接回指令）" : "在那一格自己接回"}` });
   return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null };
 }
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
@@ -253,8 +253,10 @@ const STEPS = {
     return { ...e, esc: Date.now() - e.sent > 8000, lock: 0 };
   },
   async look(addr, e) {   // not waiting yet: a question in front of its prompt?
-    const q = questionOn(await screen(addr));
-    return q == null ? { ...e, lock: 0 } : asking(addr, e, q);
+    const text = await screen(addr), q = questionOn(text);
+    if (q != null) return asking(addr, e, q);
+    // its status may never come (a resumed Claude stays silent, #86): its own program in front, its empty prompt for 10 s: back (#91)
+    return Date.now() - (e.sent ?? 0) >= 10000 && screenWaits(text) ? STEPS.check(addr, e) : { ...e, lock: 0 };
   },
   async check(addr, e) {
     const text = await screen(addr), q = questionOn(text);

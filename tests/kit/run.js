@@ -652,6 +652,13 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3.stop, boss()], ["feedback", before], "the same tab, the same reason: not handed to the boss again");
   assert.equal(M.context.feedbackMenu("❯ Not now\n  Send feedback"), true); assert.equal(M.context.feedbackMenu("❯ "), false);
+  // closing with background work running (#155): Esc keeps it, nothing more typed, the tab told, the relaunch dropped
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: M.common.BUILD } };
+  t.screen = "Background work is running\n  ❯ Keep running\n    Exit anyway"; t.sent = [];
+  skew += 1501; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3, t.sent[0], t.sent.length, /背景工作/.test(t.sent[1]?.[1] ?? ""), H.notes.at(-1).title], [undefined, ["keys", "esc"], 2, true, "沒有重開接回"], "Esc, told, dropped; never Enter");
+  assert.equal(M.context.backgroundMenu("❯ "), false);
+  t.screen = "Claude drafted a feedback report\n  ❯ Not now\n    Send feedback, report only\n    Send feedback with transcript\n  ↑/↓ to move · d to discard · Enter to confirm";   // (the next case reads it)
   // Herdr restarted mid-relaunch: on the feedback menu 等你選 (#94); elsewhere 接不回 as before
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: "old" } };
   skew += 1501; await relaunchStep(M); await settle();

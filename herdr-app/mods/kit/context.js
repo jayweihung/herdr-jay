@@ -332,6 +332,8 @@ export function questionOn(text) {
 // a Claude that stopped telling Herdr its status (#86) has no status to wait for: its screen waits when the last prompt
 // line (❯) is empty and nothing says "esc to interrupt" (it works). A question's "❯ 1. Yes" is not empty: it doesn't wait
 // Claude's drafted-feedback question as it closes (/exit): Not now / Send feedback…; never chosen for you (#94)
+// Claude asked to close with background work still running (a scheduled check, a background shell): Esc keeps it (#155)
+export const backgroundMenu = (text) => /Background work is running/i.test(String(text ?? ""));
 export const feedbackMenu = (text) => /Send feedback/.test(String(text ?? "")) && /Not now/.test(String(text ?? ""));
 export function screenWaits(text) {
   const s = String(text ?? ""), p = s.split("\n").map((l) => l.replace(/[│┃]/g, "").trim()).filter((l) => l.startsWith("❯")).pop();

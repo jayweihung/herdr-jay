@@ -17,7 +17,7 @@ import { agents, terminals, focused, exec, hc, notify, shared, setShared, openOv
 import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit } from "./common.js";
 import { claudeInFront } from "./names.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
-  resumeFailed, updateMenu, questionOn, feedbackMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
+  resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
 // it ends), Claude's "session <sessions/<pid>.json>" and "transcript" (its conversation file is there and not empty),
@@ -221,6 +221,13 @@ function failed(addr, e, why, cmd, stop = null) {
   return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null, ...(stop ? { stop } : {}) };
 }
 // closing, it asks whether to send Anthropic a feedback report: not answered for you; 接不回 with why (stop: the header's 等你選)
+// its background work (a schedule, a background shell) would end with it: Esc keeps it, this relaunch skipped, the tab told
+// to restart itself when it can (#155: an /exit then Enter would have killed a tab's scheduled check)
+async function kept(addr, e) {
+  await keys(addr, "esc");
+  await send(addr, `[kit 自動重開] 你還有背景工作（排程、背景 shell）在跑，這次沒有關你。要讀到新的${e.what}，自己找空檔重開；排程先改成卡上的 --wait time:，重開才不會丟`);
+  return skip(e, "它還有背景工作在跑：按了 Esc 留下，已告訴那格自己找時間重開");
+}
 const stopped = (addr, e) => failed(addr, e, "停在 Claude 的問題回報選單：送不送你決定，選完它就關掉", byHand(e), "feedback");
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
 function asking(addr, e, q) {
@@ -251,8 +258,10 @@ const STEPS = {
     if (!(await send(addr, QUIT_TEXT.codex))) return skip({ ...e, id }, "/quit 沒送出去");
     return { ...e, state: "quitting", id, sent: Date.now(), lock: 0 };
   },
-  async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94)
-    if (feedbackMenu(await screen(addr))) return stopped(addr, e);
+  async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94); its background work: kept (#155)
+    const s = await screen(addr);
+    if (backgroundMenu(s)) return kept(addr, e);
+    if (feedbackMenu(s)) return stopped(addr, e);
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {
@@ -283,7 +292,7 @@ const STEPS = {
   },
   async fail(addr, e) {
     if (e.state === "status") return skip(e, "找不到 Codex 的對話 id");
-    if (e.state === "quitting" && feedbackMenu(await screen(addr))) return stopped(addr, e);
+    if (e.state === "quitting") { const s = await screen(addr); if (backgroundMenu(s)) return kept(addr, e); if (feedbackMenu(s)) return stopped(addr, e); }
     if (e.state === "quitting") return skip(e, `打了 ${QUIT_TEXT[e.tool]}，30 秒還沒關掉，不再動它（看一下那一格）`);
     if (e.state === "asking") return failed(addr, e, "回答它的問題後它關掉了", e.cmd);
     if (e.silent && Date.now() - (e.sent ?? 0) > 60000) return failed(addr, e, "接回後 60 秒還是沒回報狀態", e.cmd);

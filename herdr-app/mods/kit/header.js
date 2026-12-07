@@ -290,12 +290,15 @@ const turnOf = (addr) => { try { return (terminals() ?? []).find((x) => x.addres
 const nameOf = (a, fallback = "agent") => a?.title || a?.program?.name || a?.address || fallback;
 // a compact's next step (compactStep): typed in (marked sent first, so no other copy and not Herdr's Agents list types
 // it too), ended, or given up. -> for "send": a promise of whether hc typed it in
+// kit keeps where each 自動壓縮 is (kit api 1.53: kit compact; kit status --json's compact), so desktop and phone draw the same
+const tellKit = (addr, state) => { if (apiAtLeast(null, 53)) kit(["compact", addr, state]).catch(() => {}); };
 function compactNext(addr, e, step, name, turn) {
   const key = compactKey(addr);
   if (step === "send") {
     setShared(key, { ...e, state: "sent", sent: Date.now(), turn: Number.isFinite(turn) ? turn : null });
+    tellKit(addr, "sent");
     const failed = (r) => {
-      if (shared(key)?.at === e.at) setShared(key, null);
+      if (shared(key)?.at === e.at) { setShared(key, null); tellKit(addr, "clear"); }
       notify({ title: "沒有送出壓縮", body: String(r?.stderr || r?.stdout || "hc 沒有回應").trim().slice(0, 300), level: "warning" });
       return false;
     };
@@ -306,6 +309,7 @@ function compactNext(addr, e, step, name, turn) {
     }, () => failed(null));
   }
   setShared(key, null);
+  tellKit(addr, step === "done" ? "done" : "clear");
   if (step === "done") notify({ title: "壓縮好了", body: e.quiet ? `${name}（它不說何時壓縮完：送出 30 秒後當作好了）` : name, level: "success", timeout: 3000 });
   else if (step === "timeout") notify({ title: e.state === "sent" ? "壓縮沒等到結束" : "排隊的壓縮取消了", level: "warning", timeout: 6000,
     body: `${name}：${e.state === "sent" ? "3 分鐘還沒看到它壓縮完，不再等（看一下它的畫面）" : "等了 30 分鐘它還沒停下來，沒有送出"}` });
@@ -779,6 +783,7 @@ export class Header {
     }
     const job = { state: "queued", at: Date.now(), text, quiet: this.target.tool === "omp" };
     setShared(key, job);
+    tellKit(addr, "queued");
     this.keep?.set_value("");
     this.msg = null;
     if (st === "working") return cx.notify();

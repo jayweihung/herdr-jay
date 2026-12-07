@@ -267,8 +267,11 @@ export class OfficeNav {
         .child(a.status === "working" && moving() ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.idle));
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
-      root.child(row(`kit-office-nav-role-${a.address}`, D.names[a.address] ?? a.title ?? a.address, face, on, () => focusCell(a.address),
-        a.status === "blocked" ? 1 : 0, a.status === "blocked"));
+      // its address after its name, grey and mono (a chat app's handle): the name truncates first, the address stays
+      const label = D.names[a.address] ?? a.title ?? a.address;
+      root.child(row(`kit-office-nav-role-${a.address}`, label, face, on, () => focusCell(a.address),
+        a.status === "blocked" ? 1 : 0, a.status === "blocked",
+        label === a.address ? null : div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(a.address)));
     }
     return root;
   }

@@ -1891,6 +1891,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   let out = render(nav);
   assert.match(out, /^辦公室\n首\n首頁\n3\n/, "the office's name; 首頁 with two asks on srv and a signature here, in a badge");
   for (const x of ["任務", "herdr", "qt-app", "還沒分", "主管", "ci"]) assert.ok(out.includes(x), x);
+  { const r = out.slice(out.indexOf("角色")); assert.ok(r.includes("\nt3\n") && r.includes("\nsrv/t7\n"), "a role's address with its name, another machine's machine/tab (kit mod 1.48)"); }
   assert.ok(out.indexOf("herdr") < out.indexOf("qt-app") && out.indexOf("qt-app") < out.indexOf("還沒分"), "channels by name, 還沒分 last");
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
   assert.doesNotMatch(render(nav), /qt-app/, "頻道 folded"); H.clicks["kit-office-nav-fold-ch"]({}, cx);

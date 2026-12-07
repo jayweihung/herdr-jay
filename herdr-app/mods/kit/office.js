@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, panes, spaces, layout, run, hc } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight } from "./common.js";
-import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName } from "./tasks.js";
+import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow } from "./graph.js";
@@ -267,6 +267,7 @@ export class Office extends Agents {
     this.showOpen(cx);
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
+    nameOfficePanes(); cx.timer.every(2000, () => nameOfficePanes());
   }
   tick(cx) {
     // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once

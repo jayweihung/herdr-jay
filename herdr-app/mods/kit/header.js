@@ -604,10 +604,7 @@ export class Header {
     const t = theme(), p = this.me();
     if (!p) return div();
     if (p.terminal && p.program?.agent) this.menuPick(p);
-    // a mod's pane (no terminal): its own name if renamed, else what it is; Herdr's title there is the mod's name ("kit")
-    // shortcut: every kit pane with no terminal is taken for 辦公室 (Herdr gives no props here), say so when another kit part sits in a pane
-    const modName = !p.terminal && p.mod ? p.name || (p.mod === "kit" ? "辦公室" : p.mod) : null;
-    const name = modName || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
     const pt = p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
     const addr = agent ? agentOf(p)?.address ?? p.terminal : null;

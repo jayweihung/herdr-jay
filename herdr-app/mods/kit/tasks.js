@@ -85,7 +85,8 @@ export async function channelSay(host, ch, text) {
   const lead = typeof j.data.lead === "string" ? j.data.lead : null;
   return { ok: j.data.sent !== false, kept: true, text: `問了 #${ch}${lead ? `，${lead} 會回` : ""}` };
 }
-export const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆" };
+// kit office patrol's why (README kit office): words for each; one kit adds later shows as kit wrote it
+export const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆", overdue: "等的過了預計時間", user: "你問的話還沒回", ask: "等你回答" };
 
 // list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
 // input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
@@ -313,6 +314,17 @@ export function pageTab(kind) {
   const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit").map((p) => p.tab));
   for (const s of spaces() ?? []) for (const tb of s.tabs ?? []) if (ours.has(tb.id) && tb.name === PAGES[kind]) return tb.id;
   return null;
+}
+// Herdr's bar over a mod's pane shows the pane's name, which is the mod's ("kit") until renamed: an office page's pane
+// (kit, no terminal, in a tab named for a page) is named 辦公室 once; one the user renamed is left as it is
+const named = new Set();
+export function nameOfficePanes() {
+  const tabs = new Map((spaces() ?? []).flatMap((s) => (s.tabs ?? []).map((tb) => [tb.id, tb.name])));
+  const pages = new Set(Object.values(PAGES));
+  for (const p of panes() ?? []) {
+    if (p.mod !== "kit" || p.terminal || named.has(p.pane) || (p.name != null && p.name !== "kit") || !pages.has(tabs.get(p.tab))) continue;
+    named.add(p.pane); run("pane.rename", { pane: p.pane, name: "辦公室" });
+  }
 }
 // a page shown: its tab selected, or made once (in this computer's first space; 首頁 moved to the front)
 export function openPage(kind) {

@@ -1955,6 +1955,11 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.deepEqual(H.store["kit.office.view"].tasks, { v: "tasks" });
   assert.deepEqual(H.runs, [["tab.new", { name: "任務", space: "s1", mod: "kit", props: { role: "office", page: "tasks" } }]]);
   H.panes = [...H.panes, { pane: "pk", mod: "kit", tab: "tk", terminal: null }]; H.spaces[0].tabs.push({ id: "tk", name: "任務" });
+  // Herdr's bar over that pane shows its name, the mod's until renamed: an office page's pane is named 辦公室, once (kit mod 1.47)
+  H.panes.at(-1).name = "kit"; H.runs = []; M.tasks.nameOfficePanes(); M.tasks.nameOfficePanes();
+  assert.deepEqual(H.runs.filter((r) => r[0] === "pane.rename"), [["pane.rename", { pane: "pk", name: "辦公室" }]]);
+  H.panes.push({ pane: "pz", mod: "kit", tab: "tk", terminal: null, name: "我的" }); H.runs = []; M.tasks.nameOfficePanes();
+  assert.equal(H.runs.length, 0, "one the user named: left as it is");
   H.runs = []; render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
   assert.deepEqual(H.runs, [["tab.select", { id: "tk" }]]);
   // 任務 (its own tab): by state, a channel's chip filters
@@ -2799,11 +2804,6 @@ test("header: the Kit button opens the agent popup and the context chip the cont
   H.clicks["kit-btn-p1"]({}, cx);
   assert.equal(H.overlays[1].mod, "kit"); assert.equal(H.overlays[1].props.role, "agent"); assert.equal(H.overlays[1].props.target.key, "|/x|t1");
   for (const id of ["kit-head-p1", "kit-head-r-p1", "kit-head-d-p1", "kit-head-z-p1", "kit-head-x-p1"]) assert.ok(ids(v).includes(id), id);
-  // a mod's pane: not Herdr's title there ("kit") but what it is; a renamed one, its name (kit mod 1.47)
-  H.panes.push({ pane: "p9", terminal: null, mod: "kit", tab: "tab1", title: "kit", name: null });
-  const office = view(M, { role: "header", pane: "p9", terminal: null }); await settle();
-  assert.match(render(office), /辦公室/); assert.doesNotMatch(render(office), /(^|\n)kit(\n|$)/);
-  H.panes.at(-1).name = "我的頁"; assert.match(render(office), /我的頁/);
   for (const src of readdirSync(MOD).filter((f) => f.endsWith(".js"))) {
     const s = readFileSync(join(MOD, src), "utf8");
     assert.doesNotMatch(s, /kit-pane-head|kph-|kitag/, src);

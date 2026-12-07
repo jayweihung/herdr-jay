@@ -162,14 +162,18 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     .child(div().flex_none().w(64).text_size(S.small).text_color(t.muted).child(label))
     .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
-  if (shown.loading) v.child(waiting(t, z - 1, "讀取中…"));
-  else if (shown.error) v.child(div().text_size(z - 1.5).text_color(t.ansi1).child(shown.error));
-  else {
-    const d = shown.data;
-    v.child(field("目標", d.goal || none("還沒寫（開會後才有）")));
-    if (d.why) v.child(field("為什麼", d.why));
-    if (d.bounds) v.child(field("邊界", d.bounds));
-    v.child(field("怎麼證明", d.verify || none("還沒寫")));
+  // not read yet, or kit didn't answer (a busy machine): what the list already has (acts, meetings, asks), a grey line
+  // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
+  const d = shown.data ?? { acts: x.acts ?? [], meets: x.meets ?? [], thread: [], part: true };
+  if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
+  else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
+  {
+    if (!d.part) {
+      v.child(field("目標", d.goal || none("還沒寫（開會後才有）")));
+      if (d.why) v.child(field("為什麼", d.why));
+      if (d.bounds) v.child(field("邊界", d.bounds));
+      v.child(field("怎麼證明", d.verify || none("還沒寫")));
+    }
     const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(2);
     for (const a of acts) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done);
@@ -211,6 +215,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       for (const c of cells) cs.child(onCell ? btn(t, z, `kit-task-cell-${c.address}`, c.name, { tiny: true, on: (cx) => onCell(c.address, cx) }) : div().child(c.name));
       v.child(field("格子", cells.length ? cs : none("還沒有格子接")));
     }
+    if (d.part) return input ? sayBox() : v;
     const decided = d.thread.filter((l) => l.kind === "meetend");
     if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));
     const all = unfolded.has(x.key), lines = all ? d.thread : d.thread.slice(-FOLD);
@@ -225,11 +230,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
       sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
   }
+  return input ? sayBox() : v;
   // the say box: 辦公室's (plain) the same as the page's composer, 44 tall
-  if (input) v.child(h_flex().pt(4).gap(8).items_center().when(plain, (el) => el.h(44).px(12).rounded(8).border_1().border_color(tint(t.foreground, 0.16)).bg(t.background))
+  function sayBox() { return v.child(h_flex().pt(4).gap(8).items_center().when(plain, (el) => el.h(44).px(12).rounded(8).border_1().border_color(tint(t.foreground, 0.16)).bg(t.background))
     .child(Input.new(input).flex_1().when(!plain, (el) => el.h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background)).text_size(S.body).text_color(t.foreground))
-    .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) })));
-  return v;
+    .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) }))); }
 }
 // a face: an agent's program icon (program: as agents() gives it) on a rounded square, else the name's first letter
 export function avatar(t, size, { program = null, name = "" } = {}) {

@@ -1921,6 +1921,10 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.deepEqual(kitCalls("pending").filter((c) => c.argv.includes("answer")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "升"]]]);
   out = render(w);
   assert.match(out, /已回答：升/); assert.match(out, /已回：升 · up 要上嗎/, "what you answered stays a moment, saying so"); assert.doesNotMatch(out, /up 要上嗎\n5 分鐘前/, "not as a question");
+  assert.ok(ids(w).includes("kit-office-msg"), "kit's words: one quiet line (kit mod 1.47)");
+  H.store["kit.agents.msg"] = { ...H.store["kit.agents.msg"], at: Date.now() - 9000 }; assert.ok(!ids(w).includes("kit-office-msg"), "a good one goes after 8 s");
+  H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() - 60000 };
+  assert.match(render(w), /沒做成：kit 壞了/, "a failure stays, said so"); H.store["kit.agents.msg"] = null;
   // a row opens its card on the right (in place of 主管早報), a thread panel; Esc closes it
   render(w); H.clicks["kit-task-m:srv#5"]({}, cx); await settle();
   out = render(w);
@@ -1935,6 +1939,14 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   w.part.render(cx);   // the key handler: the root's
   w.part.closeCard(cx);
   assert.equal(H.store["kit.office.open"], null, "closed: none kept"); assert.match(render(w), /主管早報/);
+  // kit didn't answer the card's show (a busy machine): the list's acts still there, a grey line why, not an empty card
+  const answer2 = H.answer;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1); return a[0] === "task" && a[1] === "show" ? { code: 1, stdout: "", stderr: "kit: 忙" } : answer2(argv, on); };
+  w.part.taskShown = null; render(w); H.clicks["kit-task-m:srv#5"]({}, cx); await settle();
+  out = render(w);
+  assert.match(out, /先顯示清單上的，等一下自己再讀/); assert.doesNotMatch(out, /目標\n/, "no goal it doesn't know");
+  assert.ok(ids(w).includes("kit-task-say-m:srv#5"), "the say box still there");
+  H.answer = answer2; w.part.closeCard(cx);
   // a pane header's chip asks for a card while 首頁 is open: shown at the next tick
   H.store["kit.office.open"] = { host: "srv", id: 5, at: Date.now() }; await tick();
   assert.equal(w.part.taskOpen, "m:srv#5"); w.part.closeCard(cx);
@@ -2787,6 +2799,11 @@ test("header: the Kit button opens the agent popup and the context chip the cont
   H.clicks["kit-btn-p1"]({}, cx);
   assert.equal(H.overlays[1].mod, "kit"); assert.equal(H.overlays[1].props.role, "agent"); assert.equal(H.overlays[1].props.target.key, "|/x|t1");
   for (const id of ["kit-head-p1", "kit-head-r-p1", "kit-head-d-p1", "kit-head-z-p1", "kit-head-x-p1"]) assert.ok(ids(v).includes(id), id);
+  // a mod's pane: not Herdr's title there ("kit") but what it is; a renamed one, its name (kit mod 1.47)
+  H.panes.push({ pane: "p9", terminal: null, mod: "kit", tab: "tab1", title: "kit", name: null });
+  const office = view(M, { role: "header", pane: "p9", terminal: null }); await settle();
+  assert.match(render(office), /辦公室/); assert.doesNotMatch(render(office), /(^|\n)kit(\n|$)/);
+  H.panes.at(-1).name = "我的頁"; assert.match(render(office), /我的頁/);
   for (const src of readdirSync(MOD).filter((f) => f.endsWith(".js"))) {
     const s = readFileSync(join(MOD, src), "utf8");
     assert.doesNotMatch(s, /kit-pane-head|kph-|kitag/, src);

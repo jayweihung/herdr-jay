@@ -457,6 +457,18 @@ export class Office extends Agents {
       .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)));
   }
   // what you just answered stays 10 s, saying so (else the row was gone at once and a press looked like nothing)
+  // kit's words after 回答 or 任務 (kit mod 1.47): one quiet line under the title, a dot and the words in the body's
+  // font, not a framed mono box over the first question; a good one goes by itself after 8 s, a failure stays till ×
+  message(t, z, msg) {
+    const S = sizes(z), ok = msg.ok !== false;
+    if (ok && Date.now() - (msg.at ?? 0) > 8000) return div();
+    const text = String(msg.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).join(" · ");
+    return h_flex().id("kit-office-msg").flex_none().mx(S.pad).mt(8).px(12).py(6).gap(8).items_center().rounded(8).bg(T(t, 0.06)).text_size(S.small)
+      .child(dotEl(ok ? t.done : t.ansi1))
+      .child(div().flex_1().min_w(0).text_color(ok ? t.foreground : t.ansi1).when(ok, (el) => el.truncate()).child(ok ? text : `沒做成：${text}`))
+      .child(div().id("kit-office-msg-close").flex_none().px(4).cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+        .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(AGENTS_MSG, null); cx.notify(); }).child("×"));
+  }
   answer(p, text, cx) {
     (this.answered ??= new Map()).set(`${p.host ?? ""}|${p.id ?? p.name}`, { p, text: /decide-yourself/.test(text) ? "你自己決定" : text, at: Date.now() });
     super.answer(p, text, cx);

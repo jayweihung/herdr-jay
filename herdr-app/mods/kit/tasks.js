@@ -9,7 +9,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -205,7 +205,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
         .when(x.asks > 0, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.ansi1)))
         .when(Boolean(x.acts?.some((a) => !a.done)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted)
           .child(`行動 ${x.acts.filter((a) => a.done).length}/${x.acts.length}`)))
-        .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child("開會中")))
+        .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child(splitText(x) ?? "開會中")))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now))));
       for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])

@@ -8,7 +8,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, panes, spaces, layout, run, hc, window } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson, isWindows } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
-import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText } from "./machines.js";
+import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames } from "./names.js";
@@ -222,6 +222,7 @@ export const feedOf = (D) => D.tasks.filter((x) => x.last?.at).sort((a, b) => b.
 // what a task is at, in a few words (畫面 1-1's 等 CI（a3f91c2）): its questions, an open meeting, its last line, its state
 function shortState(x) {
   if (x.asks > 0) return `等你 ${x.asks} 題`;
+  if (splitText(x)) return splitText(x);
   if (x.meets?.some((m) => m.open)) return "開會中";
   if (x.last) return lineText(x.last);
   return STATES[x.state] ?? x.state;
@@ -237,7 +238,7 @@ const COLS = { id: 52, state: 116, acts: 96, who: 140, where: 96, at: 76 };
 function stateLook(t, x, D) {
   if (x.asks > 0) return [`等你 ${x.asks} 題`, t.blocked];
   const k = stateOf(x, D.stuckKeys);
-  if (k === "meet") return ["開會中", t.working];
+  if (k === "meet") return [splitText(x) ? "分工中" : "開會中", t.working];
   if (k === "new") return ["沒人接", t.dim];
   return [(GROUPS.find(([g]) => g === k) ?? [])[1] ?? STATES[x.state] ?? x.state, { stuck: t.ansi5, review: t.done, verify: t.done }[k] ?? t.working];
 }
@@ -374,7 +375,9 @@ export class Office extends Agents {
         const j = kitJson(await kit(["office", "report", "--json"], 30000), "kit office report");
         if (!j.error) {
           const text = typeof j.data?.text === "string" && j.data.text.trim() ? j.data.text.slice(0, 4000) : null, commits = commitsOf(j.data?.commits);
-          this.report = text || commits.length ? { text, at: Number(j.data.at) || null, agent: j.data.agent ?? null, commits } : null;
+          // kit api 1.51: yesterday's 分工 meetings, how many someone answered; null with none
+          const sp = j.data?.split, split = sp && Number.isInteger(sp.all) && sp.all > 0 && Number.isInteger(sp.talked) ? { talked: Math.min(Math.max(0, sp.talked), sp.all), all: sp.all } : null;
+          this.report = text || commits.length || split ? { text, at: Number(j.data.at) || null, agent: j.data.agent ?? null, commits, split } : null;
         }
       } finally { this.reportBusy = false; cx.notify(); }
     });
@@ -1006,6 +1009,8 @@ export class Office extends Agents {
     if (this.report?.text) box.child(head("早報")).child(div().text_size(S.body).line_height(1.5).child(this.report.text))
       .child(div().text_size(S.small).text_color(t.dim).child([this.report.agent, this.report.at ? agoText(this.report.at < 1e12 ? this.report.at * 1000 : this.report.at, D.now) : null].filter(Boolean).join(" · ")));
     if (this.report?.commits.length) this.commitsBox(t, S, box, head);
+    if (this.report?.split) { const { talked, all } = this.report.split;
+      box.child(head("開工先講分工")).child(div().text_size(S.body).text_color(talked < all ? t.blocked : t.foreground).child(`昨天 ${all} 張卡問了分工，${talked} 張有人回`)); }
     box.child(head("巡邏發現"));
     if (!D.stuck.length) box.child(div().text_size(S.small).text_color(t.dim).child(D.office ? "沒找到卡住的" : "這台還沒有主管巡邏"));
     for (const s of D.stuck) {

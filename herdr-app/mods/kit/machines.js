@@ -212,6 +212,15 @@ export function meetsOf(list) {
       .map((y) => ({ n: y.n, text: y.text.slice(0, 300), recommended: y.recommended === true })) : [],
     conclusion: str(x.conclusion, 600) }));
 }
+// a card's open 分工 meeting (kit api 1.51: taking or opening a card in a channel of two or more asks its members who
+// does what) in a few words: 分工中, and who hasn't answered (by name with kit api 1.46's members, else how many); null
+// without one
+export function splitText(x) {
+  const m = x?.meets?.find((y) => y.open && y.topic === "分工");
+  if (!m) return null;
+  const left = m.members ? m.members.filter((y) => !y.replied).map((y) => y.agent) : null, n = left ? left.length : Math.max(0, m.with.length - m.replies);
+  return n ? `分工中 · 等 ${left ? left.join("、") : `${n} 個`}回` : "分工中";
+}
 // a task card's 3 shas (kit api 1.46): sent for review, reviewed OK, installed; ok: reviewed is the one sent, same: and
 // installed too. None sent nor reviewed: null
 export function shasOf(x) {

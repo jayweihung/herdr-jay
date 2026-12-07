@@ -1674,6 +1674,16 @@ test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in w
   assert.match(card({ shas: each([{ machine: "home", sha: "9e8d7c6b5a", kind: "file", same: true }]) }), /實際裝的（檔案 sha256） · 1 台\n9e8d7c6b\n/, "a host script's: its file's sha256, 8 of it, said so");
   assert.doesNotMatch(card({ meets: M.machines.meetsOf([{ m: 1, topic: "x", with: ["a"], open: true, replies: 0 }]) }), /先問清楚/, "an older kit: no steps");
 });
+test("分工中 (kit api 1.51): an open 分工 meeting says who hasn't answered; closed or another topic: nothing", async (M) => {
+  const { splitText, meetsOf } = M.machines;
+  assert.equal(splitText({ meets: meetsOf([{ m: 3, topic: "分工", with: ["t2", "t56k"], open: true, replies: 0,
+    members: [{ agent: "t2", replied: true }, { agent: "t56k", replied: false }] }]) }), "分工中 · 等 t56k回");
+  assert.equal(splitText({ meets: meetsOf([{ m: 3, topic: "分工", with: ["a", "b", "c"], open: true, replies: 1 }]) }), "分工中 · 等 2 個回", "no members: how many");
+  assert.equal(splitText({ meets: meetsOf([{ m: 3, topic: "分工", with: ["a"], open: true, replies: 1 }]) }), "分工中");
+  assert.equal(splitText({ meets: meetsOf([{ m: 3, topic: "分工", with: ["a"], open: false }]) }), null, "closed");
+  assert.equal(splitText({ meets: meetsOf([{ m: 3, topic: "CI 紅", with: ["a"], open: true }]) }), null, "another topic");
+  assert.equal(splitText({}), null);
+});
 test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {
   const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
   const MIN = 60000, now = Date.now();
@@ -2209,7 +2219,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   H.answer = (argv, on) => {
     const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "office" && a[1] === "report") return { code: 0, stdout: JSON.stringify({ at: null, agent: null, tab: null, text: null,
-      commits: [{ repo: "herdr-jay", task: 9, all: 9 }, { repo: "qt-app", task: 12, all: 14 }, { repo: "bad", task: 3, all: 2 }] }), stderr: "" };
+      commits: [{ repo: "herdr-jay", task: 9, all: 9 }, { repo: "qt-app", task: 12, all: 14 }, { repo: "bad", task: 3, all: 2 }], split: { talked: 2, all: 3 } }), stderr: "" };
     return base(argv, on);
   };
   assert.deepEqual(M.machines.relaunchOf([{ address: "t7", tool: "claude", what: "MCP、規則" }, { tool: "x" }, null]), [{ address: "t7", tool: "claude", what: "MCP、規則" }], "one with no address dropped");
@@ -2223,6 +2233,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   const out = render(w);
   assert.doesNotMatch(out, /(^|\n)早報\n/, "no words this morning: no 早報 head");
   assert.match(out, /commit 對到任務卡\n昨天 21\/23（91%）\nherdr-jay\n9\/9\nqt-app\n12\/14\n/, "all, then each repo; a bad count dropped");
+  assert.match(out, /開工先講分工\n昨天 3 張卡問了分工，2 張有人回\n/, "kit api 1.51: yesterday's 分工 meetings");
   assert.match(out, /停下來就重開\n2\n等它做完這一輪，kit 自動重開、接回同一段對話\n/);
   assert.match(out, /t7\n重開後讀到新的MCP、規則\nclaude\n/); assert.match(out, /srv\/t2\n重開後讀到新的設定\ncodex/, "another machine's, addressed from here");
   H.clicks["kit-office-relaunch-srv/t2"]({}, cx);

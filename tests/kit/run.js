@@ -1565,6 +1565,29 @@ test("任務卡 (kit api 1.43): 為什麼 and 邊界 after 目標 when written; 
   assert.match(card({ why: "使用者卡住", bounds: "不改畫面" }), /目標\ng\n為什麼\n使用者卡住\n邊界\n不改畫面\n/);
   assert.doesNotMatch(card({ why: null, bounds: null }), /為什麼|邊界/);
 });
+test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in what, the ways with the supervisor's pick, a closed one's conclusion folded; 放行: the 3 shas, kit's ok and same; an older kit: as before", async (M) => {
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };
+  const at = new Date(2026, 11, 7, 1, 55).getTime();
+  const meets = M.machines.meetsOf([{ m: 1, topic: "手機看盤卡頓", with: ["front", "chart", "back"], open: true, at, replies: 2, step: 2,
+    members: [{ agent: "front", replied: true, at, text: "縮放時先畫粗的" }, { agent: "back", replied: false, at: null, text: null }],
+    options: [{ n: 1, text: "A＋B 一起", recommended: true }, { n: 2, text: "A 就好", recommended: false }], conclusion: null },
+    { m: 2, topic: "要不要先上線", with: ["ops"], open: false, at, replies: 1, step: 4, members: [{ agent: "ops", replied: true, at, text: "先上" }], options: [], conclusion: "先上線，下週再看" }]);
+  let out = card({ meets });
+  assert.match(out, /#1\n手機看盤卡頓\n進行中\n1 先問清楚\n2 各自提做法\n3 選做法\n4 寫成任務卡\nfront\n縮放時先畫粗的\n01:55\nback\n還沒交\n1\nA＋B 一起\n主管建議\n2\nA 就好\n/);
+  assert.match(out, /#2\n要不要先上線\n已結論\n結論：先上線，下週再看\n看經過\n/); assert.doesNotMatch(out, /先上\n/, "a closed one: its talk folded");
+  const shas = (x) => M.machines.shasOf(x);
+  assert.equal(shas({ sent: null, reviewed: null, live: "abc1234", ok: false, same: false }), null, "nothing sent: no 放行");
+  out = card({ shas: shas({ sent: "a3f91c2aa", reviewed: "a3f91c2aa", live: null, ok: true, same: false }) });
+  assert.match(out, /送審\na3f91c2\n審查 OK\na3f91c2\n✓\n實際裝的\n—\n審查看過的就是送審的那個，還沒裝\n放行/);
+  assert.match(card({ shas: shas({ sent: "7c2e1d4", reviewed: "a3f91c2", live: "a3f91c2", ok: false, same: false }) }), /審查 OK 的不是最新送審的，要重看/);
+  assert.match(card({ shas: shas({ sent: "a3f91c2", reviewed: "a3f91c2", live: "a3f91c2", ok: true, same: true }) }), /裝的就是審查看過的/);
+  // kit 0.32.1: each machine's: all the same says how many; one that differs is named
+  const each = (live) => shas({ sent: "a3f91c2", reviewed: "a3f91c2", live, ok: true, same: false });
+  assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", tree: "t", same: true }, { machine: "home", sha: "b1b1b1b", tree: "t", same: true }]) }), /實際裝的 · 2 台\na3f91c2\n✓\n2 台裝的都是審查看過的/);
+  assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true }, { machine: "win-trade", sha: "7c2e1d4ff", same: false }]) }), /win-trade：7c2e1d4 跟審查看過的不一樣/);
+  assert.doesNotMatch(card({ meets: M.machines.meetsOf([{ m: 1, topic: "x", with: ["a"], open: true, replies: 0 }]) }), /先問清楚/, "an older kit: no steps");
+});
 test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {
   const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
   const MIN = 60000, now = Date.now();

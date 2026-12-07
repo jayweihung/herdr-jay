@@ -9,7 +9,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -44,8 +44,64 @@ export async function showTask(task) {
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts: actsOf(d.acts), meets: meetsOf(d.meets),
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [],
     // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
-    asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null };
+    asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null,
+    shas: shasOf(d.shas) };
 }
+// a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the
+// one now on a faint accent), one line each asked (a filled dot: handed in its way, a ring: not yet), then the ways with
+// the supervisor's pick marked. Only to look at: picking one is a question in 等你. Closed: the conclusion, the rest folded
+const STEPS = ["先問清楚", "各自提做法", "選做法", "寫成任務卡"], openMeets = new Set();
+function meetBox(t, S, x, m) {
+  const key = `${x.key}-${m.m}`, all = m.open || openMeets.has(key);
+  const box = v_flex().id(`kit-task-meet-${key}`).px(12).py(8).gap(6).rounded(8).bg(tint(t.foreground, m.open ? 0.06 : 0.03))
+    .child(h_flex().gap(8).items_start()
+      .child(div().flex_none().pt(2).font_family(mono()).text_size(S.meta).text_color(t.dim).child(`#${m.m}`))
+      .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.muted).child(m.topic || "（沒有題目）"))
+      .child(h_flex().flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
+        .child(div().size(8).rounded(4).bg(m.open ? t.working : t.done)).child(m.open ? "進行中" : "已結論")));
+  if (!m.open && m.conclusion) box.child(h_flex().id(`kit-task-meet-fold-${key}`).gap(8).items_start().cursor_pointer().on_mouse_down("left", stop)
+    .on_click((_e, cx) => { openMeets.has(key) ? openMeets.delete(key) : openMeets.add(key); cx.notify(); })
+    .child(div().flex_1().min_w(0).child(`結論：${m.conclusion}`))
+    .child(div().flex_none().text_size(S.small).text_color(t.dim).child(all ? "收起" : "看經過")));
+  if (!all) return box;
+  if (m.step) box.child(h_flex().gap(4).children(STEPS.map((s, i) => div().flex_1().min_w(0).truncate().px(6).py(2).rounded(4).text_size(S.meta)
+    .bg(i + 1 === m.step ? tint(t.accent, 0.18) : tint(t.foreground, 0.04)).text_color(i + 1 === m.step ? t.foreground : i + 1 < m.step ? t.muted : t.dim)
+    .child(`${i + 1} ${s}`))));
+  const shown = m.members.slice(0, 6);
+  for (const p of shown) box.child(h_flex().gap(8).items_start().text_size(S.small)
+    .child(div().flex_none().pt(5).child(p.replied ? div().size(8).rounded(4).bg(t.done) : div().size(8).rounded(4).border_1().border_color(t.dim)))
+    .child(div().flex_none().w(96).truncate().child(p.agent))
+    .child(div().flex_1().min_w(0).truncate().text_color(p.replied ? t.muted : t.dim).child(p.replied ? p.text ?? "交了" : "還沒交"))
+    .when(Boolean(p.at), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(clock(p.at)))));
+  if (m.members.length > shown.length) box.child(div().text_size(S.small).text_color(t.dim).child(`還有 ${m.members.length - shown.length} 人`));
+  for (const o of m.options) box.child(h_flex().gap(8).items_center().text_size(S.small)
+    .child(div().flex_none().w(16).font_family(mono()).text_size(S.meta).text_color(t.dim).child(String(o.n)))
+    .child(div().flex_1().min_w(0).truncate().when(o.recommended, (el) => el.font_semibold().text_color(t.accent)).child(o.text))
+    .when(o.recommended, (el) => el.child(div().flex_none().px(6).rounded(4).border_1().border_color(tint(t.accent, 0.5)).text_size(S.meta).text_color(t.accent).child("主管建議"))));
+  return box;
+}
+const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+// 放行 (畫面 6-1): the 3 shas side by side and one line: the reviewed one is the one sent (and installed), or what differs.
+// Only kit's ok / same say same or not (kit compares). shortcut: kit api 1.46's live is one sha for every machine and
+// same compares commits, not trees (Windows CI tests a patch): a live that differs is said, not red, until kit gives each
+// machine's installed sha and tree (asked of kit)
+function shasBox(t, S, h) {
+  const cell = (label, v, mark) => v_flex().flex_1().min_w(0).px(8).py(6).rounded(6).bg(tint(t.foreground, 0.05))
+    .child(div().text_size(S.meta).text_color(t.dim).child(label))
+    .child(h_flex().gap(6).font_family(mono()).text_size(S.meta).child(div().text_color(v ? t.foreground : t.dim).child(v?.slice(0, 7) ?? "—")).when(Boolean(mark), (el) => el.child(div().text_color(t.done).child("✓"))));
+  // each machine's (kit 0.32.1): one sha when they all have the same, else only the ones that differ, by name
+  const off = (h.each ?? []).filter((y) => !y.same), on = (h.each ?? []).filter((y) => y.same);
+  const [text, c] = !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.ansi1]
+    : h.each ? (!h.each.length ? ["審查看過的就是送審的那個，還沒裝", t.done] : off.length
+      ? [off.map((y) => `${y.machine}：${y.sha?.slice(0, 7) ?? "沒裝"}`).join("、") + " 跟審查看過的不一樣", t.ansi1] : [`${on.length} 台裝的都是審查看過的`, t.done])
+    : !h.live ? ["審查看過的就是送審的那個，還沒裝", t.done] : h.same ? ["裝的就是審查看過的", t.done] : ["記下裝的跟審查看過的不是同一個 commit", t.muted];
+  const live = h.each ? (on[0]?.sha ?? off[0]?.sha ?? null) : h.live;
+  return v_flex().flex_1().min_w(0).gap(4)
+    .child(h_flex().gap(4).child(cell("送審", h.sent)).child(cell("審查 OK", h.reviewed, h.ok))
+      .child(cell(h.each?.length ? `實際裝的 · ${h.each.length} 台` : "實際裝的", live, h.each ? h.each.length > 0 && !off.length : h.same)))
+    .child(h_flex().gap(8).items_center().text_size(S.small).text_color(c === t.ansi1 ? t.ansi1 : t.muted).child(div().size(8).rounded(4).bg(c)).child(text));
+}
+
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
 // 任務 message, like 傳話's)
 export async function sayTask(task, text) {
@@ -206,6 +262,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       const ms = v_flex().flex_1().min_w(0).gap(8);
       for (const m of d.meets) {
         const n = m.with.length, got = Math.min(m.replies, n);
+        if (m.members) { ms.child(meetBox(t, S, x, m)); continue; }   // kit api 1.46: steps, who handed in what, the ways
         ms.child(v_flex().id(`kit-task-meet-${x.key}-${m.m}`).px(12).py(8).gap(6).rounded(8).bg(tint(t.foreground, m.open ? 0.06 : 0.03))
           .child(h_flex().gap(8).items_start()
             .child(div().flex_none().pt(2).font_family(mono()).text_size(S.meta).text_color(t.dim).child(`#${m.m}`))
@@ -225,6 +282,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       v.child(field("格子", cells.length ? cs : none("還沒有格子接")));
     }
     if (d.part) return input ? sayBox() : v;
+    if (d.shas) v.child(field("放行", shasBox(t, S, d.shas)));
     const decided = d.thread.filter((l) => l.kind === "meetend");
     if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));
     const all = unfolded.has(x.key), lines = all ? d.thread : d.thread.slice(-FOLD);

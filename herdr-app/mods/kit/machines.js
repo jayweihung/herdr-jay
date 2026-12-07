@@ -195,7 +195,25 @@ export function meetsOf(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 20).filter((x) => x && typeof x === "object" && Number.isInteger(x.m) && x.m > 0).map((x) => ({
     m: x.m, topic: typeof x.topic === "string" ? x.topic.slice(0, 300) : "", with: Array.isArray(x.with) ? x.with.map((a) => str(a, 64)).filter(Boolean).slice(0, 12) : [],
-    open: x.open === true, at: ms(x.at), replies: Number.isInteger(x.replies) && x.replies > 0 ? x.replies : 0 }));
+    open: x.open === true, at: ms(x.at), replies: Number.isInteger(x.replies) && x.replies > 0 ? x.replies : 0,
+    // kit api 1.46: the step (1 先問清楚 … 4 寫成任務卡), each one asked (handed in its way or not), the ways and the one
+    // the supervisor recommends, the conclusion
+    step: Number.isInteger(x.step) && x.step >= 1 && x.step <= 4 ? x.step : null,
+    members: Array.isArray(x.members) ? x.members.filter((y) => y && str(y.agent, 64)).slice(0, 12)
+      .map((y) => ({ agent: y.agent, replied: y.replied === true, at: ms(y.at), text: str(y.text, 300) })) : null,
+    options: Array.isArray(x.options) ? x.options.filter((y) => y && Number.isInteger(y.n) && str(y.text, 300)).slice(0, 9)
+      .map((y) => ({ n: y.n, text: y.text.slice(0, 300), recommended: y.recommended === true })) : [],
+    conclusion: str(x.conclusion, 600) }));
+}
+// a task card's 3 shas (kit api 1.46): sent for review, reviewed OK, installed; ok: reviewed is the one sent, same: and
+// installed too. None sent nor reviewed: null
+export function shasOf(x) {
+  const h = (v) => (typeof v === "string" && /^[0-9a-f]{4,64}$/i.test(v) ? v : null);   // whole: kit compares, the card shows 7
+  if (!x || typeof x !== "object" || (!h(x.sent) && !h(x.reviewed))) return null;
+  // kit 0.32.1: live is each machine's [{ machine, sha, tree, same }] (same: kit compared trees)
+  const each = Array.isArray(x.live) ? x.live.filter((y) => y && str(y.machine, 64)).slice(0, 12)
+    .map((y) => ({ machine: y.machine, sha: h(y.sha), same: y.same === true })) : null;
+  return { sent: h(x.sent), reviewed: h(x.reviewed), live: each ? null : h(x.live), each, ok: x.ok === true, same: x.same === true };
 }
 // kit status's tasks (kit api 1.28): the task cards not done yet, newest first, each checked; an older kit: null
 //   { id, title, channel, state, agents, tabs, since, at, last, private, asks }   since, at: Unix ms; private: title

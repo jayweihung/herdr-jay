@@ -90,12 +90,17 @@ herdr-app check "$h\mods\kit" | Out-Host       # check passed
 
 **Your own layout instead of jay's**: the first time Herdr sees `mods/kit` it docks the repository panel on the right
 of the layout in use (not on Herdr's own `main`, `terminals`, `win98`: duplicate one first from the command palette).
-The panel then shows 「放進上排」: it puts the Agents and Kit buttons and the 格子｜辦公室 switch in the tab bar (after it on a Mac, before it where
-the bar draws the window buttons), both panels beside the work area, and kit's header on every pane. A layout that
-already has the Kit button but no 格子｜辦公室 switch, or still an older kit's pieces (`kit-agents`, `kit-pane`) or a pane header that isn't
-kit's gets 「更新版面」 instead: the same, done again. Neither ever shows on a layout that is already right (jay's).
-The nodes are `kit-agents-toggle`, `kit-toggle`, `kit-office-toggle`, `kit-panel`, `kit-agents-panel`; to arrange them by hand, these are
-the blocks:
+The panel then shows 「放進上排」: it puts the Agents and Kit buttons in the tab bar (after it on a Mac, before it where
+the bar draws the window buttons), both panels beside the work area, kit's header on every pane, and 辦公室's left column
+in place of the sidebar's Spaces and Agents lists. A layout that already has the Kit button but still those lists, an
+older kit's 格子｜辦公室 switch, an older kit's pieces (`kit-agents`, `kit-pane`) or a pane header that isn't kit's gets
+「更新版面」 instead: the same, done again. Neither ever shows on a layout that is already right (jay's).
+**辦公室 is the screen** (kit mod 1.44): when the mod loads, the layout in use is turned once the same way (the lists
+become `office-nav`, the switch goes; terminals, tabs and panels stay; Herdr's own read-only layouts are left), and a
+首頁 tab is opened first among the tabs. 首頁, 任務, a channel and a role are tabs whose pane is the kit mod (role
+`office`, `props.page`), opened from the left column and reused; a role in the left column goes to its terminal.
+The nodes are `kit-agents-toggle`, `kit-toggle`, `kit-office-nav`, `kit-panel`, `kit-agents-panel`; to arrange them by
+hand, these are the blocks:
 自己的 layout：Herdr 第一次看到 `mods/kit` 會把倉庫面板放在右邊，面板上的「放進上排」會把按鈕和面板放好；版面裡還有舊 kit 的東西時，按「更新版面」。要自己排的話，用這些區塊：
 
 | What / 什麼 | Block content |
@@ -104,7 +109,7 @@ the blocks:
 | its tab-bar button / Kit 按鈕 | `{ "mod": "kit", "props": { "role": "repo-toggle" } }` |
 | Agents panel | `{ "mod": "kit", "props": { "role": "agents" } }` |
 | its tab-bar button / Agents 按鈕 | `{ "mod": "kit", "props": { "role": "agents-toggle" } }` |
-| 格子｜辦公室 switch / 切換 (⌘⇧O) | `{ "mod": "kit", "props": { "role": "office-toggle" } }` (辦公室 is the layout `office`, made from the shown one at each switch: the terminals' block becomes `office`, the sidebar's spaces and agents lists become `office-nav`, the panels beside it are hidden) |
+| 辦公室's left column / 辦公室左欄 | `{ "mod": "kit", "props": { "role": "office-nav" } }` (in the sidebar, in place of Herdr's `spaces` and `agents` lists; 首頁, 任務, 頻道, 角色) |
 | every pane's header / 每個窗格的標題列 | in the tab block: `"pane": { "header": { "content": { "mod": "kit", "props": { "role": "header" } } } }` |
 
 The roles' older names still work (`panel` = `repo`, `toggle` = `repo-toggle`, `pane` = `agent`, the popup). A role

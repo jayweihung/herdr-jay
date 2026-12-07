@@ -47,7 +47,7 @@ export const NODES = {
   agentsToggle: "kit-agents-toggle",  // the tab-bar button of Agents (role agents-toggle)
   agents: "kit-agents-panel",         // the column that holds Agents (role agents), hidden until its button is pressed
   agentsBlock: "kit-agents",          // the block in it
-  officeToggle: "kit-office-toggle",  // the tab-bar button of the 辦公室 window (role office-toggle, office.js)
+  officeToggle: "kit-office-toggle",  // an older kit's 格子｜辦公室 switch in the tab bar: taken out (tasks.js officeTree)
   tabsRow: "kit-tabs-row",            // a row put around a tab bar that stood in a column, so the buttons fit beside it
 };
 
@@ -73,6 +73,9 @@ export function checkLine(source, bad) {
   return `${source} 有改動送不出去${first ? `（${first}${b.length > 2 ? ` 等 ${b.length} 樣` : ""}）` : ""}`;
 }
 export const fs = () => Number(settings().ui_font_size) || 13;
+// 辦公室's sizes, all from here (the density of a chat app; Herdr's own lists, 13 text on 30 rows, are the floor): three
+// text sizes from the UI size (13 → 13 / 15 / 17), rows, avatars and icons on a 4px grid
+export const sizes = (z = fs()) => ({ small: z, body: z + 2, title: z + 4, row: 32, avatar: 36, face: 20, icon: 16, pad: 16 });
 export const isWindows = () => window()?.platform === "windows";
 export const mono = () => settings().font_family || (isWindows() ? "Consolas" : "Menlo");
 export const stop = (_e, cx) => cx.stop_propagation();
@@ -429,7 +432,7 @@ const TIMED_OUT = /took longer than/;
 // a change there (markChanged, or any other kit command finished) isn't shared after it: the change generation moved.
 // Module state: one per version, shared by every copy. Actions (add, rm, sync, push, collect …) are never shared.
 const READS = new Set(["list", "used", "status", "statusline", "agents", "api", "context", "usage", "outdated", "--version"]);
-const isRead = (args) => READS.has(args[0]) || ((args[0] === "tab" || args[0] === "task") && (args[1] === "list" || args[1] === "show"))   // kit tab rm / keep change
+const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].includes(args[0]) && (args[1] === "list" || args[1] === "show"))   // kit tab rm / keep change
   || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"));
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);

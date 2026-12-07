@@ -1,10 +1,11 @@
-// Where the kit mod sits in a layout: three buttons in the tab bar (Agents, Kit, 辦公室), their panels beside the work area, kit's
-// header on every pane. placed() makes that from any layout with a tab bar; layoutNeeds() says whether the current one
-// still has to be changed (the repository panel's 放進上排 / 更新版面, repo.js); moveIntoBar() does it.
+// Where the kit mod sits in a layout: two buttons in the tab bar (Agents, Kit), their panels beside the work area, kit's
+// header on every pane, 辦公室's left column in place of the sidebar's lists (tasks.js officeTree).
+// placed() makes that from any layout with a tab bar; layoutNeeds() says whether the current one still has to be changed (the repository panel's 放進上排 / 更新版面, repo.js); moveIntoBar() does it.
 import { run, layout, shared, window } from "herdr";
 import { NODES, liveEditors, find } from "./common.js";
+import { officeTree, NAV } from "./tasks.js";
 
-const SHIPPED = ["main", "terminals", "win98"]; // Herdr's own layouts: read-only, so they are cloned first
+export const SHIPPED = ["main", "terminals", "win98"]; // Herdr's own layouts: read-only, so they are cloned first
 const REPO_TOGGLE = { id: NODES.repoToggle, type: "block", content: { mod: "kit", props: { role: "repo-toggle" } }, size: { px: 56 } };
 const REPO_NODE = { id: NODES.repo, type: "column", children: [{ id: NODES.repoBlock, type: "block", content: { mod: "kit" } }],
   size: { px: 420 }, min: 320, max: 800 };
@@ -12,7 +13,6 @@ const REPO_NODE = { id: NODES.repo, type: "column", children: [{ id: NODES.repoB
 const AGENTS_TOGGLE = { id: NODES.agentsToggle, type: "block", content: { mod: "kit", props: { role: "agents-toggle" } }, size: { px: 66 } };
 const AGENTS_NODE = { id: NODES.agents, type: "column", children: [{ id: NODES.agentsBlock, type: "block", content: { mod: "kit", props: { role: "agents" } } }],
   size: { px: 420 }, min: 320, max: 800, hidden: true };
-const OFFICE_TOGGLE = { id: NODES.officeToggle, type: "block", content: { mod: "kit", props: { role: "office-toggle" } }, size: { px: 140 } };
 export const HEADER = { mod: "kit", props: { role: "header" } };
 // the mods an older kit had (before they became roles of this one), and the pane headers kit's header replaces:
 // Herdr's own ("pane") and the older kit's ("kit-pane")
@@ -44,11 +44,12 @@ function withKitHeaders(node) {
   return out;
 }
 
-// What the layout still needs: "missing" (no Kit button in the tab bar: 放進上排), "old" (it has one, but no 辦公室
-// button, or an older kit's mods or pane headers that aren't kit's: 更新版面), or null (nothing).
+// What the layout still needs: "missing" (no Kit button in the tab bar: 放進上排), "old" (it has one, but still the
+// sidebar's Herdr lists or an older kit's 格子｜辦公室 switch, or an older kit's mods or pane headers that aren't kit's:
+// 更新版面), or null (nothing).
 export function layoutNeeds(root) {
   if (!find(root, NODES.repoToggle)) return "missing";
-  if (!find(root, NODES.officeToggle)) return "old";
+  if (officeTree(root)) return "old";
   return contents(root).some((c) => OLD_MODS.includes(c.mod) || OTHER_HEADERS.includes(c.mod)) ? "old" : null;
 }
 
@@ -58,7 +59,7 @@ export function layoutNeeds(root) {
 // (Windows, Linux) kit's go before it so the close button stays in the corner; on a Mac after it. null: no tab bar.
 export function placed(root, buttons = Boolean(window()?.buttons)) {
   // kit's blocks (and an older kit's) out; a column or row that held only those goes too (null)
-  const ours = (c) => ["kit", ...OLD_MODS].includes(c.content?.mod) || c.id === NODES.repo || c.id === NODES.agents;
+  const ours = (c) => (["kit", ...OLD_MODS].includes(c.content?.mod) && c.id !== NAV.id) || c.id === NODES.repo || c.id === NODES.agents;   // (辦公室's left column stays)
   const strip = (n) => {
     if (!n.children) return { ...n };
     const kids = n.children.filter((c) => !ours(c)).map(strip).filter(Boolean);
@@ -78,10 +79,10 @@ export function placed(root, buttons = Boolean(window()?.buttons)) {
   }
   const at = bar.children.findIndex((c) => c.content?.mod === "tabs");
   const copy = (n) => JSON.parse(JSON.stringify(n));
-  const kits = [AGENTS_TOGGLE, REPO_TOGGLE, OFFICE_TOGGLE].map(copy);
+  const kits = [AGENTS_TOGGLE, REPO_TOGGLE].map(copy);
   bar.children.splice(buttons ? at : at + 1, 0, ...kits);
   body.children.push(copy(REPO_NODE), copy(AGENTS_NODE));
-  return tree;
+  return officeTree(tree) ?? tree;
 }
 
 // 放進上排 / 更新版面: the current layout through placed(); Herdr's own layouts are cloned first (once: later moves

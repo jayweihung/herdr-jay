@@ -26,26 +26,17 @@
           "type": "column",
           "children": [
             {
-              "id": "spaces",
+              "id": "kit-office-nav",
               "type": "block",
               "content": {
-                "mod": "spaces"
+                "mod": "kit",
+                "props": {
+                  "role": "office-nav"
+                }
               },
               "size": {
                 "weight": 1
-              },
-              "min": 90
-            },
-            {
-              "id": "agents",
-              "type": "block",
-              "content": {
-                "mod": "agents"
-              },
-              "size": {
-                "weight": 1
-              },
-              "min": 90
+              }
             }
           ]
         },
@@ -103,19 +94,6 @@
               },
               "size": {
                 "px": 56
-              }
-            },
-            {
-              "id": "kit-office-toggle",
-              "type": "block",
-              "content": {
-                "mod": "kit",
-                "props": {
-                  "role": "office-toggle"
-                }
-              },
-              "size": {
-                "px": 140
               }
             },
             {

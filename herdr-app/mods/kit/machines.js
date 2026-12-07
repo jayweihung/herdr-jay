@@ -85,7 +85,17 @@ export function readStatus(j) {
 export function channelsOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.slice(0, 100).map((x) => str(x, 128)).filter(Boolean) : []);
-  return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true }));
+  return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true, lead: str(c.lead, 128) }));
+}
+// kit channel show <ch> --json (kit api 1.44): its messages (an array, or { messages }) -> [{ id, from, at (ms), text,
+// replyTo, answered }], each checked, oldest first; anything else: null
+export function talkOf(d) {
+  const list = Array.isArray(d) ? d : Array.isArray(d?.messages) ? d.messages : null;
+  if (!list) return null;
+  const when = (v) => (Number.isFinite(v) && v > 0 ? (v < 1e12 ? v * 1000 : v) : null);
+  const id = (v) => (Number.isInteger(v) || (typeof v === "string" && v.length <= 64) ? v : null);
+  return list.slice(-200).filter((m) => m && typeof m === "object" && id(m.id) != null && typeof m.text === "string")
+    .map((m) => ({ id: m.id, from: str(m.from, 128) ?? "?", at: when(m.at), text: m.text.slice(0, 2000), replyTo: id(m.reply_to), answered: m.answered === true }));
 }
 // kit status's office (kit api 1.31): the supervisor's agent and its tab there (tab null: no supervisor's tab); older: null
 export function officeOf(o) {

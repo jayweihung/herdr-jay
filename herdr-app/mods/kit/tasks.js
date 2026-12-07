@@ -5,11 +5,11 @@
 // task), the supervisor named above it, and what its patrol finds stuck (machines.js officeRow) below it.
 // kit api 1.31, a pane's header (header.js): the task its terminal took (paneTask), a click opens the card in a window
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
-import { div } from "gpui-kit";
+import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, focused } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending } from "./machines.js";
+import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find } from "./common.js";
+import { agoText, lineOf, actsOf, meetsOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -53,13 +53,32 @@ export async function sayTask(task, text) {
   return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${to.length ? `（送給 ${to.join("、")}）` : ""}` };
 }
 
-// kit office say "<text>" --json on this computer -> { ok, kept, text } (kept: a task was made), like sayTask's
-export async function sayOffice(text) {
-  const j = kitJson(await kit(["office", "say", "--json", "--", text], SAY_TTL), "kit office say");
+// kit office say "<text>" --json on this computer -> { ok, kept, text } (kept: a task was made), like sayTask's; channel:
+// the task goes in that channel (--channel)
+export async function sayOffice(text, channel = null) {
+  const j = kitJson(await kit(["office", "say", "--json", ...(channel ? ["--channel", channel] : []), "--", text], SAY_TTL), "kit office say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const d = j.data, id = Number.isInteger(d.id) ? d.id : "?", boss = typeof d.boss === "string" ? d.boss : "", tab = typeof d.tab === "string" ? d.tab : null;
   return tab ? { ok: d.sent !== false, kept: true, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
     : { ok: false, kept: true, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
+}
+// a channel's talk (kit api 1.44), on the machine whose kit has the channels: kit channel show -> { list } or { error };
+// kit channel say -> { ok, kept, text } (its lead is told), as sayTask's
+export async function channelShow(host, ch) {
+  const r = await kit(["channel", "show", ch, "--json", "--limit", "50"], 10000, host);
+  let raw = null;
+  try { raw = JSON.parse(String(r?.out ?? "").trim() || "null"); } catch {}
+  if (r?.code === 0 && Array.isArray(raw)) return { list: talkOf(raw) };   // (kitJson takes objects only)
+  const j = kitJson(r, "kit channel show");
+  if (j.error) return { error: j.error.message };
+  const list = talkOf(j.data);
+  return list ? { list } : { error: "kit channel show 的格式看不懂" };
+}
+export async function channelSay(host, ch, text) {
+  const j = kitJson(await kit(["channel", "say", ch, "--json", "--", text], SAY_TTL, host), "kit channel say");
+  if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
+  const lead = typeof j.data.lead === "string" ? j.data.lead : null;
+  return { ok: j.data.sent !== false, kept: true, text: `問了 #${ch}${lead ? `，${lead} 會回` : ""}` };
 }
 export const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆" };
 
@@ -129,11 +148,13 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
 // The 任務 view opens it in place, 辦公室 on the right, role "task" in a window.
 const FOLD = 6;
 const unfolded = new Set();   // the task keys whose whole talk is shown (module code: shared by every copy)
-export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null } = {}) {
-  const v = v_flex().ml(14).mb(6).px(8).py(6).gap(3).rounded(6).border_1().border_color(t.border);
+// plain: no frame of its own (辦公室's right column is one)
+export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false } = {}) {
+  const S = sizes(z);
+  const v = plain ? v_flex().px(S.pad).py(8).gap(8) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
   // a labelled row: the label in a narrow column, what it says beside it
-  const field = (label, body) => h_flex().gap(8).items_start().text_size(z - 1.5)
-    .child(div().flex_none().w(z * 4.6).pt(1).text_size(z - 2).font_semibold().text_color(t.muted).child(label))
+  const field = (label, body) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+    .child(div().flex_none().w(72).text_size(S.small).font_semibold().text_color(t.muted).child(label))
     .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   if (shown.loading) v.child(waiting(t, z - 1, "讀取中…"));
@@ -183,16 +204,40 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .when(d.thread.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${d.thread.length}）`,
         { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
     if (!d.thread.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
-    for (const l of lines)
-      v.child(h_flex().gap(6).items_start().text_size(z - 1.5)
-        .child(div().flex_none().font_semibold().text_color(whoOf(l) === "你" ? t.accent : t.foreground).child(whoOf(l)))
-        .child(div().flex_1().min_w(0).text_color(["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted).child(lineText(l)))
-        .child(div().flex_none().text_size(z - 2.5).text_color(t.dim).child(l.at ? agoText(l.at, now) : "")));
+    // the talk as messages: a face, the name and when, the line under it; the same one again: the line only
+    lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: whoOf(l), at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
+      body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted })));
   }
-  if (input) v.child(h_flex().pt(4).gap(6).items_center()
-    .child(Input.new(input).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
+  if (input) v.child(h_flex().pt(4).gap(8).items_center()
+    .child(Input.new(input).flex_1().h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground))
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { small: true, kind: "primary", on: (cx) => onSay?.(x, cx) })));
   return v;
+}
+// a face: an agent's program icon (program: as agents() gives it) on a rounded square, else the name's first letter
+export function avatar(t, size, { program = null, name = "" } = {}) {
+  const S = sizes(), g = Math.round(size * 0.55);
+  if (program?.icon && size < S.avatar) return program.tint ? svg(program.icon).size(size).flex_none().text_color(t.foreground) : image(program.icon).w(size).h(size).flex_none();
+  const inner = program?.icon ? (program.tint ? svg(program.icon).size(g).flex_none().text_color(t.foreground) : image(program.icon).w(g).h(g).flex_none())
+    : div().text_size(size >= S.avatar ? S.body : S.small - 2).font_semibold().text_color(t.muted).child([...String(name ?? "").trim()][0] ?? "?");
+  return div().size(size).flex_none().rounded(size >= S.avatar ? 8 : 4).bg(t.raised).flex().items_center().justify_center().child(inner);
+}
+// one message-like row (a task, a line of talk, a patrol finding), as a chat app draws one: the face, the name bold and
+// when (grey) on one line, the text under it; right after one by the same name (same): the text only. click: what a
+// press opens (the row lights up on hover); on: the open one; right: something at the end of the name's line
+export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), body, sub = null, subColor = null, same = false, on = false, click = null, right = null, bodyColor = null, px = null }) {
+  const S = sizes();
+  return h_flex().id(id).px(px ?? S.pad).pt(same ? 0 : 8).pb(4).gap(8).items_start().rounded(px === 0 ? 0 : 8)
+    .when(on, (el) => el.bg(t.selected))
+    .when(Boolean(click), (el) => el.cursor_pointer().hover((s) => s.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
+    .child(same ? div().w(S.avatar).flex_none() : avatar(t, S.avatar, { name, ...(face ?? {}) }))
+    .child(v_flex().flex_1().min_w(0)
+      .when(!same, (el) => el.child(h_flex().gap(8).items_center()
+        .child(div().flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(name === "你" ? t.accent : t.foreground).child(String(name ?? "")))
+        .child(div().flex_none().text_size(S.small).text_color(t.dim).child(at ? agoText(at, now) : ""))
+        .child(div().flex_1())
+        .when(Boolean(right), (r) => r.child(right))))
+      .child(typeof body === "string" ? div().text_size(S.body).line_height(1.45).text_color(bodyColor ?? t.foreground).child(body) : body)
+      .when(Boolean(sub), (el) => el.child(div().text_size(S.small).text_color(subColor ?? t.muted).child(sub))));
 }
 // a question's text without kit's 要你同意： in front
 export const askText = (p) => String(p.what ?? p.name ?? "").replace(/^要你同意[：:]\s*/, "");
@@ -210,72 +255,69 @@ export function paneTask(rows, machine, term) {
 }
 export const openTask = (host, id, msg = null) =>
   openOverlay({ kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host, id, ...(msg ? { msg } : {}) }, width: 420, height: 0.7 });
-// ---------- 辦公室, the office layout (office.js): 格子 <-> 辦公室 in the same window ----------
-export const OFFICE = "office";          // the layout's name
-const BACK = "kit.office.back";          // the grid layout 辦公室 was entered from
-export const OPEN = "kit.office.open";   // { host, id }: the task open in 辦公室, kept across switches
-
-export const VIEW = "kit.office.view";   // what 辦公室's middle shows: { v: "home" } | { v: "tasks", ch } | { v: "role", a: address }
+// ---------- 辦公室 (office.js): Herdr's one screen ----------
+// The sidebar's lists are the office's left column (role "office-nav"); the terminals' block stays, and 首頁, 任務, a
+// channel and a role are mod tabs in it (role "office", props.page), one tab per kind, found again by its name.
+export const OFFICE = "office";          // the layout an older kit switched to (格子｜辦公室): left unused
+const BACK = "kit.office.back";          // the grid layout that older kit's office was entered from
+export const OPEN = "kit.office.open";   // { host, id, at? }: the task open in 辦公室 (at: a pane header's chip just asked for it)
+// what each page's tab shows: { home: { v: "home" }, tasks: { v: "tasks", ch }, channel: { v: "channel", ch }, role: { v: "role", a } }
+export const VIEW = "kit.office.view";
 export const NAV = { id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } };
+export const PAGES = { home: "首頁", tasks: "任務", channel: "頻道", role: "角色" };
+const isToggle = (c) => c.id === "kit-office-toggle" || (c.content?.mod === "kit" && c.content?.props?.role === "office-toggle");
 
-// a grid layout -> the office layout, the whole window turned to the office: its terminals' block (content.tab) given to
-// the office view, the sidebar's lists (Herdr's spaces and agents) to the office's own left column (首頁, 任務, 頻道, 角色;
-// role "office-nav"; the brand and footer around them stay), and the panels beside the work area hidden (their buttons
-// still show them). null: no terminals' block.
+// a layout -> the one screen: the sidebar's Herdr lists (spaces, agents) become the office's left column (the brand and
+// footer around them stay), the 格子｜辦公室 switch an older kit put in the tab bar goes; the terminals' block, the panels
+// and the rest stay as they are. null: nothing to change (done already, or no lists and no switch), so it runs once.
 export function officeTree(root) {
   const tree = JSON.parse(JSON.stringify(root ?? {}));
-  let done = false, nav = false;
-  const walk = (n) => {
-    const kids = n.children ?? [];
-    const work = kids.findIndex((c) => c.content?.tab != null || c.id === "kit-office");   // an older office tree: made again
-    if (!done && work >= 0) {
-      kids[work] = { id: "kit-office", type: "block", content: { mod: "kit", props: { role: "office" } }, ...(kids[work].size ? { size: kids[work].size } : {}) };
-      if (n.type === "row") kids.forEach((c, i) => { if (i !== work && c.type === "column") c.hidden = true; });   // panels beside it, not a bar
-      done = true;
-    }
-    const sp = kids.findIndex((c) => c.content?.mod === "spaces");
-    if (!nav && sp >= 0) {
-      kids[sp] = JSON.parse(JSON.stringify(NAV));
-      n.children = kids.filter((c) => c.content?.mod !== "agents");
-      nav = true;
-    }
-    (n.children ?? []).forEach(walk);
-  };
-  walk(tree);
-  return done ? tree : null;
+  let changed = false;
+  const each = (n, f) => { if (Array.isArray(n?.children)) { f(n); n.children.forEach((c) => each(c, f)); } };
+  if (!find(tree, NAV.id)) each(tree, (n) => {
+    const i = n.children.findIndex((c) => c.content?.mod === "spaces");
+    if (i >= 0 && !changed) { n.children[i] = JSON.parse(JSON.stringify(NAV)); changed = true; }
+  });
+  const nav = Boolean(find(tree, NAV.id));
+  each(tree, (n) => {
+    const kept = n.children.filter((c) => !isToggle(c) && !(nav && ["spaces", "agents"].includes(c.content?.mod)));
+    if (kept.length !== n.children.length) { n.children = kept; changed = true; }
+  });
+  return changed ? tree : null;
 }
-// the task the focused terminal took (the header's chip), as { host, id }; null: none
-function focusedTask() {
-  const term = focused()?.terminal;
-  if (!term) return null;
-  const pt = paneTask(machinesData()?.rows, term.includes("/") ? term.split("/")[0] : null, term);
-  return pt?.task ? { host: pt.host, id: pt.task.id } : null;
+// a page's tab: a tab whose pane is a kit mod's, named as the page; null: none yet
+export function pageTab(kind) {
+  const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit").map((p) => p.tab));
+  for (const s of spaces() ?? []) for (const tb of s.tabs ?? []) if (ours.has(tb.id) && tb.name === PAGES[kind]) return tb.id;
+  return null;
 }
-// 格子 -> 辦公室 (task: the one to open there, else the focused terminal's, else the one open last time). The commands
-// queue in order, so the layout set is the office one even though this copy goes with the switch.
-export function toOffice(task = focusedTask()) {
-  const now = shared("layout");
-  if (now === OFFICE) return true;
-  const tree = officeTree(layout());
-  if (!tree) return false;
-  setShared(BACK, now);
-  if (task) setShared(OPEN, task);
-  if ((layouts() ?? []).includes(OFFICE)) run("layout.switch", { name: OFFICE });
-  else run("layout.clone", { name: now, as: OFFICE });   // the first time: the grid's look and clicks too
-  run("layout.set", { layout: tree });
+// a page shown: its tab selected, or made once (in this computer's first space; 首頁 moved to the front)
+export function openPage(kind) {
+  const id = pageTab(kind);
+  if (id) { run("tab.select", { id }); return; }
+  const space = (spaces() ?? []).find((s) => !s.machine)?.id;
+  run("tab.new", { name: PAGES[kind], ...(space ? { space } : {}), mod: "kit", props: { role: "office", page: kind } });
+  if (kind === "home") run("tab.move", { index: 1 });   // the new tab is the selected one: moved first
+}
+// a pane header's task chip: 首頁 with that task's card open; false: a layout with no terminals' block (no tabs to show it in)
+const hasTabs = (n) => n?.content?.tab != null || (n?.children ?? []).some(hasTabs);
+export function toOffice(task) {
+  if (!task || !hasTabs(layout())) return false;
+  setShared(OPEN, { host: task.host ?? null, id: task.id, at: Date.now() });
+  openPage("home");
   return true;
 }
-// 辦公室 -> 格子: the layout it came from (else jay, else the first other), that terminal (else the open task's) focused
-export function toGrid(terminal = null) {
-  const names = layouts() ?? [], back = shared(BACK);
-  const name = [back, "jay"].find((n) => typeof n === "string" && n !== OFFICE && names.includes(n)) ?? names.find((n) => n !== OFFICE);
-  if (!name) return;
-  run("layout.switch", { name });
-  if (terminal) { run("pane.focus", { terminal }); return; }
-  const o = shared(OPEN), x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
-  if (x?.tabs?.[0]) run("pane.focus", { terminal: x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0] });
+// a terminal shown and focused (a role, a task's cell); none: the open task's first terminal
+export function focusCell(terminal = null) {
+  const o = shared(OPEN), x = !terminal && o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
+  const to = terminal ?? (x?.tabs?.[0] ? (x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0]) : null);
+  if (to) run("pane.focus", { terminal: to });
 }
-export const switchOffice = () => (shared("layout") === OFFICE ? toGrid() : toOffice());
+// the layout to leave an older kit's office layout for: the one it was entered from, else jay, else the first other
+export function gridName() {
+  const names = layouts() ?? [];
+  return [shared(BACK), "jay"].find((n) => typeof n === "string" && n !== OFFICE && names.includes(n)) ?? names.find((n) => n !== OFFICE) ?? null;
+}
 
 // props: { host, term (its terminal), address (hc's), name }
 export const openNewTask = (target) => openOverlay({ kind: "dialog", modal: true, mod: "kit", props: { role: "newtask", ...target }, width: 420, height: 170 });

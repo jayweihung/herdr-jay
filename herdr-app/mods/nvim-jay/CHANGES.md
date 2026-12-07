@@ -1,5 +1,9 @@
 # 改動紀錄
 
+## 1.9（2026-12-08）
+- kit 外掛 nvim-jay 自己帶 hook（快照、回覆檢查、進度頁提醒、omp 模組）：`kit sync` 到哪台，那台就是最新的，不用等那台開過 nvim-jay；沒有 Herdr 的機器（home、Windows）也一樣（卡 #152：那幾台一直是舊版，還叫人手寫 status.json）。外掛那份沒有才用 `~/.config/nvim-jay` 的；一樣只跑你自己的檔
+- omp 的 hook 模組跑它旁邊的 Lua hook（以前固定跑 `~/.config/nvim-jay` 的）
+
 ## 1.8（2026-12-08）
 - 回覆檢查：kit 和 app-ci 自己送的通知（自動通知、等的事到了、事件、站長答了、已排第、開始跑、全部通過…），就算是別的 agent 轉來的，也不再要你回；通知裡有問句（？）的照舊要回（win-trade/t5，卡 #152：純通知每則都要再解釋一次）
 - 進度頁提醒只在這個帳號有 kit 時才出現（win-trade 的 trade 帳號沒有 kit，叫它跑 kit note --page 跑不了，只能手寫）

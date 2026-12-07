@@ -273,9 +273,13 @@ agents run, once agentkit-library has the plugin,
 
     kit add plugin nvim-jay
 
-and open nvim-jay once on that machine (until it has written its hook files, the hooks do nothing). Restart the
-agents. The plugin is [herdr-app/kit-plugins/nvim-jay](../herdr-app/kit-plugins/nvim-jay) (agentkit-library takes it
-with `kit collect https://github.com/jayweihung/herdr-jay --path herdr-app/kit-plugins/nvim-jay`). Nothing to edit per
+and restart the agents. The plugin carries the hook files itself (`hooks/files`: `snap_hook.lua`, `reply_hook.lua`,
+`omp_hook.js`) and runs those first, so every machine `kit sync` reaches has the current hooks, also one where nvim-jay
+never ran (home, a Windows machine without Herdr); a machine whose plugin is older than 1.9 runs the ones nvim-jay
+writes to `~/.config/nvim-jay`. Claude Code and Codex give the plugin's folder as `CLAUDE_PLUGIN_ROOT`; omp's module
+finds `hooks/files` next to its own folder. The plugin is
+[herdr-app/kit-plugins/nvim-jay](../herdr-app/kit-plugins/nvim-jay) (agentkit-library takes it with
+`kit collect https://github.com/jayweihung/herdr-jay --path herdr-app/kit-plugins/nvim-jay`). Nothing to edit per
 machine: its hook finds `nvim` on PATH, else in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` (Windows: the
 zip's `%LOCALAPPDATA%\Programs\nvim-win64\bin`, winget's `C:\Program Files\Neovim\bin`, scoop's shims), and does
 nothing (exit 0, no output) when nvim or the hook file is missing. Claude Code runs it before `Bash` and `PowerShell`
@@ -283,7 +287,18 @@ nothing (exit 0, no output) when nvim or the hook file is missing. Claude Code r
 Codex asks once per plugin version to trust its hooks (`/hooks`; kit reminds you with `kit pending`, and trusts a
 signed version itself); on Windows it runs them in PowerShell. omp loads nvim-jay's module, `omp_hook.js` (7b).
 kit 裝：每台跑 agent 的機器 `kit add plugin nvim-jay` 一次（Claude Code、Codex、omp 的 snap hook 和回覆檢查一起裝），
-nvim-jay 在那台開過一次就生效；nvim 它自己找，不用改路徑。Codex 要在 `/hooks` 信任一次。
+外掛自己帶 hook 檔（`hooks/files`），`kit sync` 到哪台那台就是最新的，不用等那台開過 nvim-jay；nvim 它自己找，不用改路徑。
+Codex 要在 `/hooks` 信任一次。
+
+**Changed a hook?** SNAP_HOOK, REPLY_HOOK and OMP_HOOK in `herdr-app/mods/nvim-jay/nvim.js` are the only source. After
+changing one, add the version to nvim-jay's `CHANGES.md`, run `node tests/nvim-jay/hook-files.js` (it writes them to
+the plugin's `hooks/files` and sets `plugin.json`'s version to nvim-jay's and a sum of `hooks/`: Claude Code keeps a
+plugin per version, so an unchanged version keeps running the old hooks), commit both; `node tests/nvim-jay/run.js`
+fails while they differ. Once the commit is on GitHub, agentkit-library takes the plugin again (the `kit collect`
+above, then `kit push`); machines get it with `kit sync`. Never edit `hooks/files` by hand.
+改了 hook（nvim.js 的 SNAP_HOOK、REPLY_HOOK、OMP_HOOK，唯一的來源）：`CHANGES.md` 加一版，跑
+`node tests/nvim-jay/hook-files.js`（寫進外掛的 `hooks/files`、更新版本），一起 commit；上了 GitHub 之後
+agentkit-library 再收一次外掛（上面的 `kit collect`，再 `kit push`），各台 `kit sync` 就拿到。不要手改 `hooks/files`。
 
 Only files that are yours run: each hook follows links to the real file and runs it only if it and its folder are
 owned by you, under your home and not group- or world-writable (Windows: under `%USERPROFILE%` with no link or
@@ -398,7 +413,7 @@ neither the hook nor the 關係 tab waits for one.
 
 Follow and `space o` need nothing: nvim-jay reads Codex's and omp's logs itself ([4](#4-macos-vs-windows--兩個系統的差別)).
 The two hooks above work for them too: the kit plugin (§7) turns them on for Codex (its `hooks/hooks.json`) and omp
-(its `hooks/pre/nvim-jay.js`, which loads nvim-jay's `omp_hook.js` below). Without kit, turn each on in that agent's
+(its `hooks/pre/nvim-jay.js`, which loads the plugin's own `omp_hook.js`, else nvim-jay's below). Without kit, turn each on in that agent's
 own settings, as below. 跟著開檔不用設定；snap hook 和回覆檢查 kit 外掛一起裝好，沒有 kit 才在 Codex、omp 各自的設定加。
 
 **Codex** (0.167+; hooks are on by default) reads `~/.codex/hooks.json` (`CODEX_HOME` if set), in Claude Code's
@@ -432,8 +447,8 @@ Codex asks once, at its next start, to review new or changed hooks: choose to tr
 Codex 下次啟動會問要不要信任新的 hook，選信任就好。
 
 **omp** (18.18+) has no hooks.json; it loads JavaScript hook modules from `~/.omp/agent/hooks/pre/` (and a plugin's
-`hooks/pre/`). nvim-jay writes one next to the Lua hooks, `~/.config/nvim-jay/omp_hook.js` (kept current like them);
-the kit plugin loads it, and without kit you load it with a file of one line, `~/.omp/agent/hooks/pre/nvim-jay.js`:
+`hooks/pre/`). nvim-jay writes one next to the Lua hooks, `~/.config/nvim-jay/omp_hook.js` (kept current like them;
+it runs the Lua hooks next to it); the kit plugin loads its own copy (else this one), and without kit you load it with a file of one line, `~/.omp/agent/hooks/pre/nvim-jay.js`:
 
 ```js
 export { default } from "/Users/<you>/.config/nvim-jay/omp_hook.js";

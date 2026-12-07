@@ -54,7 +54,7 @@ end
 // tool_use_id, tool_input.command), and omp's through OMP_HOOK below. nvim-jay writes it to
 // ~/.config/nvim-jay/snap_hook.lua on the machine where it runs, so it exists wherever nvim-jay does (macOS,
 // Windows, a remote Linux server) and always matches this version's path rules (PATH_RULES, shared with nvim).
-const SNAP_HOOK = String.raw`-- nvim-jay's snap hook: written by nvim-jay (herdr-jay mods/nvim-jay/nvim.js); edits here are overwritten.
+export const SNAP_HOOK = String.raw`-- nvim-jay's snap hook: written by nvim-jay (herdr-jay mods/nvim-jay/nvim.js); edits here are overwritten.
 -- PreToolUse hook of Claude Code or Codex (matcher Bash; omp: through omp_hook.js), run as: nvim -l <this file>.
 -- Before a command runs, keep a copy of each
 -- file it names by absolute path (at most 20, each up to 1 MB; not /proc, /sys, /dev, never keys or credentials: ~/.ssh,
@@ -132,7 +132,7 @@ os.exit(0)
 // write the agent's sub-agents (running, or done in the last 30 minutes) to ~/.cache/nvim-jay/subs/<terminal id>.
 // In the same stop it also checks agent-page's 進度: a turn of 3 tool calls or more in a Herdr terminal whose
 // status.json wasn't written since the last stop keeps it going once to write it (one block with the reply reminder).
-const REPLY_HOOK = String.raw`-- nvim-jay's reply hook: written by nvim-jay (herdr-jay mods/nvim-jay/nvim.js); edits here are overwritten.
+export const REPLY_HOOK = String.raw`-- nvim-jay's reply hook: written by nvim-jay (herdr-jay mods/nvim-jay/nvim.js); edits here are overwritten.
 -- Stop hook of Claude Code or Codex (omp: through omp_hook.js), run as: nvim -l <this file>. Before the agent stops:
 -- did a message from another agent come in
 -- (herdr-core's <hc from="..."> tag) since its last stop that it didn't answer with hc send to that agent, and that
@@ -521,7 +521,9 @@ end)
 // input Claude Code would give them. nvim-jay writes it to ~/.config/nvim-jay/omp_hook.js; the person loads it once from
 // omp's own hook folder (~/.omp/agent/hooks/pre/nvim-jay.js, one line re-exporting this file, see docs/nvim-jay.md §7b),
 // so it stays current as nvim-jay updates it. No backticks or dollar-brace in it: it sits inside this template string.
-const OMP_HOOK = String.raw`// nvim-jay's omp hook module: written by nvim-jay (herdr-jay mods/nvim-jay/nvim.js); edits here are overwritten.
+// The kit plugin carries the same three files (herdr-app/kit-plugins/nvim-jay/hooks/files, written from these strings by
+// tests/nvim-jay/hook-files.js; run.js checks they match), so machines without Herdr get them with kit sync.
+export const OMP_HOOK = String.raw`// nvim-jay's omp hook module: written by nvim-jay (herdr-jay mods/nvim-jay/nvim.js); edits here are overwritten.
 // Load it from ~/.omp/agent/hooks/pre/nvim-jay.js, a file with one line:  export { default } from "<this file's path>";
 // It runs nvim-jay's Lua hooks (next to this file) for omp, with the input Claude Code would give them:
 //   - before each bash call: snap_hook.lua (a copy of the files the command names, so nvim-jay can mark its change)
@@ -532,9 +534,10 @@ const OMP_HOOK = String.raw`// nvim-jay's omp hook module: written by nvim-jay (
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const DIR = join(homedir(), ".config", "nvim-jay");
+const DIR = dirname(fileURLToPath(import.meta.url)); // ~/.config/nvim-jay, or the kit plugin's hooks/files
 // where nvim-jay's launcher looks for nvim (unix.js); Windows: nvim on PATH
 const NVIM = process.platform === "win32" ? "nvim"
   : [join(homedir(), ".local", "bin", "nvim"), "/opt/homebrew/bin/nvim", "/usr/local/bin/nvim", "/usr/bin/nvim"].find((p) => existsSync(p)) || "nvim";

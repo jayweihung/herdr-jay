@@ -89,7 +89,10 @@ const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).p
 // Windows CI tested a patch) until kit 0.32.1 gives each machine's, read and compared by tree
 let copied = null;   // { sha, at }: 已複製 a moment on that cell
 function shasBox(t, S, h, key) {
-  const off = (h.each ?? []).filter((y) => !y.same), on = (h.each ?? []).filter((y) => y.same), first = on[0] ?? off[0];
+  // same false: differs; null: can't compare (a commit and a file), said apart, not red
+  const off = (h.each ?? []).filter((y) => y.same === false), on = (h.each ?? []).filter((y) => y.same === true), odd = (h.each ?? []).filter((y) => y.same == null);
+  const first = on[0] ?? off[0] ?? odd[0], one = h.each?.length === 1 && !h.each[0].machine;   // an old single live: as before
+  const who = (y) => `${y.machine ?? "裝的"}：${y.sha?.slice(0, y.file ? 8 : 7) ?? "沒裝"}${y.reported ? "（回報）" : ""}`;
   const live = h.each ? first?.sha ?? null : h.live, liveBad = h.each ? off.length > 0 : Boolean(h.live) && h.ok && !h.same;   // kit's same: all 3 alike, so only past ok
   const cell = (id, label, v, mark, bad = false, n = 7) => v_flex().id(`kit-task-sha-${key}-${id}`).flex_1().min_w(0).px(8).py(6).rounded(6)
     .bg(bad ? tint(t.ansi1, 0.14) : tint(t.foreground, 0.05))
@@ -99,12 +102,14 @@ function shasBox(t, S, h, key) {
     .child(h_flex().gap(6).font_family(mono()).text_size(S.meta)
       .child(div().text_color(v ? (bad ? t.ansi1 : t.foreground) : t.dim).child(copied?.sha === v && v && Date.now() - copied.at < 2000 ? "已複製" : v?.slice(0, n) ?? "—"))
       .when(Boolean(mark), (el) => el.child(div().text_color(t.done).child("✓"))));
-  const [text, c] = liveBad ? [(h.each ? off.map((y) => `${y.machine}：${y.sha?.slice(0, y.file ? 8 : 7) ?? "沒裝"}`).join("、") + " " : "") + "裝的跟審查看過的不一樣", t.ansi1]
+  const [text, c] = liveBad ? [(h.each && !one ? off.map(who).join("、") + " " : "") + "裝的跟審查看過的不一樣", t.ansi1]
     : !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.blocked]
-    : h.each?.length ? [`${on.length} 台裝的都是審查看過的`, t.done] : live && h.same ? ["裝的就是審查看過的", t.done] : ["審查看過的就是送審的那個，還沒裝", t.done];
+    : odd.length && !on.length ? [`${odd.map(who).join("、")} 種類不同，沒辦法比`, t.muted]
+    : h.each?.length ? [one ? "裝的就是審查看過的" : `${on.length} 台裝的都是審查看過的${odd.length ? `（${odd.map(who).join("、")} 種類不同沒比）` : ""}`, t.done] : live && h.same ? ["裝的就是審查看過的", t.done] : ["審查看過的就是送審的那個，還沒裝", t.done];
   return v_flex().flex_1().min_w(0).gap(4)
-    .child(h_flex().gap(4).child(cell("sent", "送審", h.sent)).child(cell("reviewed", "審查 OK", h.reviewed, h.ok))
-      .child(cell("live", `實際裝的${first?.file ? "（檔案 sha256）" : ""}${h.each?.length ? ` · ${h.each.length} 台` : ""}${h.each?.some((y) => y.reported) ? " · 有回報的" : ""}`, live, h.each ? h.each.length > 0 && !off.length : h.same, liveBad, first?.file ? 8 : 7)))
+    .child(h_flex().gap(4).child(cell("sent", `送審${h.sentReported ? " · 回報的" : ""}`, h.sent, false, false, h.sentFile ? 8 : 7))
+      .child(cell("reviewed", `審查 OK${h.reviewedReported ? " · 回報的" : ""}`, h.reviewed, h.ok, false, h.reviewedFile ? 8 : 7))
+      .child(cell("live", `實際裝的${first?.file ? "（檔案 sha256）" : ""}${h.each?.length && !one ? ` · ${h.each.length} 台` : ""}${h.each?.some((y) => y.reported) ? " · 有回報的" : ""}`, live, h.each ? on.length > 0 && !off.length : h.same, liveBad, first?.file ? 8 : 7)))
     .child(h_flex().gap(8).items_center().text_size(S.small).text_color(c === t.ansi1 ? t.ansi1 : c === t.blocked ? t.foreground : t.muted)
       .when(c === t.ansi1, (el) => el.font_semibold()).child(div().size(8).rounded(4).bg(c)).child(text));
 }

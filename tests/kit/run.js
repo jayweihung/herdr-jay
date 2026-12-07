@@ -1592,6 +1592,10 @@ test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in w
   // kit 0.32.1: each machine's: all the same says how many; one that differs is named
   const each = (live) => shas({ sent: "a3f91c2", reviewed: "a3f91c2", live, ok: true, same: false });
   assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true, how: "reported" }]) }), /實際裝的 · 1 台 · 有回報的/, "kit 0.32.1: one reported, not read: said");
+  assert.match(card({ shas: each([{ machine: null, kind: "git", sha: "a3f91c2", same: true, how: "read" }]) }), /實際裝的\na3f91c2\n✓\n裝的就是審查看過的/, "an old single live (machine null): as before");
+  assert.match(card({ shas: each([{ machine: "home", kind: "file", sha: "9e8d7c6b", same: null, how: "read" }]) }), /home：9e8d7c6b 種類不同，沒辦法比/, "same null: can't compare, not red");
+  assert.match(card({ shas: shas({ sent: "9e8d7c6b5a", sent_kind: "file", sent_how: "reported", reviewed: "9e8d7c6b5a", reviewed_kind: "file", live: [], ok: true, same: false }) }),
+    /送審 · 回報的\n9e8d7c6b\n/, "sent: a file's 8, reported said");
   assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", tree: "t", same: true }, { machine: "home", sha: "b1b1b1b", tree: "t", same: true }]) }), /實際裝的 · 2 台\na3f91c2\n✓\n2 台裝的都是審查看過的/);
   assert.match(card({ shas: each([{ machine: "mac", sha: "a3f91c2", same: true }, { machine: "win-trade", sha: "7c2e1d4ff", same: false }]) }), /win-trade：7c2e1d4 裝的跟審查看過的不一樣/);
   assert.match(card({ shas: each([{ machine: "home", sha: "9e8d7c6b5a", kind: "file", same: true }]) }), /實際裝的（檔案 sha256） · 1 台\n9e8d7c6b\n/, "a host script's: its file's sha256, 8 of it, said so");

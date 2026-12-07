@@ -210,11 +210,14 @@ export function meetsOf(list) {
 export function shasOf(x) {
   const h = (v) => (typeof v === "string" && /^[0-9a-f]{4,64}$/i.test(v) ? v : null);   // whole: kit compares, the card shows 7
   if (!x || typeof x !== "object" || (!h(x.sent) && !h(x.reviewed))) return null;
-  // kit 0.32.1: live is each machine's [{ machine, sha, tree, same }] (same: kit compared trees)
-  const each = Array.isArray(x.live) ? x.live.filter((y) => y && str(y.machine, 64)).slice(0, 12)
-    .map((y) => ({ machine: y.machine, sha: h(y.sha), same: y.same === true, file: y.kind === "file",
-      reported: y.how === "reported" })) : null;   // file: a script's sha256, its first 8; reported: said by who installed it, not read
-  return { sent: h(x.sent), reviewed: h(x.reviewed), live: each ? null : h(x.live), each, ok: x.ok === true, same: x.same === true };
+  // kit 0.32.1 (api 1.47): live is each machine's [{ machine (null: an old single one), kind, sha, tree, from, how, same }];
+  // same null: kinds that can't be compared (a commit and a file). sent / reviewed say their kind and how too.
+  // file: a script's sha256, its first 8; reported: said by who installed it, not read by kit
+  const each = Array.isArray(x.live) ? x.live.filter((y) => y && typeof y === "object").slice(0, 12)
+    .map((y) => ({ machine: str(y.machine, 64), sha: h(y.sha), same: typeof y.same === "boolean" ? y.same : null, file: y.kind === "file",
+      reported: y.how === "reported" })) : null;
+  return { sent: h(x.sent), reviewed: h(x.reviewed), live: each ? null : h(x.live), each, ok: x.ok === true, same: x.same === true,
+    sentFile: x.sent_kind === "file", reviewedFile: x.reviewed_kind === "file", sentReported: x.sent_how === "reported", reviewedReported: x.reviewed_how === "reported" };
 }
 // kit status's tasks (kit api 1.28): the task cards not done yet, newest first, each checked; an older kit: null
 //   { id, title, channel, state, agents, tabs, since, at, last, private, asks }   since, at: Unix ms; private: title

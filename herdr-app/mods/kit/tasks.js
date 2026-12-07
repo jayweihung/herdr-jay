@@ -64,8 +64,9 @@ export async function sayOffice(text, channel = null) {
   const j = kitJson(await kit(["office", "say", "--json", ...(channel ? ["--channel", channel] : []), "--", text], SAY_TTL), "kit office say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const d = j.data, id = Number.isInteger(d.id) ? d.id : "?", boss = typeof d.boss === "string" ? d.boss : "", tab = typeof d.tab === "string" ? d.tab : null;
-  return tab ? { ok: d.sent !== false, kept: true, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
-    : { ok: false, kept: true, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
+  const made = Number.isInteger(d.id) ? d.id : null;   // the card made: 辦公室 opens it on the right (kit mod 1.48)
+  return tab ? { ok: d.sent !== false, kept: true, id: made, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
+    : { ok: false, kept: true, id: made, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
 }
 // a channel's talk (kit api 1.44), on the machine whose kit has the channels: kit channel show -> { list } or { error };
 // kit channel say -> { ok, kept, text } (its lead is told), as sayTask's
@@ -227,7 +228,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (!d.thread.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
     // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
     // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
+    // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)
     lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: whoOf(l), at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
+      on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
       body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
       sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
   }

@@ -1903,11 +1903,24 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.match(out, /卡住\n1\n#5 很久沒動靜 · 3 小時前/); assert.match(out, /新的沒人接\n1\n最早一件/);
   const at = (x) => { const i = out.indexOf(x); assert.ok(i >= 0, x); return i; };
   assert.ok(at("等你\n3") < at("在做\n4") && at("在做\n4") < at("卡住\n1"), "等你 → 在做 → 卡住");
+  // 現在 (kit mod 1.48): whose turn runs, then who waits for you, each with its own line; a row goes to that agent
+  assert.match(out, /現在\n1 在跑 · 1 等你\n/); assert.ok(at("排早報；下一步巡邏") < at("ci\n等你"), "the running one first, with its note; then the one that waits for you");
+  assert.ok(at("現在\n1 在跑") > at("新的沒人接\n1\n") && at("現在\n1 在跑") < at("只有你按的才算同意"), "under the tiles, above 等你");
+  H.runs = []; H.clicks["kit-office-now-t3"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "t3" }]);
+  // 誰 in the table: a click goes to that agent, not the card; one not in the list says where it is
+  H.runs = []; H.clicks["kit-task-who-here#5"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "t3" }]); assert.equal(w.part.taskOpen ?? null, null);
+  const ags = H.agents; H.agents = []; H.runs = []; H.clicks["kit-task-who-here#5"]({}, cx);
+  assert.equal(H.runs.length, 0); assert.match(H.store["kit.agents.msg"].text, /^主管 現在不在清單上（這台電腦沒連上，或格子關了）$/); H.agents = ags; H.store["kit.agents.msg"] = null;
+  // 動態 (kit mod 1.48): each task's newest line, newest first, 剛剛 within two minutes; a click opens its card
+  assert.match(out, /動態\nci\n#5\n剛剛\n等 CI（a3f91c2）\nfront\n#6\n剛剛\n送審了（7c2e1d4）\n/, "each card's newest line, newest first, who and #");
+  // a card 交給主管 made opens on the right once kit lists it
+  w.part.wanted = { id: 6, until: Date.now() + 30000 }; w.part.wantedCard(cx); assert.equal(w.part.taskOpen, "here#6"); assert.equal(w.part.wanted, null); w.part.closeCard(cx);
+  out = render(w);
   assert.ok(at("up 要上嗎") < at("lib 有 1 個新 commit") && at("lib 有 1 個新 commit") < at("other 要上嗎"), "newest first");
   assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-office-sign-lib"], "buttons on their rows: answer, 到 Kit 簽");
   assert.match(out, /up 要上嗎\n5 分鐘前\n#5 修 CI · srv\n/, "a question, since when; its task and where under it");
   assert.match(out, /#\n任務\n狀態\n行動\n誰\n哪台\n更新\n/, "在做: a table; 哪台 as the tasks come from two machines");
-  assert.match(out, /#6\nK 線頁手勢\n#qt-app\n等審查\n—\nf\nfront\n[^\n]+\n1 分鐘前\n/, "a row: #, title, channel, state, acts, who, where, when");
+  assert.match(out, /#6\nK 線頁手勢\n#qt-app\n等審查\n—\nf\nfront\n[^\n]+\n剛剛\n/, "a row: #, title, channel, state, acts, who, where, when");
   assert.match(out, /#5\n修 CI\n#herdr\n等你 1 題/, "one with questions: that first"); assert.match(out, /還有 1 件新的沒人接 → 任務/);
   assert.match(out, /#5\n這台的 #5\n巡邏：很久沒動靜 · 3 小時前/);
   assert.match(out, /主管早報/); assert.doesNotMatch(out, /要你按 3 題/, "the counts are the tiles'"); assert.match(out, /巡邏發現\n#5 這台的 #5：很久沒動靜/); assert.match(out, /主管在做\n排早報；下一步巡邏/);
@@ -1980,6 +1993,12 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   const wc = view(M, { role: "office", page: "channel" }); await settle();
   out = render(wc);
   assert.match(out, /# herdr\n成員 1 · 任務 1/); assert.match(out, /成員\n1/); assert.ok(H.clicks["kit-office-member-srv/t7"]);
+  // its members as faces in the head (kit mod 1.48): a click goes to that agent
+  assert.ok(H.clicks["kit-office-member-face-srv/t7"], "a face per member in the head");
+  H.runs = []; H.clicks["kit-office-member-face-srv/t7"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "srv/t7" }]);
+  H.agents[0].status = "working"; H.agents.find((g) => g.address === "srv/t7").status = "working";
+  out = render(wc); assert.match(out, /# herdr\n成員 1 · 1 在跑 · 任務 1/, "how many of them are at work");
+  if (out.includes("對話\n")) assert.match(out, /ci 正在做…/, "under the talk: who is at work now"); H.agents.find((g) => g.address === "srv/t7").status = "blocked";
   assert.match(out, /最近的話\n1/); assert.match(out, /ci\n[^\n]+\n等 CI（a3f91c2）\n#5 修 CI/);
   wc.part.say.set_value("誰來看"); H.calls = []; H.clicks["kit-office-send-line"]({}, cx); await settle();
   assert.deepEqual(kitCalls("office").map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["office", "say", "--json", "--channel", "herdr", "--", "誰來看"]], "an older kit: to the supervisor, in that channel");
@@ -2028,7 +2047,9 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   assert.deepEqual(shows(), [["srv", ["channel", "show", "herdr", "--json", "--limit", "50"]]], "read on the machine with the channels");
   assert.equal(w.part.sayPh, "在 #herdr 問一句，ci 會回…");
   let out = render(w);
-  assert.match(out, /負責：ci（這個頻道的問題他回）/); assert.match(out, /對話\n3\n問了，ci 會回/);
+  assert.match(out, /負責 ci\n/); assert.match(out, /對話\n3\n問了，ci 會回/);
+  assert.doesNotMatch(out, /正在做…/, "nobody at work: no line");
+  H.agents[0].status = "working"; assert.match(render(w), /ci 正在做…/, "under the talk, as 正在輸入: who is at work now (kit mod 1.48)"); H.agents[0].status = "idle";
   assert.ok(out.indexOf("CI 為什麼紅？") < out.indexOf("flaky test") && out.indexOf("flaky test") < out.indexOf("那 Windows 呢？"), "each answer under its question");
   assert.match(out, /jay\n[^\n]+\nCI 為什麼紅？\n/); assert.doesNotMatch(out, /CI 為什麼紅？\n等 ci 回/, "answered");
   assert.match(out, /ci\n[^\n]+\nflaky test，已開成任務 #5\n→ 任務 #5 修 CI（點一下打開）/);

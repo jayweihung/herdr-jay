@@ -761,13 +761,15 @@ export class Office extends Agents {
     if (!tk || (tk.loading && !tk.list)) return box.child(div().px(S.pad).child(waiting(t, S.body, "讀取中…")));
     if (tk.error) box.child(div().px(S.pad).text_size(S.small).text_color(t.ansi1).child(`讀不到對話：${tk.error}`));
     if (!msgs.length && !tk.error) return box.child(this.quiet(t, S, "還沒有人在這個頻道問過；在下面問一句"));
-    const name = (from) => D.names[from] ?? from;
+    const name = (from) => (from ? D.names[from] ?? from : "你");   // no sender: you said it (kit channel say from your own box)
     const face = (from) => { const g = D.ags.find((y) => y.address === from); return g ? { program: g.program } : null; };
+    const leadBusy = D.ags.find((g) => g.address === lead)?.status === "working";
     const row = (m, i, same) => {
       const n = /開成任務 #(\d+)/.exec(m.text)?.[1], task = n ? D.tasks.find((x) => x.id === Number(n) && sameHost(x.host, D.chanHost)) : null;
-      const wait = m.replyTo == null && !m.answered && leadName ? `等 ${leadName} 回` : null;
+      // not answered yet: whether the lead is at it now (its turn runs) or not yet
+      const wait = m.replyTo == null && !m.answered && leadName ? (leadBusy ? `${leadName} 在跑，等它回` : `等 ${leadName} 回`) : null;
       return msgRow(t, `kit-office-talk-${m.id}`, { name: name(m.from), face: face(m.from), at: m.at, now: D.now, same, body: m.text,
-        sub: [wait, task ? `→ 任務 #${task.id} ${task.title}（點一下打開）` : null].filter(Boolean).join(" · ") || null, subColor: wait ? t.blocked : null,
+        sub: [wait, task ? `→ 任務 #${task.id} ${task.title}（點一下打開）` : null].filter(Boolean).join(" · ") || null, subColor: wait ? (leadBusy ? t.working : t.blocked) : null,
         click: task ? (cx) => this.openTask(task, cx) : null });
     };
     const ids = new Set(msgs.map((m) => m.id)), tops = msgs.filter((m) => m.replyTo == null || !ids.has(m.replyTo));

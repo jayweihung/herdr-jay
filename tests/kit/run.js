@@ -2031,7 +2031,7 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
     if (a[0] === "channel" && a[1] === "show") return { code: 0, stdout: JSON.stringify([
       { id: 1, from: "jay", at: Math.floor((now - 30 * MIN) / 1000), text: "CI 為什麼紅？", reply_to: null, answered: true },
       { id: 2, from: "srv/t7", at: Math.floor((now - 20 * MIN) / 1000), text: "flaky test，已開成任務 #5", reply_to: 1, answered: false },
-      { id: 3, from: "jay", at: Math.floor((now - 5 * MIN) / 1000), text: "那 Windows 呢？", reply_to: null, answered: false }]), stderr: "" };
+      { id: 3, from: null, at: Math.floor((now - 5 * MIN) / 1000), text: "那 Windows 呢？", reply_to: null, answered: false }]), stderr: "" };
     if (a[0] === "channel" && a[1] === "say") { said.push([on, a]); return { code: 0, stdout: JSON.stringify({ channel: "herdr", id: 4, lead: "srv/t7", sent: true }), stderr: "" }; }
     if (a[0] === "office" && a[1] === "say") { said.push([on, a]); return { code: 0, stdout: JSON.stringify({ id: 9, boss: "boss", tab: "t3", sent: true }), stderr: "" }; }
     return base(argv, on);
@@ -2055,7 +2055,8 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   assert.ok(out.indexOf("CI 為什麼紅？") < out.indexOf("flaky test") && out.indexOf("flaky test") < out.indexOf("那 Windows 呢？"), "each answer under its question");
   assert.match(out, /jay\n[^\n]+\nCI 為什麼紅？\n/); assert.doesNotMatch(out, /CI 為什麼紅？\n等 ci 回/, "answered");
   assert.match(out, /ci\n[^\n]+\nflaky test，已開成任務 #5\n→ 任務 #5 修 CI（點一下打開）/);
-  assert.match(out, /那 Windows 呢？\n等 ci 回/);
+  assert.match(out, /那 Windows 呢？\n等 ci 回/); assert.match(out, /\n你\n[^\n]+\n那 Windows 呢？/, "no sender: you said it, not ?");
+  H.agents[0].status = "working"; assert.match(render(w), /那 Windows 呢？\nci 在跑，等它回/, "the lead at it now (kit mod 1.48)"); H.agents[0].status = "idle";
   H.clicks["kit-office-talk-2"]({}, cx); await settle();
   assert.equal(w.part.taskOpen, "m:srv#5", "開成任務 #5: its card");
   // the box asks in the channel, and the talk is read again

@@ -1534,6 +1534,8 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
     const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ ...t3, goal: "parser 不再當掉", verify: null,
       thread: [{ at: now - 60 * MIN, kind: "new", agent: null, tab: null, text: t3.title, extra: "agentkit" }, { at: now - 50 * MIN, kind: "take", agent: "dev", tab: "t7", text: "", extra: null },
+        ...["先看 log", "找到了", "是 parser", "要拆"].map((text, i) => ({ at: now - (40 - i) * MIN, kind: "reply", agent: "dev", tab: "t7", text, extra: null })),
+        { at: now - 30 * MIN, kind: "wait", agent: "dev", tab: "t7", text: "time:1796693400", extra: "3|1796693400" },
         { at: now - 5 * MIN, kind: "reply", agent: "dev", tab: "t7", text: "改好了", extra: null },
         { at: now - 4 * MIN, kind: "act", agent: "dev", tab: "t7", text: "上線", extra: null }, { at: now - 3 * MIN, kind: "actdone", agent: "dev", tab: "t7", text: "寫測試", extra: null },
         { at: now - 2 * MIN, kind: "notice", agent: null, tab: null, text: "行動 #3 可以開始了", extra: null },
@@ -1563,21 +1565,21 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.deepEqual(show.map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "show", "3", "--json"]]], "on the card's machine");
   out = render(v);
   // the card (the office plan's 畫面 4-1): labelled rows, acts with ✓ and who they wait for, then the talk folded to its last 6 lines
-  assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.match(out, /還沒寫\n怎麼證明/, "no verify yet: said");
+  assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.doesNotMatch(out, /怎麼證明/, "no verify yet: left out (jay 12/7 太擠)");
   assert.match(out, /✓\n1 寫測試\ndev\n/); assert.match(out, /○\n2 改 parser\n○\n3 上線/, "no agent, no wait: nothing"); assert.match(out, /3 上線\nops\n等 2\n/, "waits only on the undone");
   assert.match(out, /行動 1\/3\n/, "the acts' row says done/total");
   assert.match(out, /#1\nparser 怎麼拆\n進行中\n1\/2\n問 dev、ops/, "a meeting: #, topic, state, answered of asked, whom"); assert.match(out, /#2\n要不要先上線\n已結論\n1\/1\n問 ops/);
   assert.ok(out.indexOf("1 寫測試") < out.indexOf("parser 怎麼拆\n進行中") && out.indexOf("parser 怎麼拆\n進行中") < out.indexOf("討論串"), "acts, then meetings, then the talk");
   assert.match(out, /先修再上線\n決定/, "the meetings' conclusions: 決定");
-  assert.match(out, /記下行動：上線/); assert.match(out, /行動做完：寫測試/); assert.match(out, /行動 #3 可以開始了/);
+  assert.doesNotMatch(out, /記下行動|行動做完|time:/, "the talk: what was said; acts and waits are in 行動 above"); assert.match(out, /行動 #3 可以開始了/);
   assert.match(out, /開會：parser 怎麼拆（dev、ops）/); assert.match(out, /會議結論：先修再上線/);
-  assert.doesNotMatch(out, /開了這張/, "folded: the first lines wait behind 看全部");
+  assert.doesNotMatch(out, /先看 log/, "folded: the first lines wait behind 看全部");
   assert.match(out, /看全部（8）/);
   H.clicks["kit-task-all-m:srv#3"]({}, cx);
   out = render(v);
-  assert.match(out, /開了這張：修 parser 的 bug/); assert.match(out, /接下了/); assert.match(out, /收起/);
+  assert.match(out, /先看 log/); assert.doesNotMatch(out, /開了這張|接下了/, "opening and taking: the title and 格子 say them"); assert.match(out, /收起/);
   H.clicks["kit-task-all-m:srv#3"]({}, cx);
-  assert.ok(out.indexOf("3 上線") < out.indexOf("開了這張"), "acts above the talk");
+  assert.ok(out.indexOf("3 上線") < out.indexOf("先看 log"), "acts above the talk");
   H.calls = [];
   v.part.taskInput().set_value("記得補測試");
   H.clicks["kit-task-say-m:srv#3"]({}, cx); await settle();
@@ -1621,6 +1623,7 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   assert.deepEqual(waitText(waitOf(run), now), { text: "等 CI 34be41c · running（5 分鐘前）", over: false, met: false });
   assert.equal(waitText(waitOf({ ...run, progress: { at: now - 25 * MIN, result: "running" } }), now).text, "等 CI 34be41c · running（25 分鐘前） · 超過預計 5 分", "a run that hangs: still overdue");
   assert.deepEqual(waitText(waitOf({ ...ci, met: { at: now, result: "ok", note: "全綠" } }), now), { text: "等 CI 34be41c · 到了：ok（全綠）", over: false, met: true }, "met: never overdue");
+  assert.match(M.tasks.lineText({ kind: "wait", text: "time:1796693400" }), /^等時間 (\d+\/\d+ )?\d\d:\d\d$/, "a wait line in words, never time:<epoch> (a task's last line)");
   assert.equal(waitText(waitOf({ kind: "ask", key: "sign-accept", since, eta: null, met: null, progress: null }), now).text, "等你回答 sign-accept");
   assert.equal(waitText(waitOf({ kind: "on", key: "home-core-upgrade", since }), now).text, "等事件 home-core-upgrade");
   assert.equal(waitText(waitOf({ kind: "review", key: "abc1234", since, eta: now + MIN }), now).text, "等審查 abc1234", "before its eta: no warning");
@@ -1800,7 +1803,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   // the window: the card read on its machine, a line said there
   const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await settle();
   out = render(w);
-  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /parser 不再當掉\n還沒寫\n怎麼證明/); assert.match(out, /還沒有人說話/);
+  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /parser 不再當掉/); assert.doesNotMatch(out, /怎麼證明/, "not written: left out"); assert.match(out, /還沒有人說話/);
   w.part.input.set_value("-補測試"); H.clicks["kit-task-say-here#3"]({}, cx); await settle();
   assert.ok(kitCalls("task").some((c) => c.argv.slice(1).join(" ") === "task say 3 --json -- -補測試"));
   assert.match(render(w), /記在任務 #3 了（送給 t1）/);

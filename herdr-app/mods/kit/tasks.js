@@ -17,7 +17,10 @@ const SHOW_TTL = 20000, SAY_TTL = 30000;
 // what a line of the talk says, by its kind (the rest, reply / fyi / notice and newer ones: its text)
 const SAYS = { new: (x) => `開了這張：${x.text}`, set: (x) => `把${x.extra ?? ""}改成：${x.text}`, take: () => "接下了", off: () => "放下了",
   done: (x) => `做完了${x.text ? `，下次：${x.text}` : ""}`, act: (x) => `記下行動：${x.text}`, actdone: (x) => `行動做完：${x.text}`,
+  wait: (x) => { const [k, ...v] = String(x.text ?? "").split(":"); return /^[a-z]+$/.test(k) && v.length ? waitText({ kind: k, key: v.join(":") }).text : x.text; },   // time:1796693400 -> 等到 12/8 09:30
   meet: (x) => `開會：${x.text}${x.extra ? `（${x.extra.split(",").map((a) => a.trim()).filter(Boolean).join("、")}）` : ""}`, meetend: (x) => `會議結論：${x.text}` };
+// on a card these are already in its title, 格子 and 行動: the talk leaves them out (jay 12/7: 記下行動 twice, time:<epoch>)
+const QUIET = new Set(["new", "take", "act", "actdone", "wait"]);
 export const lineText = (x) => (SAYS[x.kind] ?? ((y) => y.text))(x);
 // who said it: its agent, else its tab, else you
 export const whoOf = (x) => x.agent ?? x.tab ?? "你";
@@ -232,18 +235,18 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   const field = (label, body) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
     .child(div().flex_none().w(64).text_size(S.small).text_color(t.muted).child(label))
     .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
-  const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   // not read yet, or kit didn't answer (a busy machine): what the list already has (acts, meetings, asks), a grey line
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
+  const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   const d = shown.data ?? { acts: x.acts ?? [], meets: x.meets ?? [], thread: [], part: true };
   if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
   else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   {
     if (!d.part) {
-      v.child(field("目標", d.goal || none("還沒寫（開會後才有）")));
+      if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
       if (d.why) v.child(field("為什麼", d.why));
       if (d.bounds) v.child(field("邊界", d.bounds));
-      v.child(field("怎麼證明", d.verify || none("還沒寫")));
+      if (d.verify) v.child(field("怎麼證明", d.verify));
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
     // 13 to go showed the 37 first: kit mod 1.48)
@@ -262,7 +265,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
         .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());
-    v.child(field(acts.length ? `行動 ${acts.filter((a) => a.done).length}/${acts.length}` : "行動", acts.length ? list : none("還沒拆（開會後才有）")));
+    if (acts.length) v.child(field(`行動 ${acts.filter((a) => a.done).length}/${acts.length}`, list));
     if (asks.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);
       for (const p of asks) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.blocked))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
@@ -297,12 +300,12 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (d.shas) v.child(field("放行", shasBox(t, S, d.shas, x.key)));
     const decided = d.thread.filter((l) => l.kind === "meetend");
     if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));
-    const all = unfolded.has(x.key), lines = all ? d.thread : d.thread.slice(-FOLD);
+    const said = d.thread.filter((l) => !QUIET.has(l.kind)), all = unfolded.has(x.key), lines = all ? said : said.slice(-FOLD);
     v.child(h_flex().pt(6).gap(6).items_center()
-      .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${d.thread.length ? ` ${d.thread.length}` : ""}`))
-      .when(d.thread.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${d.thread.length}）`,
+      .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${said.length ? ` ${said.length}` : ""}`))
+      .when(said.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${said.length}）`,
         { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
-    if (!d.thread.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
+    if (!said.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
     // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
     // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
     // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)

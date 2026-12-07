@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.76（2026-12-08）
+- 自動重開後誤報「接回的程式沒有起來」：接回打的是 `kit open claude …`，kit 是 bash 腳本，它在 sync 的那十幾秒前景程式是 bash，被當成回到 shell。現在 shell 後面跟著腳本或 `-c`／`/c` 的，算程式還在跑，不算回到提示列（t4yj，卡 #91、#149、#153）
+
 ## 1.75（2026-12-08）
 - 自動重開接回 Claude：照那一格的 shell 打接回指令，PowerShell 打 `$env:CLAUDE_CODE_CHILD_SESSION=$null; claude --resume …`、cmd 打 `set CLAUDE_CODE_CHILD_SESSION=& claude --resume …`，不再對沒有 env 的 Windows 格打 `env -u`（卡 #151）
 

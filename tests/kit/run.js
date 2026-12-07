@@ -461,6 +461,9 @@ test("自動重開接回 (context.js): who is closed and opened again and why no
   // hc get: the shell in front again; a shell left when it ends; a helper at work
   assert.equal(X.shellBack({ pid: 10, foreground: { pid: 50, argv: ["claude"], name: "2.1.330" } }), false);
   assert.deepEqual([{ pid: 10, foreground: { pid: 10, argv: ["/bin/zsh"] } }, { pid: 10, foreground: { pid: 77, argv: ["-zsh"] } }, { pid: 10 }].map(X.shellBack), [true, true, true]);
+  // a shell running a script or a command still works (#91: kit open, a bash script, judged 接不回 while it synced)
+  assert.deepEqual([["bash", "/Users/j/.local/bin/kit", "open", "claude"], ["zsh", "-c", "x"], ["pwsh", "-File", "a.ps1"], ["cmd.exe", "/c", "kit"], ["/bin/zsh", "-li"], ["pwsh", "-NoLogo"]]
+    .map((argv) => X.shellBack({ pid: 10, foreground: { pid: 50, argv } })), [false, false, false, false, true, true]);
   assert.deepEqual([["C:\\Program Files\\PowerShell\\7\\pwsh.exe"], ["powershell.exe"], ["cmd.exe"], ["claude.exe"], ["node.exe"]].map((argv) => X.shellBack({ pid: 10, foreground: { pid: 50, argv } })), [true, true, true, false, false], "Windows' shells (t18)");
   assert.equal(X.shellStays({ argv: ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", "claude"] }), true, "Herdr's shell wrapper");
   assert.deepEqual([X.shellStays({ keep: true, argv: ["claude"] }), X.shellStays({ argv: ["claude"] })], [true, false]);

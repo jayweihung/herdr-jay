@@ -302,7 +302,10 @@ export function shellBack(g) {
   const fg = g?.foreground;
   if (!fg) return true;
   if (fg.pid != null && fg.pid === g.pid) return true;
-  return /^(zsh|bash|sh|fish|dash|ksh|tcsh|nu|pwsh|powershell|cmd)$/i.test(progName(fg));   // (Windows' shells: t18)
+  if (!/^(zsh|bash|sh|fish|dash|ksh|tcsh|nu|pwsh|powershell|cmd)$/i.test(progName(fg))) return false;   // (Windows' shells: t18)
+  // a shell running a script or a command (kit open is a bash script: bash …/kit open claude …) still works: not its prompt
+  // (#91: a relaunch's kit open, slow on a sync, was 接回的程式沒有起來 after 10 s, the Claude it starts back a moment later)
+  return !(fg.argv ?? []).slice(1).some((a) => /^(-c|\/c|\/k|-command|-file)$/i.test(String(a)) || !/^[-\/]/.test(String(a)));
 }
 // a process's program name: its argv[0] without the path, a login shell's "-" or ".exe"
 const progName = (p) => String(p?.argv?.[0] ?? p?.name ?? "").split(/[\\/]/).pop().replace(/^-/, "").replace(/\.exe$/i, "");

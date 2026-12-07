@@ -95,7 +95,7 @@ export function talkOf(d) {
   const when = (v) => (Number.isFinite(v) && v > 0 ? (v < 1e12 ? v * 1000 : v) : null);
   const id = (v) => (Number.isInteger(v) || (typeof v === "string" && v.length <= 64) ? v : null);
   return list.slice(-200).filter((m) => m && typeof m === "object" && id(m.id) != null && typeof m.text === "string")
-    .map((m) => ({ id: m.id, from: str(m.from, 128) ?? "?", at: when(m.at), text: m.text.slice(0, 2000), replyTo: id(m.reply_to), answered: m.answered === true }));
+    .map((m) => ({ id: m.id, from: str(m.from, 128) ?? null, at: when(m.at), text: m.text.slice(0, 2000), replyTo: id(m.reply_to), answered: m.answered === true }));
 }
 // kit status's office (kit api 1.31): the supervisor's agent and its tab there (tab null: no supervisor's tab); older: null
 export function officeOf(o) {

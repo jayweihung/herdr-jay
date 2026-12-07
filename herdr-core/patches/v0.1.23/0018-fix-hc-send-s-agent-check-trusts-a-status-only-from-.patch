@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 03:59:00 +0800
-Subject: [PATCH 18/36] fix: hc send's agent check trusts a status only from
+Subject: [PATCH 18/40] fix: hc send's agent check trusts a status only from
  the program in front that reported it (t10v)
 
 A status an agent left when it quit made ssh, su, sudo -i, tmux or vim run after it count as an agent. The root status now notes the foreground pid it came with; it counts only while that pid is in front. No foreground known: no agent. A runner followed by a flag (sudo -i, python3 -c) is the runner itself. Blocked is checked first (both need --force).

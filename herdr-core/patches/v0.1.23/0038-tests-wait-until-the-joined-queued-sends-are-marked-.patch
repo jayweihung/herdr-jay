@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 21:52:07 +0800
+Subject: [PATCH 38/40] tests: wait until the joined queued sends are marked
+ sent, a moment after their text shows
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 71
+---
+ crates/herdr-core/tests/queue.rs | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index baafa1c..89560c2 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -50,10 +50,17 @@ fn queued_sends_waiting_together_go_in_as_one_turn_a_command_alone() {
+     assert!(!text(&s, &t).contains("first"), "nothing else with the command");
+     touch(&s, "b"); // its turn ends: both messages in one go
+     wait_until("both", || text(&s, &t).contains("got first") && text(&s, &t).contains("got second"));
+-    let q = get(&s, &t)["queued"].clone();
+-    let sent: Vec<_> =
+-        q.as_array().into_iter().flatten().filter(|x| x["state"] == "sent").map(|x| x["key"].clone()).collect();
+-    assert_eq!(sent, vec![serde_json::json!("m1"), serde_json::json!("m2")], "{q}");
++    let sent = |s: &Session| {
++        let q = get(s, &t)["queued"].clone();
++        q.as_array()
++            .into_iter()
++            .flatten()
++            .filter(|x| x["state"] == "sent")
++            .map(|x| x["key"].clone())
++            .collect::<Vec<_>>()
++    };
++    // marked sent once the send returns, a moment after the text shows
++    wait_until("both sent in one go", || sent(&s) == vec![serde_json::json!("m1"), serde_json::json!("m2")]);
+ }
+ 
+ #[test]

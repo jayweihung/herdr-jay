@@ -455,7 +455,7 @@ export class Office extends Agents {
         .when(Boolean(note), (el) => el.child(div().truncate().text_size(S.small).text_color(t.muted).child(note))));
     if (D.stale?.length) bar.child(h_flex().id("kit-office-stale").flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
       .child(dotEl(t.blocked))
-      .child(`${D.stale.map((x) => x.where).join("、")} 這次沒讀到（kit 太慢），顯示${(() => { const o = Math.min(...D.stale.map((x) => x.since ?? D.now)); return o < D.now ? ` ${agoText(o, D.now)}` : "上次"; })()}讀到的`));
+      .child(`${D.stale.map((x) => x.where).join("、")} 這次沒讀到（kit 太慢），顯示${(() => { const o = Math.min(...D.stale.map((x) => x.since ?? Infinity)); return Number.isFinite(o) ? ` ${agoText(o, D.now)}` : "上次"; })()}讀到的`));
     const lead = v.v === "channel" ? leadOf(D, v.ch) : null;
     if (lead) bar.child(h_flex().id("kit-office-lead").flex_none().gap(8).items_center()
       .child(avatar(t, S.face, { program: D.ags.find((g) => g.address === lead)?.program, name: D.names[lead] ?? lead }))

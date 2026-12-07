@@ -8,7 +8,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find } from "./common.js";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
 import { agoText, lineOf, actsOf, meetsOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
@@ -159,7 +159,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   const v = plain ? v_flex().px(S.pad).py(8).gap(8) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
   // a labelled row: the label in a narrow column, what it says beside it
   const field = (label, body) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
-    .child(div().flex_none().w(72).text_size(S.small).font_semibold().text_color(t.muted).child(label))
+    .child(div().flex_none().w(64).text_size(S.small).text_color(t.muted).child(label))
     .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   if (shown.loading) v.child(waiting(t, z - 1, "讀取中…"));
@@ -184,16 +184,26 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     v.child(field(acts.length ? `行動 ${acts.filter((a) => a.done).length}/${acts.length}` : "行動", acts.length ? list : none("還沒拆（開會後才有）")));
     if (asks.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);
-      for (const p of asks) qs.child(h_flex().px(8).py(4).rounded(6).border_1().border_color(t.blocked).child(answerBox(t, z, p, askText(p), onAnswer)));
+      for (const p of asks) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.blocked))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
       v.child(field("等你", qs));
     }
+    // a meeting (kit mod 1.46): its own faint block, the open one first in look: #m and its topic, 進行中 / 已結論 as a dot
+    // and words, a cell per one asked (filled: answered), n/m, whom it asked
     if (d.meets.length) {
-      const ms = v_flex().flex_1().min_w(0).gap(2);
-      for (const m of d.meets)
-        ms.child(h_flex().gap(6).items_start()
-          .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.dim)
-            .child([`#${m.m} ${m.topic}`, m.with.join("、"), `回了 ${m.replies}/${m.with.length}`].filter(Boolean).join(" · ")))
-          .child(div().flex_none().text_color(m.open ? t.muted : t.dim).child(m.open ? "進行中" : "已結論")));
+      const ms = v_flex().flex_1().min_w(0).gap(8);
+      for (const m of d.meets) {
+        const n = m.with.length, got = Math.min(m.replies, n);
+        ms.child(v_flex().id(`kit-task-meet-${x.key}-${m.m}`).px(12).py(8).gap(6).rounded(8).bg(tint(t.foreground, m.open ? 0.06 : 0.03))
+          .child(h_flex().gap(8).items_start()
+            .child(div().flex_none().pt(2).font_family(mono()).text_size(S.meta).text_color(t.dim).child(`#${m.m}`))
+            .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.muted).child(m.topic || "（沒有題目）"))
+            .child(h_flex().flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
+              .child(div().size(8).rounded(4).bg(m.open ? t.working : t.done)).child(m.open ? "進行中" : "已結論")))
+          .when(n > 0, (el) => el.child(h_flex().gap(8).items_center()
+            .child(h_flex().gap(2).flex_none().children(m.with.map((_, i) => div().w(16).h(4).rounded(1).bg(i < got ? t.working : tint(t.foreground, 0.10)))))
+            .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${got}/${n}`))
+            .child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(`問 ${m.with.join("、")}`)))));
+      }
       v.child(field("會議", ms));
     }
     if (cells) {
@@ -215,9 +225,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
       sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
   }
-  if (input) v.child(h_flex().pt(4).gap(8).items_center()
-    .child(Input.new(input).flex_1().h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground))
-    .child(btn(t, z, `kit-task-say-${x.key}`, "說", { small: true, kind: "primary", on: (cx) => onSay?.(x, cx) })));
+  // the say box: 辦公室's (plain) the same as the page's composer, 44 tall
+  if (input) v.child(h_flex().pt(4).gap(8).items_center().when(plain, (el) => el.h(44).px(12).rounded(8).border_1().border_color(tint(t.foreground, 0.16)).bg(t.background))
+    .child(Input.new(input).flex_1().when(!plain, (el) => el.h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background)).text_size(S.body).text_color(t.foreground))
+    .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) })));
   return v;
 }
 // a face: an agent's program icon (program: as agents() gives it) on a rounded square, else the name's first letter

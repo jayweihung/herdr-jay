@@ -73,9 +73,16 @@ export function checkLine(source, bad) {
   return `${source} 有改動送不出去${first ? `（${first}${b.length > 2 ? ` 等 ${b.length} 樣` : ""}）` : ""}`;
 }
 export const fs = () => Number(settings().ui_font_size) || 13;
-// 辦公室's sizes, all from here (the density of a chat app; Herdr's own lists, 13 text on 30 rows, are the floor): three
-// text sizes from the UI size (13 → 13 / 15 / 17), rows, avatars and icons on a 4px grid
-export const sizes = (z = fs()) => ({ small: z, body: z + 2, title: z + 4, row: 32, avatar: 36, face: 20, icon: 16, pad: 16 });
+// 辦公室's sizes, all from here (kit mod 1.46's spec, from the UI size z = 13): meta 12 only for numbers and ids (Chinese
+// at 12 is too small on Windows), small 13 for Chinese labels and buttons, body 15 (jay finds smaller hard to read),
+// title 17, num 22 (the big number of a tile, as qt-app's index card); rows 32, table lines 36, all on a 4px grid
+export const sizes = (z = fs()) => ({ meta: z - 1, small: z, body: z + 2, title: z + 4, num: z + 9, row: 32, line: 36, avatar: 28, face: 20, icon: 16, pad: 16 });
+// a theme color at that opacity (qt-app's look: lines, fills and the lit row are its text color at 6–16%, never a new
+// color; 6% is the faintest a Windows screen still shows); a color that isn't #rrggbb[aa] (a name) is given back as it is
+export function tint(c, a) {
+  const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(c ?? ""));
+  return m ? `#${m[1]}${Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0")}` : c;
+}
 export const isWindows = () => window()?.platform === "windows";
 export const mono = () => settings().font_family || (isWindows() ? "Consolas" : "Menlo");
 export const stop = (_e, cx) => cx.stop_propagation();
@@ -191,14 +198,28 @@ export const copyOn = (value) => (_e, cx) => {
 export const copyOnRight = (el, value) => el.on_mouse_down("right", copyOn(value));
 
 // A button. small: the panels' small one; tiny: the pane popups' (context window) smaller one.
-export function btn(t, z, id, label, { kind, on, off, small, tiny } = {}) {
-  const bg = off ? t.raised : kind === "primary" ? t.solid : kind === "danger" ? t.ansi1 : t.raised;
+// kind "outline": no fill, a hairline edge (a choice that isn't the recommended one); "suggest": the recommended one, a
+// faint fill and bold, solid only under the pointer (a solid one on every question outshouted the questions); "text":
+// the words only (你自己決定). roomy: 辦公室's size (28 tall, z text)
+export function btn(t, z, id, label, { kind, on, off, small, tiny, roomy } = {}) {
+  if (kind === "suggest" && !off)
+    return div().id(id).h(roomy ? 28 : small ? 26 : tiny ? 22 : 30).px(tiny ? 8 : 12).flex().flex_none().items_center().justify_center().rounded(roomy ? 8 : 6)
+      .text_size(tiny ? z - 2 : small ? z - 1 : z).font_semibold().bg(tint(t.foreground, 0.12)).text_color(t.foreground).cursor_pointer()
+      .hover((st) => st.bg(t.solid).text_color(t.solid_foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); })
+      .child(label);
+  if (kind === "text" && !off)
+    return div().id(id).h(roomy ? 28 : 22).px(8).flex().flex_none().items_center().rounded(roomy ? 8 : 6).text_size(roomy ? z : z - 2).text_color(t.muted)
+      .cursor_pointer().hover((st) => st.bg(tint(t.foreground, 0.06)).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); })
+      .child(label);
+  const line = kind === "outline" && !off;
+  const bg = off ? t.raised : kind === "primary" ? t.solid : kind === "danger" ? t.ansi1 : line ? tint(t.foreground, 0) : t.raised;
   const fg = off ? t.dim : kind === "primary" ? t.solid_foreground : kind === "danger" ? t.background : t.foreground;
-  const [h, px, ts] = tiny ? [22, 8, z - 2] : small ? [26, 10, z - 1] : [30, 12, z];
-  return div().id(id).h(h).px(px).flex().flex_none().items_center().justify_center().rounded(6)
-    .text_size(ts).font_semibold().bg(bg).text_color(fg)
-    .when(!off, (el) => el.cursor_pointer().hover((st) => st.opacity(0.85)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); }))
-    .child(withSpin(label, tiny ? z - 3 : small ? z - 2 : z - 1, fg));
+  const [h, px, ts, r] = tiny ? [22, 8, z - 2, 6] : small ? [26, 10, z - 1, 6] : roomy ? [28, 12, z, 8] : [30, 12, z, 6];
+  return div().id(id).h(h).px(px).flex().flex_none().items_center().justify_center().rounded(r)
+    .text_size(ts).when(!line, (el) => el.font_semibold()).bg(bg).text_color(fg)
+    .when(line, (el) => el.border_1().border_color(tint(t.foreground, 0.16)))
+    .when(!off, (el) => el.cursor_pointer().hover((st) => (line ? st.bg(tint(t.foreground, 0.08)) : st.opacity(0.85))).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); }))
+    .child(withSpin(label, tiny ? z - 3 : small ? z - 2 : roomy ? z - 1 : z - 1, fg));
 }
 
 // A file in an editor: Markdown (or YAML), wrapped, the theme's colors
@@ -437,8 +458,13 @@ const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].inclu
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);
 export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes up after each kit change there (not a read)
+// A preview window (Herdr run on another app home to look at a change before it goes live) has a file kit-preview in its
+// home that says "preview": there every kit action is refused, reads still go. A preview once popped up in front of the
+// owner, who pressed an answer in it taking it for his own window (12/7).
+const isPreview = () => readTextFile(`${String(appHome()).replace(/[\\/]+$/, "")}/kit-preview`).then((x) => String(x ?? "").trim() === "preview", () => false);
+const PREVIEW_NO = { code: 1, out: "", err: "這是預覽視窗：kit 的動作不會做（只讀資料）" };
 export function kit(args, timeout = 60000, machine = null) {
-  if (!isRead(args)) return runKit(args, timeout, machine).finally(() => changedOn(machine));
+  if (!isRead(args)) return isPreview().then((p) => (p ? PREVIEW_NO : runKit(args, timeout, machine))).finally(() => changedOn(machine));
   const key = JSON.stringify([machine ?? "", CHANGES.get(machine ?? "") ?? 0, timeout, args]);
   if (!UNDER_WAY.has(key)) UNDER_WAY.set(key, runKit(args, timeout, machine).finally(() => UNDER_WAY.delete(key)));
   return UNDER_WAY.get(key);

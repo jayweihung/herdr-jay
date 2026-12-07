@@ -591,16 +591,18 @@ const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
 export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
 // a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js).
 // One to sign (kit api 1.34's sign): 要按指紋 by them; Windows has no herdr-sign: no buttons, where to answer it
-export function answerBox(t, z, p, text, onAnswer) {
-  return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(answerRow(t, z, p, onAnswer).flex_wrap());
+export function answerBox(t, z, p, text, onAnswer, opts = {}) {
+  return v_flex().flex_1().min_w(0).gap(opts.roomy ? 6 : 3).child(div().child(text)).child(answerRow(t, z, p, onAnswer, opts).flex_wrap());
 }
-// its buttons in one row (a pane's header puts them beside the question: header.js)
-export function answerRow(t, z, p, onAnswer) {
-  const row = h_flex().gap(4).items_center();
+// its buttons in one row (a pane's header puts them beside the question: header.js). roomy: 辦公室's (28 tall; the
+// choice that says 建議 a faint fill, the others a hairline, 你自己決定 words only)
+export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
+  const row = h_flex().gap(roomy ? 8 : 4).items_center();
   if (p.sign && isWindows()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
-  for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { tiny: true, on: (cx) => onAnswer(p, c, cx) }));
-  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { tiny: true, on: (cx) => onAnswer(p, SELF, cx) }));
+  const look = (c) => (!roomy ? { tiny: true } : { roomy: true, kind: /建議/.test(c) ? "suggest" : "outline" });
+  for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { ...look(c), on: (cx) => onAnswer(p, c, cx) }));
+  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { ...(roomy ? { roomy: true, kind: "text" } : { tiny: true }), on: (cx) => onAnswer(p, SELF, cx) }));
 }
 
 // under the drawing: the selected card's lines in words (or how to read the drawing)

@@ -26,10 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn,
-  busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor,
-  localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox,
-  apiAtLeast, tabList, takeBusy, signAnswer, SIGN_WAIT } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, takeBusy, signAnswer, SIGN_WAIT, readShared } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -453,13 +450,13 @@ export class Agents {
   relations(t, z) {
     const f = focused(), shownSpace = f?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null, now = Date.now();
     // waiting for the owner's OK: each pending's agent (its pid's terminal, whoTick), on the card and in the line
-    const sign = shared(DATA)?.sign;
+    const sign = readShared(DATA)?.sign;
     const pending = pendingRows(machinesData()?.rows).map((p) => ({ ...p, who: whoOf(p), signed: signedHere(p, sign) }));
     const owner = {};
     for (const p of pending) if (p.kind === "owner" && p.who) owner[p.who] = { since: p.since, what: p.what, here: Boolean(p.here) };
-    pending.push(...pushStuck(shared(DATA), shared(PUSH_CHECK)));
+    pending.push(...pushStuck(readShared(DATA), shared(PUSH_CHECK)));
     const ol = outdatedLine(shared(OUTDATED)); if (ol) pending.push(ol);   // collected skills whose author has a newer one, or is gone
-    const ags = agents(), g = graphData({ agents: ags, terms: terminals(), names: sidebarNames(ags, panes(), spaces()), space: this.scope === "space" ? shownSpace : null, ctx: shared(CTX), notes: shared(NOTE), log: eventLog(), down: downMachines(), said: shared(SAID), subs: shared(SUBS), bg: shared(BG), steps: shared(STEPS), owner, limitSent: shared(LIMIT_SENT), now });
+    const ags = agents(), g = graphData({ agents: ags, terms: terminals(), names: sidebarNames(ags, panes(), spaces()), space: this.scope === "space" ? shownSpace : null, ctx: shared(CTX), notes: shared(NOTE), log: eventLog(), down: downMachines(), said: shared(SAID), subs: shared(SUBS), bg: shared(BG), steps: readShared(STEPS), owner, limitSent: shared(LIMIT_SENT), now });
     // (no cards yet, right after a start: the kept one stays until they come)
     if (this.sel && g.nodes.length && !g.nodes.some((n) => n.address === this.sel)) this.sel = null;
     const scope = (id, label) => btn(t, z, `kit-graph-scope-${id}`, label, { tiny: true, kind: this.scope === id ? "primary" : undefined,
@@ -645,7 +642,7 @@ export class Agents {
     const body = v_flex().id("kit-agents-list").flex_1().min_h(0).overflow_y_scrollbar().px(10).py(8).gap(2);
     const ags = [...(d.agents ?? [])].sort((x, y) => x.name.localeCompare(y.name));
     body.child(h_flex().px(8).pb(4).child(div().flex_1())
-      .child(btn(t, z, "new-agent", "＋ 新增 agent", { small: true, on: (cx) => { this.making = this.making ? null : { source: (shared(DATA)?.sources ?? [])[0]?.name ?? null }; if (this.making) this.nameInput().focus(); cx.notify(); } })));
+      .child(btn(t, z, "new-agent", "＋ 新增 agent", { small: true, on: (cx) => { this.making = this.making ? null : { source: (readShared(DATA)?.sources ?? [])[0]?.name ?? null }; if (this.making) this.nameInput().focus(); cx.notify(); } })));
     if (this.making) body.child(this.maker(t, z));
     if (!ags.length) return body.child(div().p(8).text_color(t.muted).child("來源裡還沒有 agent：按上面的「＋ 新增 agent」寫一個。"));
     // opening an agent in a space: drag (a newer Herdr), or the button (an older one only)
@@ -684,7 +681,7 @@ export class Agents {
     return this.newName;
   }
   maker(t, z) {
-    const m = this.making, srcs = shared(DATA)?.sources ?? [], src = srcs.find((x) => x.name === m.source) ?? null;
+    const m = this.making, srcs = readShared(DATA)?.sources ?? [], src = srcs.find((x) => x.name === m.source) ?? null;
     const note = (text, color) => div().text_size(z - 1.5).text_color(color ?? t.muted).child(text);
     const name = this.nameInput().value().trim() || "名字";
     const box = v_flex().flex_none().mx(8).mb(8).p(10).gap(8).rounded(8).bg(t.raised)

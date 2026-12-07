@@ -10,7 +10,7 @@
 //   { at, k: "down" | "up", m }        machine m (Herdr's name for it) went offline / came back
 // It also keeps since when each machine is offline (machines in the shared state: name -> { down, since }).
 import { shared, setShared, agents, terminals, machines } from "herdr";
-import { NOTE, localGet, localSet } from "./common.js";
+import { NOTE, localGet, localSet, readShared, writeShared } from "./common.js";
 
 export const EVENTS = "kit.events.v1";   // shared: { last: { address -> { status, sent: { to -> count }, note } }, log }
 const STORE = "kit.agent-events";
@@ -59,7 +59,7 @@ export function diffMachines(was, list, now = Date.now()) {
   return { now: out, events };
 }
 // machine name -> since when it is offline (only those that are)
-export const downMachines = () => Object.fromEntries(Object.entries(shared(EVENTS)?.machines ?? {}).filter(([, v]) => v.down).map(([k, v]) => [k, v.since]));
+export const downMachines = () => Object.fromEntries(Object.entries(readShared(EVENTS)?.machines ?? {}).filter(([, v]) => v.down).map(([k, v]) => [k, v.since]));
 
 function load() {
   try { const d = JSON.parse(localGet(STORE) ?? "null"); if (d && Array.isArray(d.log)) return { last: d.last ?? null, log: d.log, savedAt: Date.now() }; } catch {}
@@ -68,13 +68,16 @@ function load() {
 
 // one look: what changed since the last one goes into the log; saved for the next start every SAVE_MS
 export function logTick(now = Date.now()) {
-  const st = shared(EVENTS) ?? load();
+  const cur = readShared(EVENTS), st = cur ?? load();
   const { last, events: ev } = diffEvents(st.last, agents(), terminals(), notesByAddr(shared(NOTE)), now);
   const ms = diffMachines(st.machines, machines?.() ?? [], now), events = [...ev, ...ms.events];
   const log = events.length ? [...st.log, ...events].filter((e) => now - e.at < KEEP_MS).slice(-MAX) : st.log;
   const save = now - (st.savedAt ?? 0) > SAVE_MS && (events.length || st.dirty);
   if (save) localSet(STORE, JSON.stringify({ last, log }));
-  setShared(EVENTS, { last, log, machines: ms.now, savedAt: save ? now : st.savedAt, dirty: !save && Boolean(events.length || st.dirty) });
+  const dirty = !save && Boolean(events.length || st.dirty);
+  // nothing new: no write, so the readers keep their copy (a write every 2 s made each of them read it all again)
+  if (cur && !events.length && !save && dirty === Boolean(st.dirty) && JSON.stringify(last) === JSON.stringify(st.last) && JSON.stringify(ms.now) === JSON.stringify(st.machines)) return;
+  writeShared(EVENTS, { last, log, machines: ms.now, savedAt: save ? now : st.savedAt, dirty });
 }
 
-export const eventLog = () => shared(EVENTS)?.log ?? load().log;
+export const eventLog = () => readShared(EVENTS)?.log ?? load().log;

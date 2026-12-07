@@ -18,7 +18,7 @@ const MOD = join(MODS, "kit");
 const mem = new Map();
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) } });
 const H = (globalThis.__H = {
-  store: {}, props: {}, layout: { id: "root", children: [] }, window: { platform: "macos" }, home: "/Users/amy",
+  store: {}, revFor: {}, props: {}, layout: { id: "root", children: [] }, window: { platform: "macos" }, home: "/Users/amy",
   calls: [], closed: [], answer: () => ({ code: 0, stdout: "", stderr: "" }), overlays: [], runs: [], notes: [], timeouts: [],
   texts: [], strings: [], panes: [], spaces: [], tasks: [], clicks: {}, lastId: null, files: null, writes: [],
   machines: [], hcAnswer: null, reads: [], clipboard: [], drags: [], afters: [], writeFail: null, colors: {},
@@ -71,7 +71,8 @@ globalThis.__stubs = {
     return r ?? { code: 0, stdout: JSON.stringify({ pid: 4242 }), stderr: "" };
   },
   run: (name, args) => { H.runs.push([name, args]); const e = H.runFail?.(name, args); if (e) throw e; return H.runAnswer?.(name, args); }, layout: () => H.layout,
-  shared: (k) => H.store[k], setShared: (k, v) => { H.store[k] = v; return null; }, props: () => H.props,
+  shared: (k) => (k.endsWith("#rev") && H.revFor[k] !== H.store[k.slice(0, -4)] ? undefined : H.store[k]),   // a value a test puts in H.store itself: its "#rev" (common.js readShared) no longer counts
+  setShared: (k, v) => { H.store[k] = v; if (!k.endsWith("#rev")) H.revFor[`${k}#rev`] = v; return null; }, props: () => H.props,
   // files: path -> text a test gives (others read as ""); writes: every [path, text, expected] written
   // (another machine's files are "<machine>:<path>" in H.files; with H.files, a file not in it is absent: null).
   // With H.files, as Herdr: a write whose expected isn't what is there is refused, and the text is stored as UTF-8
@@ -138,7 +139,7 @@ function logoPath(M, name) {
 const lists = (M, o) => { M.common.AGENT_LISTS.clear(); for (const [k, d] of Object.entries(o)) M.common.AGENT_LISTS.set(k, d); };
 function fresh() {
   M.common.AGENT_LISTS.clear();
-  H.store = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
+  H.store = {}; H.revFor = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
   H.layoutNames = null; H.focused = null;

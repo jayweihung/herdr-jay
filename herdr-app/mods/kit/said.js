@@ -10,7 +10,7 @@
 // works, once more when it stops. Nothing is guessed: a said file older than the stop says nothing (no hook there,
 // or not Claude Code).
 import { exec, hc, home, readTextFile, shared, setShared } from "herdr";
-import { isWindows, slash } from "./common.js";
+import { isWindows, slash, readShared, writeShared } from "./common.js";
 
 export const SAID = "kit.said.v1";   // address -> { at, text, asked, for, busy }
 export const SUBS = "kit.subs.v1";   // address -> { at, list, asked, for, busy }
@@ -494,7 +494,7 @@ export function saidTick(ags, terms, cx) {
           // what each running one does now comes in the same read (STEPS, as Claude Code's do)
           // done: what it said, from the same read (omp and Codex have no reply hook to write it)
           if (d?.said && a.status === "done") setShared(SAID, { ...(shared(SAID) ?? {}), [a.address]: { at: d.at, text: d.said, for: stop, asked: d.at, busy: false } });
-          if (d) setShared(STEPS, { ...(shared(STEPS) ?? {}), ...Object.fromEntries(Object.entries(d.steps).map(([id, text]) => [`${a.address}|${id}`, { at: d.at, text, asked: d.at, busy: false }])) });
+          if (d) writeShared(STEPS, { ...(readShared(STEPS) ?? {}), ...Object.fromEntries(Object.entries(d.steps).map(([id, text]) => [`${a.address}|${id}`, { at: d.at, text, asked: d.at, busy: false }])) });
           // omp: its background jobs, from the same read (as ps gives Claude Code's and Codex's)
           if (d && kind === "omp") setShared(BG, { ...(shared(BG) ?? {}), [a.address]: { at: d.at, jobs: d.jobs, asked: d.at, busy: false } });
           cx.notify();
@@ -503,19 +503,19 @@ export function saidTick(ags, terms, cx) {
     }
   }
   // the latest step of each running sub-agent (only while its agent is listed)
-  const steps = shared(STEPS) ?? {};
+  const steps = readShared(STEPS) ?? {};
   for (const a of ags ?? []) for (const x of subsNow(shared(SUBS), a.address, now, a.status === "working")) {
     const k = `${a.address}|${x.id}`, e = steps[k];
     if (x.done || !x.path || e?.busy || (e && now - e.asked < SUBS_MS)) continue;
-    setShared(STEPS, { ...(shared(STEPS) ?? {}), [k]: { ...(e ?? {}), asked: now, busy: true } });
+    writeShared(STEPS, { ...(readShared(STEPS) ?? {}), [k]: { ...(e ?? {}), asked: now, busy: true } });
     cx.spawn(async (cx) => {
       const d = await readStep(a.address, x.path).catch(() => null);
-      const st = shared(STEPS) ?? {}; setShared(STEPS, { ...st, [k]: { ...(st[k] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
+      const st = readShared(STEPS) ?? {}; writeShared(STEPS, { ...st, [k]: { ...(st[k] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
       cx.notify();
     });
   }
-  const keep = Object.fromEntries(Object.entries(shared(STEPS) ?? {}).filter(([k]) => live.has(k.slice(0, k.lastIndexOf("|")))));
-  if (Object.keys(keep).length !== Object.keys(shared(STEPS) ?? {}).length) setShared(STEPS, keep);
+  const keep = Object.fromEntries(Object.entries(readShared(STEPS) ?? {}).filter(([k]) => live.has(k.slice(0, k.lastIndexOf("|")))));
+  if (Object.keys(keep).length !== Object.keys(readShared(STEPS) ?? {}).length) writeShared(STEPS, keep);
   const busy = busyOf(ags, terms, shared(BG), shared(SUBS), now);
   if (JSON.stringify(busy) !== JSON.stringify(shared(BUSY) ?? {})) setShared(BUSY, busy);
 }

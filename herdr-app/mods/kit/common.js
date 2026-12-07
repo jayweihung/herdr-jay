@@ -9,6 +9,23 @@ import { toolOf, sendArgs, compactStep, changeOfArgs, syncKinds, reloadTargets, 
 import { offerRelaunch, agentName } from "./relaunch.js";
 
 // ---------- shared state (every copy sees it; it survives a restart, so nothing in it may stay "busy" forever) ----------
+// Big shared values (kit.machines, kit.events, kit.data, kit.steps) read on every render cost the App a copy each time
+// (mod_costs: MB per second). Their writers also put a tiny "<key>#rev"; a reader gets the whole value only when that
+// changed, else the copy it read last. Callers must not mutate what they get (spread it, as they all do).
+const REV = (k) => `${k}#rev`, MEMO = new Map();
+export function readShared(k) {
+  const r = shared(REV(k)), m = MEMO.get(k);
+  if (r != null && m && m.rev === r) return m.val;
+  const v = shared(k);
+  if (r != null) MEMO.set(k, { rev: r, val: v });
+  return v;
+}
+export function writeShared(k, v) {
+  setShared(k, v);
+  const r = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  setShared(REV(k), r);
+  MEMO.delete(k);   // read back once: the store's copy, not the caller's object
+}
 export const DATA = "kit.data.v2";             // the repository's data ({ at: 0 } = out of date: the panel loads it again)
 export const LOAD = "kit.load";                // { seq, at, done } the repository's load in progress; only the newest is kept
 export const BUSY = "kit.busy";                // { label, at, ttl, id, build } one kit action at a time; older than its ttl or another build's = finished
@@ -418,7 +435,7 @@ export async function loadNewest(load, data, fn) {
   setShared(load, { seq, at: Date.now(), done: false });
   let d;
   try { d = await fn(); } catch (e) { d = { error: `讀不到：${e?.message ?? e}`, at: Date.now() }; }
-  if ((shared(load)?.seq ?? 0) === seq) { setShared(data, d); setShared(load, { seq, at: Date.now(), done: true }); }
+  if ((shared(load)?.seq ?? 0) === seq) { writeShared(data, d); setShared(load, { seq, at: Date.now(), done: true }); }
   return d;
 }
 // a load of loadNewest under way (younger than ttl: one that never finished, the app quit, doesn't count)
@@ -426,7 +443,7 @@ export function loadingNow(load, ttl = 90000) { const l = shared(load); return B
 
 // after a change on a machine (null: this computer): the repository (this computer's) and every agent header there
 // are out of date
-export function markRepoStale() { const d = shared(DATA); if (d) setShared(DATA, { ...d, at: 0 }); }
+export function markRepoStale() { const d = readShared(DATA); if (d) writeShared(DATA, { ...d, at: 0 }); }
 export function markChanged(machine) {
   changedOn(machine);
   if (!machine) markRepoStale();

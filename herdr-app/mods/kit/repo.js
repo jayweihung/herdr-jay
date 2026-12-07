@@ -11,10 +11,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Editor, TextareaState, Textarea } from "gpui-base";
 import { theme, exec, run, layout, shared, setShared, window, readTextFile, writeTextFile, closeOverlay, openOverlay, appHome, notify, props as blockProps } from "herdr";
-import { DATA, LOAD, EDITORS, NODES, MSG, KIT_TAB, fs, mono, stop, slash, shortDir, clean, spin, waiting, find, textBlock, copyOnRight, btn, loadChanges, versionLabel, changesOpen, changesBox,
-  busyNow, dropStaleBusy, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, messageBox, problemCard, versionCard,
-  squeeze, newEditor, liveEditors, BUILD, PUSH_CHECK, checkProblems, checkLine, localGet, localSet, kitAction, loadNewest, loadingNow, isWindows, lockFrom, urlId, groupRows, collectedFrom, reloadAfter,
-  OUTDATED, OUTDATED_TTL, outdatedFrom, outdatedOf, outdatedDone, outdatedLater, outdatedRemind, ALLOW_ASK, devFile, asksFrom, allowAdd, askDrop, partsLine } from "./common.js";
+import { DATA, LOAD, EDITORS, NODES, MSG, KIT_TAB, fs, mono, stop, slash, shortDir, clean, spin, waiting, find, textBlock, copyOnRight, btn, loadChanges, versionLabel, changesOpen, changesBox, busyNow, dropStaleBusy, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, messageBox, problemCard, versionCard, squeeze, newEditor, liveEditors, BUILD, PUSH_CHECK, checkProblems, checkLine, localGet, localSet, kitAction, loadNewest, loadingNow, isWindows, lockFrom, urlId, groupRows, collectedFrom, reloadAfter, OUTDATED, OUTDATED_TTL, outdatedFrom, outdatedOf, outdatedDone, outdatedLater, outdatedRemind, ALLOW_ASK, devFile, asksFrom, allowAdd, askDrop, partsLine, readShared } from "./common.js";
 export { lockFrom, urlId, groupRows };
 import { layoutNeeds, moveIntoBar } from "./layout.js";
 import { machinesTab, loadMachines, machinesDue, machinesLoading, agoText } from "./machines.js";
@@ -109,7 +106,7 @@ export function unsentTick(cx, now = Date.now()) {
   if (!a) return checkApi(null, cx);
   if (!a.ok) return;
   setShared(UNSENT, { ...(shared(UNSENT) ?? {}), at: now });
-  const d = shared(DATA);
+  const d = readShared(DATA);
   if (d && !d.error && d.at > 0 && now - d.at < UNSENT_EVERY) return unsentTell(d);
   cx.spawn(async () => unsentTell(await loadNewest(LOAD, DATA, loadRepo)));
 }
@@ -283,7 +280,7 @@ export class Repo {
     this.paste = null;
   }
 
-  get data() { return shared(DATA) ?? null; }
+  get data() { return readShared(DATA) ?? null; }
   get busy() { return busyNow(); }
   get loading() { return loadingNow(LOAD, LOAD_TTL); }
   get msg() { return shared(MSG(this.where)) ?? null; }

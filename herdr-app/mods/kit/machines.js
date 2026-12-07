@@ -13,7 +13,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify } from "herdr";
-import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows } from "./common.js";
+import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared } from "./common.js";
 import { relaunchFromKit } from "./relaunch.js";
 
 export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, settingsError }
@@ -351,7 +351,7 @@ export const upgradeFor = (via) => UPGRADE[via === "cmd" ? "cmd" : "sh"];
 export const rowLabel = (r) => (r.here ? "這台電腦" : r.reported ? r.label : r.machine);
 
 // ---------- loading (only once the tab is shown; every row asked at once) ----------
-export function machinesData() { return shared(MACHINES) ?? null; }
+export function machinesData() { return readShared(MACHINES) ?? null; }
 export function machinesLoading() { const d = machinesData(); return Boolean(d && !d.done && Date.now() - (d.started ?? 0) < LOAD_TTL); }
 // due: never loaded, a load that never finished (Herdr quit meanwhile), or 10 minutes old
 export function machinesDue() { const d = machinesData(); return !machinesLoading() && (!d?.rows || !d.done || Date.now() - (d.at ?? 0) > STALE); }
@@ -416,7 +416,7 @@ export function refreshPending(cx, which = "all") {
   if (!d?.rows || pendBusy) return;
   pendBusy = true;
   const at = Date.now();
-  setShared(MACHINES, { ...d, pendHereAt: at, ...(which === "all" ? { pendAt: at } : {}) });
+  writeShared(MACHINES, { ...d, pendHereAt: at, ...(which === "all" ? { pendAt: at } : {}) });
   const seq = d.seq;
   cx.spawn(async (cx) => {
     try {
@@ -429,16 +429,16 @@ export function refreshPending(cx, which = "all") {
       }));
       const now = machinesData();
       if (now?.seq !== seq || !Object.keys(got).length) return;   // a full load started meanwhile: it has newer
-      setShared(MACHINES, { ...now, rows: (now.rows ?? []).map((r) => (r.key in got ? { ...r, ...got[r.key] } : r)) });
+      writeShared(MACHINES, { ...now, rows: (now.rows ?? []).map((r) => (r.key in got ? { ...r, ...got[r.key] } : r)) });
     } finally { pendBusy = false; cx.notify(); }
   });
 }
 
 export function loadMachines(cx) {
   const seq = (machinesData()?.seq ?? 0) + 1, started = Date.now();
-  setShared(MACHINES, { ...(machinesData() ?? {}), seq, started, done: false });
+  writeShared(MACHINES, { ...(machinesData() ?? {}), seq, started, done: false });
   const mine = () => machinesData()?.seq === seq;
-  const put = (f) => { if (mine()) setShared(MACHINES, f(machinesData())); };
+  const put = (f) => { if (mine()) writeShared(MACHINES, f(machinesData())); };
   cx.spawn(async (cx) => {
     const known = await knownMachines();
     const home = appHome(), settings = readSettings(await readTextFile(`${home}${sepOf(home)}${SETTINGS_FILE}`).catch(() => null));

@@ -491,9 +491,9 @@ pcall(function()
     local function at(x) return x.mtime.sec + (x.mtime.nsec or 0) / 1e9 end
     if not s or (prev and at(s) < at(prev)) then
       reasons[#reasons + 1] = "[Herdr 進度頁] 這一輪你做了事，但旁邊說明頁的進度（" .. file .. "）"
-        .. (s and "從上一輪到現在沒更新" or "還沒有") .. "。請先 mkdir -p 那個資料夾，再重寫整個檔："
-        .. '{"title","updated"（完整時間，例如 2026-11-16T17:10:00+08:00）,"waiting":[{"text","cmd"}] 真的在等使用者的事,'
-        .. '"doing":[{"text","project"}],"todo":[...],"done":[{"text","project","date"}] 做完的留著}。'
+        .. (s and "從上一輪到現在沒更新" or "還沒有") .. "。請跑 kit note --page \"<剛做了什麼；下一步>\"："
+        .. "kit 會從你卡上的行動產生整頁（在做、等誰、做完的）。待辦和在等的事寫成卡上的行動（kit task act），"
+        .. "不要手寫 status.json：手寫的 kit 就不再更新，卡和說明頁會變兩份清單。"
         .. "這一輪的進度沒變的話，直接結束就好（這個提醒只出現一次）。"
     end
   end

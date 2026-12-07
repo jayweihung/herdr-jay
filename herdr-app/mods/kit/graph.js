@@ -592,12 +592,15 @@ export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer
 // a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js).
 // One to sign (kit api 1.34's sign): 要按指紋 by them; Windows has no herdr-sign: no buttons, where to answer it
 export function answerBox(t, z, p, text, onAnswer) {
-  const row = h_flex().gap(4).flex_wrap().items_center();
-  if (p.sign && isWindows()) return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN)));
+  return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(answerRow(t, z, p, onAnswer).flex_wrap());
+}
+// its buttons in one row (a pane's header puts them beside the question: header.js)
+export function answerRow(t, z, p, onAnswer) {
+  const row = h_flex().gap(4).items_center();
+  if (p.sign && isWindows()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { tiny: true, on: (cx) => onAnswer(p, c, cx) }));
-  row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { tiny: true, on: (cx) => onAnswer(p, SELF, cx) }));
-  return v_flex().flex_1().min_w(0).gap(3).child(div().child(text)).child(row);
+  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { tiny: true, on: (cx) => onAnswer(p, SELF, cx) }));
 }
 
 // under the drawing: the selected card's lines in words (or how to read the drawing)

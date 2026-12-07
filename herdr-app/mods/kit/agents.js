@@ -149,6 +149,23 @@ function publishWaiting() {
   if (key(next) !== key(was)) setShared("agents.waiting", next);
 }
 
+// the owner's answer (等你同意's buttons here, in 辦公室 and on a pane's header): kit records it and sends it to the agent
+// that asked, on the machine it waits on; kit's words in AGENTS_MSG. owner holds the kit.busy while it runs (owner.mine)
+export function answerPending(owner, p, text, cx) {
+  if (p.sign) {   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
+    owner.mine = takeBusy("回答", 2 * 60000 + SIGN_WAIT);
+    if (!owner.mine) return;
+    setShared(AGENTS_MSG, { ok: true, plain: true, label: "回答", text: "請按指紋…", at: Date.now() }); cx.notify();
+    cx.spawn(async (cx) => {
+      try { setShared(AGENTS_MSG, { ...(await signAnswer(p, text, p.host ?? null)), plain: true, label: "回答", at: Date.now() }); }
+      finally { giveBusy(owner.mine); owner.mine = null; refreshPending(cx); cx.notify(); }
+    });
+    return;
+  }
+  kitAction(owner, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
+    okText: `已回答：${text}`, after: (cx) => refreshPending(cx) });
+}
+
 export class Agents {
   constructor(role) { this.role = role; }
 
@@ -461,21 +478,7 @@ export class Agents {
       .when(Boolean(this.sel), (el) => el.child(this.dmBox(t, z, g)));
   }
 
-  // the owner's answer (等你同意's buttons): kit records it and sends it to the agent that asked, on the machine it waits on
-  answer(p, text, cx) {
-    if (p.sign) {   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
-      this.mine = takeBusy("回答", 2 * 60000 + SIGN_WAIT);
-      if (!this.mine) return;
-      setShared(AGENTS_MSG, { ok: true, plain: true, label: "回答", text: "請按指紋…", at: Date.now() }); cx.notify();
-      cx.spawn(async (cx) => {
-        try { setShared(AGENTS_MSG, { ...(await signAnswer(p, text, p.host ?? null)), plain: true, label: "回答", at: Date.now() }); }
-        finally { giveBusy(this.mine); this.mine = null; refreshPending(cx); cx.notify(); }
-      });
-      return;
-    }
-    kitAction(this, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
-      okText: `已回答：${text}`, after: (cx) => refreshPending(cx) });
-  }
+  answer(p, text, cx) { answerPending(this, p, text, cx); }
 
   // 任務 (tasks.js): here in 關係, and in 辦公室 (office.js), whose rows also answer their questions and whose open task
   // is drawn beside the list, not under its row (answers)

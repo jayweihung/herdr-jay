@@ -19,7 +19,11 @@ import { Agents, whoOf as askerOf } from "./agents.js";
 
 // the open dialog's overlay id (module code is shared by copies), so ⌘K shows or hides it
 const open = { say: null };
-export const openSay = () => (open.say ? closeOverlay(open.say) : openOverlay({ mod: "kit", props: { role: "office-say" }, kind: "dialog", width: 480, modal: false }));
+// from (a pane's header's 開成任務): { name, address } of the pane it came from, said with the sentence
+export function openSay(from = null) {
+  if (open.say) { closeOverlay(open.say); if (!from) return; }
+  openOverlay({ mod: "kit", props: { role: "office-say", ...(from ? { from } : {}) }, kind: "dialog", width: 480, modal: false });
+}
 export function officeKeys(cx) {
   cx.spawn(async (cx) => {
     for (;;) {
@@ -62,16 +66,19 @@ export class OfficeSay {
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());   // (as Herdr's prompt: the dialog may not take the keyboard at once)
     this.msg = null;
+    const f = props()?.from;
+    this.from = f && typeof f.address === "string" ? { address: f.address, name: typeof f.name === "string" ? f.name : f.address } : null;
     checkApi(null, cx);
   }
   async close() { if (open.say === this.overlay) open.say = null; }
+  // shortcut: the source goes in the sentence (kit office say has no --tab), so the supervisor reads which pane; a kit option would put it in the card's tab field
 
   send(cx) {
     const text = this.input.value().trim();
     if (!text || this.sending) return;
     this.sending = true; this.msg = null;
     cx.spawn(async (cx) => {
-      const r = await sayOffice(text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
+      const r = await sayOffice(this.from ? `${text}（來源：${this.from.name} ${this.from.address}）` : text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
       this.sending = false; this.msg = r;
       if (r.kept) this.input.set_value("");   // not kept: the text stays to send again
       if (r.ok) cx.timer.after(1500, () => closeOverlay(this.overlay));
@@ -84,7 +91,8 @@ export class OfficeSay {
     const t = theme(), z = fs(), a = apiState(null);
     const root = v_flex().id("kit-office-say").w_full().p(14).gap(8).bg(t.popover).text_size(z).text_color(t.foreground)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(this.overlay); cx.stop_propagation(); } })
-      .child(h_flex().items_center().child(div().flex_1().font_semibold().child("交給主管")).child(div().text_size(z - 2).text_color(t.dim).child("Esc")));
+      .child(h_flex().items_center().child(div().flex_1().font_semibold().child("交給主管")).child(div().text_size(z - 2).text_color(t.dim).child("Esc")))
+      .when(Boolean(this.from), (el) => el.child(div().truncate().text_size(z - 2).text_color(t.muted).child(`從 ${this.from.name}（${this.from.address}）開成任務`)));
     if (!a?.kind) return root.child(waiting(t, z - 1, "讀取中…"));
     if (!a.ok) return root.child(apiCard(t, z, a, null, "office"));
     if (!apiAtLeast(null, 31)) return root.child(div().text_size(z - 1).text_color(t.muted).child("這台 kit 要 0.26.0 才能交給主管"));

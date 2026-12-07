@@ -27,7 +27,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes, spaces, agents, terminals, props, run, theme, hc, shared, setShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window, home } from "herdr";
 import * as files from "fs/promises";
-import { collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_WANT, CTX, NOTE, LIMIT_SENT, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
+import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_WANT, CTX, NOTE, LIMIT_SENT, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
   copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
@@ -35,8 +35,11 @@ import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctx
 import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry } from "./relaunch.js";
 import { tabTick } from "./place.js";
-import { machinesData } from "./machines.js";
-import { paneTask, openTask, openNewTask, STATES, toOffice } from "./tasks.js";
+import { machinesData, pendingRows } from "./machines.js";
+import { paneTask, openTask, askText, STATES, toOffice } from "./tasks.js";
+import { answerable, answerRow } from "./graph.js";
+import { whoOf, answerPending } from "./agents.js";
+import { openSay } from "./office.js";
 
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
 const STALE = 60000, LOAD_TTL = 90000;   // look again after a minute; a load longer than this is taken as lost
@@ -556,13 +559,24 @@ export class Header {
       .child(div().min_w(0).truncate().text_color(t.foreground).child(x.private ? `#${x.id}（私人）` : `#${x.id} ${x.title}`))
       .child(div().flex_none().text_color(t.dim).child(STATES[x.state] ?? x.state));
   }
-  // 開成任務: an agent's terminal without a task; seen on hover like split / zoom (always laid out: nothing moves)
-  newTaskButton(t, p, pt, name, live) {
-    const b = div().id(`kit-newtask-${p.pane}`).flex_none().h(22).px(6).flex().items_center().rounded(6).border_1().border_color(t.border)
-      .text_size(11).text_color(t.dim).child("開成任務");
-    if (!live) return b.invisible();
-    return b.cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).tooltip("把這格在做的事開成一張任務")
-      .on_click((_e, cx) => { cx.stop_propagation(); openNewTask({ host: pt.host, term: p.terminal, address: agentOf(p)?.address ?? p.terminal, name }); });
+  // 開成任務 on every agent's pane: ⌘K's 交給主管 dialog (office.js), this pane said as where it came from
+  newTaskButton(t, p, name) {
+    return div().id(`kit-newtask-${p.pane}`).flex_none().h(22).px(6).flex().items_center().rounded(6).border_1().border_color(t.border)
+      .text_size(11).text_color(t.dim).child("開成任務")
+      .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).tooltip("交給主管開成任務（跟 ⌘K 一樣），記下是從這格來的")
+      .on_click((_e, cx) => { cx.stop_propagation(); openSay({ name, address: agentOf(p)?.address ?? p.terminal }); });
+  }
+  // what this pane's agent asks you (kit pending add, its agent found by its process: agents.js whoOf), in place of the
+  // folder: the first question and its buttons, answered as 辦公室's 等你 are (answerPending); kit's words after a click
+  // stay there a few seconds
+  askBar(t, p, asks, said) {
+    if (said) return div().flex_1().min_w(0).truncate().text_color(said.ok ? t.done : t.ansi1).child(String(said.text ?? "").split("\n")[0]);
+    const q = asks[0], text = askText(q);
+    return h_flex().flex_1().min_w(0).gap(6).items_center()
+      .child(div().flex_none().px(5).rounded(4).bg(t.blocked).text_size(10.5).font_semibold().text_color(t.background).child("問你"))
+      .child(div().id(`kit-ask-${p.pane}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text))
+      .child(answerRow(t, 13, q, (x, a, cx) => { this.answeredAt = Date.now(); answerPending(this, x, a, cx); }).flex_none())
+      .when(asks.length > 1, (el) => el.child(div().flex_none().text_color(t.dim).child(`還有 ${asks.length - 1} 題`)));
   }
 
   kitButton(t, p) {
@@ -593,6 +607,10 @@ export class Header {
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
     const pt = p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
+    const addr = agent ? agentOf(p)?.address ?? p.terminal : null;
+    const asks = addr ? pendingRows(machinesData()?.rows).filter((q) => answerable(q) && whoOf(q) === addr) : [];
+    const m = shared(AGENTS_MSG), said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
+    const asking = asks.length > 0 || Boolean(said);
     const ctxOn = agent && apiState(placeOf(p).machine)?.ok !== false, rl = p.terminal
       ? relaunchWords((shared(RELAUNCH) ?? {})[p.terminal], { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
     // the status in a small box of one width (a red "!" for Needs you, a dot when done, else nothing): the header never moves
@@ -613,14 +631,14 @@ export class Header {
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
+      .child(asking ? this.askBar(t, p, asks, said) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
       .when(Boolean(pt?.task), (el) => el.child(this.taskChip(t, p, pt)))
-      .when(Boolean(agent && pt && !pt.task), (el) => el.child(this.newTaskButton(t, p, pt, name, live)))
+      .when(agent, (el) => el.child(this.newTaskButton(t, p, name)))
       .when(agent && !rl && Boolean(shared(reloadKey(p.terminal))), (el) => el.child(div().flex_none().text_color(t.dim)
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again
       .when(Boolean(rl && p.terminal), (el) => el.child(this.relaunchLabel(t, p, rl)))
-      .when(agent, (el) => el.child(this.kitButton(t, p)).when(ctxOn, (el) => el.child(this.contextChip(t, p))))
+      .when(agent && !asking, (el) => el.child(this.kitButton(t, p))).when(agent && ctxOn, (el) => el.child(this.contextChip(t, p)))
       .child(status)
       .child(buttons);
   }

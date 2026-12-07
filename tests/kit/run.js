@@ -1614,7 +1614,7 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   assert.doesNotMatch(out, /主管/); assert.ok(!H.clicks["kit-office-say"], "kit api 1.30: no box");
   localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
 });
-test("header (kit api 1.31): the task its terminal took (from the kept kit status, no kit call) as #N 標題 + state, a click opens it in a window (role task: kit task show / say there); 開成任務 on hover: kit task new -- <text>, hc asks that tab to take it; an older kit: nothing", async (M) => {
+test("header (kit api 1.31): the task its terminal took (from the kept kit status, no kit call) as #N 標題 + state, a click opens it in a window (role task: kit task show / say there); 開成任務 on every agent's pane: ⌘K's 交給主管 dialog with this pane as the source; role newtask: kit task new -- <text>, hc asks that tab to take it; an older kit: no chip", async (M) => {
   const { tasksOf } = M.machines, now = Date.now();
   fresh(); fakeKit({ api: "1.31" });
   const base = H.answer, made = [];
@@ -1638,7 +1638,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
   H.calls = [];
   let out = render(head);
-  assert.match(out, /#3 修 parser 的 bug\n在做/); assert.doesNotMatch(out, /開成任務/);
+  assert.match(out, /#3 修 parser 的 bug\n在做\n開成任務/, "開成任務 beside the task too");
   assert.equal(H.calls.length, 0, "render asks nothing");
   H.clicks["kit-task-chip-p1"]({}, cx);
   assert.deepEqual(H.overlays.at(-1), { kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host: null, id: 3 }, width: 420, height: 0.7 });
@@ -1663,15 +1663,14 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   assert.match(render(w), /記在任務 #3 了（送給 t1）/);
   H.clicks["kit-task-close"]({}, cx);
   assert.deepEqual(H.closed, ["o7"]);
-  // no task: 開成任務 on hover, a modal dialog
+  // 開成任務: there without a hover; ⌘K's dialog, told where it came from
   H.props = { role: "header", pane: "p2", terminal: "t2" };
   H.store["kit.machines.v1"] = rows("1.31", []);
-  head.part.hovered = false;
-  assert.ok(!H.clicks["kit-newtask-p2"] && render(head).includes("開成任務"), "laid out, not clickable until hovered");
-  head.part.hovered = true; render(head);
+  head.part.hovered = false; render(head);
   H.clicks["kit-newtask-p2"]({}, cx);
-  assert.deepEqual(H.overlays.at(-1), { kind: "dialog", modal: true, mod: "kit", props: { role: "newtask", host: null, term: "t2", address: "t2", name: "Claude Code" }, width: 420, height: 170 });
-  const d = view(M, { ...H.overlays.at(-1).props, overlay: "o8" });
+  assert.deepEqual(H.overlays.at(-1), { mod: "kit", props: { role: "office-say", from: { name: "Claude Code", address: "t2" } }, kind: "dialog", width: 480, modal: false });
+  // role newtask (kit task new, then that tab asked to take it)
+  const d = view(M, { role: "newtask", host: null, term: "t2", address: "t2", name: "Claude Code", overlay: "o8" });
   assert.match(render(d), /把 Claude Code 在做的事開成任務/);
   H.calls = []; H.overlays = []; H.closed = [];
   d.part.input.set_value("-修 CI 紅燈"); H.clicks["kit-newtask-ok"]({}, cx); await settle();
@@ -1695,7 +1694,27 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   // an older kit: the header as before
   H.store["kit.machines.v1"] = rows("1.30", [card({ id: 3, title: "修 parser 的 bug", tabs: ["t2"] })]);
   out = render(head);
-  assert.doesNotMatch(out, /#3|開成任務/);
+  assert.doesNotMatch(out, /#3/);
+});
+test("header: what this pane's agent asks you (kit pending add, its agent found by its process) in place of the folder, with its buttons, answered as 辦公室's are (kit pending answer there); kit's words for a moment; another pane's ask: not there", async (M) => {
+  fresh(); fakeKit({ api: "1.31" });
+  const ask = { kind: "owner", id: "up", what: "要你同意：升級 core", since: Date.now() - 60000, machine: "q", pid: 42, choices: ["升", "先不要"] };
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [ask], tasks: [] }] };
+  H.store["kit.who.v1"] = { "|42": { address: "t1", at: Date.now() } };
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }];
+  H.panes = [{ pane: "p1", terminal: "t1", tab: "tab1", cwd: "/x/proj", status: "blocked", program: { agent: true, name: "Claude Code" }, app: "claude-code" },
+    { pane: "p2", terminal: "t2", tab: "tab1", cwd: "/x/other", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" }];
+  H.agents = [{ pane: "p1", address: "t1", status: "blocked" }, { pane: "p2", address: "t2", status: "idle" }];
+  const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
+  let out = render(head);
+  assert.match(out, /問你\n升級 core\n升\n先不要\n你自己決定/); assert.doesNotMatch(out, /proj/, "the question in place of the folder");
+  H.calls = [];
+  H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("pending").map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [[null, ["pending", "answer", "up", "--json", "--", "升"]]]);
+  assert.match(render(head), /已回答：升/);
+  const other = view(M, { role: "header", pane: "p2", terminal: "t2" }); await settle();
+  out = render(other);
+  assert.doesNotMatch(out, /升級 core/); assert.match(out, /other/);
 });
 test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: the Agents button)", async (M) => {
   fresh(); fakeKit({ api: "1.31" });
@@ -1732,6 +1751,12 @@ test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: t
   // ⌘K again while it is open: closed
   H.commands = ["office"]; view(M, { role: "agents-toggle" }); await settle();
   assert.deepEqual(H.closed, ["o1"]); await d.close(cx);
+  // opened from a pane's 開成任務: the pane said in the dialog and with the sentence
+  const fromPane = view(M, { role: "office-say", overlay: "o2", from: { name: "Claude Code", address: "box/t2" } }); await settle();
+  assert.match(render(fromPane), /從 Claude Code（box\/t2）開成任務/);
+  fromPane.part.input.set_value("修登入頁"); H.clicks["kit-office-send"]({}, cx); await settle();
+  assert.deepEqual(said.pop(), ["office", "say", "--json", "--", "修登入頁（來源：Claude Code box/t2）"]);
+  await fromPane.close(cx);
   // an older kit: says so, no line
   fresh(); fakeKit({ api: "1.30" });
   const old = view(M, { role: "office-say", overlay: "o1" }); await settle();

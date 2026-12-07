@@ -143,16 +143,20 @@ export function officeRow(rows) {
 //                                                                  choices, kit api 1.27: the answers it offers;
 //                                                                  task, kit api 1.29: the task card it is for;
 //                                                                  sign, kit api 1.34: answered only with a fingerprint)
+//                                                                  say, in, blocking, kit api 1.55: the words to type and where;
+//                                                                  卡住上線 (kept first, before the 20 are cut)
 // since: Unix ms. Another kind: said by its what.
 export function pendingOf(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 20).filter((p) => p && typeof p === "object").map((p) => ({
+  const all = list.filter((p) => p && typeof p === "object");
+  return [...all.filter((p) => p.blocking === true), ...all.filter((p) => p.blocking !== true)].slice(0, 20).map((p) => ({
     kind: str(p.kind, 20) ?? "?", what: str(p.what, 300), name: str(p.name, 100), commits: count(p.commits),
     since: Number.isFinite(p.since) && p.since > 0 ? p.since : null, machine: str(p.machine, 64), id: str(p.id, 100),
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],
     head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
     sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
+    say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true,
   })).filter((p) => p.what || p.name);
 }
 // one line of a task card's talk (kit task show's thread, kit status's last), each field checked; null: not one

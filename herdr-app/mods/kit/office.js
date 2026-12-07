@@ -657,12 +657,14 @@ export class Office extends Agents {
       // a click on the row (not its buttons, which keep their click) puts the keyboard here, on this question
       .on_mouse_down("left", (_e, cx) => { this.pick = { key: hk, armed: null }; try { this.keys?.focus(); } catch {} cx.notify(); })
       .child(h_flex().gap(8).items_start()
-        .child(div().pt(7).flex_none().child(dotEl(fresh ? t.blocked : t.dim)))
+        .child(div().pt(7).flex_none().child(dotEl(p.blocking ? t.ansi1 : fresh ? t.blocked : t.dim)))
         .child(div().flex_1().min_w(0).text_size(S.body).line_height(1.45).child(p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p)))
         .child(div().flex_none().text_size(S.small).text_color(t.dim).child(p.since ? agoText(p.since, D.now) : "")))
       .when(Boolean(sub), (el) => el.child(h_flex().id(`kit-office-ask-sub-${key}`).pl(16).text_size(S.small).text_color(t.muted)
         .when(Boolean(task), (r) => r.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(task, cx)))
         .child(div().truncate().child(sub))))
+      // kit api 1.55: the words to type, and where (a permission only you can give)
+      .when(Boolean(p.say), (el) => el.child(div().pl(16).text_size(S.small).text_color(t.accent).child(`${p.in ? `到 ${p.in} ` : ""}打：${p.say}`)))
       .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)))
       .when(Boolean(typed), (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
       .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));
@@ -787,13 +789,15 @@ export class Office extends Agents {
     if (!mine.length) box.child(this.quiet(t, S, "沒有要你按的"));
     const age = (p) => D.now - (p.since ?? D.now);
     const keyed = this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
-    const groups = [["24 小時內", mine.filter((p) => age(p) <= DAY)], ["3 天內", mine.filter((p) => age(p) > DAY && age(p) <= 3 * DAY)], ["更早", mine.filter((p) => age(p) > 3 * DAY)]];
+    const calm = mine.filter((p) => !p.blocking);   // 卡住上線 (kit pending add --blocking) first, the rest by age
+    const groups = [["卡住上線", mine.filter((p) => p.blocking)], ["24 小時內", calm.filter((p) => age(p) <= DAY)], ["3 天內", calm.filter((p) => age(p) > DAY && age(p) <= 3 * DAY)], ["更早", calm.filter((p) => age(p) > 3 * DAY)]];
     for (const [label, list] of groups) {
       if (!list.length) continue;
       const old = label === "更早", open = !old || folded.oldAsks === false;
       box.child(h_flex().id(`kit-office-asks-${old ? "old" : label}`).h(28).px(S.pad).gap(8).flex_none().items_center().text_size(S.small).text_color(t.dim)
         .when(old, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { folded.oldAsks = open; cx.notify(); })
           .child(div().child(open ? "▾" : "▸")))
+        .when(label === "卡住上線", (el) => el.text_color(t.ansi1))
         .child(div().child(old ? "更早（超過 3 天）" : label)).child(div().font_family(mono()).text_size(S.meta).child(String(list.length))));
       if (open) for (const p of list) { keyed.push(p); box.child(this.askRow(t, S, D, p)); }
     }

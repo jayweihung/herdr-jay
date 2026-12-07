@@ -438,13 +438,21 @@ pcall(function()
                 wants[id] = nil
               else
                 if not wants[id] then order[#order + 1] = id end
-                wants[id] = { at = n, addr = addr, name = name, first = first, reach = reach }
+                wants[id] = { at = n, addr = addr, name = name, first = first, reach = reach, card = first:match("#(%d+)%]") }
               end
             end
           end
         end
       end
       for _, cmd in ipairs(commands(rec)) do
+        -- answered on the card instead: kit task say N --to <it>, or kit task say N --kind reply on the card its message named
+        for card, args in cmd:gmatch("kit task say%s+(%d+)([^&|;\n]*)") do
+          local to = args:match("%-%-to[%s=]+[\"']?([^%s\"']+)")
+          local tid = to and (to:match("([^/]+)$") or "")
+          for id, m in pairs(wants) do
+            if n > m.at and ((tid and (tid == id or to == m.name)) or (not to and args:find("%-%-kind[%s=]+reply") and m.card == card)) then wants[id] = nil end
+          end
+        end
         -- every hc send in it (one line may hold several: hc send a … && hc send b …), past its options
         local pos = 1
         while true do

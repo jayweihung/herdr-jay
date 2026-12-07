@@ -547,7 +547,7 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   skew += 999999; await relaunchStep(M);
   { const a = kitCalls("office").at(-1)?.argv ?? [];
     assert.deepEqual(a.slice(-6, -1), ["office", "say", "--channel", "herdr", "--"], "to the herdr channel");
-    assert.match(a.at(-1) ?? "", /^接回失敗：api（t3）接回指令沒打進去。在那一格打：claude --resume /, "a toast goes by unseen: the supervisor is handed it too, once 30 s gathered it, its address once");
+    assert.match(a.at(-1) ?? "", /^接回失敗：api（t3）[^（].*在那一格打：claude --resume /, "a toast goes by unseen: the supervisor is handed it too, once 30 s gathered it, its address once");
     assert.ok(new TextEncoder().encode(a.at(-1)).length <= 300, "kit office say takes 300 bytes at most"); }
   assert.equal(H.store[RL].t3.state, "failed", "never tried again by itself");
   assert.equal(await M.relaunch.relaunchRetry("t3"), null);

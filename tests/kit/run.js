@@ -643,6 +643,13 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3.stop, boss()], ["feedback", before], "the same tab, the same reason: not handed to the boss again");
   assert.equal(M.context.feedbackMenu("❯ Not now\n  Send feedback"), true); assert.equal(M.context.feedbackMenu("❯ "), false);
+  // Herdr restarted mid-relaunch: on the feedback menu 等你選 (#94); elsewhere 接不回 as before
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: "old" } };
+  skew += 1501; await relaunchStep(M); await settle();
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.stop], ["failed", "feedback"], "Herdr restarted, its menu up: 等你選");
+  H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: "old" } };
+  t.screen = "─\n❯ \n─"; skew += 1501; await relaunchStep(M); await settle();
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.stop, H.store[RL].t3.why], ["failed", undefined, "Herdr 重開了，做到一半停下來"]);
   // its shell in front (a prompt that looks like one: ❯ ), no status: still 接不回, never counted back (t1h, #91)
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };
   t.front = "shell"; t.screen = "─\n❯ \n─"; skew += 3001; await relaunchStep(M); skew += 7001; await relaunchStep(M);

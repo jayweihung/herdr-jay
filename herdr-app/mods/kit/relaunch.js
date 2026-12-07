@@ -306,7 +306,10 @@ export function relaunchTick(now = Date.now()) {
     const a = list.find((x) => x.address === addr), status = a ? statusOf(a) : null;
     // one half done when Herdr (or this mod) started again: never carried on by itself
     if (["status", "quitting", "starting"].includes(e.state) && e.build !== BUILD) {
-      put(addr, e.state === "status" ? skip(e, "Herdr 重開了") : failed(addr, e, "Herdr 重開了，做到一半停下來", e.cmd ?? byHand(e)));
+      if (e.state === "status") { put(addr, skip(e, "Herdr 重開了")); continue; }
+      // its screen first: stopped on the feedback menu it is 等你選, not 重試 (#94)
+      const lock = now + 30000; put(addr, { ...e, lock });
+      screen(addr).then((s) => { if (all()[addr]?.lock === lock) put(addr, feedbackMenu(s) ? stopped(addr, e) : failed(addr, e, "Herdr 重開了，做到一半停下來", e.cmd ?? byHand(e))); });
       continue;
     }
     if (e.state === "queued" || e.state === "done") {

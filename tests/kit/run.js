@@ -1452,7 +1452,7 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
         { at: now - 4 * MIN, kind: "act", agent: "dev", tab: "t7", text: "上線", extra: null }, { at: now - 3 * MIN, kind: "actdone", agent: "dev", tab: "t7", text: "寫測試", extra: null },
         { at: now - 2 * MIN, kind: "notice", agent: null, tab: null, text: "行動 #3 可以開始了", extra: null },
         { at: now - 2 * MIN, kind: "meet", agent: "dev", tab: "t7", text: "parser 怎麼拆", extra: "dev,ops" }, { at: now - MIN, kind: "meetend", agent: "ops", tab: "t8", text: "先修再上線", extra: null }, ...talk] }), stderr: "" };
-    if (a[0] === "task" && a[1] === "say") { talk.push({ at: Date.now(), kind: "reply", agent: null, tab: null, text: a[a.indexOf("--") + 1], extra: null }); return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t7"] }), stderr: "" }; }
+    if (a[0] === "task" && a[1] === "say") { talk.push({ at: Date.now(), kind: "reply", agent: null, tab: null, text: a[a.indexOf("--") + 1], extra: "dev", answered: false }); return { code: 0, stdout: JSON.stringify({ id: 3, kind: "reply", sent: true, to: ["t7"], asked: "dev" }), stderr: "" }; }
     return base(argv, on);
   };
   H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
@@ -1498,13 +1498,16 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "say", "3", "--json", "--", "記得補測試"]]]);
   assert.ok(kitCalls("task").some((c) => c.argv.includes("show")), "the card read again");
   out = render(v);
-  assert.match(out, /記在任務 #3 了（送給 t7）/); assert.match(out, /記得補測試/);
+  assert.match(out, /記在任務 #3 了，送給 dev 了，等 dev 回/, "kit api 1.45: whom it waits for"); assert.match(out, /記得補測試/);
+  assert.match(out, /記得補測試\n● 已送給 dev · 等回覆/, "your line not answered yet: under it, whom it went to");
   // the open card read again every 5 s: an answer someone wrote meanwhile shows without a click; one read at a time
   const again = timers.filter((f) => f.ms === 5000).at(-1);
   talk.push({ at: Date.now(), kind: "reply", agent: "boss", tab: "t4", text: "主管回了", extra: null });
+  talk[0].answered = true;   // kit: an agent said one after it
   H.calls = []; again(cx); again(cx); await settle();
   assert.equal(kitCalls("task").filter((c) => c.argv.includes("show")).length, 1, "read again once, not twice at a time");
-  assert.match(render(v), /主管回了/, "the answer shows on the open card");
+  out = render(v);
+  assert.match(out, /主管回了/, "the answer shows on the open card"); assert.doesNotMatch(out, /等回覆/, "answered: the wait is gone");
   H.clicks["kit-task-m:srv#3"]({}, cx);
   assert.doesNotMatch(render(v), /記得補測試/, "a second click closes it");
   H.calls = []; again(cx); await settle();

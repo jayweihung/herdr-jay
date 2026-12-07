@@ -135,7 +135,9 @@ export function pendingOf(list) {
 export function lineOf(x) {
   if (!x || typeof x !== "object" || Array.isArray(x)) return null;
   return { at: ms(x.at), kind: str(x.kind, 20) ?? "?", agent: str(x.agent, 64), tab: str(x.tab, 64),
-    text: typeof x.text === "string" ? x.text.slice(0, 600) : "", extra: str(x.extra, 100) };
+    text: typeof x.text === "string" ? x.text.slice(0, 600) : "", extra: str(x.extra, 100),
+    // kit api 1.45: a line the owner said, answered yet (an agent said one on the card after it); null: not the owner's, or an older kit
+    answered: typeof x.answered === "boolean" ? x.answered : null };
 }
 // a task card's acts (kit api 1.30): [{ k, text, agent, after: [k], done, at, wait }], each checked; none (an older kit, a
 // private card): []; wait (kit api 1.40): waitOf

@@ -42,7 +42,9 @@ export async function showTask(task) {
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
     goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts: actsOf(d.acts), meets: meetsOf(d.meets),
-    thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [] };
+    thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [],
+    // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
+    asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null };
 }
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
 // 任務 message, like 傳話's)
@@ -50,6 +52,9 @@ export async function sayTask(task, text) {
   const j = kitJson(await kit(["task", "say", String(task.id), "--json", "--", text], SAY_TTL, task.host), "kit task say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const to = Array.isArray(j.data.to) ? j.data.to.filter((x) => typeof x === "string") : [];
+  const asked = typeof j.data.asked === "string" && j.data.asked ? j.data.asked : null;   // kit api 1.45: whom it waits for
+  if (asked) return j.data.sent === false ? { ok: false, kept: true, text: `記在任務 #${task.id} 了，但沒送到 ${asked}` }
+    : { ok: true, kept: true, text: `記在任務 #${task.id} 了，送給 ${asked} 了，等 ${asked} 回` };
   return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${to.length ? `（送給 ${to.join("、")}）` : ""}` };
 }
 
@@ -204,9 +209,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .when(d.thread.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${d.thread.length}）`,
         { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
     if (!d.thread.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
-    // the talk as messages: a face, the name and when, the line under it; the same one again: the line only
+    // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
+    // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
     lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: whoOf(l), at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
-      body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted })));
+      body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
+      sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
   }
   if (input) v.child(h_flex().pt(4).gap(8).items_center()
     .child(Input.new(input).flex_1().h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground))

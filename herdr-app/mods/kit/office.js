@@ -299,7 +299,8 @@ export class Office extends Agents {
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
     nameOfficePanes(); this.liveNow();
-    cx.timer.every(2000, (cx) => { nameOfficePanes(); this.liveNow(); this.wantedCard(cx); cx.notify(); });
+    // a window not in front (Windows: minimised, behind) skips it: no redraw while nobody looks (win-build's ask)
+    cx.timer.every(2000, (cx) => { if (!moving()) return; nameOfficePanes(); this.liveNow(); this.wantedCard(cx); cx.notify(); });
   }
   tick(cx) {
     // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once

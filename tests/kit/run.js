@@ -1376,13 +1376,14 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   H.agents = [ag("t9", "idle")]; H.terminals = [{ address: "t9", status_ms: Date.now() - 60000 }];
   const own = (id, choices) => [{ kind: "owner", id, what: `要你同意：${id}`, since: Date.now() - 60000, machine: "q", choices }];
   H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [
-    { key: "m:srv", machine: "srv", state: "ok", api: "1.27", pending: [...own("up", ["升", "先不要"]), ...own("allow-lib", ["放行"]), { kind: "sign", name: "lib", what: "等核准" }] },
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.27", pending: [...own("up", ["升", "先不要"]), ...own("allow-lib", ["放行"]), { kind: "sign", name: "lib", what: "等核准" },
+      { kind: "owner", id: "key", what: "要你做：換一把新 key", since: Date.now() - 60000, machine: "q", choices: ["我去換"] }] },
     { key: "here", machine: null, here: true, state: "ok", api: "1.26", pending: own("old", ["好"]) }] };
   localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
   const v = view(M, { role: "agents" }); await settle();
   render(v);
   const answers = Object.keys(H.clicks).filter((k) => k.startsWith("kit-graph-answer-")).sort();
-  assert.deepEqual(answers, ["kit-graph-answer-up-0", "kit-graph-answer-up-1", "kit-graph-answer-up-self"], "only the 1.27 owner item, not 放行, a signature or an older kit");
+  assert.deepEqual(answers, ["kit-graph-answer-key-0", "kit-graph-answer-up-0", "kit-graph-answer-up-1", "kit-graph-answer-up-self"], "only the 1.27 owner item, not 放行, a signature or an older kit; a 要你做 has no 你自己決定");
   H.calls = [];
   H.clicks["kit-graph-answer-up-1"]({}, cx); await settle();
   const c = kitCalls("pending");

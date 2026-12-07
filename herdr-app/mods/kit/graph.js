@@ -596,12 +596,16 @@ export function answerBox(t, z, p, text, onAnswer, opts = {}) {
 }
 // its buttons in one row (a pane's header puts them beside the question: header.js). roomy: 辦公室's (28 tall; the
 // choice that says 建議 a faint fill, the others a hairline, 你自己決定 words only)
+// 你自己決定 only where the agent can decide: a 要你做 (only you can: a key, a password, typing in that cell) has none,
+// as a press there answers nothing (two such answers were pressed by mistake on 12/07)
+export const selfOk = (p) => !/^要你(做|親口)/.test(String(p?.what ?? ""));
 export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
   const row = h_flex().gap(roomy ? 8 : 4).items_center();
   if (p.sign && isWindows()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
   const look = (c) => (!roomy ? { tiny: true } : { roomy: true, kind: /建議/.test(c) ? "suggest" : "outline" });
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { ...look(c), on: (cx) => onAnswer(p, c, cx) }));
+  if (!selfOk(p)) return row;
   return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { ...(roomy ? { roomy: true, kind: "text" } : { tiny: true }), on: (cx) => onAnswer(p, SELF, cx) }));
 }
 

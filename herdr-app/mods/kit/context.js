@@ -318,7 +318,13 @@ export function questionOn(text) {
   for (let i = at; i >= 0; i--) if (/[?？]$/.test(lines[i])) return lines[i];
   return "";
 }
-// One relaunch per agent (shared kit.relaunch.v1: address -> { state, at, tool, name, what, id?, cmd?, sent?, menu?, esc?, why?, question?,
+// a Claude that stopped telling Herdr its status (#86) has no status to wait for: its screen waits when the last prompt
+// line (❯) is empty and nothing says "esc to interrupt" (it works). A question's "❯ 1. Yes" is not empty: it doesn't wait
+export function screenWaits(text) {
+  const s = String(text ?? ""), p = s.split("\n").map((l) => l.replace(/[│┃]/g, "").trim()).filter((l) => l.startsWith("❯")).pop();
+  return p != null && p.slice(1).trim() === "" && !/esc to interrupt/i.test(s);
+}
+// One relaunch per agent (shared kit.relaunch.v1: address -> { state, at, tool, name, what, silent?, id?, cmd?, sent?, menu?, esc?, why?, question?,
 // lock?, build? }), stepped by any header's tick (relaunch.js). -> what to do now:
 //   queued:   "begin" once it waits (idle or done), no work of its own runs and nobody types in it; "timeout" after 30 min
 //   status:   (Codex) "read" its /status for the id; "fail" after 15 s
@@ -329,6 +335,7 @@ export function questionOn(text) {
 //             the shell is back (the answer closed it)
 //   done:     "clear" after 8 s (the header says 已接回 until then)
 //   failed:   "clear" once the program runs again (someone typed the line), else it stays (the header: 接不回)
+// silent: a Claude without a status (relaunch.js silentTick): f.status is "idle" when its screen waits (screenWaits); back, it is done once a status shows (60 s)
 // f: { status, busy, typing, shell (null: not asked) }. Locked (another copy is at it): null
 export const RELAUNCH_QUEUED = 1800000, RELAUNCH_DONE = 8000;
 export function relaunchStep(e, f, now = Date.now()) {
@@ -346,7 +353,7 @@ export function relaunchStep(e, f, now = Date.now()) {
     case "starting":
       if (since > 60000 || (f?.shell && since > 10000)) return "fail";
       if (f?.shell === false && e.tool === "codex" && !e.esc) return since >= 2000 ? "menu" : null;   // its update menu first
-      if (f?.shell === false && waits) return "check";
+      if (f?.shell === false && (waits || (e.silent && f.status))) return "check";   // silent: any status is the success
       return f?.shell === false && since >= 3000 && f.status !== "working" ? "look" : null;
     case "asking":
       if (f?.shell) return "fail";
@@ -361,8 +368,8 @@ export function relaunchStep(e, f, now = Date.now()) {
 export function relaunchWords(e, f = {}) {
   if (!e?.state) return null;
   if (e.state === "queued" && f.typing && (f.status === "idle" || f.status === "done"))
-    return { text: "你在這格：切到別格就重開接回", level: "dim", tip: `kit 改了${e.what ?? ""}：你可能正在這格打字，先等；切到別格（或別的程式）就自動關掉再接回同一個對話` };
-  if (e.state === "queued") return { text: "等它停下來就重開接回", level: "dim", tip: `kit 改了${e.what ?? ""}：等它這一輪做完，自動關掉再接回同一個對話` };
+    return { text: "你在這格：切到別格就重開接回", level: "dim", tip: `${e.silent ? "它 10 分鐘以上沒回報狀態" : `kit 改了${e.what ?? ""}`}：你可能正在這格打字，先等；切到別格（或別的程式）就自動關掉再接回同一個對話` };
+  if (e.state === "queued") return { text: "等它停下來就重開接回", level: "dim", tip: `${e.silent ? "它 10 分鐘以上沒回報狀態" : `kit 改了${e.what ?? ""}`}：等它這一輪做完，自動關掉再接回同一個對話` };
   if (e.state === "asking") return { text: "接回了，在等你回答它的問題", level: "ask", tip: `${e.question ? `它問：${e.question}\n` : ""}在這格回答後就好了（不會替你回答）` };
   if (e.state === "done") return { text: "已接回", level: "ok", tip: "已接回同一個對話" };
   if (e.state === "failed") return { text: "接不回", level: "bad",

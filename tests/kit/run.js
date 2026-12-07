@@ -569,6 +569,56 @@ test("自動重開接回 (relaunch.js): to the supervisor, several tabs in one l
   assert.ok(!five.includes("--resume") && enc(five) <= 300 && /自動重開有 5 格接不回：agent-0（t0）/.test(five), five);
   assert.ok(enc(many) <= 300 && /…等 \d+ 格。到各格按標題列「接不回」重試$/.test(many), many);
 });
+test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 minutes is closed and resumed: waits on its screen, done once a status shows, else 接不回 to the supervisor", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH, X = M.context, MIN = 60000, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);
+  assert.deepEqual(["❯ ", "──\n❯ \n──\n  Opus", "❯ 寫到一半", "✻ Working… (esc to interrupt)\n❯ ", "", "Do you trust?\n❯ 1. Yes"].map(X.screenWaits), [true, true, false, false, false, false]);
+  const claude = (address, x = {}) => ({ address, state: "live", status: null, title: "api", foreground: { pid: 50, argv: ["claude"], name: "2.1.337" }, ...x });
+  H.agents = [{ address: "t3", app: "zsh", status: null, tab_name: "api" }, { address: "t4", app: "claude-code", status: "idle" }];
+  H.terminals = [claude("t3"), claude("t4"), claude("box/t5"), claude("t6", { foreground: { pid: 51, argv: ["-zsh"] } })];
+  t.screen = "";
+  await relaunchStep(M);
+  assert.equal(H.store[RL], undefined, "not at once");
+  skew += 9 * MIN; await relaunchStep(M);
+  assert.equal(H.store[RL], undefined, "not before 10 minutes");
+  skew += MIN + 1; await relaunchStep(M);
+  assert.deepEqual(Object.keys(H.store[RL]), ["t3"], "only the one here with claude in front and no status");
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.silent, H.store[RL].t3.what, H.store[RL].t3.name], ["queued", true, "狀態回報", "api（t3）"]);
+  // no status to wait for: its screen. A draft, at work, you in that pane: nothing typed
+  for (const [screen, focus] of [["❯ 寫到一半", null], ["✻ Working… (esc to interrupt)\n❯ ", null], ["❯ ", { terminal: "t3" }]]) {
+    t.screen = screen; H.focused = focus; skew += 5001; await relaunchStep(M);
+    assert.deepEqual(t.sent, [], screen);
+  }
+  H.focused = null; t.screen = "──\n❯ \n──"; skew += 5001; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"]);
+  skew += 1600; await relaunchStep(M);
+  t.front = "shell"; t.screen = `Resume this session with:\nclaude --resume ${SID}\n% `; await relaunchStep(M);
+  assert.deepEqual([t.sent.at(-1), H.store[RL].t3.state], [["send", `env -u CLAUDE_CODE_CHILD_SESSION claude --resume ${SID}`], "starting"]);
+  t.front = "tool"; t.screen = "❯ "; await relaunchStep(M);
+  assert.equal(H.store[RL].t3.state, "starting", "back, but no status yet");
+  H.agents[0].status = "working"; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.state, H.notes.at(-1).body], ["done", "api（t3） 已接回同一個對話，又會回報狀態了"], "any status: it reports again");
+  skew += 31000; await relaunchStep(M); await settle();
+  assert.match(kitCalls("office").at(-1)?.argv.at(-1) ?? "", /^api（t3）：Claude 沒回報狀態 10 分鐘以上，自動重開接回同一個對話/, "the supervisor is told as it starts");
+  // a status, then silent again: queued once more after 10 minutes; while queued a status shows: forgotten
+  H.agents[0].status = null; t.screen = ""; skew += 8001 + MIN; await relaunchStep(M);
+  skew += 10 * MIN + 1; await relaunchStep(M);
+  assert.equal(H.store[RL].t3.state, "queued");
+  H.agents[0].status = "idle"; skew += 5001; await relaunchStep(M);
+  assert.equal(H.store[RL].t3, undefined);
+  // back, but no status within 60 s: 接不回, handed to the supervisor; not queued again while it stays silent
+  H.agents[0].status = null;
+  H.store[RL] = { t3: { state: "starting", silent: true, at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "狀態回報", id: SID, cmd: "c", build: M.common.BUILD } };
+  skew += 60001; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.why, H.notes.at(-1).title], ["failed", "接回後 60 秒還是沒回報狀態", "接不回"]);
+  skew += 31000; await relaunchStep(M); await settle();
+  assert.match(kitCalls("office").at(-1)?.argv.at(-1) ?? "", /^接回失敗：api（t3）接回後 60 秒還是沒回報狀態。在那一格打：c/);
+  skew += 20 * MIN; await relaunchStep(M); skew += 20 * MIN; await relaunchStep(M);
+  assert.equal(H.store[RL].t3.state, "failed", "never a second try by itself");
+  // to the supervisor with a failure in the same 30 s: not all 接不回
+  assert.equal(M.relaunch.bossText([{ who: "a（t1）", why: "Claude 沒回報狀態，自動重開接回", info: true }, { who: "b（t2）", why: "接回指令沒打進去" }]),
+    "自動重開 2 格：a（t1） Claude 沒回報狀態，自動重開接回、b（t2） 接回指令沒打進去。接不回的到各格按標題列「接不回」重試");
+});
 test("自動重開接回 (relaunch.js): a question after it came back (Claude's CLAUDE.md imports) is not answered: 在等你回答 and a notice; done once its prompt shows", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("claude");

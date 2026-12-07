@@ -13,10 +13,10 @@
 // is resumed through kit open (context.js tabResume), so it keeps its own copy.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
+import { agents, terminals, focused, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
 import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit } from "./common.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
-  resumeFailed, updateMenu, questionOn, relaunchStep, compactKey, compactLive, reloadKey } from "./context.js";
+  resumeFailed, updateMenu, questionOn, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
 // it ends), Claude's "session <sessions/<pid>.json>" and "transcript" (its conversation file is there and not empty),
@@ -87,7 +87,7 @@ function queue(x) {
     if (e.state === "queued") put(x.address, { ...e, what: [...new Set([...e.what.split("、"), ...x.what.split("、")])].join("、") });
     return;
   }
-  put(x.address, { state: "queued", at: Date.now(), tool: x.tool, name: x.name, what: x.what });
+  put(x.address, { state: "queued", at: Date.now(), tool: x.tool, name: x.name, what: x.what, ...(x.silent ? { silent: true } : {}) });
 }
 // After a kit change (common.js reloadAfter): the agents it needs closed and opened again (list: [{ address, tool, name,
 // what }]). Each is looked at first (relaunchFacts: one kit run started, one the phone drives … is only told);
@@ -124,10 +124,40 @@ export async function relaunchFromKit(rows, machine) {
   }
 }
 
+// #86: a Claude that stopped telling Herdr its status (OSC 7501) shows as its shell (hc: agent zsh, no status): the Kit
+// panel hides it and sends to it go odd; closing it and resuming the same conversation fixes it. A live terminal here with
+// claude in front and no status for 10 minutes running is queued (silent: its screen says when it waits), once per
+// silence (seen again only after a status showed). Looked at once a minute (any copy); this computer only (another
+// machine's Herdr looks after its own). shared SILENT: { at, seen: address -> { since, queued? } }
+const SILENT = "kit.relaunch.silent", SILENT_EVERY = 60000, SILENT_FOR = 600000;
+const claudeInFront = (t) => { const fg = t?.foreground ?? {}, a0 = fg.argv?.[0];
+  return a0 ? /^claude(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()) : /^(claude|\d+\.\d+\.\d+)$/i.test(String(fg.name ?? "")); };
+// it speaks again (a status between two looks): a later silence counts from its start
+const unsee = (addr) => { const s = shared(SILENT); if (s?.seen?.[addr]) { const seen = { ...s.seen }; delete seen[addr]; setShared(SILENT, { ...s, seen }); } };
+function silentTick(now, list) {
+  const s = shared(SILENT);
+  if (now - (s?.at ?? 0) < SILENT_EVERY) return;
+  const seen = {};
+  let terms = [];
+  try { terms = isWindows() ? [] : terminals() ?? []; } catch {}
+  for (const t of terms) {
+    const addr = t?.address;
+    if (!addr || String(addr).includes("/") || (t.state ?? "live") !== "live" || t.status || !claudeInFront(t)) continue;
+    const a = list.find((x) => x.address === addr);
+    if (a?.status) continue;
+    const was = s?.seen?.[addr] ?? { since: now };
+    seen[addr] = was;
+    if (was.queued || now - was.since < SILENT_FOR || all()[addr]) continue;
+    queue({ address: addr, tool: "claude", name: a ? agentName(a) : `${t.title || "Claude"}（${addr}）`, what: "狀態回報", silent: true });
+    seen[addr] = { ...was, queued: true };
+  }
+  setShared(SILENT, { at: now, seen });
+}
+
 // ---------- the steps (relaunchStep says which; any header's tick walks them, one copy at a time per agent) ----------
 // not done, nothing touched: say why, forget it
 function skip(e, why) {
-  notify({ title: "沒有重開接回", level: "warning", timeout: 8000, body: `${e.name}：${why}。沒動它；要讀到新的${e.what}，自己關掉再接回${e.id ? `（${byHand(e)}）` : ""}` });
+  notify({ title: "沒有重開接回", level: "warning", timeout: 8000, body: `${e.name}：${why}。沒動它；${e.silent ? "要它再回報狀態" : `要讀到新的${e.what}`}，自己關掉再接回${e.id ? `（${byHand(e)}）` : ""}` });
   return null;
 }
 // closed, not back: the shell is there, the line to type is said (the header: 接不回, a click types it again)
@@ -150,7 +180,10 @@ function bossFlush(now) {
 // those cut off counted (等 N 格)
 export function bossText(it) {
   if (it.length === 1) return clip(it[0].line, 300);
-  const head = `自動重開有 ${it.length} 格接不回：`, tail = "。到各格按標題列「接不回」重試";
+  // info: not a failure (a silent Claude being closed and resumed, #86)
+  const bad = it.filter((x) => !x.info).length;
+  const head = bad === it.length ? `自動重開有 ${it.length} 格接不回：` : `自動重開 ${it.length} 格：`;
+  const tail = bad === it.length ? "。到各格按標題列「接不回」重試" : bad ? "。接不回的到各格按標題列「接不回」重試" : "";
   let body = "";
   for (let i = 0; i < it.length; i++) {
     const part = `${i ? "、" : ""}${it[i].who}${it[i].why ? ` ${it[i].why}` : ""}`, rest = it.length - i - 1;
@@ -197,6 +230,7 @@ const STEPS = {
     setShared(reloadKey(addr), null);   // what waited to be typed in: the resumed conversation reads it all anyway
     const first = e.tool === "codex" ? "/status" : QUIT_TEXT[e.tool];
     if (!(await send(addr, first))) return skip(e, `${first} 沒送出去`);
+    if (e.silent) tellBoss({ who: who(e, addr), why: "Claude 沒回報狀態，自動重開接回", line: `${who(e, addr)}：Claude 沒回報狀態 10 分鐘以上，自動重開接回同一個對話`, info: true });
     return { ...e, state: e.tool === "codex" ? "status" : "quitting", id: f.p.id, tab: await kitTab(addr), sent: Date.now(), build: BUILD, lock: 0 };
   },
   async read(addr, e) {   // Codex: its id from /status, then /quit
@@ -226,13 +260,15 @@ const STEPS = {
     const text = await screen(addr), q = questionOn(text);
     if (resumeFailed(text)) return failed(addr, e, "它說找不到這個對話", e.cmd);
     if (q != null) return asking(addr, e, q);
-    notify({ title: "已接回", level: "success", timeout: 5000, body: `${e.name} 已接回同一個對話，新的${e.what}已經可以用` });
+    if (e.silent) unsee(addr);
+    notify({ title: "已接回", level: "success", timeout: 5000, body: `${e.name} 已接回同一個對話，${e.silent ? "又會回報狀態了" : `新的${e.what}已經可以用`}` });
     return { state: "done", at: Date.now(), tool: e.tool, name: e.name, what: e.what };
   },
   fail(addr, e) {
     if (e.state === "status") return skip(e, "找不到 Codex 的對話 id");
     if (e.state === "quitting") return skip(e, `打了 ${QUIT_TEXT[e.tool]}，30 秒還沒關掉，不再動它（看一下那一格）`);
     if (e.state === "asking") return failed(addr, e, "回答它的問題後它關掉了", e.cmd);
+    if (e.silent && Date.now() - (e.sent ?? 0) > 60000) return failed(addr, e, "接回後 60 秒還是沒回報狀態", e.cmd);
     return failed(addr, e, "接回的程式沒有起來", e.cmd);
   },
 };
@@ -248,6 +284,7 @@ export function relaunchTick(now = Date.now()) {
   bossFlush(now);
   let list = [];
   try { list = agents() ?? []; } catch {}
+  silentTick(now, list);
   for (const [addr, e] of Object.entries(all())) {
     if (!e || (e.lock ?? 0) > now) continue;
     const a = list.find((x) => x.address === addr), status = a ? statusOf(a) : null;
@@ -257,7 +294,20 @@ export function relaunchTick(now = Date.now()) {
       continue;
     }
     if (e.state === "queued" || e.state === "done") {
-      const step = relaunchStep(e, { status, busy: compactLive(shared(compactKey(addr))), typing: Boolean(a?.focused) && window()?.active !== false }, now);
+      const typing = Boolean(a?.focused || focused()?.terminal === addr) && window()?.active !== false, busy = compactLive(shared(compactKey(addr)));
+      if (e.silent && e.state === "queued" && status) { put(addr, null); unsee(addr); continue; }   // it speaks again: nothing to do
+      // silent: no status to wait for; its screen says whether it waits (not read while you type there, nor past the 30 min)
+      if (e.silent && e.state === "queued" && !typing && now - (e.at ?? 0) <= RELAUNCH_QUEUED) {
+        const lock = now + 30000;
+        put(addr, { ...e, lock });
+        screen(addr).then((text) => {
+          if (all()[addr]?.lock !== lock) return;
+          const step = relaunchStep(e, { status: screenWaits(text) ? "idle" : null, busy, typing }, now);
+          if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: now + 5000 });
+        });
+        continue;
+      }
+      const step = relaunchStep(e, { status, busy, typing }, now);
       if (step) act(addr, e, step);
       continue;
     }

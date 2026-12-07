@@ -3133,6 +3133,22 @@ test("agent header: a tick doesn't start an agent's kit list / kit context again
   held.splice(0).forEach((f) => f()); await settle();
   assert.ok(H.store["kit.agent.data.v1"]?.["|/x|t1"], "its answer kept");
 });
+test("agent header: at most 2 kit lists run at once over every header (12 side by side held a busy Mac); the others start on a later tick", async (M) => {
+  fresh(); fakeKit();
+  const plain = H.answer, held = [];
+  H.answer = (argv, on) => (argv.slice(1)[0] === "list" ? new Promise((ok) => held.push(() => ok(plain(argv, on)))) : plain(argv, on));
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }];
+  H.panes = [1, 2, 3].map((n) => ({ pane: `p${n}`, terminal: `t${n}`, tab: "tab1", cwd: `/x${n}`, status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" }));
+  const wait = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+  const heads = [1, 2, 3].map((n) => { const hp = { role: "header", pane: `p${n}`, terminal: `t${n}` }; H.props = hp; return [view(M, hp), hp]; });
+  await wait();
+  for (const [h, hp] of heads) { H.props = hp; h.part.tick(cx); } await wait();
+  assert.equal(kitCalls("list").length, 2, "the third waits");
+  held.shift()(); await wait();
+  for (const [h, hp] of heads) { H.props = hp; skew += 10; h.part.tick(cx); } await wait();
+  assert.equal(kitCalls("list").length, 3, "one finished: the third starts");
+  held.splice(0).forEach((f) => f()); await settle();
+});
 test("agent popup: the 要重開才讀得到 window its own change opened isn't left under it (Herdr keeps windows under popups): the popup closes itself", async (M) => {
   fresh();
   const t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);

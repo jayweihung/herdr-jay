@@ -12,6 +12,9 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, settings, notify, appHome, readTextFile, writeTextFile, checking, exec, run, layout, shared, setShared, agents, terminals, focused, spaces, window, web, webCall, nextWebEvent, hc as herdrHc, props as blockProps } from "herdr";
 import * as fsp from "fs/promises";
 
+// a shared list read once (each shared() read copies the whole value out of Herdr)
+const arrOf = (v) => (Array.isArray(v) ? v : []);
+
 const TOGGLE = "trend-toggle", PANEL = "trend-panel";
 const JOB = "com.herdr-jay.trend";   // the launchd job that runs fetch.js (docs/trend.md)
 const TASK = "herdr-jay-trend";      // the same on Windows: a Task Scheduler task
@@ -838,11 +841,11 @@ export default class Trend extends View {
     if (!this.kitHasTrend()) { this.asked = { error: "kit 來源還沒有 trend agent（docs/trend.md「安裝」）" }; cx.notify(); return; }
     const id = `trend-${Date.now()}-${Math.random()}`, tool = this.openTool();
     const plain = { id: space.id, name: space.name ?? "", machine: space.machine ?? null, folder: space.folder ?? "" };
-    const asks = Array.isArray(shared(KIT_PLACE_ASK)) ? shared(KIT_PLACE_ASK) : [];
+    const asks = arrOf(shared(KIT_PLACE_ASK));
     setShared(KIT_PLACE_ASK, [...asks, { id, agent: "trend", space: plain, tool, label: "熱門面板", at: Date.now(), task: skillFor(text, tool) }]);
     this.asked = { opening: label, to: `trend（在 ${space.name || "這個 space"} 開一個）` };
     cx.timer.after(KIT_TAKEN_WAIT, (cx) => {
-      const left = Array.isArray(shared(KIT_PLACE_ASK)) ? shared(KIT_PLACE_ASK) : [];
+      const left = arrOf(shared(KIT_PLACE_ASK));
       if (!left.some((x) => x?.id === id)) return;
       setShared(KIT_PLACE_ASK, left.filter((x) => x?.id !== id));
       this.asked = { error: "Kit 面板沒有接手：版面裡要有 Kit 的按鈕（或從 Agents 面板把 trend 拖到 space）" };
@@ -880,7 +883,7 @@ export default class Trend extends View {
   // The tab-bar button: 熱門, how many topics you haven't seen, a ring while fetching, ! when the last run failed
   renderToggle() {
     const t = theme(), node = find(layout(), PANEL), on = node && !node.hidden;
-    const seen = new Set(Array.isArray(shared(SEEN)) ? shared(SEEN) : []);
+    const seen = new Set(arrOf(shared(SEEN)));
     const fresh = this.shown.filter((r) => !seen.has(r.topic)).length;
     const badge = this.running ? spin(12, t.muted)
       : this.failed ? div().text_color(t.ansi1).child("!")
@@ -1102,7 +1105,7 @@ export default class Trend extends View {
   // the 熱門 list: chips on top (全部, ⭐ 收藏, 升溫, 新進榜; your topics with ✕ and ＋ 加主題; the subjects; the sites),
   // an 排列 bar, then the cards: starred ones by where they were, each topic's, each subject's
   listHtml() {
-    const seen = new Set(Array.isArray(shared(SEEN)) ? shared(SEEN) : []), t = theme();
+    const seen = new Set(arrOf(shared(SEEN))), t = theme();
     const cats = this.listData?.cats ?? [], groups = new Map(cats.map((c) => [c, []]));
     for (const r of this.shown) (groups.get(r.cat) ?? groups.set(r.cat ?? "其他", []).get(r.cat ?? "其他")).push(r);
     const used = [...groups].filter(([, rows]) => rows.length), tops = [...this.topicRows];

@@ -19,6 +19,9 @@ import { run, notify, shared, setShared, agents, terminals, spaces, machines } f
 import { AGENTS_DATA, AGENTS_MSG, PLACE_ASK, kit, isWindows, busyNow, takeBusy, giveBusy, markChanged, apiAtLeast, apiState, askApi, tabList, TABS } from "./common.js";
 import { pickBot, botFile } from "./bots.js";
 
+// a shared list read once (each shared() read copies the whole value out of Herdr)
+const arrOf = (v) => (Array.isArray(v) ? v : []);
+
 export const PLACE_TTL = 180000;
 export const ASK_WAIT = 1500;    // a window's place no button took by then: the window runs it itself
 export const ASK_OLD = 10000;    // an ask older than this is dropped, never run (its window is long gone)
@@ -175,7 +178,7 @@ export function placeAgent(agent, space, tool, cx, label = "放到 space", owner
 }
 
 // the asks still waiting (younger than ASK_OLD); a JSON copy of the space: shared state keeps plain values
-const asksNow = () => (Array.isArray(shared(PLACE_ASK)) ? shared(PLACE_ASK) : []).filter((a) => a && Date.now() - (a.at ?? 0) < ASK_OLD);
+const asksNow = () => (arrOf(shared(PLACE_ASK))).filter((a) => a && Date.now() - (a.at ?? 0) < ASK_OLD);
 const plainSpace = (s) => ({ id: s.id, name: s.name ?? "", machine: s.machine ?? null, folder: s.folder ?? "", at: s.at ?? null });
 // take one ask off the list (only one copy gets it: copies run one at a time) -> the ask, or null when it is gone
 function takeAsk(id) {
@@ -203,7 +206,7 @@ export function requestPlace(agent, space, tool, cx, label = "放到 space", own
 // The tab-bar button (owner): start the places the Agents window handed over, one each time (the lock: one at a time)
 export function takeAsks(owner, cx) {
   const all = asksNow();
-  if (all.length !== (Array.isArray(shared(PLACE_ASK)) ? shared(PLACE_ASK).length : 0)) setShared(PLACE_ASK, all);   // drop old ones
+  if (all.length !== arrOf(shared(PLACE_ASK)).length) setShared(PLACE_ASK, all);   // drop old ones
   if (!all.length || busyNow()) return;
   const a = takeAsk(all[0].id);
   if (a) placeAgent(a.agent, a.space, a.tool, cx, a.label, owner, a.task ?? null);

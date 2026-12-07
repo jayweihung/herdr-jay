@@ -275,7 +275,7 @@ export function kitAction(owner, cx, { label, args, msg, ttl = 120000, machine =
       if (r.code === 0 && okText) setShared(msg, { ok: true, plain: true, label, text: [okText, clean(r.err ?? "")].filter(Boolean).join("\n"), at: Date.now() });
       else setShared(msg, { ok: r.code === 0, label, text: text || (r.code === 0 ? "完成" : `失敗（${r.code}）`), at: Date.now() });
       const line = r.code === 0 ? await reloadAfter(args, machine, before, did).catch(() => "") : "";
-      if (line) setShared(msg, { ...shared(msg), text: `${shared(msg)?.text ?? ""}\n${line}` });
+      if (line) { const m = shared(msg); setShared(msg, { ...m, text: `${m?.text ?? ""}\n${line}` }); }
     } finally {
       giveBusy(owner.mine);
       owner.mine = null;

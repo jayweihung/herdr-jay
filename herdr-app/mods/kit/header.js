@@ -42,7 +42,8 @@ import { whoOf, answerPending } from "./agents.js";
 import { openSay } from "./office.js";
 
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
-const STALE = 60000, LOAD_TTL = 90000;   // look again after a minute; a load longer than this is taken as lost
+const STALE = 300000, LOAD_TTL = 90000;   // look again after 5 minutes (a kit change or ⟳ asks at once); a load longer than this is taken as lost
+const AT_ONCE = 2;   // kit lists running at once over every header: 12 side by side held a busy Mac at load 170
 // loads this version of the mod still runs ("list|key" / "ctx|key" -> started): a slow one (a busy machine) isn't taken
 // as lost while it runs, so a tick doesn't start the same asks again beside it
 const RUNNING = new Map();
@@ -362,13 +363,14 @@ export class Header {
     if (!api.ok) return;
     this.tickContext(p, cx);
     this.tickLimit(p, cx);
-    const c = (shared(AGENT_CACHE) ?? {})[w.key], want = (shared(AGENT_WANT) ?? {})[w.key] ?? 0;
+    const cache = shared(AGENT_CACHE) ?? {}, c = cache[w.key], want = (shared(AGENT_WANT) ?? {})[w.key] ?? 0;
     // a load under way that started before a change (the popup's own add / rm, ⟳, the popup opened again) is out of date:
     // a new one starts at once and only the newest is kept (else a slow or lost one held the popup's list and spinner)
     if (underWay(`list|${w.key}`, c) && (c.started ?? 0) > want) return;
     if (c && !c.busy && Date.now() - c.at < STALE && (c.started ?? 0) > want) return;
     const started = Date.now();
-    setShared(AGENT_CACHE, { ...pruned(shared(AGENT_CACHE)), [w.key]: { ...summary(null), ...(c ?? {}), busy: true, started } });
+    if (Object.values(cache).filter((x) => x?.busy && started - (x.started ?? 0) < LOAD_TTL).length >= AT_ONCE) return;   // the next tick tries again
+    setShared(AGENT_CACHE, { ...pruned(cache), [w.key]: { ...summary(null), ...(c ?? {}), busy: true, started } });
     cx.spawn(async (cx) => {
       let d;
       try { d = await running(`list|${w.key}`, started, loadAgent(w.machine, p.cwd, p.terminal, toolOf(p.app, p.program?.key))); }

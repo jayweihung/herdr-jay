@@ -478,7 +478,7 @@ export function saidTick(ags, terms, cx) {
       setShared(BG, { ...(shared(BG) ?? {}), [a.address]: { ...(b ?? {}), asked: now, busy: true } });
       cx.spawn(async (cx) => {
         const d = await readBg(a.address, kind).catch(() => null);
-        setShared(BG, { ...(shared(BG) ?? {}), [a.address]: { ...((shared(BG) ?? {})[a.address] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
+        const bg = shared(BG) ?? {}; setShared(BG, { ...bg, [a.address]: { ...(bg[a.address] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
         cx.notify();
       });
     }
@@ -510,7 +510,7 @@ export function saidTick(ags, terms, cx) {
     setShared(STEPS, { ...(shared(STEPS) ?? {}), [k]: { ...(e ?? {}), asked: now, busy: true } });
     cx.spawn(async (cx) => {
       const d = await readStep(a.address, x.path).catch(() => null);
-      setShared(STEPS, { ...(shared(STEPS) ?? {}), [k]: { ...((shared(STEPS) ?? {})[k] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
+      const st = shared(STEPS) ?? {}; setShared(STEPS, { ...st, [k]: { ...(st[k] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
       cx.notify();
     });
   }

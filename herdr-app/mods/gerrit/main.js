@@ -12,6 +12,9 @@ import * as fsp from "fs/promises";
 import process from "process";
 import { reviewMethods } from "./review.js";
 
+// a shared list read once (each shared() read copies the whole value out of Herdr)
+const arrOf = (v) => (Array.isArray(v) ? v : []);
+
 const TOGGLE = "gerrit-toggle", PANEL = "gerrit-panel";
 const SHIPPED = ["main", "terminals", "win98"]; // Herdr's own layouts: read-only, so moving clones one first
 const PROMPTS_KEY = "gerrit.prompts.v1"; // presets edited in the panel (✎), over gerrit.json and the built-in ones
@@ -340,7 +343,7 @@ export default class Gerrit extends View {
       this.reviewDraftedTick(cx); // nvim's comments saved as drafts: the open change shows them
       if (!this.polls()) {
         // Redraw when the polling copy shares something new.
-        const k = `${shared(DATA)?.at}|${shared(DATA)?.err}|${this.busy}|${JSON.stringify(shared(SAFE_CFG))}`;
+        const sd = shared(DATA), k = `${sd?.at}|${sd?.err}|${this.busy}|${JSON.stringify(shared(SAFE_CFG))}`;
         if (k !== this.drawn) { this.drawn = k; cx.notify(); }
         return;
       }
@@ -572,7 +575,7 @@ export default class Gerrit extends View {
     // forgotten when its terminal is gone (a terminal just opened is there before its agent reports a status)
     let terms = [];
     try { terms = (terminals() ?? []).map((t) => t?.address); } catch {}
-    const known = Array.isArray(shared(AGENTS_KEY)) ? shared(AGENTS_KEY) : [];
+    const known = arrOf(shared(AGENTS_KEY));
     const live = known.filter((a) => terms.includes(a) || all.some((x) => x.address === a));
     if (live.length !== known.length) setShared(AGENTS_KEY, live);
     const kit = this.kitAgents(all);
@@ -689,12 +692,12 @@ export default class Gerrit extends View {
     if (this.kitHasGerrit()) {
       const id = `gerrit-${Date.now()}-${Math.random()}`;
       const plain = { id: space.id, name: space.name ?? "", machine: space.machine ?? null, folder: space.folder ?? "" };
-      const asks = Array.isArray(shared(KIT_PLACE_ASK)) ? shared(KIT_PLACE_ASK) : [];
+      const asks = arrOf(shared(KIT_PLACE_ASK));
       const tool = this.openTool();
       setShared(KIT_PLACE_ASK, [...asks, { id, agent: "gerrit", space: plain, tool, label: "Gerrit 面板", at: Date.now(), task: skillFor(filled, tool, true) }]);
       this.ask = { opening: p.label, to: `gerrit（在 ${where} 開一個）` };
       cx.timer.after(KIT_TAKEN_WAIT, (cx) => {
-        const left = Array.isArray(shared(KIT_PLACE_ASK)) ? shared(KIT_PLACE_ASK) : [];
+        const left = arrOf(shared(KIT_PLACE_ASK));
         if (!left.some((x) => x?.id === id)) return;
         setShared(KIT_PLACE_ASK, left.filter((x) => x?.id !== id));
         this.ask = { error: "Kit 面板沒有接手：版面裡要有 Kit 的按鈕（或從 Kit 面板把 gerrit 拖到 space）" };
@@ -1365,7 +1368,7 @@ export default class Gerrit extends View {
     const btn = (id, label, fn) => div().id(id).h(28).px(10).flex().items_center().rounded(6).cursor_pointer().bg(t.raised).text_color(t.foreground)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(fn).child(withSpin(label, z - 2, t.muted));
     const inBar = Boolean(find(layout(), TOGGLE)) && !this.inTab;
-    const status = this.err ? `讀不到：${this.err}` : this.busy && !this.at ? "讀取中…" : this.at ? `更新於 ${ago(new Date(this.at).toISOString().replace("T", " ").replace("Z", ""))}${shared(DATA)?.version ? ` · Gerrit ${shared(DATA).version}` : ""}` : "";
+    const status = this.err ? `讀不到：${this.err}` : this.busy && !this.at ? "讀取中…" : this.at ? `更新於 ${ago(new Date(this.at).toISOString().replace("T", " ").replace("Z", ""))}${((v) => (v ? ` · Gerrit ${v}` : ""))(shared(DATA)?.version)}` : "";
     return v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().px(10).py(6).gap(6).items_center()
         .when(back, (el) => el.child(btn("back", "← 返回", (_e, cx) => this.goBack(cx))))

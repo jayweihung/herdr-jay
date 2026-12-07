@@ -128,8 +128,17 @@ function skip(e, why) {
   return null;
 }
 // closed, not back: the shell is there, the line to type is said (the header: 接不回, a click types it again)
-// a toast goes by unseen (12/7: five tabs stayed at their shell): the supervisor is handed it too, to get that tab back
-const tellBoss = (text) => { kit(["office", "say", text]).catch(() => {}); };
+// a toast goes by unseen (12/7: five tabs stayed at their shell): the supervisor is handed it too, to get that tab back.
+// Gathered for 30 s (shared, any copy) and said once: five tabs failing together are one card, not five (relaunchTick)
+const BOSS_Q = "kit.relaunch.boss", BOSS_WAIT = 30000;
+const tellBoss = (text) => { const q = shared(BOSS_Q); setShared(BOSS_Q, { at: q?.at ?? Date.now(), items: [...(q?.items ?? []), text] }); };
+function bossFlush(now) {
+  const q = shared(BOSS_Q);
+  if (!q?.items?.length || now - (q.at ?? 0) < BOSS_WAIT) return;
+  setShared(BOSS_Q, null);
+  const text = q.items.length === 1 ? q.items[0] : `自動重開有 ${q.items.length} 格出問題：${q.items.join("；")}`;
+  kit(["office", "say", text]).catch(() => {});
+}
 function failed(addr, e, why, cmd) {
   tellBoss(`接回失敗：${e.name}（${addr}）${why}。${cmd ? `在那一格打：${cmd}` : "請到那一格自己接回"}`);
   notify({ title: "接不回", level: "error", action: { name: "pane.focus", args: { terminal: addr } },
@@ -204,6 +213,7 @@ async function act(addr, e, step) {
 }
 // every relaunch's next step; from every header's tick (1.5 s)
 export function relaunchTick(now = Date.now()) {
+  bossFlush(now);
   let list = [];
   try { list = agents() ?? []; } catch {}
   for (const [addr, e] of Object.entries(all())) {

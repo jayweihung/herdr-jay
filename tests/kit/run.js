@@ -540,8 +540,9 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   assert.deepEqual(t.sent, [["send", "/exit"]]);
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.cmd, H.notes.at(-1).title], ["failed", `claude --resume ${SID}`, "接不回"]);
   await settle();
-  assert.match(kitCalls("office").at(-1)?.argv.slice(-1)[0] ?? "", /^接回失敗：api（t3）（t3）.*在那一格打：claude --resume /, "a toast goes by unseen: the supervisor is handed it too");
+  assert.equal(kitCalls("office").length, 0, "gathered 30 s first");
   skew += 999999; await relaunchStep(M);
+  assert.match(kitCalls("office").at(-1)?.argv.slice(-1)[0] ?? "", /^接回失敗：api（t3）（t3）.*在那一格打：claude --resume /, "a toast goes by unseen: the supervisor is handed it too, once 30 s gathered it");
   assert.equal(H.store[RL].t3.state, "failed", "never tried again by itself");
   assert.equal(await M.relaunch.relaunchRetry("t3"), null);
   assert.deepEqual([t.sent.at(-1), H.store[RL].t3.state], [["send", `claude --resume ${SID}`], "starting"]);

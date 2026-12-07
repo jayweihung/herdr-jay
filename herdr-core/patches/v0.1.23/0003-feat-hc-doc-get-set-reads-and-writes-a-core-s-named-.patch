@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 18:35:59 +0800
-Subject: [PATCH 03/33] feat: hc doc get|set reads and writes a core's named
+Subject: [PATCH 03/36] feat: hc doc get|set reads and writes a core's named
  JSON documents from a shell
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

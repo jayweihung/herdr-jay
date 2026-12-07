@@ -1,0 +1,526 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 15:21:29 +0800
+Subject: [PATCH 34/36] feat: queued sends can expire (--ttl); hc unqueue drops
+ sends still waiting
+
+An agent busy for half an hour got the reminders queued for it long after
+they mattered, one per turn, oldest first. hc send --queue --ttl <s> sets
+expires_ms on the entry; it is dropped unsent once past it (checked on every
+change and every 15 s), with the usual queued event. A send held because the
+agent was blocked gets no ttl.
+
+hc unqueue <terminal> [--key K] [--older <s>] (terminal.unqueue) drops the
+entries still waiting (state queued; sent ones stay) and returns {dropped}.
+It routes to other machines like send, and a machine that may send back here
+may also unqueue. Older cores ignore an unknown ttl field (no
+deny_unknown_fields), and the field is left out when not given. Schema,
+docs/commands.md and the changelog follow.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 24
+---
+ CHANGELOG.md                       |   5 ++
+ crates/herdr-core/src/api.rs       |  20 ++++-
+ crates/herdr-core/src/api/types.rs |  26 ++++++-
+ crates/herdr-core/src/cli.rs       |  10 ++-
+ crates/herdr-core/src/queue.rs     |  28 +++++--
+ crates/herdr-core/src/remote.rs    |   3 +
+ crates/herdr-core/src/terminals.rs |   3 +
+ crates/herdr-core/tests/queue.rs   |  38 ++++++++++
+ docs/commands.md                   |  18 +++++
+ schema/hc.openrpc.json             | 113 +++++++++++++++++++++++++++++
+ 10 files changed, 253 insertions(+), 11 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1d4899b..c851fd2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,10 @@
+ # herdr-core changelog
+ 
++## [Unreleased]
++
++### New
++- **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
++
+ ## [0.1.23] - 2026-12-01
+ 
+ ### New
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 26d277e..84541d2 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -114,6 +114,9 @@ methods! { Ctx<'_>;
+     "terminal.send" => terminal_send, SendParams => SendResult,
+         "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "not_agent", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
++    "terminal.unqueue" => terminal_unqueue, UnqueueParams => UnqueueResult,
++        "Drop sends still waiting to be typed in (`queue`, or held while blocked): only `key`'s, only those queued at least `older` seconds ago; neither drops them all. Sent ones stay.",
++        errors ["not_found", "machine_unknown", "invalid_params", "unavailable"];
+     "terminal.wait" => terminal_wait, WaitParams => crate::wait::WaitResult,
+         "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
+         errors ["not_found", "machine_unknown", "invalid_params", "needs_target", "config", "unavailable"];
+@@ -511,12 +514,20 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
+     })
+ }
+ 
++async fn terminal_unqueue(core: Ctx<'_>, p: UnqueueParams) -> Result<UnqueueResult, RpcError> {
++    let older = seconds(p.older)?;
++    let id = resolve(core, &p.terminal)?;
++    let before_ms = older.map(|d| now_ms().saturating_sub(d.as_millis() as u64));
++    Ok(UnqueueResult { dropped: core.unqueue(id, p.key.as_deref(), before_ms) })
++}
++
+ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcError> {
+     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
++    let ttl = seconds(p.ttl)?;
+     let id = resolve(core, &p.terminal)?;
+     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+-    let queued = |key: &str, force: bool| {
+-        core.queue_send(id, key, &text, force);
++    let queued = |key: &str, force: bool, expires_ms: Option<u64>| {
++        core.queue_send(id, key, &text, force, expires_ms);
+         let st = core.lock();
+         let t = st.reg.terminals.get(&id);
+         let status = t.and_then(|t| t.status.as_ref()).map(|s| s.state.clone());
+@@ -524,7 +535,8 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         SendResult { status, turn, started: None, wait: None, queued: true }
+     };
+     if p.queue {
+-        return Ok(queued(p.key.as_deref().unwrap_or("send"), p.force));
++        let expires_ms = ttl.map(|d| now_ms().saturating_add(d.as_millis() as u64));
++        return Ok(queued(p.key.as_deref().unwrap_or("send"), p.force, expires_ms));
+     }
+     let only_if = p.only_if.map(|w| word(&w));
+     let sent = match core.send(id, &text, p.force, only_if.as_deref()).await {
+@@ -532,7 +544,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         // was often not watching). Held until it stops instead, each under its own key so none replaces
+         // another; --if and --wait still refuse (they are about now), --force types now.
+         Err(e) if e.kind == "blocked" && only_if.is_none() && !p.wait => {
+-            return Ok(queued(&format!("send-{}", crate::runtime::now_ms()), false));
++            return Ok(queued(&format!("send-{}", crate::runtime::now_ms()), false, None));
+         }
+         r => r?,
+     };
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 2008dfc..2c8cc42 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -90,7 +90,7 @@ fn cli_seconds(s: &str) -> Result<f64, String> {
+ pub(super) fn seconds(s: Option<f64>) -> Result<Option<Duration>, RpcError> {
+     s.map(|s| {
+         Duration::try_from_secs_f64(s)
+-            .map_err(|_| RpcError::invalid_params(format!("timeout must be 0 or more seconds, not {s}")))
++            .map_err(|_| RpcError::invalid_params(format!("seconds must be 0 or more, not {s}")))
+     })
+     .transpose()
+ }
+@@ -521,6 +521,10 @@ pub struct SendParams {
+     #[arg(long, requires = "queue")]
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub key: Option<String>,
++    /// With queue: drop it if it is still not typed in after this many seconds.
++    #[arg(long, requires = "queue", value_parser = cli_seconds)]
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub ttl: Option<f64>,
+     /// With wait: seconds before it checks in (default: config, else 180).
+     #[arg(long, value_parser = cli_seconds)]
+     pub timeout: Option<f64>,
+@@ -530,6 +534,26 @@ pub struct SendParams {
+     pub caller: Option<String>,
+ }
+ 
++#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
++pub struct UnqueueParams {
++    /// The terminal: `t7`, a name, or `machine/t7`.
++    pub terminal: String,
++    /// Only the entry queued under this key.
++    #[arg(long)]
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub key: Option<String>,
++    /// Only entries queued at least this many seconds ago.
++    #[arg(long, value_parser = cli_seconds)]
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub older: Option<f64>,
++}
++
++#[derive(Serialize, JsonSchema)]
++pub struct UnqueueResult {
++    /// How many waiting entries went (none of them was typed in).
++    pub dropped: usize,
++}
++
+ #[derive(Serialize, JsonSchema)]
+ pub struct SendResult {
+     /// The program's status word when the text went in (null: it never said).
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 9a46ea3..57d39d8 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::api::{
+     AttachParams, ExecParams, InterruptParams, KeysParams, LabelParams, ListParams, PutParams, ReadParams, RunParams,
+-    SendParams, SubscribeParams, TerminalParams, WaitParams,
++    SendParams, SubscribeParams, TerminalParams, UnqueueParams, WaitParams,
+ };
+ use crate::client;
+ use crate::paths::Paths;
+@@ -63,6 +63,8 @@ enum Cmd {
+     Keep(crate::api::KeepParams),
+     /// Paste text into a terminal and press Enter (waits for a person's unfinished draft).
+     Send(SendParams),
++    /// Drop sends still waiting to go in (--queue, or held while it was blocked); no filter drops all.
++    Unqueue(UnqueueParams),
+     /// Wait for your children (--children any) or one terminal; a message to you also ends it.
+     Wait(WaitParams),
+     /// Press named keys (enter, esc, up, ctrl+c, alt+x, f5, a...).
+@@ -497,6 +499,11 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             let human = describe(&r);
+             Out { json: r, human }
+         }
++        Cmd::Unqueue(p) => {
++            let r = call("terminal.unqueue", to(&p))?;
++            let human = format!("dropped {}", r["dropped"]);
++            Out { json: r, human }
++        }
+         Cmd::Label(p) => {
+             let r = call("terminal.label", to(&p))?;
+             let human = describe(&r);
+@@ -851,6 +858,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
+     ("label", "terminal.label"),
+     ("keep", "terminal.keep"),
+     ("send", "terminal.send"),
++    ("unqueue", "terminal.unqueue"),
+     ("wait", "terminal.wait"),
+     ("keys", "terminal.keys"),
+     ("interrupt", "terminal.interrupt"),
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index ee56c13..8f451ee 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -11,8 +11,8 @@ use std::time::Duration;
+ const SENT_FOR: u64 = 10 * 60 * 1000;
+ 
+ impl Core {
+-    /// Queue `text` for `id` under `key`, replacing that key's earlier entry.
+-    pub fn queue_send(&self, id: u32, key: &str, text: &str, force: bool) {
++    /// Queue `text` for `id` under `key`, replacing that key's earlier entry; dropped unsent after `expires_ms`.
++    pub fn queue_send(&self, id: u32, key: &str, text: &str, force: bool, expires_ms: Option<u64>) {
+         let mut st = self.lock();
+         let Some(t) = st.reg.terminals.get_mut(&id) else { return };
+         t.queued.retain(|q| q.key != key);
+@@ -23,12 +23,28 @@ impl Core {
+             state: "queued".into(),
+             turn: None,
+             force,
++            expires_ms,
+         });
+         self.queued_changed(&mut st, id);
+         drop(st);
+         self.changed.notify_waiters();
+     }
+ 
++    /// Drop entries for `id` still waiting to be typed in: only `key`'s, only those queued by `before_ms`.
++    pub fn unqueue(&self, id: u32, key: Option<&str>, before_ms: Option<u64>) -> usize {
++        let mut st = self.lock();
++        let Some(t) = st.reg.terminals.get_mut(&id) else { return 0 };
++        let before = t.queued.len();
++        t.queued.retain(|q| {
++            q.state != "queued" || key.is_some_and(|k| q.key != k) || before_ms.is_some_and(|b| q.at_ms > b)
++        });
++        let dropped = before - t.queued.len();
++        if dropped > 0 {
++            self.queued_changed(&mut st, id);
++        }
++        dropped
++    }
++
+     fn queued_changed(&self, st: &mut crate::runtime::State, id: u32) {
+         let Some(t) = st.reg.terminals.get(&id) else { return };
+         let queued = serde_json::to_value(&t.queued).unwrap_or_default();
+@@ -59,7 +75,7 @@ impl Core {
+         }
+     }
+ 
+-    /// Entries to type in now, after dropping sent ones whose turn ended.
++    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl.
+     fn due(&self) -> Vec<(u32, String, String, bool)> {
+         let mut st = self.lock();
+         let now = now_ms();
+@@ -71,8 +87,10 @@ impl Core {
+             let before = t.queued.len();
+             let turn = t.turn;
+             t.queued.retain(|q| {
+-                q.state != "sent"
+-                    || (q.turn.is_some_and(|n| turn <= n) || busy) && now.saturating_sub(q.at_ms) < SENT_FOR
++                if q.state != "sent" {
++                    return q.expires_ms.is_none_or(|e| now < e); // stale by now: never typed in
++                }
++                (q.turn.is_some_and(|n| turn <= n) || busy) && now.saturating_sub(q.at_ms) < SENT_FOR
+             });
+             if t.queued.len() != before {
+                 touched.push(*id);
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index e586602..6edf5bd 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -695,6 +695,8 @@ pub(crate) fn calls_back(
+     reach: &[u32],
+ ) -> Result<u32, String> {
+     let Some(m) = m else { return Err(format!("{name} is no longer a machine here")) };
++    // taking back what it queued is part of sending
++    let method = if method == "terminal.unqueue" { "terminal.send" } else { method };
+     let named = target.filter(|t| method != "notes" && reach.contains(t));
+     let Some(id) = parent.or(named) else {
+         return Err(format!("{} may only reach the terminals here that started its own", m.name));
+@@ -882,6 +884,7 @@ const ON_A_TERMINAL: &[&str] = &[
+     "terminal.keep",
+     "terminal.read",
+     "terminal.send",
++    "terminal.unqueue",
+     "terminal.keys",
+     "terminal.interrupt",
+     "terminal.wait",
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 020c9e1..7ecf398 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -176,6 +176,9 @@ pub struct Queued {
+     /// Queued with `force`: typed in even with no agent in front.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub force: bool,
++    /// Dropped if still queued at this time (`--ttl`).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub expires_ms: Option<u64>,
+ }
+ 
+ /// Receivers a terminal remembers sending to; the oldest goes first.
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index e636353..c7b414a 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -33,3 +33,41 @@ fn a_queued_send_waits_until_work_stops_keeps_one_per_key_and_clears_when_its_tu
+     touch(&s, "b"); // the turn it started ends: the entry goes
+     wait_until("cleared", || get(&s, &t).get("queued").is_none());
+ }
++
++#[test]
++fn a_queued_send_past_its_ttl_is_dropped_and_never_typed_in() {
++    let s = session();
++    let body = "r state=working; w a; r state=done; IFS= read -r line; echo \"got $line\"; sleep 100";
++    let t = s.json(&["run", "--bg", "sh", "-c", &script(&s, body)])["address"].as_str().unwrap().to_string();
++    wait_until("working", || get(&s, &t)["status"]["state"] == "working");
++
++    s.json(&["send", "--force", "--queue", "--key", "nudge", "--ttl", "0.5", &t, "stale nudge"]);
++    assert!(get(&s, &t)["queued"][0]["expires_ms"].is_u64(), "{}", get(&s, &t));
++    std::thread::sleep(std::time::Duration::from_millis(1500));
++
++    touch(&s, "a"); // it stops working only after the ttl: the entry goes instead of the text
++    wait_until("dropped", || get(&s, &t).get("queued").is_none());
++    std::thread::sleep(std::time::Duration::from_millis(500));
++    assert!(!text(&s, &t).contains("got"), "an expired send never goes in");
++}
++
++#[test]
++fn unqueue_drops_waiting_sends_by_key_age_or_all() {
++    let s = session();
++    let t = s.json(&["run", "--bg", "sh", "-c", &script(&s, "r state=working; sleep 100")])["address"]
++        .as_str()
++        .unwrap()
++        .to_string();
++    wait_until("working", || get(&s, &t)["status"]["state"] == "working");
++    for key in ["a", "b", "c"] {
++        s.json(&["send", "--force", "--queue", "--key", key, &t, key]);
++    }
++
++    assert_eq!(s.json(&["unqueue", &t, "--key", "a"])["dropped"], 1);
++    let keys =
++        |s: &Session| get(s, &t)["queued"].as_array().map(|q| q.iter().map(|q| q["key"].clone()).collect::<Vec<_>>());
++    assert_eq!(keys(&s), Some(vec!["b".into(), "c".into()]));
++    assert_eq!(s.json(&["unqueue", &t, "--older", "3600"])["dropped"], 0, "none waited an hour");
++    assert_eq!(s.json(&["unqueue", &t])["dropped"], 2);
++    assert!(get(&s, &t).get("queued").is_none());
++}
+diff --git a/docs/commands.md b/docs/commands.md
+index 650dc0a..2a4cdb2 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -623,6 +623,7 @@ Options:
+       --wait               Then wait for the turn this send started
+       --queue              Don't type now: hold it until the program stops working, then type it (one per --key)
+       --key <KEY>          With queue: queuing the same key again replaces the earlier one (default: send)
++      --ttl <TTL>          With queue: drop it if it is still not typed in after this many seconds
+       --timeout <TIMEOUT>  With wait: seconds before it checks in (default: config, else 180)
+   -h, --help               Print help
+ ```
+@@ -710,6 +711,23 @@ Options:
+   -h, --help  Print help
+ ```
+ 
++## hc unqueue
++
++```text
++Drop sends still waiting to go in (--queue, or held while it was blocked); no filter drops all
++
++Usage: hc unqueue [OPTIONS] <TERMINAL>
++
++Arguments:
++  <TERMINAL>  The terminal: `t7`, a name, or `machine/t7`
++
++Options:
++      --json           JSON output even in a terminal
++      --key <KEY>      Only the entry queued under this key
++      --older <OLDER>  Only entries queued at least this many seconds ago
++  -h, --help           Print help
++```
++
+ ## hc update
+ 
+ ```text
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 31a4a3e..087dcea 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -994,6 +994,15 @@
+             "minimum": 0,
+             "type": "integer"
+           },
++          "expires_ms": {
++            "description": "Dropped if still queued at this time (`--ttl`).",
++            "format": "uint64",
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "force": {
+             "description": "Queued with `force`: typed in even with no agent in front.",
+             "type": "boolean"
+@@ -1964,6 +1973,20 @@
+         ],
+         "type": "object"
+       },
++      "UnqueueResult": {
++        "properties": {
++          "dropped": {
++            "description": "How many waiting entries went (none of them was typed in).",
++            "format": "uint",
++            "minimum": 0,
++            "type": "integer"
++          }
++        },
++        "required": [
++          "dropped"
++        ],
++        "type": "object"
++      },
+       "Wait": {
+         "properties": {
+           "at": {
+@@ -3304,6 +3327,19 @@
+             ]
+           }
+         },
++        {
++          "description": "With queue: drop it if it is still not typed in after this many seconds.",
++          "name": "ttl",
++          "required": false,
++          "schema": {
++            "description": "With queue: drop it if it is still not typed in after this many seconds.",
++            "format": "double",
++            "type": [
++              "number",
++              "null"
++            ]
++          }
++        },
+         {
+           "description": "Then wait for the turn this send started.",
+           "name": "wait",
+@@ -3322,6 +3358,83 @@
+         }
+       }
+     },
++    {
++      "description": "Drop sends still waiting to be typed in (`queue`, or held while blocked): only `key`'s, only those queued at least `older` seconds ago; neither drops them all. Sent ones stay.",
++      "errors": [
++        {
++          "code": -32000,
++          "data": {
++            "kind": "not_found"
++          },
++          "message": "not_found"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "machine_unknown"
++          },
++          "message": "machine_unknown"
++        },
++        {
++          "code": -32602,
++          "data": {
++            "kind": "invalid_params"
++          },
++          "message": "invalid_params"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "unavailable"
++          },
++          "message": "unavailable"
++        }
++      ],
++      "name": "terminal.unqueue",
++      "paramStructure": "by-name",
++      "params": [
++        {
++          "description": "Only the entry queued under this key.",
++          "name": "key",
++          "required": false,
++          "schema": {
++            "description": "Only the entry queued under this key.",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
++        {
++          "description": "Only entries queued at least this many seconds ago.",
++          "name": "older",
++          "required": false,
++          "schema": {
++            "description": "Only entries queued at least this many seconds ago.",
++            "format": "double",
++            "type": [
++              "number",
++              "null"
++            ]
++          }
++        },
++        {
++          "description": "The terminal: `t7`, a name, or `machine/t7`.",
++          "name": "terminal",
++          "required": true,
++          "schema": {
++            "description": "The terminal: `t7`, a name, or `machine/t7`.",
++            "type": "string"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/UnqueueResult"
++        }
++      }
++    },
+     {
+       "description": "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
+       "errors": [

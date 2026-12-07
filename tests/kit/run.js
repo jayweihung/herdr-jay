@@ -134,7 +134,10 @@ function logoPath(M, name) {
   const b = M.bots.pickBot(name);
   return `data/kit/bots/v${M.bots.BOT_VERSION}/${b.animal}${b.color ? `-${b.color}` : ""}.icon.svg`;
 }
+// the agents' whole kit lists (common.js AGENT_LISTS: module state, not shared), as a header keeps them
+const lists = (M, o) => { M.common.AGENT_LISTS.clear(); for (const [k, d] of Object.entries(o)) M.common.AGENT_LISTS.set(k, d); };
 function fresh() {
+  M.common.AGENT_LISTS.clear();
   H.store = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
@@ -354,7 +357,7 @@ test("reload: never to an agent run as another account (root: its header's kit l
   assert.deepEqual(M.context.reloadTargets([{ address: "t1", machine: null, cwd: "/p", tool: "claude", user: "root" }, { address: "t2", machine: null, cwd: "/p", tool: "omp", user: null }], null, null).map((x) => x.address), ["t2"]);
   H.agents = [{ address: "t1", app: "omp", status: "idle" }, { address: "t2", app: "omp", status: "working" }, { address: "box/t3", app: "omp", status: "idle" }, { address: "box/t4", app: "omp", status: "idle" }];
   H.terminals = H.agents.map((a) => ({ address: a.address, cwd: "/p" }));
-  H.store["kit.agent.data.v1"] = { "|/p|t1": { here: { user: "root" }, machine: null }, "|/p|t2": { here: { user: "root" }, machine: null }, "box|/p|t3": { here: { user: "root" }, machine: "box" }, "box|/p|t4": { here: {}, machine: "box" } };
+  H.store["kit.agent.data.v2"] = { "|/p|t1": { user: "root", machine: null }, "|/p|t2": { user: "root", machine: null }, "box|/p|t3": { user: "root", machine: "box" }, "box|/p|t4": { user: null, machine: "box" } };
   assert.equal(await M.common.reloadAfter(["add", "rule", "r"], null), "");
   assert.equal(await M.common.reloadAfter(["add", "mcp", "m"], "box"), "box/t4 已重新載入");
   assert.deepEqual(H.calls.filter((c) => c.argv[0] === "hc").map((c) => c.argv), [["hc", "send", "box/t4", "/reload-plugins"]]);
@@ -581,7 +584,7 @@ test("自動重開接回 (relaunch.js): only told for kit run, Windows, another 
   const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nkitrun\nsession {"sessionId":"${SID}","bridgeSessionId":"s1"}\ntranscript\n`);
   H.agents = [{ address: "t3", app: "claude-code", status: "idle" }, { address: "t4", app: "claude-code", status: "idle" }];
   H.terminals = H.agents.map((a) => ({ address: a.address, cwd: "/p" }));
-  H.store["kit.agent.data.v1"] = { "|/p|t4": { here: { user: "root" }, machine: null } };
+  H.store["kit.agent.data.v2"] = { "|/p|t4": { user: "root", machine: null } };
   assert.equal(await M.common.reloadAfter(["add", "mcp", "m"], null), "t3 要自己重開（kit run 開的要自己重開）", "root's t4: not even told (its kit is root's)");
   t.probe = `ok\nkitrun\nsession {"sessionId":"${SID}"}\ntranscript\n`;
   assert.equal(await M.common.reloadAfter(["add", "mcp", "m"], null), "t3 要自己重開（kit run 開的要自己重開）");
@@ -3086,7 +3089,7 @@ test("header: the 說明頁 button (agent-page installed) opens agent-page right
 test("agent popup (and its old name pane): shows what the header's kit list said; kit there too old: the card, nothing run", async (M) => {
   fresh(); fakeKit();
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [{ kind: "skill", name: "pdf", status: "used" }], here: { items: [] } } };
+  lists(M, { [target.key]: { items: [{ kind: "skill", name: "pdf", status: "used" }], here: { items: [] } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   for (const role of ["agent", "pane"]) {
     const v = view(M, { role, target }); await settle();
@@ -3102,7 +3105,7 @@ test("agent popup: an MCP whose pinned package is not installed: no 加到… un
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
   const pk = { kind: "npm", package: "rea-agents", version: "6.10.1", ok: false, had: false, install: "npm install --ignore-scripts", bad: "" };
   const mcp = (extra = {}) => ({ kind: "mcp", name: "rea", status: "unused", source: "lib", description: "d", packages: [pk], ...extra });
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [mcp()], here: { items: [] } } };
+  lists(M, { [target.key]: { items: [mcp()], here: { items: [] } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle();
   let shown = render(v);
@@ -3110,20 +3113,20 @@ test("agent popup: an MCP whose pinned package is not installed: no 加到… un
   H.clicks["need-rea-mcp"]({}, cx); render(v); H.clicks["need-go-rea-mcp"]({}, cx);
   assert.match(render(v), /安裝中…/);
   await settle();
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [mcp({ packages: [{ ...pk, ok: true }] })], here: { items: [] } } };
+  lists(M, { [target.key]: { items: [mcp({ packages: [{ ...pk, ok: true }] })], here: { items: [] } } });
   render(v); assert.ok("add-mcp-rea" in H.clicks || "adddir-mcp-rea" in H.clicks, "installed: 加到… is back");
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [mcp({ packages: [{ ...pk, bad: "not on npm" }] })], here: { items: [] } } };
+  lists(M, { [target.key]: { items: [mcp({ packages: [{ ...pk, bad: "not on npm" }] })], here: { items: [] } } });
   render(v); assert.ok("add-mcp-rea" in H.clicks || "adddir-mcp-rea" in H.clicks, "kit can't install it: adding stays (it downloads each start)");
 });
 test("agent popup: one render reads the shared list once, not once per row (in Herdr each read copies every agent's list: ~15 ms a row)", async (M) => {
   fresh(); fakeKit();
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
   const items = Array.from({ length: 30 }, (_, k) => ({ kind: "skill", name: `s${k}`, status: k < 10 ? "used" : "unused", source: "lib", description: "d" }));
-  H.store["kit.agent.data.v1"] = { [target.key]: { items, here: { items: [] }, at: Date.now() } };
+  lists(M, { [target.key]: { items, here: { items: [] }, at: Date.now() } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle(); render(v);
   const real = H.store; let reads = 0;
-  H.store = new Proxy(real, { get: (o, k) => { if (k === "kit.agent.data.v1" || k === "kit.busy") reads++; return o[k]; } });
+  H.store = new Proxy(real, { get: (o, k) => { if (k === "kit.agent.data.v2" || k === "kit.busy") reads++; return o[k]; } });
   try { render(v); } finally { H.store = real; }
   assert.ok(reads <= 4, `read ${reads} times for 30 rows`);
 });
@@ -3131,7 +3134,7 @@ test("agent popup: a long 還沒用的 starts closed and builds 20 rows at a tim
   fresh(); fakeKit();
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
   const items = Array.from({ length: 45 }, (_, k) => ({ kind: "skill", name: `s${k}`, status: "unused", source: "lib", description: "d" }));
-  H.store["kit.agent.data.v1"] = { [target.key]: { items, here: { items: [] } } };
+  lists(M, { [target.key]: { items, here: { items: [] } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle();
   const rows = () => ids(v).filter((k) => /^add-skill-s\d+$/.test(k)).length;
@@ -3144,7 +3147,7 @@ test("agent popup: a row's 加到… says 加入中… while kit runs, then ✓ 
   fresh(); fakeKit();
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
   const sk = (name, extra = {}) => ({ kind: "skill", name, status: "unused", source: "lib", description: `${name} desc`, ...extra });
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [sk("calm")], here: { items: [] } } };
+  lists(M, { [target.key]: { items: [sk("calm")], here: { items: [] } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle();
   render(v);
@@ -3156,7 +3159,7 @@ test("agent popup: a row's 加到… says 加入中… while kit runs, then ✓ 
   await settle(); shown = render(v);
   assert.match(shown, /✓ 已加到/); assert.ok(!(id in H.clicks), "done, the list not read again yet: still no button");
   const used = id === "add-skill-calm" ? { status: "used" } : {};
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [sk("calm", used)], here: { items: id === "add-skill-calm" ? [] : [{ scope: "folder", kind: "skill", name: "calm" }] } } };
+  lists(M, { [target.key]: { items: [sk("calm", used)], here: { items: id === "add-skill-calm" ? [] : [{ scope: "folder", kind: "skill", name: "calm" }] } } });
   shown = render(v);
   assert.doesNotMatch(shown, /✓ 已加到/, "the list shows it: the row as usual");
 });
@@ -3174,7 +3177,7 @@ test("agent popup: after its own 從資料夾拿掉 the list is read again at on
   };
   H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }];
   H.panes = [{ pane: "p1", terminal: "t1", tab: "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" }];
-  const hp = { role: "header", pane: "p1", terminal: "t1" }, key = "|/x|t1", here = () => H.store["kit.agent.data.v1"]?.[key]?.here?.folder?.items;
+  const hp = { role: "header", pane: "p1", terminal: "t1" }, key = "|/x|t1", here = () => M.common.AGENT_LISTS.get(key)?.here?.folder?.items;
   const head = view(M, hp); await settle(); await tick();
   assert.deepEqual(here(), ["mcp:m"]);
   // a read that hangs (its copy closed, a slow kit), started before the change
@@ -3244,7 +3247,26 @@ test("agent header: a tick doesn't start an agent's kit list / kit context again
   skew += 100000; head.part.tick(cx); await wait();
   assert.deepEqual(asks(), first, "still running: no new load beside it (not even its hc get)");
   held.splice(0).forEach((f) => f()); await settle();
-  assert.ok(H.store["kit.agent.data.v1"]?.["|/x|t1"], "its answer kept");
+  assert.ok(M.common.AGENT_LISTS.get("|/x|t1"), "its answer kept");
+});
+test("agent header: shared keeps a summary of kit list (machine, user, claude_mcp), the whole list stays in the mod; the button says the same; none kept (a new version): asked again", async (M) => {
+  const sk = (name, status = "used") => ({ kind: "skill", name, status, source: "lib", description: "d".repeat(200) });
+  const list = { ...KIT_LIST, claude_mcp: "plugin", items: [{ kind: "rule", name: "r1", status: "used", description: "d".repeat(200) }, sk("a"), sk("b"), sk("c", "unused"),
+    { kind: "mcp", name: "m", status: "used", description: "d".repeat(200) }], here: { items: [] } };
+  fresh(); fakeKit({ list });
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }];
+  H.panes = [{ pane: "p1", terminal: "t1", tab: "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" }];
+  H.store["kit.agent.data.v1"] = { "|/x|t1": list };   // an older version's whole lists: dropped
+  const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle(); await tick();
+  assert.equal(H.store["kit.agent.data.v1"], null);
+  assert.deepEqual(H.store["kit.agent.data.v2"], { "|/x|t1": { machine: null, user: null, claude_mcp: "plugin" } });
+  assert.doesNotMatch(JSON.stringify(H.store["kit.agent.data.v2"]), /items|rules/);
+  assert.equal(M.common.AGENT_LISTS.get("|/x|t1").items.length, 5, "the whole list: in the mod");
+  assert.match(render(head), /規則\n1\n技能\n2\nMCP\n1\n/);
+  M.common.AGENT_LISTS.clear(); H.calls = [];
+  skew += 1600; head.part.tick(cx); await settle();
+  assert.equal(kitCalls("list").length, 1, "none kept: kit list again, not after 5 minutes");
+  assert.ok(M.common.AGENT_LISTS.get("|/x|t1"));
 });
 test("agent header: at most 2 kit lists run at once over every header (12 side by side held a busy Mac); the others start on a later tick", async (M) => {
   fresh(); fakeKit();
@@ -3268,7 +3290,7 @@ test("agent popup: the 要重開才讀得到 window its own change opened isn't 
   H.agents = [{ address: "t1", app: "claude-code", status: "idle", tab_name: "api" }];
   H.terminals = [{ address: "t1", cwd: "/x" }];
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code", app: "claude-code" };
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [{ kind: "mcp", name: "m", status: "unused" }], here: { items: [], folder: { dir: "/x", why: "", items: [] } } } };
+  lists(M, { [target.key]: { items: [{ kind: "mcp", name: "m", status: "unused" }], here: { items: [], folder: { dir: "/x", why: "", items: [] } } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const pop = view(M, { role: "agent", target, overlay: "o7" });
   skew += 5; render(pop);
@@ -3301,7 +3323,7 @@ test("agent popup (kit api 1.18): a row the machine has not got the newest of: �
       return probe(argv, on);
     };
     H.agents = [{ address: "t1", app: "claude-code", status: "idle", tab_name: "api" }]; H.terminals = [{ address: "t1", cwd: "/x" }];
-    H.store["kit.agent.data.v1"] = { [target.key]: { items: rows, here: { items: [], folder: { dir: "/x", why: "", items: [] } } } };
+    lists(M, { [target.key]: { items: rows, here: { items: [], folder: { dir: "/x", why: "", items: [] } } } });
     H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
     const v = view(M, { role: "agent", target, overlay: "o7" }); await settle(); await tick(); await settle();
     return { v, calls, shown: render(v) };
@@ -3336,7 +3358,7 @@ test("agent popup: 同步 brings this agent up to date: kit sync, its list read 
     };
     H.agents = [{ address: "t1", app: "claude-code", status: "idle", tab_name: "api" }];
     H.terminals = [{ address: "t1", cwd: "/x" }];
-    H.store["kit.agent.data.v1"] = { [target.key]: { items: rows(false), here: { items: [], folder: { dir: "/x", why: "", items: [] } } } };
+    lists(M, { [target.key]: { items: rows(false), here: { items: [], folder: { dir: "/x", why: "", items: [] } } } });
     H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
     const v = view(M, { role: "agent", target, overlay: "o7" }); await settle();
     skew += 5; render(v); H.clicks.sync({}, cx); await settle();
@@ -3373,15 +3395,15 @@ test("agent popup: kit 0.7.0's blocked: 被擋下 with why; 收進 kit into an o
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
   const sources = [{ name: "agentkit-library", push: "direct" }, { name: "my-own", push: "direct" }, { name: "team", push: "pr" }];
   const base = { items: [{ kind: "skill", name: "pdf", status: "used" }], here: { items: [{ scope: "user", kind: "skill", name: "mine", path: "/Users/amy/.claude/skills/mine" }] }, sources };
-  H.store["kit.agent.data.v1"] = { [target.key]: base };
+  lists(M, { [target.key]: base });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle();
   const before = render(v);
   assert.match(before, /這個帳號（不是 kit 的）/); assert.doesNotMatch(before, /被擋下/);
-  H.store["kit.agent.data.v1"] = { [target.key]: { ...base, blocked: [] } };
+  lists(M, { [target.key]: { ...base, blocked: [] } });
   assert.equal(render(v), before, "nothing blocked: the same list");
   const bl = { kind: "skill", name: "brand", tool: "claude", path: "/Users/amy/.claude/skills/brand", scope: "account" };
-  H.store["kit.agent.data.v1"] = { [target.key]: { ...base, blocked: [bl, { kind: "mcp", name: "x", tool: "codex", path: "/Users/amy/.codex/config.toml", scope: "account" }] } };
+  lists(M, { [target.key]: { ...base, blocked: [bl, { kind: "mcp", name: "x", tool: "codex", path: "/Users/amy/.codex/config.toml", scope: "account" }] } });
   let shown = render(v);
   assert.match(shown, /被擋下的（2）/); assert.match(shown, /不是公司的，也不是 kit 放的/);
   assert.match(shown, /不是公司的，也不是 kit 放的，所以工具不載入它們/); assert.match(shown, /到倉庫貼上設定/);
@@ -3405,7 +3427,7 @@ test("agent popup: 還沒用的 grouped by the URL a skill was collected from (t
   fresh(); fakeKit();
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
   const sk = (name, extra = {}) => ({ kind: "skill", name, status: "unused", source: "lib", description: `${name} desc`, ...extra });
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [sk("pdf", { status: "used" }), sk("calm"), sk("tdd", { from: "mattpocock/skills" }), sk("triage", { from: "mattpocock/skills" }), sk("archify", { from: "tt/archify" })], here: { items: [] } } };
+  lists(M, { [target.key]: { items: [sk("pdf", { status: "used" }), sk("calm"), sk("tdd", { from: "mattpocock/skills" }), sk("triage", { from: "mattpocock/skills" }), sk("archify", { from: "tt/archify" })], here: { items: [] } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   try { localStorage.removeItem("kit.folded"); } catch {}
   const v = view(M, { role: "agent", target }); await settle();
@@ -4351,9 +4373,9 @@ test("MCP 貼上設定: an older kit (api 1.2) says kit self-update", async (M) 
 test("agent popup: an MCP's unset variables (names only) and its package downloaded each start; 裝套件 → kit install-deps mcp <name>", async (M) => {
   fresh(); fakeKit();
   const target = { key: "|/x|t1", term: "t1", machine: null, cwd: "/x", title: "Claude Code" };
-  H.store["kit.agent.data.v1"] = { [target.key]: { items: [{ kind: "mcp", name: "github", status: "used", type: "stdio",
+  lists(M, { [target.key]: { items: [{ kind: "mcp", name: "github", status: "used", type: "stdio",
     vars: [{ name: "GITHUB_TOKEN", set: false }, { name: "HOME_URL", set: true }], needs: [],
-    packages: [{ kind: "npm", package: "@x/server", version: "1.2.3", ok: false, had: false, install: "npm install --ignore-scripts", bad: "" }] }], here: { items: [] } } };
+    packages: [{ kind: "npm", package: "@x/server", version: "1.2.3", ok: false, had: false, install: "npm install --ignore-scripts", bad: "" }] }], here: { items: [] } } });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle();
   const shown = render(v);
@@ -4933,7 +4955,7 @@ test("kit 0.17 (agent popup): a tab kit open started: 這個分頁的 on top (�
   const d = await M.header.loadAgent(null, "/x", "t1", "claude");
   assert.deepEqual(kitCalls("tab").map(tabArgs), [["tab", "show", "t1", "--json"]]);
   assert.equal(d.tabShow.agent, "hello");
-  H.store["kit.agent.data.v1"] = { [target.key]: d };
+  lists(M, { [target.key]: d });
   H.store["kit.agent.v1"] = { [target.key]: { started: Date.now(), at: Date.now() } };
   const v = view(M, { role: "agent", target }); await settle();
   let shown = render(v);
@@ -4955,7 +4977,7 @@ test("kit 0.17 (agent popup): a tab kit open started: 這個分頁的 on top (�
   show = null;
   const n = await M.header.loadAgent(null, "/x", "t1", "claude");
   assert.equal(n.noTab, true);
-  H.store["kit.agent.data.v1"] = { [target.key]: n };
+  lists(M, { [target.key]: n });
   shown = render(v);
   assert.match(shown, /這個分頁沒經過 kit 開/); assert.doesNotMatch(shown, /這個分頁的（關掉就清掉）/);
   assert.ok(!Object.keys(H.clicks).some((k) => k.startsWith("addtab-")));

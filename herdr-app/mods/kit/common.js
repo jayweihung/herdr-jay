@@ -17,7 +17,10 @@ export const KIT_TAB = "kit.tab";            // a tab another part asks the Kit 
 export const MSG = (where) => `kit.msg.${where}`;   // kit's words after an action, per place (repo, agent:<key>, editor:<path>)
 // per agent pane (key = "<machine>|<folder>|<terminal>", machine empty for this computer); the pane header asks kit
 export const AGENT_CACHE = "kit.agent.v1";     // key -> { text, level, counts, news, started, at, busy }  the button's words
-export const AGENT_DATA = "kit.agent.data.v1"; // key -> what kit list said (only for panes that still exist)
+// key -> { machine, user, claude_mcp }: what the other readers need of kit list (only for panes that still exist).
+// The whole list stays in AGENT_LISTS: shared is copied whole on every read and write, every agent's list was slow.
+export const AGENT_DATA = "kit.agent.data.v2";
+export const AGENT_LISTS = new Map();         // key -> what kit list said; module state (one per version), the header loads it again when missing
 export const AGENT_WANT = "kit.agent.want";    // key -> when someone asked for a fresh look
 export const CTX = "kit.ctx.v1";               // key -> how full the agent's context is
 export const NOTE = "kit.note.v1";             // key -> the agent's progress note (kit note --pid --json; kit api 1.4)
@@ -332,8 +335,8 @@ export async function reloadAfter(args, machine, before = null, did = null) {
   const terms = new Map((terminals() ?? []).map((x) => [x.address, x])), busy = shared("agents.busy") ?? {};
   // agents run as another account (root): its header's kit list said here.user. Its kit is not the one changed, and a
   // rule's path is this account's: nothing is sent to it
-  const users = new Map(Object.entries(shared(AGENT_DATA) ?? {}).filter(([, d]) => d?.here?.user)
-    .map(([k, d]) => [`${d.machine ?? ""}|${k.split("|").pop().split("/").pop()}`, d.here.user]));
+  const users = new Map(Object.entries(shared(AGENT_DATA) ?? {}).filter(([, d]) => d?.user)
+    .map(([k, d]) => [`${d.machine ?? ""}|${k.split("|").pop().split("/").pop()}`, d.user]));
   const list = (agents() ?? []).map((a) => {
     const machine = String(a.address).includes("/") ? String(a.address).split("/")[0] : null;
     return { address: a.address, name: agentName(a), tool: toolOf(a.app, a.program?.key), cwd: terms.get(a.address)?.foreground?.cwd ?? terms.get(a.address)?.cwd ?? a.cwd, machine,
@@ -352,7 +355,7 @@ export async function reloadAfter(args, machine, before = null, did = null) {
     ? pluginHooks(keep(before), keep(after) ?? (change.verb === "add" ? await listNow(machine) : null), change.verb ? change.names : null) : false;
   const goneHooks = gone.some((g) => g.kind === "plugin") && pluginHooks(before, null, gone.filter((g) => g.kind === "plugin").map((g) => g.name));
   // how Claude gets kit's MCP there (kit list's claude_mcp, api 1.15): the list after a sync, else what its agents' lists said
-  const cm = (after ?? before)?.claude_mcp ?? Object.values(shared(AGENT_DATA) ?? {}).find((d) => (d?.machine ?? null) === (machine ?? null) && !d?.here?.user && d?.claude_mcp)?.claude_mcp ?? null;
+  const cm = (after ?? before)?.claude_mcp ?? Object.values(shared(AGENT_DATA) ?? {}).find((d) => (d?.machine ?? null) === (machine ?? null) && !d?.user && d?.claude_mcp)?.claude_mcp ?? null;
   const later = [];   // the agents to close and open again (relaunch.js)
   const rows = await Promise.all(reloadTargets(list, machine, change.dir).map(async (x) => {
     const plan = reloadPlan(x.tool, { adds, addHooks, gone, goneHooks, dir: change.dir, cm });

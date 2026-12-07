@@ -8,7 +8,7 @@
 // This header is the one place that asks kit about an agent:
 //   kit list --json --dir <its folder> --pid <its process>      on the pane's machine
 //   kit tab show <its terminal> --json                         kit 0.17 (api 1.22): the tab's own copy (kit open --tab)
-// and keeps the answer in shared state (AGENT_CACHE, AGENT_DATA in common.js) for the popup to show; the popup's ⟳
+// and keeps the answer (AGENT_LISTS; a summary in shared state: AGENT_CACHE, AGENT_DATA in common.js) for the popup to show; the popup's ⟳
 // and anything that changed what the agent uses ask for a fresh one (AGENT_WANT).
 // How full the context is comes from
 //   kit context --pid <the agent's process> --tool <claude|codex|omp> --dir <its folder>
@@ -27,7 +27,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes, spaces, agents, terminals, props, run, theme, hc, shared, setShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window, home } from "herdr";
 import * as files from "fs/promises";
-import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
+import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
   copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
@@ -329,7 +329,7 @@ export class Header {
     if (this.role === "context") return this.initContext(cx);
     this.hovered = false;
     // leftovers of older versions
-    for (const k of ["kit.data.v1", "kit.target"]) if (shared(k) != null) setShared(k, null);
+    for (const k of ["kit.data.v1", "kit.target", "kit.agent.data.v1"]) if (shared(k) != null) setShared(k, null);
     cx.timer.every(1500, (cx) => this.tick(cx));
     this.tick(cx);
     cx.timer.every(60000, (cx) => unsentTick(cx));   // 有改動還沒送出 (repo.js): asks kit at most every 5 minutes
@@ -368,7 +368,7 @@ export class Header {
     // a load under way that started before a change (the popup's own add / rm, ⟳, the popup opened again) is out of date:
     // a new one starts at once and only the newest is kept (else a slow or lost one held the popup's list and spinner)
     if (underWay(`list|${w.key}`, c) && (c.started ?? 0) > want) return;
-    if (c && !c.busy && Date.now() - c.at < STALE && (c.started ?? 0) > want) return;
+    if (c && !c.busy && Date.now() - c.at < STALE && (c.started ?? 0) > want && AGENT_LISTS.has(w.key)) return;   // none here (a restart, a new version): ask again
     const started = Date.now();
     if (Object.values(cache).filter((x) => x?.busy && started - (x.started ?? 0) < LOAD_TTL).length >= AT_ONCE) return;   // the next tick tries again
     setShared(AGENT_CACHE, { ...pruned(cache), [w.key]: { ...summary(null), ...(c ?? {}), busy: true, started } });
@@ -377,7 +377,10 @@ export class Header {
       try { d = await running(`list|${w.key}`, started, loadAgent(w.machine, p.cwd, p.terminal, toolOf(p.app, p.program?.key))); }
       catch (e) { d = { error: String(e?.message ?? e), machine: w.machine, at: Date.now() }; }
       if ((shared(AGENT_CACHE) ?? {})[w.key]?.started !== started) return;   // a newer load took over
-      setShared(AGENT_DATA, { ...pruned(shared(AGENT_DATA)), [w.key]: d });
+      AGENT_LISTS.set(w.key, d);
+      const all = { ...pruned(shared(AGENT_DATA)), [w.key]: { machine: d.machine ?? null, user: d.here?.user ?? null, claude_mcp: d.claude_mcp ?? null } };
+      for (const k of AGENT_LISTS.keys()) if (!(k in all)) AGENT_LISTS.delete(k);
+      setShared(AGENT_DATA, all);
       setShared(AGENT_CACHE, { ...pruned(shared(AGENT_CACHE)), [w.key]: { ...summary(d), started, at: Date.now(), busy: false } });
       cx.notify();
     });
@@ -709,7 +712,7 @@ export class Header {
   agentNow() { try { return (agents() ?? []).find((a) => a.pane === this.target.pane) ?? null; } catch { return null; } }
   statusNow() { return this.agentNow()?.status ?? this.paneNow()?.status ?? null; }
   addrNow() { return this.agentNow()?.address ?? this.paneNow()?.terminal ?? this.target.term ?? null; }
-  kitList() { return (shared(AGENT_DATA) ?? {})[this.target.key] ?? null; }
+  kitList() { return AGENT_LISTS.get(this.target.key) ?? null; }
   get busy() { return busyNow(); }
 
   loadDetail(fresh, cx) {

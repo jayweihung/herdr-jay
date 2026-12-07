@@ -4,7 +4,7 @@
 // kit has that it doesn't use yet, and the buttons that change that (kit add / rm, --dir for its folder; kit
 // install-tool / install-deps for what a skill or an MCP needs; an MCP's unset ${VAR}s; what kit sync blocked and 收進
 // kit: kit collect / kit new --from, then kit add). All on the agent's machine.
-// The header is the one that asks kit (kit list --json --dir --pid); this popup shows that answer (AGENT_DATA) and asks
+// The header is the one that asks kit (kit list --json --dir --pid); this popup shows that answer (AGENT_LISTS) and asks
 // the header for a fresh one (AGENT_WANT).
 // Role "space" is the same popup with no agent: Herdr's space right-click menu (app patch 0035; header.js spaceLabel)
 // opens it with { space, folder, machine } for that folder's layer (kit add|rm --dir) or, at the machine's home, the
@@ -12,7 +12,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, closeOverlay, props, agents } from "herdr";
-import { AGENT_CACHE, AGENT_DATA, AGENT_WANT, MSG, fs, mono, stop, shortDir, spin, waiting, icon, textBlock, copyOnRight, btn,
+import { AGENT_CACHE, AGENT_LISTS, AGENT_WANT, MSG, fs, mono, stop, shortDir, spin, waiting, icon, textBlock, copyOnRight, btn,
   busyNow, dropStaleBusy, giveBusy, apiState, checkApi, apiCard, messageBox, problemCard, versionCard, localGet, localSet,
   kitAction, markChanged, squeeze, groupRows, kit, apiAtLeast, apiKnown, changesOn, partsLine, RELAUNCH_AUTO, RELAUNCH_ASK, reloadOne } from "./common.js";
 import { POPUP_H, agentPid, loadAgent, spaceHome, spaceLabel } from "./header.js";
@@ -93,9 +93,9 @@ export class AgentPopup {
 
   async close(_cx) { giveBusy(this.mine); this.mine = null; }
 
-  // read once per render (this.rs): a shared() read is a host call that copies the whole value (every agent's list),
-  // and reading it per row took ~15 ms a row in Herdr, past its 50 ms render budget ("could not be re-rendered")
-  get data() { return this.rs ? this.rs.data : this.solo ? this.own ?? null : (shared(AGENT_DATA) ?? {})[this.target?.key] ?? null; }
+  // read once per render (this.rs): a shared() read is a host call that copies the whole value, and reading one per
+  // row took ~15 ms a row in Herdr, past its 50 ms render budget ("could not be re-rendered")
+  get data() { return this.rs ? this.rs.data : this.solo ? this.own ?? null : AGENT_LISTS.get(this.target?.key) ?? null; }
   get busy() { return this.rs ? this.rs.busy : busyNow(); }
   get loading() {
     if (this.rs) return this.rs.loading;

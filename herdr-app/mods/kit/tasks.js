@@ -156,6 +156,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
 const FOLD = 6;
 const unfolded = new Set();   // the task keys whose whole talk is shown (module code: shared by every copy)
 // plain: no frame of its own (辦公室's right column is one)
+const openDone = new Set();   // cards whose done acts are unfolded (this screen only)
 export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false } = {}) {
   const S = sizes(z);
   const v = plain ? v_flex().px(S.pad).py(8).gap(8) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
@@ -176,17 +177,23 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       if (d.bounds) v.child(field("邊界", d.bounds));
       v.child(field("怎麼證明", d.verify || none("還沒寫")));
     }
-    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(2);
-    for (const a of acts) {
+    // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
+    // 13 to go showed the 37 first: kit mod 1.48)
+    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(2), done = acts.filter((a) => a.done), fold = done.length > 3 && !openDone.has(x.key);
+    const foldRow = () => h_flex().id(`kit-task-done-${x.key}`).gap(6).items_center().cursor_pointer().rounded(4).hover((s) => s.bg(t.hover))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
+      .child(div().flex_none().text_color(t.done).child("✓")).child(div().text_color(t.dim).child(fold ? `做完 ${done.length} 個（點開）` : `做完 ${done.length} 個（收起）`));
+    for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done);
       list.child(h_flex().gap(6).items_start()
         .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`${a.k} ${a.text}`))
-          .when(Boolean(a.wait), (el) => { const w = waitText(a.wait, now);
+          .when(Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
             return el.child(div().text_size(z - 2.5).text_color(w.over ? t.blocked : w.met ? t.done : t.muted).child(w.text)); }))
         .when(Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
         .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
     }
+    if (done.length > 3) list.child(foldRow());
     v.child(field(acts.length ? `行動 ${acts.filter((a) => a.done).length}/${acts.length}` : "行動", acts.length ? list : none("還沒拆（開會後才有）")));
     if (asks.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);

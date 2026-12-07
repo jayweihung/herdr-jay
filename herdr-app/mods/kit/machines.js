@@ -165,8 +165,15 @@ export function waitDue(w) {
 }
 // a wait (waitOf) for people -> { text, over, met }: 等 CI 34be41c · 排第 2，約 03:40（3 分鐘前）, … · 到了：ok（note),
 // … · 超過預計 12 分 (over: not met, past waitDue)
+// a time wait's key: kit gives HH:MM, or unix seconds (an older kit): 15:30, or 12/8 15:30 on another day
+function timeKey(k, now) {
+  if (!/^\d{9,11}$/.test(String(k))) return k;
+  const d = new Date(Number(k) * 1000), n = new Date(now), p = (x) => String(x).padStart(2, "0");
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return d.toDateString() === n.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
 export function waitText(w, now = Date.now()) {
-  const label = WAIT_KINDS[w.kind] ?? w.kind, key = /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
+  const label = WAIT_KINDS[w.kind] ?? w.kind, key = w.kind === "time" ? timeKey(w.key, now) : /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
   const parts = [`等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
   if (w.met) return { text: [...parts, `到了：${w.met.result}${w.met.note ? `（${w.met.note}）` : ""}`].join(" · "), over: false, met: true };
   if (w.progress) parts.push(`${w.progress.note ?? w.progress.result}（${agoText(w.progress.at, now)}）`);

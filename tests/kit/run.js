@@ -1901,6 +1901,9 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   const w = view(M, H.props); await settle();
   out = render(w);
   assert.match(out, /首頁\n\d+\/\d+ 星期. \d\d:\d\d\n/, "the page's name and its grey line: the date only (the counts are the tiles')");
+  { const at = new Date(2026, 11, 7, 15, 30).getTime();   // a time wait: 15:30, not unix seconds (kit mod 1.48)
+    assert.match(M.machines.waitText({ kind: "time", key: String(at / 1000) }, at - 60000).text, /^等時間 15:30/);
+    assert.match(M.machines.waitText({ kind: "time", key: String(at / 1000) }, at - 86400000).text, /^等時間 12\/7 15:30/); }
   { const m = H.store["kit.machines.v1"], at = m.at; m.at = undefined;   // the first read not done: reading, not a row of zeros (kit mod 1.48)
     const o = render(w); assert.match(o, /讀取各台的任務和等你的題目…/); assert.doesNotMatch(o, /新的沒人接/); m.at = at; render(w); }
   assert.match(out, /等你\n3\n[^]*24 小時內 3 · 3 天內 0 · 更早 0/, "tiles: 等你 and how old"); assert.match(out, /在做\n4\n行動做完 0\/0|在做\n4\n還沒有行動/);

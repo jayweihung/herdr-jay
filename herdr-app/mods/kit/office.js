@@ -6,11 +6,11 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, panes, spaces, layout, run, hc, window } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson } from "./common.js";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson, isWindows } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
-import { answerable, answerRow } from "./graph.js";
+import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { Agents, whoOf as askerOf, undoAnswer } from "./agents.js";
@@ -429,7 +429,7 @@ export class Office extends Agents {
     const right = x ? this.cardColumn(t, z, S, D, x) : v.v === "home" ? this.brief(t, S, D) : null;
     return v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
-      .on_key_down((e, cx) => { if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } })
+      .on_key_down((e, cx) => { if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } })
       .child(h_flex().flex_1().min_h(0).items_start()
         .child(v_flex().flex_1().h_full().min_w(0)
           .child(this.topBar(t, S, D, v))
@@ -547,9 +547,35 @@ export class Office extends Agents {
   // a question waiting for you (畫面 1-1's 等你): a dot (amber within 3 days, grey older), the question, when; its task,
   // who asks and which machine under it (a click opens the task); its buttons. One you can't answer here (a signature,
   // 放行, another account's) says where, with one button to go there.
+  // 等你 by keyboard (kit mod 1.49): with the keyboard on the office itself (a row clicked; not in a box, so an IME's digits
+  // pick its words there), ↑↓ walks the questions, a digit picks an answer and Enter sends it (two keys: no answer
+  // by one stray key), Esc lets it go
+  askChoices(p) { return answerable(p) && !(p.sign && isWindows()) ? [...p.choices, ...(selfOk(p) ? [SELF] : [])] : []; }
+  askKey(e, cx) {
+    const m = e.modifiers ?? {};
+    if (viewOf(this.kind).v !== "home" || !this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || e.is_held) return false;
+    const list = this.keyAsks ?? [], k = (p) => `${p.host ?? ""}|${p.id ?? p.name}`;
+    let i = list.findIndex((p) => k(p) === this.pick?.key);
+    const done = () => { cx.stop_propagation(); cx.notify(); return true; };
+    if (e.key === "down" || e.key === "up") {
+      if (!list.length) return false;
+      i = i < 0 ? 0 : Math.min(list.length - 1, Math.max(0, i + (e.key === "down" ? 1 : -1)));
+      this.pick = { key: k(list[i]), armed: null };
+      return done();
+    }
+    if (i < 0) return false;
+    const p = list[i], cs = this.askChoices(p);
+    if (/^[1-9]$/.test(e.key) && Number(e.key) <= cs.length) { this.pick = { key: k(p), armed: cs[Number(e.key) - 1] }; return done(); }
+    if (e.key === "enter" && this.pick.armed) { const text = this.pick.armed; this.pick = { key: null, armed: null }; this.answer(p, text, cx); return done(); }
+    if (e.key === "escape" && this.pick.armed) { this.pick.armed = null; return done(); }
+    return false;
+  }
   askRow(t, S, D, p) {
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null, who = askerOf(p);
     const fresh = !p.since || D.now - p.since <= 3 * DAY, key = p.id ?? p.name;
+    const hk = `${p.host ?? ""}|${key}`, picked = this.pick?.key === hk, cs = picked ? this.askChoices(p) : [], armed = picked ? this.pick.armed : null;
+    const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
+      : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const sub = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where].filter(Boolean).join(" · ");
     const go = (label, id, on) => btn(t, S.small, id, label, { roomy: true, kind: "outline", on });
     const acts = answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
@@ -557,6 +583,9 @@ export class Office extends Agents {
       : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
       : who ? go("打開那格", `kit-office-cell-${key}`, () => focusCell(who)) : null;
     return v_flex().id(`kit-office-ask-${p.kind}-${key}`).px(S.pad).py(10).gap(4).flex_none().border_b(1).border_color(T(t, 0.06))
+      .when(picked, (el) => el.bg(T(t, 0.05)).border_l(2).border_color(t.accent))
+      // a click on the row (not its buttons, which keep their click) puts the keyboard here, on this question
+      .on_mouse_down("left", (_e, cx) => { this.pick = { key: hk, armed: null }; try { this.keys?.focus(); } catch {} cx.notify(); })
       .child(h_flex().gap(8).items_start()
         .child(div().pt(7).flex_none().child(dotEl(fresh ? t.blocked : t.dim)))
         .child(div().flex_1().min_w(0).text_size(S.body).line_height(1.45).child(p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p)))
@@ -564,7 +593,8 @@ export class Office extends Agents {
       .when(Boolean(sub), (el) => el.child(h_flex().id(`kit-office-ask-sub-${key}`).pl(16).text_size(S.small).text_color(t.muted)
         .when(Boolean(task), (r) => r.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(task, cx)))
         .child(div().truncate().child(sub))))
-      .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)));
+      .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)))
+      .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));
   }
   // what you just answered stays 10 s, saying so (else the row was gone at once and a press looked like nothing)
   // kit's words after 回答 or 任務 (kit mod 1.47): one quiet line under the title, a dot and the words in the body's
@@ -639,10 +669,11 @@ export class Office extends Agents {
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
     box.child(this.tiles(t, S, D, mine, doing));
     this.nowBox(t, S, D, box);
-    box.child(this.section(t, S, "等你", mine.length, div().text_size(S.small).text_color(t.dim).child("只有你按的才算同意")));
+    box.child(this.section(t, S, "等你", mine.length, div().text_size(S.small).text_color(t.dim).child(mine.length ? "只有你按的才算同意 · 點一題可用鍵盤回答" : "只有你按的才算同意")));
     for (const r of this.answeredRows(t, S, D)) box.child(r);
     if (!mine.length) box.child(this.quiet(t, S, "沒有要你按的"));
     const age = (p) => D.now - (p.since ?? D.now);
+    const keyed = this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
     const groups = [["24 小時內", mine.filter((p) => age(p) <= DAY)], ["3 天內", mine.filter((p) => age(p) > DAY && age(p) <= 3 * DAY)], ["更早", mine.filter((p) => age(p) > 3 * DAY)]];
     for (const [label, list] of groups) {
       if (!list.length) continue;
@@ -651,7 +682,7 @@ export class Office extends Agents {
         .when(old, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { folded.oldAsks = open; cx.notify(); })
           .child(div().child(open ? "▾" : "▸")))
         .child(div().child(old ? "更早（超過 3 天）" : label)).child(div().font_family(mono()).text_size(S.meta).child(String(list.length))));
-      if (open) for (const p of list) box.child(this.askRow(t, S, D, p));
+      if (open) for (const p of list) { keyed.push(p); box.child(this.askRow(t, S, D, p)); }
     }
     this.fyiBox(t, S, D, box);
     box.child(this.section(t, S, "在做", doing.length));

@@ -586,7 +586,7 @@ export function alertsView(t, z, g, now = Date.now(), onSelect = null, { onNudge
   return box;
 }
 
-const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
+export const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
 // a pending you answer in one click (kit pending answer, kit api 1.27): an owner's OK, not 放行 (decided in the Kit panel)
 export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
 // a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js).

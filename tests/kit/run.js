@@ -35,6 +35,7 @@ const el = new Proxy(function () {}, {
       if (String(k) === "on_mouse_down" && typeof args[1] !== "function") throw new Error("on_mouse_down(button, handler) expects a handler");
       if (String(k) === "id") { H.lastId = args[0]; H.ids?.push(args[0]); }
       if (String(k) === "on_click") H.clicks[H.lastId] = args[0];   // to press a button by its id
+      if (String(k) === "on_key_down") (H.keyDowns ??= {})[H.lastId] = args[0];   // to type on an element by its id
       if ((String(k) === "border_color" || String(k) === "bg") && H.lastId) (H.colors[H.lastId] ??= {})[String(k)] ??= args[0];   // an element's own colors, by its id (children without one come later)
       if (String(k) === "on_drag") H.drags.push([H.lastId, ...args]);   // a newer Herdr: what the element carries when dragged
       return el;
@@ -124,6 +125,7 @@ const cx = {
   spawn: (f) => { const p = Promise.resolve().then(() => f(cx)); H.tasks.push(p); return p; },
   timer: { every: (ms, f) => { f.ms = ms; timers.push(f); }, after: (_ms, f) => H.afters.push(f) },   // H.afters: run by a test
   new: (_Class, props) => ({ props, set_props(p) { this.props = p; }, release() { return true; } }),
+  focus_handle: () => ({ focus() { H.focus = "on"; }, is_focused: () => H.focus === "on", release() { return true; } }),   // H.focus: where the keyboard is
 };
 async function settle() { for (let i = 0; i < 20 && H.tasks.length; i++) { const t = H.tasks.splice(0); await Promise.all(t); } }
 // an agent's tab icon SVG (the logo cropped tight), under Herdr's folder (the one its name picks: these test agents'
@@ -2085,6 +2087,16 @@ test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop an
   out = render(w); assert.match(out, /已回：好 · [^\n]*\n\d+s\n收回/, "收回 with the seconds left");
   H.clicks["kit-office-undo-srv|up"]({}, cx); await settle();
   assert.deepEqual(ran.at(-1), ["srv", ["pending", "undo", "up", "--from", "desktop", "--json"]]); assert.match(H.store["kit.agents.msg"].text, /收回了「好」/);
+  // 等你 by keyboard (kit mod 1.49): only with the keyboard on the office; ↓ picks, a digit arms, Enter sends, Esc lets go
+  { const key = (k, mods = {}) => H.keyDowns["kit-office-root"]({ key: k, keystroke: k, modifiers: mods }, cx);
+    render(w); H.focus = "box"; key("down"); assert.doesNotMatch(render(w), /按 1–/, "the keyboard in a box (an IME there): nothing");
+    H.focus = "on"; key("down"); out = render(w);
+    assert.match(out, /按 1–2 選答案（1 好、2 你自己決定）· ↑↓ 換題/);
+    const n = ran.length; key("1", { platform: true }); key("1"); out = render(w);
+    assert.match(out, /按 Enter 送出「好」· Esc 取消/); assert.equal(ran.length, n, "a digit alone sends nothing");
+    key("escape"); assert.match(render(w), /按 1–2 選答案/, "Esc lets the answer go, the question stays picked");
+    key("2"); key("enter"); await settle();
+    assert.deepEqual(ran.at(-1), ["srv", ["pending", "answer", "up", "--from", "desktop", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]], "Enter sends the armed one"); }
   await w.close(cx);
   // the channel: kit's lead_tab, each line's where it went and whom it was relayed for
   H.layout = { id: "root", children: [NAV_BLOCK] };

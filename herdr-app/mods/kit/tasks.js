@@ -9,7 +9,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, nowText, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -48,7 +48,9 @@ export async function showTask(task) {
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [],
     // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
     asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null,
-    shas: shasOf(d.shas) };
+    shas: shasOf(d.shas),
+    // kit api 1.58: where the card is stuck now, a sentence (its first act not done nor moving); null: moving, done, an older kit
+    stuck: typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null };
 }
 // a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the
 // one now on a faint accent), one line each asked (a filled dot: handed in its way, a ring: not yet), then the ways with
@@ -242,6 +244,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
   else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   {
+    // jay 12/8 #93: 有目標有行動但是沒有狀態、不知道卡在哪: kit's one sentence first, the 等你 color, no frame
+    if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+      .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(t.blocked).child("卡在"))
+      .child(div().flex_1().min_w(0).text_color(t.foreground).child(d.stuck)));
     if (!d.part) {
       if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
       if (d.why) v.child(field("為什麼", d.why));
@@ -255,14 +261,19 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
       .child(div().flex_none().text_color(t.done).child("✓")).child(div().text_color(t.dim).child(fold ? `做完 ${done.length} 個（點開）` : `做完 ${done.length} 個（收起）`));
     for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
-      const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done);
+      const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : nowText(a.now, now);
       list.child(h_flex().gap(6).items_start()
         .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`${a.k} ${a.text}`))
+          // kit api 1.58: who, and 在做／在等／還沒動 since when; the last word its owner said under it
+          .when(Boolean(st), (el) => el.child(div().text_size(z - 2.5).text_color(st.tone === "idle" ? t.blocked : st.tone === "doing" ? t.working : t.muted).child(st.text))
+            .when(Boolean(a.now.last), (e2) => e2.child(div().text_size(z - 2.5).text_color(t.dim).truncate()
+              .child(`「${a.now.last.text}」${a.now.last.who && a.now.last.who !== a.now.who ? ` — ${a.now.last.who}` : ""}`))))
           .when(Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
             return el.child(div().text_size(z - 2.5).text_color(w.over ? t.blocked : w.met ? t.done : t.muted).child(w.text)); }))
-        .when(Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
-        .when(wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
+        // an older kit (no now): who and what it comes after on the right, as before
+        .when(!st && Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
+        .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());
     if (acts.length) v.child(field(`行動 ${acts.filter((a) => a.done).length}/${acts.length}`, list));

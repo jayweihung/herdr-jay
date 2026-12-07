@@ -1763,6 +1763,37 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   assert.match(out, /1 推 ci\n等 CI 34be41c · 排第 2，約 03:40（3 分鐘前） · 超過預計 10 分\ndev\n/);
   assert.match(out, /2 上線\n行動 0\/2/, "no wait: nothing more");
 });
+test("任務卡 (kit api 1.58): each act's now (在做／在等／還沒動, who, since, the last word) and the card's 卡在 line; an older kit: as before", async (M) => {
+  const { actsOf, nowOf, nowText } = M.machines;
+  const MIN = 60000, HOUR = 60 * MIN, now = Date.now();
+  for (const bad of [null, "idle", [], { state: "busy" }, { who: "a1" }]) assert.equal(nowOf(bad), null, JSON.stringify(bad));
+  assert.deepEqual(nowOf({ state: "doing", who: "a1", since: now - HOUR, wait: null, next: null, last: { at: now - 12 * MIN, who: "a1", text: "  CI\n跑中 " } }),
+    { state: "doing", who: "a1", since: now - HOUR, wait: null, next: null, last: { at: now - 12 * MIN, who: "a1", text: "CI 跑中" } });
+  assert.equal(nowOf({ state: "idle", last: { at: 1, text: "  " } }).last, null, "an empty last word: none");
+  assert.deepEqual(nowText(nowOf({ state: "idle", who: "srv/a2", since: now - 5 * HOUR }), now), { text: "srv/a2 · 還沒動 · 5 小時前派的", tone: "idle" });
+  assert.deepEqual(nowText(nowOf({ state: "doing", who: "a1", since: now - HOUR, last: { at: now - 12 * MIN, who: "a1", text: "x" } }), now), { text: "a1 · 在做 · 12 分鐘前回報", tone: "doing" });
+  assert.equal(nowText(nowOf({ state: "waiting", who: "a1", since: now, wait: "after:#1,#2" }), now).text, "a1 · 等 #1、#2 先做完");
+  assert.match(nowText(nowOf({ state: "waiting", who: "a1", since: now, wait: "ci:abc1234", next: now + HOUR }), now).text, /^a1 · 在等 · \d\d:\d\d 叫醒$/);
+  assert.equal(nowText(nowOf({ state: "done", who: "a1", since: now }), now), null, "done: the ✓ says it");
+  assert.equal(actsOf([{ k: 1, text: "x" }])[0].now, null, "an older kit: no now");
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, meets: [], thread: [], ...data } }, {}, () => {}, now); return H.strings.join("\n"); };
+  const out = card({ stuck: "行動 #2 還沒動（srv/a2，5 小時）", acts: actsOf([
+    { k: 1, text: "寫規則", agent: "a1", after: [], done: true, now: { state: "done", who: "a1", since: now } },
+    { k: 2, text: "做成機制", agent: "srv/a2", after: [], done: false, now: { state: "idle", who: "srv/a2", since: now - 5 * HOUR } },
+    { k: 3, text: "截圖", agent: "a1", after: [2], done: false, now: { state: "waiting", who: "a1", since: now, wait: "after:#2" } },
+    { k: 4, text: "修偵測", agent: "a3", after: [], done: false, now: { state: "doing", who: "a3", since: now - HOUR, last: { at: now - 12 * MIN, who: "a3", text: "CI 跑中" } } }]) });
+  assert.match(out, /卡在\n行動 #2 還沒動（srv\/a2，5 小時）/, "the card's 卡在 line, kit's sentence");
+  assert.ok(out.indexOf("卡在") < out.indexOf("目標"), "卡在 above the goal");
+  assert.match(out, /srv\/a2 · 還沒動 · 5 小時前派的/);
+  assert.match(out, /a1 · 等 #2 先做完/);
+  assert.match(out, /a3 · 在做 · 12 分鐘前回報\n「CI 跑中」/, "the last word under who is doing it");
+  assert.doesNotMatch(out, /^等 2$/m, "with now, no 等 2 on the right too");
+  // an older kit: no 卡在, who on the right as before
+  const old = card({ acts: actsOf([{ k: 2, text: "做成機制", agent: "srv/a2", after: [], done: false }]) });
+  assert.doesNotMatch(old, /卡在|還沒動/);
+  assert.match(old, /^srv\/a2$/m);
+});
 test("任務卡 (kit api 1.43): 為什麼 and 邊界 after 目標 when written; none (an older kit): no rows", async (M) => {
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };

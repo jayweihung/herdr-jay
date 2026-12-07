@@ -173,7 +173,16 @@ export function actsOf(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 50).filter((a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0).map((a) => ({
     k: a.k, text: typeof a.text === "string" ? a.text.slice(0, 300) : "", agent: str(a.agent, 64),
-    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait) }));
+    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait), now: nowOf(a.now) }));
+}
+// an act's now (kit api 1.58): { state: done|waiting|doing|idle, who, since, wait ("ci:abc" or "after:#1"), next, last: { at,
+// who, text } }, each checked; none or a state kit doesn't say yet (an older kit): null, the card draws as before
+const NOW_STATES = new Set(["done", "waiting", "doing", "idle"]);
+export function nowOf(x) {
+  if (!x || typeof x !== "object" || Array.isArray(x) || !NOW_STATES.has(x.state)) return null;
+  const l = x.last && typeof x.last === "object" && !Array.isArray(x.last) && typeof x.last.text === "string" && x.last.text.trim() ? x.last : null;
+  return { state: x.state, who: str(x.who, 64), since: ms(x.since), wait: str(x.wait, 200), next: ms(x.next),
+    last: l ? { at: ms(l.at), who: str(l.who, 64), text: l.text.replace(/\s+/g, " ").trim().slice(0, 200) } : null };
 }
 // an act's wait (kit api 1.40, kit task act --wait kind:key): { kind, key, since, eta, met: { at, result, note }, progress:
 // { at, result, note } }, each checked (met, progress, eta: null when none); none or not one (an older kit): null
@@ -208,6 +217,16 @@ export function waitText(w, now = Date.now()) {
   const due = waitDue(w), over = due != null && now >= due;
   if (over) parts.push(`超過預計 ${Math.max(1, Math.floor((now - due) / 60000))} 分`);
   return { text: parts.join(" · "), over, met: false };
+}
+// an act's now (nowOf) in words for its card -> { text, tone: idle|waiting|doing } or null (done, or an older kit): who ·
+// 還沒動 · 5 小時前派的 / 在等 · 14:30 叫醒 / 等 #1 先做完 / 在做 · 12 分鐘前回報 (the wait itself is waitText's line)
+export function nowText(n, now = Date.now()) {
+  if (!n || n.state === "done") return null;
+  const who = n.who ? `${n.who} · ` : "", hm = (t) => { const d = new Date(t), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+  if (n.state === "idle") return { text: `${who}還沒動${n.since ? ` · ${agoText(n.since, now)}派的` : ""}`, tone: "idle" };
+  if (n.state === "doing") return { text: `${who}在做${(n.last?.at ?? n.since) ? ` · ${agoText(n.last?.at ?? n.since, now)}${n.last ? "回報" : "開始"}` : ""}`, tone: "doing" };
+  const after = /^after:(.+)$/.exec(n.wait ?? "");
+  return { text: `${who}${after ? `等 ${after[1].replace(/,/g, "、")} 先做完` : "在等"}${n.next ? ` · ${hm(n.next)} 叫醒` : ""}`, tone: "waiting" };
 }
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []

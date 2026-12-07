@@ -560,6 +560,15 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   const head = view(M, { role: "header", pane: "p3", terminal: "t3" });
   assert.match(render(head), /接不回/);
 });
+test("自動重開接回 (relaunch.js): to the supervisor, several tabs in one line: names and why only, at most 300 bytes, those cut off counted", async (M) => {
+  const enc = (x) => new TextEncoder().encode(x).length, id = "6d3b5c1e-1111-2222-3333-444455556666";
+  const it = (n) => Array.from({ length: n }, (_, i) => ({ who: `agent-${i}（t${i}）`, why: "接回指令沒打進去", line: `接回失敗：agent-${i}（t${i}）接回指令沒打進去。在那一格打：claude --resume ${id}` }));
+  const one = M.relaunch.bossText(it(1)), two = M.relaunch.bossText(it(2)), five = M.relaunch.bossText(it(5)), many = M.relaunch.bossText(it(12));
+  assert.ok(one.includes(`--resume ${id}`), "one tab: its resume line");
+  assert.equal(two, "自動重開有 2 格接不回：agent-0（t0） 接回指令沒打進去、agent-1（t1） 接回指令沒打進去。到各格按標題列「接不回」重試");
+  assert.ok(!five.includes("--resume") && enc(five) <= 300 && /自動重開有 5 格接不回：agent-0（t0）/.test(five), five);
+  assert.ok(enc(many) <= 300 && /…等 \d+ 格。到各格按標題列「接不回」重試$/.test(many), many);
+});
 test("自動重開接回 (relaunch.js): a question after it came back (Claude's CLAUDE.md imports) is not answered: 在等你回答 and a notice; done once its prompt shows", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("claude");

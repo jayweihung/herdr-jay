@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 02:17:37 +0800
-Subject: [PATCH 35/46] feat: a space's right-click menu takes items from other
+Subject: [PATCH 35/47] feat: a space's right-click menu takes items from other
  mods (spaces.menu), opened as a popup with the space, its folder and machine
 
 Like the agents list's agents.menu: shared "spaces.menu" = { <mod>: { at, items: [{ id, label, labels?, width?, height?, props? }] } }; labels gives a space its own label. scripts/menu.test.ts, in just test.

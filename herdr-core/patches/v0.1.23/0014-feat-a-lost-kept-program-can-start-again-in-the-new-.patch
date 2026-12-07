@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 00:53:11 +0800
-Subject: [PATCH 14/33] feat: a lost kept program can start again in the new
+Subject: [PATCH 14/36] feat: a lost kept program can start again in the new
  shell ([resume]); Windows moves idle kept agents to the desktop's PTY host
 
 [resume] in config.toml maps a program's name (without .exe) to a line typed into the new shell

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 17:28:56 +0800
-Subject: [PATCH 43/46] build: prebuilt shaders committed in the repo, not read
+Subject: [PATCH 43/47] build: prebuilt shaders committed in the repo, not read
  from beside the build
 
 t10v: hlsl.sha256 beside shaders_bytes.rs let whoever can change that folder swap both, and shaders_bytes.rs is Rust that include! puts in the app. Both now live in vendor/gpui-pre-windows/prebuilt/, so a change is a reviewed diff; GPUI_PREBUILT_SHADERS is gone. The file is win-build's fxc output for these exact sources (two release builds, 11/27 and today, byte-identical; byte arrays only).

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 04:02:06 +0800
-Subject: [PATCH 19/33] fix: hc send knows an agent by name only; a queued
+Subject: [PATCH 19/36] fix: hc send knows an agent by name only; a queued
  --force stays forced (t10v)
 
 A status is OSC 7501 in the output: ssh then tail a log, cat a file or psql, and any text shown can carry one, so a status no longer makes the program in front an agent; only a known agent's name does (past runners). status_pid and SHELLS go. A queued send kept force=false when typed in later: the entry now keeps its force (the queue test sends to a fake agent).

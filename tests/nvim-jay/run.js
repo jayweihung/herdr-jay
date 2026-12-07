@@ -99,7 +99,7 @@ if (process.platform === "win32") { console.log("skipped: the fake hc is a shell
   for (const [name, [at, how, runs]] of Object.entries(cases)) {
     n++;
     const h = join(t, `home${n}`), d = join(h, ".config", "nvim-jay"), pr = join(h, "plugin"), f = join(pr, "hooks", "files");
-    cpSync(plugin, pr, { recursive: true });
+    cpSync(plugin, pr, { recursive: true }); spawnSync("chmod", ["-R", "go-w", pr]);   // as kit installs it (a umask 002 checkout: group-writable)
     for (const [dir, who] of [[d, "config"], [f, "plugin"]]) {
       mkdirSync(dir, { recursive: true, mode: 0o755 }); chmodSync(dir, 0o755);
       writeFileSync(join(dir, "reply_hook.lua"), "", { mode: 0o644 }); chmodSync(join(dir, "reply_hook.lua"), 0o644);

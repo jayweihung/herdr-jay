@@ -143,6 +143,19 @@ const chOf = (x) => x.channel ?? NONE;
 const chName = (ch) => (ch === NONE ? NONE : `# ${ch}`);
 
 // kit office report's commits (kit api 1.49): [{ repo, task, all }], counts; a bad one dropped
+// kit office metrics --json (kit api 1.52): the office's six measures for a day, each checked; kit counts, the mod only
+// draws. pct null: no data that day. unmeasured: machines it couldn't reach
+const pctOf = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null);
+export function metricsOf(d) {
+  if (!d || !Array.isArray(d.metrics)) return null;
+  const list = d.metrics.slice(0, 12).filter((m) => m && typeof m.label === "string" && m.label.trim()).map((m) => ({
+    name: String(m.name ?? ""), label: m.label.slice(0, 60), pct: pctOf(m.pct), target: pctOf(m.target),
+    yes: Number.isInteger(m.yes) ? m.yes : null, all: Number.isInteger(m.all) ? m.all : null, ok: m.ok === true ? true : m.ok === false ? false : null,
+    miss: (Array.isArray(m.miss) ? m.miss : []).filter((x) => x && typeof x.who === "string" && Number.isInteger(x.n)).slice(0, 3).map((x) => ({ who: x.who.slice(0, 40), n: x.n })),
+    trend: (Array.isArray(m.trend) ? m.trend : []).filter((x) => x && typeof x.date === "string").slice(-7).map((x) => ({ date: x.date, pct: pctOf(x.pct) })) }));
+  return list.length ? { date: typeof d.date === "string" ? d.date : null, list,
+    unmeasured: (Array.isArray(d.unmeasured) ? d.unmeasured : []).filter((x) => typeof x === "string").slice(0, 12) } : null;
+}
 const commitsOf = (list) => (Array.isArray(list) ? list.slice(0, 50) : []).filter((c) => c && typeof c.repo === "string" && Number.isInteger(c.task) && Number.isInteger(c.all) && c.all >= c.task && c.task >= 0)
   .map((c) => ({ repo: c.repo.slice(0, 100), task: c.task, all: c.all }));
 
@@ -378,6 +391,11 @@ export class Office extends Agents {
           // kit api 1.51: yesterday's 分工 meetings, how many someone answered; null with none
           const sp = j.data?.split, split = sp && Number.isInteger(sp.all) && sp.all > 0 && Number.isInteger(sp.talked) ? { talked: Math.min(Math.max(0, sp.talked), sp.all), all: sp.all } : null;
           this.report = text || commits.length || split ? { text, at: Number(j.data.at) || null, agent: j.data.agent ?? null, commits, split } : null;
+        }
+        // kit api 1.52: the six measures (their own read: office report only sums them up in a line)
+        if (apiCmp(apiOf(here?.api) ?? [0, 0], [1, 52]) >= 0) {
+          const m = kitJson(await kit(["office", "metrics", "--json"], 30000), "kit office metrics");
+          if (!m.error) this.metrics = metricsOf(m.data);
         }
       } finally { this.reportBusy = false; cx.notify(); }
     });
@@ -702,6 +720,27 @@ export class Office extends Agents {
   }
   // the morning report's commits (kit api 1.49): yesterday's commits that name a task card, all and each repo's;
   // under 90% (the aim on its card) in the blocked colour
+  // 辦公室指標: a measure a row, yesterday's % against its target (short of it in 等你's amber), the last 7 days as bars,
+  // who fell short most; no data says so; machines kit couldn't reach under them
+  metricsBox(t, S, box, head) {
+    const M = this.metrics, md = M.date?.match(/^\d{4}-(\d\d)-(\d\d)$/);
+    box.child(head(`辦公室指標${md ? ` · ${Number(md[1])}/${Number(md[2])}` : ""}`));
+    for (const m of M.list) {
+      const short = m.pct != null && m.ok === false, c = m.pct == null ? t.dim : short ? t.blocked : t.foreground;
+      const bars = h_flex().flex_none().h(14).gap(2).items_end().children(m.trend.map((x, i) => div().id(`kit-metric-${m.name}-${i}`).w(5)
+        .h(x.pct == null ? 1 : Math.max(2, Math.round((x.pct / 100) * 14))).rounded(1)
+        .bg(x.pct == null ? T(t, 0.12) : m.target != null && x.pct < m.target ? t.blocked : T(t, 0.35)).tooltip(`${x.date.slice(5).replace("-", "/")} ${x.pct == null ? "沒有資料" : `${x.pct}%`}`)));
+      box.child(v_flex().id(`kit-metric-${m.name}`).py(4).gap(2)
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_size(S.body).child(m.label))
+          .child(div().flex_none().text_size(S.body).font_semibold().text_color(c).child(m.pct == null ? "沒有資料" : `${m.pct}%`))
+          .when(m.target != null && m.pct != null, (el) => el.child(div().flex_none().w(34).text_size(S.small).text_color(t.dim).child(`/ ${m.target}`))))
+        .child(h_flex().gap(8).items_center().child(bars)
+          .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.dim)
+            .child(short && m.miss.length ? `沒到：${m.miss.map((x) => `${x.who} ${x.n}`).join("、")}` : m.all ? `${m.yes ?? "?"}/${m.all}` : ""))));
+    }
+    if (M.unmeasured.length) box.child(div().text_size(S.small).text_color(t.dim).child(`沒量到：${M.unmeasured.join("、")}（連不到）`));
+  }
   commitsBox(t, S, box, head) {
     const cs = this.report.commits, task = cs.reduce((n, c) => n + c.task, 0), all = cs.reduce((n, c) => n + c.all, 0);
     const pct = (a, b) => (b ? Math.round((a / b) * 100) : 100), low = (a, b) => pct(a, b) < 90;
@@ -1008,8 +1047,9 @@ export class Office extends Agents {
     // the supervisor's own words this morning (kit office report), above what the patrol found
     if (this.report?.text) box.child(head("早報")).child(div().text_size(S.body).line_height(1.5).child(this.report.text))
       .child(div().text_size(S.small).text_color(t.dim).child([this.report.agent, this.report.at ? agoText(this.report.at < 1e12 ? this.report.at * 1000 : this.report.at, D.now) : null].filter(Boolean).join(" · ")));
-    if (this.report?.commits.length) this.commitsBox(t, S, box, head);
-    if (this.report?.split) { const { talked, all } = this.report.split;
+    if (this.metrics) this.metricsBox(t, S, box, head);   // commit 有寫 Task and 接卡後有講分工 are two of them
+    else if (this.report?.commits.length) this.commitsBox(t, S, box, head);
+    if (this.report?.split && !this.metrics) { const { talked, all } = this.report.split;
       box.child(head("開工先講分工")).child(div().text_size(S.body).text_color(talked < all ? t.blocked : t.foreground).child(`昨天 ${all} 張卡問了分工，${talked} 張有人回`)); }
     box.child(head("巡邏發現"));
     if (!D.stuck.length) box.child(div().text_size(S.small).text_color(t.dim).child(D.office ? "沒找到卡住的" : "這台還沒有主管巡邏"));

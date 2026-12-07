@@ -2246,6 +2246,33 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   assert.ok(H.calls.some((c) => c.action === "pane.focus" && c.args?.terminal === "srv/t2") || H.runs?.some?.((r) => r[0] === "pane.focus" && r[1]?.terminal === "srv/t2"), "goes to that cell");
   await w.close(cx);
 });
+test("辦公室指標 (kit api 1.52, kit mod 1.59): a measure a row, yesterday's % / target, short of it marked with who fell short most, no data said so, unreached machines under them; commit and 分工 lines not twice", async (M) => {
+  fresh(); fakeKit({ api: "1.52" });
+  const now = Date.now(), base = H.answer;
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "office" && a[1] === "report") return { code: 0, stdout: JSON.stringify({ at: null, agent: null, tab: null, text: null,
+      commits: [{ repo: "herdr-jay", task: 9, all: 9 }], split: { talked: 2, all: 3 }, metrics: "昨天的指標沒到目標" }), stderr: "" };
+    if (a[0] === "office" && a[1] === "metrics") return { code: 0, stdout: JSON.stringify({ date: "2026-12-06", days: 7, unmeasured: ["win-build"], metrics: [
+      { name: "commit", label: "commit 有寫 Task", yes: 26, all: 516, pct: 5, target: 90, ok: false, miss: [{ who: "srv/a1", n: 147 }, { who: "srv/a2", n: 27 }], trend: [{ date: "2026-12-05", pct: null }, { date: "2026-12-06", pct: 5 }] },
+      { name: "send", label: "hc send 自己標卡", yes: 0, all: 0, pct: null, target: 90, ok: null, miss: [], trend: [] },
+      { name: "wait", label: "說在等的行動有 --wait", yes: 50, all: 51, pct: 98, target: 90, ok: true, miss: [{ who: "t6f", n: 1 }], trend: [{ date: "2026-12-06", pct: 98 }] },
+      { label: "" }, null] }), stderr: "" };
+    return base(argv, on);
+  };
+  assert.equal(M.office.metricsOf({ metrics: "x" }), null); assert.equal(M.office.metricsOf({ metrics: [{ label: "" }] }), null, "nothing to draw");
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.52", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { home: { v: "home" } };
+  const w = view(M, { role: "office" }); await settle();
+  const out = render(w);
+  assert.match(out, /辦公室指標 · 12\/6\ncommit 有寫 Task\n5%\n\/ 90\n沒到：srv\/a1 147、srv\/a2 27\n/, "short of its target: who fell short most");
+  assert.match(out, /hc send 自己標卡\n沒有資料\n/, "no data that day"); assert.match(out, /說在等的行動有 --wait\n98%\n\/ 90\n50\/51\n/, "on target: the counts");
+  assert.match(out, /沒量到：win-build（連不到）/);
+  assert.doesNotMatch(out, /commit 對到任務卡|開工先講分工/, "the two older lines are measures here");
+  await w.close(cx);
+});
 test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks there (kit channel say), the talk as messages with answers under their question, one not answered waits for the lead, 開成任務 #N opens that card; an older kit: the box hands it to the supervisor with --channel", async (M) => {
   fresh(); fakeKit({ api: "1.44" });
   const now = Date.now(), MIN = 60000, said = [], base = H.answer;

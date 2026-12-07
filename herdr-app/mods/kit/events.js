@@ -76,7 +76,7 @@ export function logTick(now = Date.now()) {
   if (save) localSet(STORE, JSON.stringify({ last, log }));
   const dirty = !save && Boolean(events.length || st.dirty);
   // nothing new: no write, so the readers keep their copy (a write every 2 s made each of them read it all again)
-  if (cur && !events.length && !save && dirty === Boolean(st.dirty) && JSON.stringify(last) === JSON.stringify(st.last) && JSON.stringify(ms.now) === JSON.stringify(st.machines)) return;
+  if (cur && shared(`${EVENTS}#rev`) != null && !events.length && !save && dirty === Boolean(st.dirty) && JSON.stringify(last) === JSON.stringify(st.last) && JSON.stringify(ms.now) === JSON.stringify(st.machines)) return;
   writeShared(EVENTS, { last, log, machines: ms.now, savedAt: save ? now : st.savedAt, dirty });
 }
 

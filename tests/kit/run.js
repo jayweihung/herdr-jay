@@ -1901,6 +1901,8 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   const w = view(M, H.props); await settle();
   out = render(w);
   assert.match(out, /首頁\n\d+\/\d+ 星期. \d\d:\d\d\n/, "the page's name and its grey line: the date only (the counts are the tiles')");
+  { const m = H.store["kit.machines.v1"], at = m.at; m.at = undefined;   // the first read not done: reading, not a row of zeros (kit mod 1.48)
+    const o = render(w); assert.match(o, /讀取各台的任務和等你的題目…/); assert.doesNotMatch(o, /新的沒人接/); m.at = at; render(w); }
   assert.match(out, /等你\n3\n[^]*24 小時內 3 · 3 天內 0 · 更早 0/, "tiles: 等你 and how old"); assert.match(out, /在做\n4\n行動做完 0\/0|在做\n4\n還沒有行動/);
   assert.match(out, /卡住\n1\n#5 很久沒動靜 · 3 小時前/); assert.match(out, /新的沒人接\n1\n最早一件/);
   const at = (x) => { const i = out.indexOf(x); assert.ok(i >= 0, x); return i; };
@@ -2031,7 +2033,8 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
     if (a[0] === "channel" && a[1] === "show") return { code: 0, stdout: JSON.stringify([
       { id: 1, from: "jay", at: Math.floor((now - 30 * MIN) / 1000), text: "CI 為什麼紅？", reply_to: null, answered: true },
       { id: 2, from: "srv/t7", at: Math.floor((now - 20 * MIN) / 1000), text: "flaky test，已開成任務 #5", reply_to: 1, answered: false },
-      { id: 3, from: null, at: Math.floor((now - 5 * MIN) / 1000), text: "那 Windows 呢？", reply_to: null, answered: false }]), stderr: "" };
+      { id: 3, from: null, at: Math.floor((now - 5 * MIN) / 1000), text: "那 Windows 呢？", reply_to: null, answered: false },
+      { id: 4, from: null, at: Math.floor((now - 4 * MIN) / 1000), text: "srv/t7：我看一下", reply_to: 3, answered: false }]), stderr: "" };
     if (a[0] === "channel" && a[1] === "say") { said.push([on, a]); return { code: 0, stdout: JSON.stringify({ channel: "herdr", id: 4, lead: "srv/t7", sent: true }), stderr: "" }; }
     if (a[0] === "office" && a[1] === "say") { said.push([on, a]); return { code: 0, stdout: JSON.stringify({ id: 9, boss: "boss", tab: "t3", sent: true }), stderr: "" }; }
     return base(argv, on);
@@ -2049,7 +2052,7 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   assert.deepEqual(shows(), [["srv", ["channel", "show", "herdr", "--json", "--limit", "50"]]], "read on the machine with the channels");
   assert.equal(w.part.sayPh, "在 #herdr 問一句，ci 會回…");
   let out = render(w);
-  assert.match(out, /負責 ci\n/); assert.match(out, /對話\n3\n問了，ci 會回/);
+  assert.match(out, /負責 ci\n/); assert.match(out, /對話\n4\n問了，ci 會回/);
   assert.doesNotMatch(out, /正在做…/, "nobody at work: no line");
   H.agents[0].status = "working"; assert.match(render(w), /ci 正在做…/, "under the talk, as 正在輸入: who is at work now (kit mod 1.48)"); H.agents[0].status = "idle";
   assert.ok(out.indexOf("CI 為什麼紅？") < out.indexOf("flaky test") && out.indexOf("flaky test") < out.indexOf("那 Windows 呢？"), "each answer under its question");
@@ -2059,6 +2062,8 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   H.agents[0].status = "working"; assert.match(render(w), /那 Windows 呢？\nci 在跑，等它回/, "the lead at it now (kit mod 1.48)"); H.agents[0].status = "idle";
   H.clicks["kit-office-talk-2"]({}, cx); await settle();
   assert.equal(w.part.taskOpen, "m:srv#5", "開成任務 #5: its card");
+  // a line relayed for an agent (no sender, its text starts with its address): that agent's name, not 你 (kit mod 1.48)
+  assert.match(out, /\n你\n[^\n]+\n那 Windows 呢？/); assert.match(out, /\nci\n[^\n]+\nsrv\/t7：我看一下/, "a relayed line under its agent's name");
   // the box asks in the channel, and the talk is read again
   w.part.say.set_value("Windows 也紅"); render(w); H.clicks["kit-office-send-line"]({}, cx); await settle();
   assert.deepEqual(said, [["srv", ["channel", "say", "herdr", "--json", "--", "Windows 也紅"]]]);

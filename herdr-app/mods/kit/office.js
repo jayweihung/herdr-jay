@@ -148,7 +148,7 @@ export function officeData(now = Date.now()) {
   const d = machinesData(), rows = d?.rows, tasks = taskRows(rows) ?? [], office = officeRow(rows);
   const ags = agents() ?? [];
   let names = {};
-  try { names = sidebarNames(ags, panes(), spaces()); } catch {}
+  try { names = shortNames(sidebarNames(ags, panes(), spaces())); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
   return { d, tasks, ...chanSource(rows), asks: pendingRows(rows), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now, manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
@@ -159,7 +159,12 @@ export function chanSource(rows) {
   const r = (rows ?? []).find((x) => Array.isArray(x.channels) && x.channels.length);
   return { chans: r?.channels ?? [], chanHost: r?.machine ?? null, talk: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 44]) >= 0 };
 }
-const leadOf = (D, ch) => (D.talk ? D.chans.find((c) => c.name === ch)?.lead ?? null : null);
+// Herdr's own title says the program after the name (boss（Claude Code））; the face already does: the office shows the name
+const PROGRAM = /\s*[（(](Claude Code|Codex|omp|OMP|Gemini( CLI)?|Cursor)[)）]\s*$/;
+export const shortNames = (names) => Object.fromEntries(Object.entries(names).map(([k, n]) => [k, String(n).replace(PROGRAM, "") || n]));
+// a channel's lead as an address: kit may name it by the agent's name (herdr-design), the office by its address (t56k)
+const leadAddr = (lead, ags, names) => (!lead || ags.some((g) => g.address === lead) ? lead : ags.find((g) => names[g.address] === lead)?.address ?? lead);
+const leadOf = (D, ch) => (D.talk ? leadAddr(D.chans.find((c) => c.name === ch)?.lead ?? null, D.ags, D.names) : null);
 // [[channel, tasks]], by name, 還沒分 last
 export function channelsOf(tasks) {
   return groupTasks(tasks).sort(([a], [b]) => (a === NONE) - (b === NONE) || a.localeCompare(b));
@@ -325,8 +330,9 @@ export class Office extends Agents {
     const C = chanSource(machinesData()?.rows), lead = C.talk ? C.chans.find((c) => c.name === v.ch)?.lead : null;
     if (!C.talk) return `在 #${v.ch} 說一句（交給主管，開成這個頻道的任務）…`;
     let names = {};
-    try { names = sidebarNames(agents() ?? [], panes(), spaces()); } catch {}
-    return lead ? `在 #${v.ch} 問一句，${names[lead] ?? lead} 會回…` : `在 #${v.ch} 問一句…`;
+    try { names = shortNames(sidebarNames(agents() ?? [], panes(), spaces())); } catch {}
+    const who = leadAddr(lead, agents() ?? [], names);
+    return lead ? `在 #${v.ch} 問一句，${names[who] ?? who} 會回…` : `在 #${v.ch} 問一句…`;
   }
   // the channel's talk (kit api 1.44): read when its page shows a channel, again every 15 s, at once after you say one
   loadTalk(cx, force = false) {
@@ -594,6 +600,8 @@ export class Office extends Agents {
     const asked = new Set([...(this.answered ?? new Map()).keys()]);
     const mine = D.asks.filter((p) => !asked.has(`${p.host ?? ""}|${p.id ?? p.name}`)).sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
     const doing = D.tasks.filter((x) => stateOf(x) !== "new");
+    // the first read of every machine isn't done: its zeros would say nothing waits, so say it is reading instead
+    if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
     box.child(this.tiles(t, S, D, mine, doing));
     this.nowBox(t, S, D, box);
     box.child(this.section(t, S, "等你", mine.length, div().text_size(S.small).text_color(t.dim).child("只有你按的才算同意")));
@@ -763,21 +771,23 @@ export class Office extends Agents {
     if (!tk || (tk.loading && !tk.list)) return box.child(div().px(S.pad).child(waiting(t, S.body, "讀取中…")));
     if (tk.error) box.child(div().px(S.pad).text_size(S.small).text_color(t.ansi1).child(`讀不到對話：${tk.error}`));
     if (!msgs.length && !tk.error) return box.child(this.quiet(t, S, "還沒有人在這個頻道問過；在下面問一句"));
-    const name = (from) => (from ? D.names[from] ?? from : "你");   // no sender: you said it (kit channel say from your own box)
+    // no sender: you said it from your own box; or a line relayed for an agent, its text starting with its address (home/t2：…).
+    // shortcut: guessed from the text, until kit channel show says who for every line (asked of kit)
+    const name = (from, text) => (from ? D.names[from] ?? from : ((a) => (a ? D.names[a] ?? a : "你"))(/^([\w.-]+\/[\w.-]+|t[0-9a-z]{1,4})[：:]/.exec(text ?? "")?.[1]));
     const face = (from) => { const g = D.ags.find((y) => y.address === from); return g ? { program: g.program } : null; };
     const leadBusy = D.ags.find((g) => g.address === lead)?.status === "working";
     const row = (m, i, same) => {
       const n = /開成任務 #(\d+)/.exec(m.text)?.[1], task = n ? D.tasks.find((x) => x.id === Number(n) && sameHost(x.host, D.chanHost)) : null;
       // not answered yet: whether the lead is at it now (its turn runs) or not yet
       const wait = m.replyTo == null && !m.answered && leadName ? (leadBusy ? `${leadName} 在跑，等它回` : `等 ${leadName} 回`) : null;
-      return msgRow(t, `kit-office-talk-${m.id}`, { name: name(m.from), face: face(m.from), at: m.at, now: D.now, same, body: m.text,
+      return msgRow(t, `kit-office-talk-${m.id}`, { name: name(m.from, m.text), face: face(m.from), at: m.at, now: D.now, same, body: m.text,
         sub: [wait, task ? `→ 任務 #${task.id} ${task.title}（點一下打開）` : null].filter(Boolean).join(" · ") || null, subColor: wait ? (leadBusy ? t.working : t.blocked) : null,
         click: task ? (cx) => this.openTask(task, cx) : null });
     };
     const ids = new Set(msgs.map((m) => m.id)), tops = msgs.filter((m) => m.replyTo == null || !ids.has(m.replyTo));
     tops.forEach((q, i) => {
-      box.child(row(q, i, i > 0 && tops[i - 1].from === q.from && !msgs.some((r) => r.replyTo === tops[i - 1].id)));
-      msgs.filter((r) => r.replyTo === q.id && r !== q).forEach((r, j, rs) => box.child(div().pl(44).child(row(r, j, j > 0 && rs[j - 1].from === r.from))));
+      box.child(row(q, i, i > 0 && name(tops[i - 1].from, tops[i - 1].text) === name(q.from, q.text) && !msgs.some((r) => r.replyTo === tops[i - 1].id)));
+      msgs.filter((r) => r.replyTo === q.id && r !== q).forEach((r, j, rs) => box.child(div().pl(44).child(row(r, j, j > 0 && name(rs[j - 1].from, rs[j - 1].text) === name(r.from, r.text)))));
     });
     return this.typing(t, S, D, v.ch, box);
   }

@@ -622,6 +622,13 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   assert.equal(H.store[RL].t3.state, "starting", "not yet: 3 s");
   skew += 7000; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3.state, H.notes.at(-1).title], ["done", "已接回"], "no status, its prompt waits: back, not 接不回");
+  // closing, Claude asks whether to send a feedback report (#94): nothing pressed for you; 接不回 with why, stop: feedback
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: M.common.BUILD } };
+  t.screen = "Claude drafted a feedback report\n  ❯ Not now\n    Send feedback, report only\n    Send feedback with transcript\n  ↑/↓ to move · d to discard · Enter to confirm"; t.sent = [];
+  skew += 1501; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.stop, t.sent], ["failed", "feedback", []], "the feedback menu: left to you");
+  assert.match(H.store[RL].t3.why, /^停在 Claude 的問題回報選單/);
+  assert.equal(M.context.feedbackMenu("❯ Not now\n  Send feedback"), true); assert.equal(M.context.feedbackMenu("❯ "), false);
   // its shell in front (a prompt that looks like one: ❯ ), no status: still 接不回, never counted back (t1h, #91)
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };
   t.front = "shell"; t.screen = "─\n❯ \n─"; skew += 3001; await relaunchStep(M); skew += 7001; await relaunchStep(M);

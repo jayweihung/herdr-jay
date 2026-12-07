@@ -16,7 +16,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, focused, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
 import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit } from "./common.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
-  resumeFailed, updateMenu, questionOn, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
+  resumeFailed, updateMenu, questionOn, feedbackMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
 // it ends), Claude's "session <sessions/<pid>.json>" and "transcript" (its conversation file is there and not empty),
@@ -210,6 +210,8 @@ function failed(addr, e, why, cmd) {
     body: `${e.name}：${why}。對話紀錄在磁碟上；${cmd ? "標題列「接不回」按一下重試（右鍵複製接回指令）" : "在那一格自己接回"}` });
   return { state: "failed", at: Date.now(), tool: e.tool, name: e.name, what: e.what, id: e.id ?? null, why, cmd: cmd ?? null };
 }
+// closing, it asks whether to send Anthropic a feedback report: not answered for you; 接不回 with why (stop: the header's 等你選)
+const stopped = (addr, e) => ({ ...failed(addr, e, "停在 Claude 的問題回報選單：請到那一格選（送不送你決定），選完它就關掉", byHand(e)), stop: "feedback" });
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
 function asking(addr, e, q) {
   if (e.state === "asking") return { ...e, lock: 0 };
@@ -239,7 +241,10 @@ const STEPS = {
     if (!(await send(addr, QUIT_TEXT.codex))) return skip({ ...e, id }, "/quit 沒送出去");
     return { ...e, state: "quitting", id, sent: Date.now(), lock: 0 };
   },
-  async enter(addr, e) { await keys(addr, "enter"); return { ...e, menu: true, lock: 0 }; },
+  async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94)
+    if (feedbackMenu(await screen(addr))) return stopped(addr, e);
+    await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
+  },
   async type(addr, e) {
     const r = parseResume(e.tool, await screen(addr)), by = byHand(e);
     if (!r) return failed(addr, e, "畫面上找不到它印的接回指令", by);
@@ -266,8 +271,9 @@ const STEPS = {
     notify({ title: "已接回", level: "success", timeout: 5000, body: `${e.name} 已接回同一個對話，${e.silent ? "又會回報狀態了" : `新的${e.what}已經可以用`}` });
     return { state: "done", at: Date.now(), tool: e.tool, name: e.name, what: e.what };
   },
-  fail(addr, e) {
+  async fail(addr, e) {
     if (e.state === "status") return skip(e, "找不到 Codex 的對話 id");
+    if (e.state === "quitting" && feedbackMenu(await screen(addr))) return stopped(addr, e);
     if (e.state === "quitting") return skip(e, `打了 ${QUIT_TEXT[e.tool]}，30 秒還沒關掉，不再動它（看一下那一格）`);
     if (e.state === "asking") return failed(addr, e, "回答它的問題後它關掉了", e.cmd);
     if (e.silent && Date.now() - (e.sent ?? 0) > 60000) return failed(addr, e, "接回後 60 秒還是沒回報狀態", e.cmd);

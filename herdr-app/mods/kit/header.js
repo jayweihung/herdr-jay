@@ -27,11 +27,11 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes, spaces, agents, terminals, props, run, theme, hc, shared, setShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window, home } from "herdr";
 import * as files from "fs/promises";
-import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_WANT, CTX, NOTE, LIMIT_SENT, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
+import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
   copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
-  compactKey, compactStep, compactLive, compactedAfter, compactWords, reloadKey, relaunchWords } from "./context.js";
+  compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
 import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry } from "./relaunch.js";
 import { tabTick } from "./place.js";
@@ -301,7 +301,7 @@ function compactNext(addr, e, step, name, turn) {
     };
     return hc(["send", addr, e.text]).then((r) => {
       if (r?.code !== 0) return failed(r);
-      notify({ title: "壓縮中…", body: name, level: "info", timeout: 3000 });
+      if (!e.auto) notify({ title: "壓縮中…", body: name, level: "info", timeout: 3000 });   // 自動壓縮 said so already
       return true;
     }, () => failed(null));
   }
@@ -363,6 +363,7 @@ export class Header {
     if (!api.ok) return;
     this.tickContext(p, cx);
     this.tickLimit(p, cx);
+    this.tickAutoCompact(p);
     const cache = shared(AGENT_CACHE) ?? {}, c = cache[w.key], want = (shared(AGENT_WANT) ?? {})[w.key] ?? 0;
     // a load under way that started before a change (the popup's own add / rm, ⟳, the popup opened again) is out of date:
     // a new one starts at once and only the newest is kept (else a slow or lost one held the popup's list and spinner)
@@ -389,6 +390,19 @@ export class Header {
     if (!e) return;
     const turn = turnOf(a.address), step = compactStep(e, statusOf(a), turn);
     if (step) compactNext(a.address, e, step, nameOf(a), turn);
+  }
+
+  // 自動壓縮 (autoCompactDue): queued and typed in as 壓縮 is (compactNext), once per conversation (AUTO_COMPACTED)
+  tickAutoCompact(p) {
+    const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], marks = shared(AUTO_COMPACTED) ?? {}, mark = marks[w.key];
+    if (autoCompactReset(c, mark)) { const m = { ...marks }; delete m[w.key]; setShared(AUTO_COMPACTED, m); return; }
+    const a = agentOf(p), tool = toolOf(p.app, p.program?.key), text = autoCompactText(tool, c?.commands), key = a && compactKey(a.address);
+    if (!key || !text || !autoCompactDue(c, statusOf(a), shared(key), mark)) return;
+    const job = { state: "queued", at: Date.now(), text, quiet: tool === "omp", auto: true };
+    setShared(AUTO_COMPACTED, { ...pruned(marks), [w.key]: job.at });
+    setShared(key, job);
+    notify({ title: `自動壓縮：${nameOf(a)}（用到 ${chipNumbers(c).pct}%）`, level: "info", timeout: 5000 });
+    compactNext(a.address, job, "send", nameOf(a), turnOf(a.address));
   }
 
   // ask how full the context is: every 15 s while the agent works (and once when it stops), else every minute

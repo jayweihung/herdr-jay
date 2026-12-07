@@ -87,6 +87,20 @@ export const compactLive = (e, now = Date.now()) => isCompact(e) && compactStep(
 export const compactedAfter = (e, d, started) => e?.state === "sent" && d?.source === "compacted" && Number(started) > Number(e.sent);
 // what the context window's footer says about it ("" none)
 export const compactWords = (e, now = Date.now()) => (!compactLive(e, now) ? "" : e.state === "sent" ? "壓縮中…" : "已排隊，這輪結束後壓縮");
+// 自動壓縮: at AUTO_COMPACT_PCT % or more (the chip's number) while it waits for you (idle, done: never while it works,
+// asks you or someone types), none queued or running, not stopped at its plan's limit, and none sent by itself in this
+// conversation yet (mark: kept until the number is below again, after a compact or /clear, so a failed one is not tried
+// again). Typed in like 壓縮 (compact job auto: true). The tool's own command: kit context's if it says, else
+// COMPACT_TEXT (what kit context --detail names for each tool); none: null, nothing is done
+export const AUTO_COMPACT_PCT = 60;
+export const COMPACT_TEXT = { claude: "/compact", codex: "/compact", omp: "/compact" };
+export const autoCompactText = (tool, cmds) => sendText(cmds ?? (COMPACT_TEXT[tool] ? { compact: COMPACT_TEXT[tool] } : null), "compact", "");
+export function autoCompactDue(c, status, job, mark, now = Date.now()) {
+  const { pct } = chipNumbers(c);
+  return !mark && pct != null && pct >= AUTO_COMPACT_PCT && (status === "idle" || status === "done") && !compactLive(job, now) && !limitOf(c, now);
+}
+// the mark goes once the number is below again: the next time it fills up it may compact by itself again
+export const autoCompactReset = (c, mark) => { const { pct } = chipNumbers(c); return Boolean(mark) && pct != null && pct < AUTO_COMPACT_PCT; };
 
 // ---------- after a kit change: the agents already open pick it up ----------
 // What each tool does about an added or changed kind (kit add, sync; what was taken off: reloadPlan): "none" (it sees it by itself), "reload" (type

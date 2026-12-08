@@ -1862,6 +1862,22 @@ test("任務卡 (kit api 1.58): each act's now (在做／在等／還沒動, who
   assert.doesNotMatch(old, /卡在|還沒動/);
   assert.match(old, /^srv\/a2$/m);
 });
+test("任務卡 (kit mod 1.81, #171 盤點 #10): a waiting act is one line, who and what it waits for; a wait's key kit wrote as its last word is not shown; after: as before", async (M) => {
+  const { actsOf, actLine } = M.machines;
+  const MIN = 60000, now = new Date(2026, 11, 8, 19, 30).getTime(), at20 = Math.floor(new Date(2026, 11, 8, 20, 0).getTime() / 1000);
+  const [a] = actsOf([{ k: 3, text: "收齊", agent: "a1", after: [], done: false, wait: { kind: "time", key: String(at20), since: now - MIN },
+    now: { state: "waiting", who: "a1", since: now - MIN, wait: `time:${at20}`, next: at20 * 1000, last: { at: now - MIN, who: "a2", text: `time:${at20}` } } }]);
+  assert.deepEqual(actLine(a, now), { text: "a1 · 等時間 20:00", tone: "waiting", said: null });
+  const [b] = actsOf([{ k: 4, text: "x", agent: "a1", after: [], done: false, now: { state: "doing", who: "a1", since: now - MIN, last: { at: now - MIN, who: "a1", text: "CI 跑中" } } }]);
+  assert.equal(actLine(b, now).said.text, "CI 跑中", "a real word stays");
+  const [c] = actsOf([{ k: 5, text: "x", agent: "a1", after: [2], done: false, now: { state: "waiting", who: "a1", since: now, wait: "after:#2" } }]);
+  assert.equal(actLine(c, now).text, "a1 · 等 #2 先做完");
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, meets: [], thread: [], acts: [a] } }, {}, () => {}, now);
+  const out = H.strings.join("\n");
+  assert.match(out, /3 收齊\na1 · 等時間 20:00\n/);
+  assert.doesNotMatch(out, /time:\d|叫醒/, "no raw key, no second line for the same time");
+});
 test("任務卡 (kit api 1.43): 為什麼 and 邊界 after 目標 when written; none (an older kit): no rows", async (M) => {
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };

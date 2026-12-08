@@ -228,6 +228,16 @@ export function nowText(n, now = Date.now()) {
   const after = /^after:(.+)$/.exec(n.wait ?? "");
   return { text: `${who}${after ? `等 ${after[1].replace(/,/g, "、")} 先做完` : "在等"}${n.next ? ` · ${hm(n.next)} 叫醒` : ""}`, tone: "waiting" };
 }
+// an act's line on its card (#171 盤點 #10): nowText with its wait folded in (t16q · 等時間 20:00, not 在等 · 20:00 叫醒 and 等時間
+// 20:00 on two lines), and said: the last word only when someone said it (kit records a wait set as its key, time:1796731247)
+export function actLine(a, now = Date.now()) {
+  const st = nowText(a?.now, now);
+  if (!st) return null;
+  const said = a.now.last && !/^[a-z]+:\S+$/.test(a.now.last.text) ? a.now.last : null;
+  if (st.tone !== "waiting" || !a.wait || /^after:/.test(a.now.wait ?? "")) return { ...st, said };
+  const w = waitText(a.wait, now);
+  return { text: `${a.now.who ? `${a.now.who} · ` : ""}${w.text}`, tone: w.over ? "over" : w.met ? "met" : "waiting", said };
+}
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []
 export function meetsOf(list) {

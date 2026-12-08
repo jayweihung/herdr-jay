@@ -2348,6 +2348,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   out = render(wk);
   assert.match(out, /#6\nK 線頁手勢\n#qt-app\n等審查\n—\nf\nfront\n[^\n]+\n剛剛\n/, "a row: #, title, channel, state, acts, who, where, when");
   assert.match(out, /#5\n修 CI\n#herdr\n等你 1 題/, "one with questions says so");
+  assert.match(out, /#8\n還沒人接的\n#qt-app\n沒人接\n—\n—\n/, "#198 行動 5: nobody, no acts: 誰 is a grey —, no 沒 face, 沒人接 once (its state)");
   H.runs = []; H.clicks["kit-task-who-here#5"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "t3" }]); assert.equal(wk.part.taskOpen ?? null, null);
   const ags = H.agents; H.agents = []; H.runs = []; H.clicks["kit-task-who-here#5"]({}, cx);
   assert.equal(H.runs.length, 0); assert.match(H.store["kit.agents.msg"].text, /^主管 現在不在清單上（這台電腦沒連上，或格子關了）$/); H.agents = ags; H.store["kit.agents.msg"] = null;
@@ -2521,7 +2522,7 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [{ id: 9, why: "idle", since: now - 60000, text: "patrol's" }], mine,
       pending: M.machines.pendingOf([{ kind: "owner", id: "key", what: "要你做：貼公鑰", since: now - 60000, say: "sudo sh -c 'echo k > /etc/x'", in: null }]),
-      tasks: M.machines.tasksOf([{ id: 4, title: "手機三分頁", channel: "herdr", state: "doing", agents: [], tabs: [], acts: [], meets: [] }]) }] };
+      tasks: M.machines.tasksOf([{ id: 4, title: "手機三分頁", channel: "herdr", state: "doing", agents: [], tabs: [], acts: [{ k: 1, text: "畫", agent: "front", done: false }, { k: 2, text: "舊", agent: "old", done: true }], meets: [] }]) }] };
   H.layout = { id: "root", children: [NAV_BLOCK] };
   H.store["kit.office.view"] = { home: { v: "home" } };
   const w = view(M, { role: "office" }); await settle();
@@ -2542,7 +2543,11 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   H.clicks["kit-mine-clear-reply:4:1"]({}, cx); await settle();
   assert.deepEqual(ran, [["office", "mine", "--clear", "reply:4:1"]]);
   assert.match(render(wm), /這類沒有/, "cleared: gone at once");
-  await wm.close(cx); H.answer = base;
+  await wm.close(cx);
+  // 誰 (#198 行動 5): nobody took it: the agent of its act not done (not the done one's)
+  const wk = view(M, { role: "office", page: "tasks" }); await settle(); om = render(wk);
+  assert.match(om, /手機三分頁\n#herdr\n[^]*?\nf\nfront\n/, "its act's agent"); assert.doesNotMatch(om, /\nold\n/);
+  await wk.close(cx); H.answer = base;
 });
 test("#198 要你做 as steps (kit mod 1.90): a number a step, 複製指令 and its grey line, 做好了; kit's check: 檢查中…, ✓ one green line (steps folded), ✗ why and 再檢查一次", async (M) => {
   fresh(); fakeKit({ api: "1.60" });

@@ -209,7 +209,10 @@ const leadOf = (D, ch) => {
 export function channelsOf(tasks) {
   return groupTasks(tasks).sort(([a], [b]) => (a === NONE) - (b === NONE) || a.localeCompare(b));
 }
-const whoText = (x, D) => (x.agents.length ? x.agents.join("、") : x.tabs.length ? x.tabs.map((tb) => D.names[tabAddr(x, tb)] ?? tb).join("、") : "沒人接");
+// 誰 (#198 行動 5, jay 01:2x #158): who took it; nobody: the agents its acts not done went to; none of them: "—" (its state
+// already says 沒人接: not twice, and no face for nobody)
+const whoText = (x, D) => (x.agents.length ? x.agents.join("、") : x.tabs.length ? x.tabs.map((tb) => D.names[tabAddr(x, tb)] ?? tb).join("、")
+  : [...new Set((x.acts ?? []).filter((a) => !a.done && a.agent).map((a) => a.agent))].join("、") || "—");
 const cellsOf = (x, D) => x.tabs.map((tb) => ({ address: tabAddr(x, tb), name: D.names[tabAddr(x, tb)] ?? tb }));
 const asksOf = (x, D) => D.asks.filter((p) => p.task === x.id && sameHost(p.host, x.host));
 // a role's tasks: the ones its terminal took
@@ -559,6 +562,7 @@ export class Office extends Agents {
   }
   // 誰: its face with its state at the corner (spinning while its turn runs); a click goes to that agent, not the card
   whoCell(t, S, D, x, who) {
+    if (who === "—") return h_flex().id(`kit-task-who-${x.key}`).w(COLS.who).flex_none().text_size(S.small).text_color(t.dim).child("—");
     const a = agentOfTask(x, D), mark = a ? liveMark(t, a.status, 8) : null, addr = a?.address ?? (x.tabs[0] ? tabAddr(x, x.tabs[0]) : null);
     return h_flex().id(`kit-task-who-${x.key}`).w(COLS.who).flex_none().gap(6).items_center().rounded(6)
       .when(Boolean(addr), (el) => el.cursor_pointer().hover((s) => s.bg(T(t, 0.06))).tooltip(`跳到 ${who}`)
@@ -1131,7 +1135,7 @@ export class Office extends Agents {
             .child(div().flex_1().min_w(0).text_size(S.title).font_semibold().line_height(1.3).child(x.title || "（沒有標題）")))
           .child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.muted)
             .child(dotEl(color)).child(div().flex_none().child(words))
-            .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter(Boolean).join(" · ")}`))))
+            .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`))))
         .child(h_flex().id("kit-office-card-close").size(32).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(T(t, 0.06)).text_color(t.foreground)).tooltip("關掉（Esc）")
           .on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("×")))

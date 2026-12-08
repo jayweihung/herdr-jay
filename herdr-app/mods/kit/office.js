@@ -6,7 +6,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, isWindows, clean } from "./common.js";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
@@ -601,7 +601,7 @@ export class Office extends Agents {
   // 等你 by keyboard (kit mod 1.49): with the keyboard on the office itself (a row clicked; not in a box, so an IME's digits
   // pick its words there), ↑↓ walks the questions, a digit picks an answer and Enter sends it (two keys: no answer
   // by one stray key), Esc lets it go
-  askChoices(p) { return answerable(p) && !(p.sign && isWindows()) ? [...p.choices, ...(selfOk(p) ? [SELF] : [])] : []; }
+  askChoices(p) { return answerable(p) && !(p.sign && !canSignHere()) ? [...p.choices, ...(selfOk(p) ? [SELF] : [])] : []; }
   askKey(e, cx) {
     const m = e.modifiers ?? {};
     if (viewOf(this.kind).v !== "mine" || !this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || e.is_held) return false;

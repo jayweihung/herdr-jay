@@ -25,7 +25,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run } from "herdr";
-import { stop, icon, spin, btn, copyOnRight, shortDir, isWindows, NO_SIGN } from "./common.js";
+import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN } from "./common.js";
 import { shortSpan } from "./names.js";
 import { noteView, limitOf, whenText } from "./context.js";
 import { saidNow, subsNow, STEPS, asks } from "./said.js";
@@ -590,7 +590,7 @@ export const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
 // a pending you answer in one click (kit pending answer, kit api 1.27): an owner's OK, not 放行 (decided in the Kit panel)
 export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
 // a waiting item's text, and under it one button per answer it offers and 你自己決定 (alertsView here, the 辦公室 window's task rows: tasks.js).
-// One to sign (kit api 1.34's sign): 要按指紋 by them; Windows has no herdr-sign: no buttons, where to answer it
+// One to sign (kit api 1.34's sign): 要按指紋 by them; a machine that can't sign (Windows; no herdr-sign key, as on the Macs now): no buttons, where to answer it
 export function answerBox(t, z, p, text, onAnswer, opts = {}) {
   return v_flex().flex_1().min_w(0).gap(opts.roomy ? 6 : 3).child(div().child(text)).child(answerRow(t, z, p, onAnswer, opts).flex_wrap());
 }
@@ -601,7 +601,7 @@ export function answerBox(t, z, p, text, onAnswer, opts = {}) {
 export const selfOk = (p) => !/^要你(做|親口)/.test(String(p?.what ?? ""));
 export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
   const row = h_flex().gap(roomy ? 8 : 4).items_center();
-  if (p.sign && isWindows()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
+  if (p.sign && !canSignHere()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
   const look = (c) => (!roomy ? { tiny: true } : { roomy: true, kind: /建議/.test(c) ? "suggest" : "outline" });
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { ...look(c), on: (cx) => onAnswer(p, c, cx) }));

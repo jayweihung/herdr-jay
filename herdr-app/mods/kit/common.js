@@ -311,7 +311,17 @@ export function kitAction(owner, cx, { label, args, msg, ttl = 120000, machine =
 // kit on the ask's machine builds the message (kit pending sign-message, with this Mac's time and name), herdr-sign signs
 // it here (Touch ID; it is in ~/.local/bin, not on Herdr's PATH), and kit there takes the answer with that signature and
 // the same --at / --host. Nothing is answered unless it was signed. -> { ok, text }
-export const NO_SIGN = "這台不能簽，到 Mac 回";
+export const NO_SIGN = "要簽章：到手機 App 按（按了跳指紋）";
+// 這台能不能簽：有 herdr-sign 也有鑰匙（Mac 現在都沒有，簽在手機 App；站長 12/9「要指紋，到底要去哪按」）。
+// 沒鑰匙就跟 Windows 一樣不放按不動的按鈕，直接寫去哪按。查一次記著，查完之前先當不能簽。
+// shortcut: 之後才跑 herdr-sign init 的，要重開 Herdr 才會出按鈕；真有人在電腦上 init 再改成定時重查
+const SIGN_PROBE = 'PATH="$HOME/.local/bin:$PATH"; command -v herdr-sign >/dev/null 2>&1 && [ -f "$HOME/.config/herdr-app/sign/key.blob" ]';
+let signHere = null;
+export function canSignHere() {
+  if (isWindows()) return false;
+  if (signHere === null) { signHere = "wait"; exec("sh", ["-c", SIGN_PROBE]).then((r) => { signHere = r.code === 0; }, () => { signHere = false; }); }
+  return signHere === true;
+}
 const SIGN_SH = 'PATH="$HOME/.local/bin:$PATH"; command -v herdr-sign >/dev/null 2>&1 || exit 127; [ -f "$HOME/.config/herdr-app/sign/key.blob" ] || exit 126;'
   + ' [ "$1" = host ] && exec hostname -s; printf %s "$2" | herdr-sign sign';
 export const SIGN_WAIT = 120000;   // how long the fingerprint may take

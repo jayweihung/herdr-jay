@@ -403,7 +403,9 @@ export const OPEN = "kit.office.open";   // { host, id, at? }: the task open in 
 // what each page's tab shows: { home: { v: "home" }, tasks: { v: "tasks", ch }, channel: { v: "channel", ch }, role: { v: "role", a } }
 export const VIEW = "kit.office.view";
 export const NAV = { id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } };
-export const PAGES = { home: "首頁", tasks: "任務", channel: "頻道", role: "角色" };
+// #171 三分頁: 任務 is 卡片 now (its old tab is renamed when found), 找我的 is new
+export const PAGES = { home: "首頁", tasks: "卡片", mine: "找我的", channel: "頻道", role: "角色" };
+const OLD_NAMES = { tasks: "任務" }, renamed = new Set();
 const isToggle = (c) => c.id === "kit-office-toggle" || (c.content?.mod === "kit" && c.content?.props?.role === "office-toggle");
 
 // a layout -> the one screen: the sidebar's Herdr lists (spaces, agents) become the office's left column (the brand and
@@ -426,16 +428,17 @@ export function officeTree(root) {
 }
 // a page's tab: a tab whose pane is a kit mod's, named as the page; null: none yet
 export function pageTab(kind) {
-  const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit").map((p) => p.tab));
-  for (const s of spaces() ?? []) for (const tb of s.tabs ?? []) if (ours.has(tb.id) && tb.name === PAGES[kind]) return tb.id;
-  return null;
+  const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit").map((p) => p.tab)), tabs = (spaces() ?? []).flatMap((s) => s.tabs ?? []).filter((tb) => ours.has(tb.id));
+  const tb = tabs.find((x) => x.name === PAGES[kind]), old = !tb && OLD_NAMES[kind] ? tabs.find((x) => x.name === OLD_NAMES[kind]) : null;
+  if (old && !renamed.has(old.id)) { renamed.add(old.id); run("tab.rename", { id: old.id, name: PAGES[kind] }); }   // an older kit mod's 任務 tab: 卡片 now, once (pageTab runs while drawing)
+  return (tb ?? old)?.id ?? null;
 }
 // Herdr's bar over a mod's pane shows the pane's name, which is the mod's ("kit") until renamed: an office page's pane
 // (kit, no terminal, in a tab named for a page) is named 辦公室 once; one the user renamed is left as it is
 const named = new Set();
 export function nameOfficePanes() {
   const tabs = new Map((spaces() ?? []).flatMap((s) => (s.tabs ?? []).map((tb) => [tb.id, tb.name])));
-  const pages = new Set(Object.values(PAGES));
+  const pages = new Set([...Object.values(PAGES), ...Object.values(OLD_NAMES)]);
   for (const p of panes() ?? []) {
     if (p.mod !== "kit" || p.terminal || named.has(p.pane) || (p.name != null && p.name !== "kit") || !pages.has(tabs.get(p.tab))) continue;
     named.add(p.pane); run("pane.rename", { pane: p.pane, name: "辦公室" });

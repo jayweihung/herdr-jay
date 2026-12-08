@@ -131,10 +131,25 @@ export function stuckOf(list) {
   return list.slice(0, 20).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0)
     .map((x) => ({ id: x.id, why: str(x.why, 20) ?? "?", since: ms(x.since), text: typeof x.text === "string" ? x.text.slice(0, 300) : "" }));
 }
-// this computer's office, when its kit has one (kit api 1.31): { boss, tab, stuck }; else null
+// kit office mine --json (kit api 1.60, #171 找我的): { counts, channels, items }, each checked; null: not one. The questions
+// (ask, turn) are kit status's pending already, with their buttons: only reply, ci, stuck are kept from its items
+const MINE_KINDS = new Set(["reply", "ci", "stuck"]);
+const n0 = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+export function mineOf(j) {
+  if (!j || typeof j !== "object" || Array.isArray(j)) return null;
+  const c = j.counts ?? {}, card = (v) => (Number.isInteger(v) && v > 0 ? v : null);
+  return {
+    counts: { stuck: { n: n0(c.stuck?.n), oldest: ms(c.stuck?.oldest), card: card(c.stuck?.card) }, red: { n: n0(c.red?.n), step: str(c.red?.step, 120) }, reply: { n: n0(c.reply?.n) } },
+    channels: (Array.isArray(j.channels) ? j.channels : []).slice(0, 40).filter((x) => /^[\w.-]{1,64}$/.test(String(x?.channel ?? "")))
+      .map((x) => ({ channel: x.channel, waits: n0(x.waits), stuck: n0(x.stuck) })),
+    items: (Array.isArray(j.items) ? j.items : []).slice(0, 80).filter((i) => MINE_KINDS.has(i?.kind) && str(i.id, 200) && typeof i.text === "string" && i.text.trim())
+      .slice(0, 60).map((i) => ({ id: i.id, kind: i.kind, card: card(i.card), title: str(i.title, 300), text: i.text.replace(/\s+/g, " ").trim().slice(0, 600),
+        who: str(i.who, 64), at: ms(i.at), repo: str(i.repo, 100), n: n0(i.n) })) };
+}
+// this computer's office, when its kit has one (kit api 1.31): { boss, tab, stuck, mine }; else null
 export function officeRow(rows) {
   const r = (rows ?? []).find((x) => x.here && x.state === "ok");
-  return r && apiCmp(apiOf(r.api) ?? [0, 0], [1, 31]) >= 0 ? { boss: r.office?.boss ?? null, tab: r.office?.tab ?? null, stuck: r.stuck ?? [] } : null;
+  return r && apiCmp(apiOf(r.api) ?? [0, 0], [1, 31]) >= 0 ? { boss: r.office?.boss ?? null, tab: r.office?.tab ?? null, stuck: r.stuck ?? [], mine: r.mine ?? null } : null;
 }
 // kit status's pending (kit api 1.6): what waits for a person, each checked; none (an older kit): []
 //   { kind: "sign", name, what, commits, head, since, machine }   new commits of a source waiting for kit approve
@@ -423,6 +438,16 @@ async function knownMachines() {
   } catch {}   // an hc without machine ls: the spaces' machines are enough
   return known;
 }
+// 找我的 (kit office mine, about 1 s): read at most every 15 s (kit status every 5 s here), at once after a 清掉 (mineAgain)
+const MINE_TTL = 15000;
+let mineLast = { at: 0, data: null };
+export const mineAgain = () => { mineLast = { ...mineLast, at: 0 }; };
+async function mineNow() {
+  if (Date.now() - mineLast.at < MINE_TTL) return mineLast.data;
+  const j = kitJson(await kit(["office", "mine", "--json"], ASK_TTL), "kit office mine");
+  mineLast = { at: Date.now(), data: j.error ? mineLast.data : mineOf(j.data) };
+  return mineLast.data;
+}
 // one machine (null: this computer), the way the mod always runs kit there
 export async function askKit(machine) {
   const r = await kit(["status", "--json"], ASK_TTL, machine);
@@ -431,9 +456,10 @@ export async function askKit(machine) {
   // this computer's kit api 1.31: what its office's patrol finds stuck (a read: kit office patrol without --nudge)
   const stuck = s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0
     ? stuckOf(kitJson(await kit(["office", "patrol", "--json"], ASK_TTL), "kit office patrol").data?.stuck) : null;
+  const mine = s && !machine && apiCmp(apiOf(s.api), [1, 60]) >= 0 ? await mineNow() : null;
   if (s) noteHold(machine, j.data.hold);   // (offerRelaunch: none inside office.conf hold=)
   if (s && j.data.relaunch) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto)
-  if (s) return { state: "ok", ...s, stuck, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
+  if (s) return { state: "ok", ...s, stuck, mine, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
   // an older kit, without kit status: its version and api only
   const [a, v] = await Promise.all([kit(["api"], OLD_TTL, machine), kit(["--version"], OLD_TTL, machine)]);
   if (a.missing || a.timedOut) return { state: "down", why: clean(a.err) };
@@ -477,7 +503,7 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, channels: s.channels ?? null, relaunch: s.relaunch ?? [], compact: s.compact ?? [] };
+          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, mine: s.mine ?? null, channels: s.channels ?? null, relaunch: s.relaunch ?? [], compact: s.compact ?? [] };
         } catch {}
       }));
       const now = machinesData();

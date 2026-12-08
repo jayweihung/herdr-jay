@@ -1,14 +1,14 @@
-// 辦公室 (kit api 1.31): Herdr's one screen. The sidebar's lists are the office's left column (role "office-nav": 首頁, 任務,
-// 頻道, 角色); 首頁, 任務, a channel and a role are tabs among the terminals' (role "office", props.page; tasks.js openPage),
+// 辦公室 (kit api 1.31): Herdr's one screen. The sidebar's lists are the office's left column (role "office-nav": 首頁, 卡片,
+// 找我的, 頻道, 角色; #171); 首頁, 卡片, 找我的, a channel and a role are tabs among the terminals' (role "office", props.page; tasks.js openPage),
 // the task card opens on the right. A layout from before (Herdr's lists, an older kit's 格子｜辦公室 switch) is turned
 // once when the mod loads (oneScreen). Keys (keys.json) reach every shown kit copy; the Agents button's acts (main.js):
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson, isWindows } from "./common.js";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson, isWindows, clean } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
-import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
+import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes } from "./names.js";
@@ -127,6 +127,7 @@ export function goView(v) {
   openPage(v.v);
 }
 const NONE = "還沒分";
+const MINE_F = [[null, "全部"], ["q", "題目"], ["reply", "回你"], ["ci", "CI"], ["stuck", "卡住"]];   // 找我的's filter
 // the task list's groups (畫面 2-2), in this order: 卡住 (the supervisor's patrol found it), 還在討論 (a meeting open),
 // 等審查, 在驗證, 新的沒人接, else 已派出
 const GROUPS = [["meet", "還在討論"], ["doing", "已派出"], ["review", "等審查"], ["verify", "在驗證"], ["stuck", "卡住"], ["new", "新的沒人接"]];
@@ -178,7 +179,7 @@ export function officeData(now = Date.now()) {
   try { names = shortNames(sidebarNames(ags, panes(), spaces())); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
   const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
-  return { d, tasks, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
+  return { d, tasks, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, mine: office?.mine ?? null, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now,
     // kit api 1.49: agents kit restarts by itself once they stop (relaunch=auto), each machine's, addressed from here
     relaunch: (rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.relaunch ?? []).map((x) => ({ ...x, addr: r.here || !r.machine || x.address.includes("/") ? x.address : `${r.machine}/${x.address}` }))),
@@ -276,8 +277,6 @@ export class OfficeNav {
   render() {
     const t = theme(), S = sizes(), D = officeData(), shown = shownTab();
     const page = KINDS.find((k) => shown && pageTab(k) === shown) ?? null;
-    const num = (n, hot) => div().flex_none().h(20).min_w(20).px(6).rounded(10).flex().items_center().justify_center()
-      .font_family(mono()).text_size(S.small).when(hot, (el) => el.font_bold().bg(t.blocked).text_color(t.background)).when(!hot, (el) => el.text_color(t.dim)).child(String(n));
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(T(t, 0.10))).when(!on, (el) => el.hover((s) => s.bg(T(t, 0.06))))
@@ -285,14 +284,15 @@ export class OfficeNav {
       .child(face)
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
-      .when(n > 0, (el) => el.child(num(n, hot)));
+      .when(hot, (el) => el.child(dotEl(t.blocked, 8)));   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
     const fold = (key, label) => h_flex().id(`kit-office-nav-fold-${key}`).mx(8).mt(12).px(8).h(28).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { folded[key] = !folded[key]; cx.notify(); })
       .child(glyph(folded[key] ? "▸" : "▾")).child(div().text_size(S.small).font_semibold().text_color(t.dim).child(label));
     const root = v_flex().id("kit-office-nav").size_full().pb(12).bg(t.chrome).text_color(t.foreground).overflow_y_scrollbar()
       .child(h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")))
-      .child(row("kit-office-nav-home", "首頁", avatar(t, S.icon, { name: "首頁" }), page === "home", () => goView({ v: "home" }), D.asks.length, D.asks.length > 0))
-      .child(row("kit-office-nav-tasks", "任務", avatar(t, S.icon, { name: "任務" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" }), D.tasks.length));
+      .child(row("kit-office-nav-home", "首頁", avatar(t, S.icon, { name: "首頁" }), page === "home", () => goView({ v: "home" })))
+      .child(row("kit-office-nav-tasks", "卡片", avatar(t, S.icon, { name: "卡片" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })))
+      .child(row("kit-office-nav-mine", "找我的", avatar(t, S.icon, { name: "找我的" }), page === "mine", () => goView({ v: "mine" }), 0, D.asks.length > 0));
     const chs = channelsOf(D.tasks), chOn = page === "channel" ? viewOf("channel").ch : null;
     if (chs.length) root.child(fold("ch", "頻道"));
     if (!folded.ch) for (const [ch, list] of chs) {
@@ -323,7 +323,7 @@ export class OfficeNav {
 }
 
 // what the box at the bottom says, per page (Enter: 首頁 / 任務 / a channel hand it to the supervisor, a role is sent it)
-const SAY = { home: "跟主管說…（Enter 交給主管；⌘K 在哪都能叫出來）", tasks: "跟主管說…（開成新任務）", channel: "在這個頻道說一句…", role: "跟它說一句…（hc send）" };
+const SAY = { home: "跟主管說…（Enter 交給主管；⌘K 在哪都能叫出來）", tasks: "跟主管說…（開成新任務）", mine: "跟主管說…（開成新任務）", channel: "在這個頻道說一句…", role: "跟它說一句…（hc send）" };
 
 // a page in its tab: what the left column picked; the task open on the right (the one open last time, or the one a pane
 // header's chip asked for), 主管早報 there on 首頁 when none is
@@ -354,7 +354,7 @@ export class Office extends Agents {
     // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once
     const n = shared(OPEN);
     if (this.kind === "home" && n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx); cx.notify(); }
-    if (this.kind === "home") this.typeBoxes(cx);
+    if (this.kind === "mine") this.typeBoxes(cx);
     if (this.kind !== "channel") return;
     this.loadTalk(cx);
     // the box's words name the channel and who answers: a new box when they change (an InputState can't be made while
@@ -468,7 +468,7 @@ export class Office extends Agents {
   render() {
     const t = theme(), z = fs(), S = sizes(z), D = officeData(), v = viewOf(this.kind), msg = shared(AGENTS_MSG);
     const x = this.taskOpen ? D.tasks.find((y) => y.key === this.taskOpen) ?? this.taskOpenTask : null;
-    const page = v.v === "tasks" ? this.tasksPage(t, S, D, v) : v.v === "channel" ? this.channelPage(t, S, D, v) : v.v === "role" ? this.rolePage(t, S, D, v) : this.homePage(t, S, D);
+    const page = v.v === "tasks" ? this.tasksPage(t, S, D, v) : v.v === "mine" ? this.minePage(t, S, D, v) : v.v === "channel" ? this.channelPage(t, S, D, v) : v.v === "role" ? this.rolePage(t, S, D, v) : this.homePage(t, S, D);
     const right = x ? this.cardColumn(t, z, S, D, x) : v.v === "home" ? this.brief(t, S, D) : null;
     return v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
@@ -486,9 +486,9 @@ export class Office extends Agents {
   topBar(t, S, D, v) {
     const d = new Date(D.now), pad = (n) => String(n).padStart(2, "0"), a = v.v === "role" ? D.ags.find((y) => y.address === v.a) : null;
     const list = v.v === "channel" ? D.tasks.filter((x) => chOf(x) === v.ch) : [];
-    const title = v.v === "tasks" ? "任務" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
+    const title = v.v === "tasks" ? "卡片" : v.v === "mine" ? "找我的" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
     const note = v.v === "home" ? `${d.getMonth() + 1}/${d.getDate()} 星期${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-      : v.v === "tasks" ? `${D.tasks.length} 件，照狀態分組` : v.v === "channel" ? this.channelNote(D, v.ch, list)
+      : v.v === "tasks" ? `${D.tasks.length} 張，照狀態分組` : v.v === "mine" ? "要你答的題、別格回你、CI 紅、卡住的卡" : v.v === "channel" ? this.channelNote(D, v.ch, list)
       : a ? `${a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}${a.space_name ? ` · ${a.space_name}` : ""}` : "";
     const bar = h_flex().flex_none().h(56).px(S.pad).gap(8).items_center().border_b(1).border_color(T(t, 0.08))
       .child(v_flex().flex_1().min_w(0)
@@ -503,9 +503,10 @@ export class Office extends Agents {
       .child(div().text_size(S.small).text_color(t.muted).child(`負責 ${D.names[lead] ?? lead}`)));
     if (v.v === "channel") { const who = this.members(D, v.ch); if (who.size) bar.child(this.faceStack(t, S, D, who)); }
     if (a) bar.child(btn(t, S.small, "kit-office-role-open", "打開那格", { small: true, on: () => focusCell(a.address) }));
-    if (!this.hasNav)   // a layout with no left column: 首頁 / 任務 here
+    if (!this.hasNav)   // a layout with no left column: 首頁 / 卡片 / 找我的 here
       bar.child(btn(t, S.small, "kit-office-go-home", "首頁", { small: true, on: () => goView({ v: "home" }) }))
-        .child(btn(t, S.small, "kit-office-go-tasks", "任務", { small: true, on: () => goView({ v: "tasks", ch: null }) }));
+        .child(btn(t, S.small, "kit-office-go-tasks", "卡片", { small: true, on: () => goView({ v: "tasks", ch: null }) }))
+        .child(btn(t, S.small, "kit-office-go-mine", "找我的", { small: true, on: () => goView({ v: "mine" }) }));
     return bar;
   }
   // the box at the bottom, as a chat app's composer
@@ -599,7 +600,7 @@ export class Office extends Agents {
   askChoices(p) { return answerable(p) && !(p.sign && isWindows()) ? [...p.choices, ...(selfOk(p) ? [SELF] : [])] : []; }
   askKey(e, cx) {
     const m = e.modifiers ?? {};
-    if (viewOf(this.kind).v !== "home" || !this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || e.is_held) return false;
+    if (viewOf(this.kind).v !== "mine" || !this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || e.is_held) return false;
     const list = this.keyAsks ?? [], k = (p) => `${p.host ?? ""}|${p.id ?? p.name}`;
     let i = list.findIndex((p) => k(p) === this.pick?.key);
     const done = () => { cx.stop_propagation(); cx.notify(); return true; };
@@ -800,64 +801,109 @@ export class Office extends Agents {
 
   // 首頁 (畫面 1-1, kit mod 1.46): the tiles → 等你 (in the first screen: 24 小時內, 3 天內, 更早 folded; newest first)
   // → 在做 (a table) → 卡住 (whom and how long) → 頻道 (bars)
+  // 首頁 (#171 設計稿): the four numbers (the only totals), who is at work, the channels; the questions are 找我的's, the
+  // cards 卡片's
   homePage(t, S, D) {
     const box = v_flex().pb(16);
-    const asked = new Set([...(this.answered ?? new Map()).keys()]);
-    const mine = D.asks.filter((p) => !asked.has(`${p.host ?? ""}|${p.id ?? p.name}`)).sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
-    const doing = D.tasks.filter((x) => stateOf(x) !== "new");
     // the first read of every machine isn't done: its zeros would say nothing waits, so say it is reading instead
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
-    box.child(this.tiles(t, S, D, mine, doing));
+    box.child(this.tiles(t, S, D));
     this.nowBox(t, S, D, box);
-    box.child(this.section(t, S, "等你", mine.length, div().text_size(S.small).text_color(t.dim).child(mine.length ? "只有你按的才算同意 · 每題下面可以打你自己的回答" : "只有你按的才算同意")));
-    for (const r of this.answeredRows(t, S, D)) box.child(r);
-    if (!mine.length) box.child(this.quiet(t, S, "沒有要你按的"));
-    const age = (p) => D.now - (p.since ?? D.now);
-    const keyed = this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
-    const calm = mine.filter((p) => !p.blocking);   // 卡住上線 (kit pending add --blocking) first, the rest by age
-    const groups = [["卡住上線", mine.filter((p) => p.blocking)], ["24 小時內", calm.filter((p) => age(p) <= DAY)], ["3 天內", calm.filter((p) => age(p) > DAY && age(p) <= 3 * DAY)], ["更早", calm.filter((p) => age(p) > 3 * DAY)]];
-    for (const [label, list] of groups) {
-      if (!list.length) continue;
-      const old = label === "更早", open = !old || folded.oldAsks === false;
-      box.child(h_flex().id(`kit-office-asks-${old ? "old" : label}`).h(28).px(S.pad).gap(8).flex_none().items_center().text_size(S.small).text_color(t.dim)
-        .when(old, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { folded.oldAsks = open; cx.notify(); })
-          .child(div().child(open ? "▾" : "▸")))
-        .when(label === "卡住上線", (el) => el.text_color(t.ansi1))
-        .child(div().child(old ? "更早（超過 3 天）" : label)).child(div().font_family(mono()).text_size(S.meta).child(String(list.length))));
-      if (open) for (const p of list) { keyed.push(p); box.child(this.askRow(t, S, D, p)); }
-    }
-    this.fyiBox(t, S, D, box);
-    this.relaunchBox(t, S, D, box);
-    box.child(this.section(t, S, "在做", doing.length));
     if (this.notReady(t, S, D, box)) return box;
-    if (!doing.length) box.child(this.quiet(t, S, "現在沒有在做的任務"));
-    else this.table(t, S, D, doing, box, { channel: true });
-    const fresh = D.tasks.length - doing.length;
-    if (fresh) box.child(div().id("kit-office-home-fresh").px(S.pad).pt(8).text_size(S.small).text_color(t.accent).cursor_pointer()
-      .on_mouse_down("left", stop).on_click(() => goView({ v: "tasks", ch: null })).child(`還有 ${fresh} 件新的沒人接 → 任務`));
-    box.child(this.section(t, S, "卡住", D.stuck.length));
-    if (!D.stuck.length) box.child(this.quiet(t, S, D.office ? "巡邏沒找到卡住的" : "這台還沒有主管巡邏（kit 0.26.0）"));
-    for (const st of D.stuck) box.child(this.stuckRow(t, S, D, st));
     return this.channelBars(t, S, D, box);
   }
-  // the tiles (qt-app's index row): 等你, 在做, 卡住, 新的沒人接 on one faint block; a big number each, a bar only where the
-  // whole is plain (在做's acts done of all), a line under it
-  tiles(t, S, D, mine, doing) {
-    const age = (p) => D.now - (p.since ?? D.now), a = mine.filter((p) => age(p) <= DAY).length, b = mine.filter((p) => age(p) > DAY && age(p) <= 3 * DAY).length;
-    const acts = doing.flatMap((x) => x.acts), done = acts.filter((x) => x.done).length, s0 = D.stuck[0];
-    const fresh = D.tasks.filter((x) => stateOf(x) === "new"), oldest = Math.min(...fresh.map((x) => x.since ?? Infinity));
-    const tile = (id, name, n, hot, sub, bar = null) => v_flex().id(id).flex_1().min_w(0).px(12).py(10).gap(4)
+  // 找我的 (#171): one list of what is yours: the questions (their buttons, a box to type your own, the keyboard), 看就好,
+  // the agents kit restarts, then kit office mine's 回你, CI 紅, 卡住 (one a card; 清掉 kept by kit); a filter on top
+  minePage(t, S, D, v) {
+    const box = v_flex().pb(16), f = MINE_F.some(([k]) => k === v.f) ? v.f : null, show = (k) => f == null || f === k;
+    if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
+    box.child(h_flex().px(S.pad).pt(12).gap(8).flex_wrap().items_center().children(MINE_F.map(([k, label]) => {
+      const on = f === k;
+      return h_flex().id(`kit-mine-f-${k ?? "all"}`).h(28).px(12).flex_none().items_center().rounded(8).border_1().border_color(on ? T(t, 0.32) : T(t, 0.16))
+        .when(on, (el) => el.bg(T(t, 0.10))).text_size(S.small).text_color(on ? t.foreground : t.muted).cursor_pointer()
+        .hover((s) => s.bg(T(t, 0.06))).on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f: k })).child(label);
+    })));
+    let any = false;
+    this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
+    if (show("q")) {
+      const asked = new Set([...(this.answered ?? new Map()).keys()]);
+      const mine = D.asks.filter((p) => !asked.has(`${p.host ?? ""}|${p.id ?? p.name}`)).sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
+      const answered = this.answeredRows(t, S, D);
+      for (const r of answered) box.child(r);
+      const age = (p) => D.now - (p.since ?? D.now);
+      const calm = mine.filter((p) => !p.blocking);   // 卡住上線 (kit pending add --blocking) first, the rest by age
+      const groups = [["卡住上線", mine.filter((p) => p.blocking)], ["24 小時內", calm.filter((p) => age(p) <= DAY)], ["3 天內", calm.filter((p) => age(p) > DAY && age(p) <= 3 * DAY)], ["更早", calm.filter((p) => age(p) > 3 * DAY)]];
+      for (const [label, list] of groups) {
+        if (!list.length) continue;
+        const old = label === "更早", open = !old || folded.oldAsks === false;
+        box.child(h_flex().id(`kit-office-asks-${old ? "old" : label}`).h(28).mt(8).px(S.pad).gap(8).flex_none().items_center().text_size(S.small).text_color(t.dim)
+          .when(old, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { folded.oldAsks = open; cx.notify(); })
+            .child(div().child(open ? "▾" : "▸")))
+          .when(label === "卡住上線", (el) => el.text_color(t.ansi1))
+          .child(div().child(old ? "更早（超過 3 天）" : label)).when(old, (el) => el.child(div().font_family(mono()).text_size(S.meta).child(String(list.length)))));
+        if (open) for (const p of list) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p)); }
+      }
+      this.fyiBox(t, S, D, box);
+      this.relaunchBox(t, S, D, box);
+      any ||= mine.length > 0 || answered.length > 0 || D.fyi.length > 0;
+    }
+    const items = (k) => (D.mine?.items ?? []).filter((i) => i.kind === k && !this.cleared?.has(i.id));
+    for (const [k, label, color] of [["reply", "回你", t.done], ["ci", "CI 紅", t.ansi1], ["stuck", "卡住", t.ansi5]]) {
+      if (!show(k)) continue;
+      if (!D.mine && k === "stuck") {   // no kit office mine (an older kit): 卡住 from patrol, as before
+        if (D.stuck.length) { any = true; box.child(this.section(t, S, "卡住", null)); for (const st of D.stuck) box.child(this.stuckRow(t, S, D, st)); }
+        continue;
+      }
+      const l = items(k);
+      if (!l.length) continue;
+      any = true;
+      box.child(this.section(t, S, label, null));
+      for (const i of l) box.child(this.mineRow(t, S, D, i, color));
+    }
+    if (!any) box.child(this.quiet(t, S, f == null ? "沒有找你的" : "這類沒有"));
+    return box;
+  }
+  // a row of kit office mine: its words, its card · who · how many more · when; a click opens its card (kept here: this
+  // computer's); 清掉 takes it off (kit keeps it, every phone and copy)
+  mineRow(t, S, D, i, color) {
+    const x = i.card ? D.tasks.find((y) => (y.host ?? null) === null && y.id === i.card) : null;
+    const sub = [i.card ? `#${i.card}${i.title && i.kind !== "stuck" ? ` ${i.title}` : ""}` : i.repo, i.who, i.n > 1 ? `＋${i.n - 1} 則` : "", i.at ? agoText(i.at, D.now) : ""].filter(Boolean).join(" · ");
+    return h_flex().id(`kit-mine-${i.id}`).min_h(S.line).flex_none().px(S.pad).py(6).gap(12).items_center().border_b(1).border_color(T(t, 0.06))
+      .when(Boolean(x), (el) => el.cursor_pointer().hover((s) => s.bg(T(t, 0.06))).on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(x, cx)))
+      .child(dotEl(color))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().min_w(0).text_size(S.body).text_color(t.foreground).child(i.text))
+        .child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(sub)))
+      .child(btn(t, S.small, `kit-mine-clear-${i.id}`, "清掉", { small: true, on: (cx) => this.clearMine(i, cx) }));
+  }
+  clearMine(i, cx) {
+    (this.cleared ??= new Set()).add(i.id); cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await kit(["office", "mine", "--clear", i.id], 20000).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+      if (r.code !== 0) { this.cleared.delete(i.id); setShared(AGENTS_MSG, { ok: false, label: "任務", text: `沒清掉：${clean(r.err || r.out || "kit 失敗")}`, at: Date.now() }); }
+      else { mineAgain(); refreshPending(cx, "here"); }
+      cx.notify();
+    });
+  }
+  // the tiles (qt-app's index row, #171): 等你答 (questions with buttons), 輪到你 (the rest: words to type, a signature, no
+  // choices; 逾期 a day), 卡住 (by card: kit office mine's, else patrol's), CI (kit office mine's red; none without it); a
+  // big number each, a line under it; a click goes to them on 找我的
+  tiles(t, S, D) {
+    const isQ = (p) => p.kind === "owner" && p.choices.length > 0 && !p.say && !p.in && !p.sign, q = D.asks.filter(isQ), u = D.asks.filter((p) => !isQ(p));
+    const oldest = (l) => Math.min(...l.map((p) => p.since ?? Infinity)), c = D.mine?.counts, over = u.filter((p) => p.since && D.now - p.since > DAY).length;
+    const sN = c ? c.stuck.n : D.stuck.length, sCard = c ? c.stuck.card : D.stuck[0]?.id ?? null, sAt = c ? c.stuck.oldest : D.stuck[0]?.since ?? null;
+    const tile = (id, name, n, hot, sub, f) => v_flex().id(id).flex_1().min_w(0).px(12).py(10).gap(4).cursor_pointer().hover((s) => s.bg(T(t, 0.04)))
+      .on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f }))
       .child(div().text_size(S.small).text_color(t.muted).child(name))
-      .child(div().font_family(mono()).text_size(S.num).font_semibold().text_color(n > 0 && hot ? hot : t.foreground).child(String(n)))
-      .child(bar ?? div().h(4))
+      .child(div().font_family(mono()).text_size(S.num).font_semibold().text_color(hot ?? t.foreground).child(String(n)))
       .child(div().truncate().text_size(S.small).text_color(t.dim).child(sub));
-    const sep = () => div().w(1).flex_none().my(10).bg(T(t, 0.08));
-    const bar = acts.length ? div().h(4).rounded(2).bg(T(t, 0.10)).child(div().h_full().rounded(2).w(`${Math.round((done / acts.length) * 100)}%`).bg(t.working)) : null;
-    return h_flex().id("kit-office-tiles").mx(S.pad).mt(12).flex_none().rounded(8).bg(T(t, 0.06))
-      .child(tile("kit-office-tile-ask", "等你", mine.length, t.blocked, mine.length ? `24 小時內 ${a} · 3 天內 ${b} · 更早 ${mine.length - a - b}` : "沒有要你按的"))
-      .child(sep()).child(tile("kit-office-tile-doing", "在做", doing.length, null, acts.length ? `行動做完 ${done}/${acts.length}` : "還沒有行動", bar))
-      .child(sep()).child(tile("kit-office-tile-stuck", "卡住", D.stuck.length, t.ansi5, s0 ? `#${s0.id} ${WHY[s0.why] ?? s0.why}${s0.since ? ` · ${agoText(s0.since, D.now)}` : ""}` : "巡邏沒找到"))
-      .child(sep()).child(tile("kit-office-tile-new", "新的沒人接", fresh.length, null, Number.isFinite(oldest) ? `最早一件 ${agoText(oldest, D.now)}` : "都有人接了"));
+    const sep = () => div().w(1).flex_none().my(10).bg(T(t, 0.08)), qAt = oldest(q);
+    const row = h_flex().id("kit-office-tiles").mx(S.pad).mt(12).flex_none().rounded(8).bg(T(t, 0.06))
+      .child(tile("kit-office-tile-ask", "等你答", q.length, q.length ? t.blocked : null, Number.isFinite(qAt) ? `最久 ${agoText(qAt, D.now)}` : "沒有", "q"))
+      .child(sep()).child(tile("kit-office-tile-turn", "輪到你", u.length, u.length ? t.working : null, u.length ? (over ? `逾期 ${over}` : "沒有逾期") : "沒有", "q"))
+      .child(sep()).child(tile("kit-office-tile-stuck", "卡住", sN, sN ? t.ansi5 : null, sCard ? `最久 #${sCard}${sAt ? ` · ${agoText(sAt, D.now)}` : ""}` : "沒有", "stuck"));
+    if (c) row.child(sep()).child(tile("kit-office-tile-ci", "CI", c.red.n ? `紅 ${c.red.n}` : "全綠", c.red.n ? t.ansi1 : t.done, c.red.n ? c.red.step ?? "" : "一天內沒有紅的", "ci"));
+    return row;
   }
   // 頻道 as bars (qt-chart's): one 6px bar a channel on a 6% track as long as the biggest channel's, cut by state
   // (在做, 等你, 卡住, 新的), each piece's count written after it; the legend on the section's right

@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 16 Nov 2026 03:04:59 +0800
+Subject: [PATCH 21/54] fix: layout.zoom lifts the node's largest size while
+ zoomed, so it fills its row
+
+---
+ src/window.rs        | 17 ++++++++++-------
+ src/window/floats.rs |  2 +-
+ 2 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index 60130ad..d87c4e8 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -502,7 +502,7 @@ pub struct AppWindow {
+     picked_theme: Option<crate::layout::ThemeChoice>,
+     /// layout.zoom: the node shown alone in its row or column, and the siblings that hid for it
+     /// (never saved: quitting, or a layout that changes, shows them again).
+-    zoom_hid: Option<(String, Vec<String>, Option<Span>)>,
++    zoom_hid: Option<(String, Vec<String>, Option<Span>, Option<f32>)>,
+     /// Whether the shown layout's file read and parsed (or is simply
+     /// missing): a broken one is never written over.
+     layout_file_ok: bool,
+@@ -1744,7 +1744,7 @@ impl AppWindow {
+                 self.apply_look(window, cx);
+             }
+         }
+-        let changed = self.publish_layout_options() | mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _)| id.as_str()));
++        let changed = self.publish_layout_options() | mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _, _)| id.as_str()));
+         if changed {
+             self.refresh_snapshot_mods(cx);
+         }
+@@ -2147,7 +2147,7 @@ impl AppWindow {
+ 
+     /// Tells mods what changed (they re-render only if something did).
+     fn publish(&mut self, cx: &mut Context<Self>) {
+-        if mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _)| id.as_str())) {
++        if mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _, _)| id.as_str())) {
+             self.refresh_snapshot_mods(cx);
+         }
+         self.publish_model(cx);
+@@ -3932,7 +3932,7 @@ impl AppWindow {
+                     return self.fail(format!("no node {id:?} in the shown layout"));
+                 }
+                 let mut again = false;
+-                if let Some((was, hid, size)) = self.zoom_hid.take() {
++                if let Some((was, hid, size, max)) = self.zoom_hid.take() {
+                     for h in hid {
+                         if let Some(n) = self.chrome_mut().find_mut(&h) {
+                             n.hidden = false;
+@@ -3940,6 +3940,7 @@ impl AppWindow {
+                     }
+                     if let Some(n) = self.chrome_mut().find_mut(&was) {
+                         n.size = size;
++                        n.max = max;
+                     }
+                     again = was == id;
+                 }
+@@ -3954,12 +3955,13 @@ impl AppWindow {
+                         hid.push(c.id.clone());
+                     }
+                 }
+-                // Alone, it fills the row or column whatever size it had.
++                // Alone, it fills the row or column whatever size (or largest size) it had.
+                 if !hid.is_empty()
+                     && let Some(n) = self.chrome_mut().find_mut(&id)
+                 {
+                     let size = n.size.replace(Span::Weight { weight: 1.0 });
+-                    self.zoom_hid = Some((id, hid, size));
++                    let max = n.max.take();
++                    self.zoom_hid = Some((id, hid, size, max));
+                 }
+             }
+             "layout.resize" => {
+@@ -4137,7 +4139,7 @@ impl AppWindow {
+     /// The layout as it is without layout.zoom's hiding (what is saved).
+     fn unzoomed(&self) -> Node {
+         let mut n = self.chrome.clone();
+-        if let Some((id, hid, size)) = &self.zoom_hid {
++        if let Some((id, hid, size, max)) = &self.zoom_hid {
+             for h in hid {
+                 if let Some(x) = n.find_mut(h) {
+                     x.hidden = false;
+@@ -4145,6 +4147,7 @@ impl AppWindow {
+             }
+             if let Some(x) = n.find_mut(id) {
+                 x.size = size.clone();
++                x.max = *max;
+             }
+         }
+         n
+diff --git a/src/window/floats.rs b/src/window/floats.rs
+index 27e75dd..b6201d1 100644
+--- a/src/window/floats.rs
++++ b/src/window/floats.rs
+@@ -302,7 +302,7 @@ impl AppWindow {
+             self.float_anims.insert(d.id, a);
+         }
+         self.save();
+-        if mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _)| id.as_str())) | mods::publish_floats(self.float_placements()) {
++        if mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _, _)| id.as_str())) | mods::publish_floats(self.float_placements()) {
+             self.refresh_mods(cx);
+         }
+         cx.notify();

@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 02:52:59 +0800
+Subject: [PATCH 36/54] fix: a web page half scrolled out of view keeps its
+ size and is cut to the visible part (it shrank, and pages refit to the
+ smaller size)
+
+macOS: the WKWebView sits in a clipping NSView at the visible part, at the element's whole size inside it. Windows: the whole bounds, the page window cut with a window region (untested on Windows).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Cargo.toml       |  2 +-
+ src/web.rs       | 12 +++++++-----
+ src/web/macos.rs | 47 ++++++++++++++++++++++++++++++++---------------
+ src/web/win.rs   | 21 ++++++++++++++++-----
+ 4 files changed, 56 insertions(+), 26 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index b1841ec..6b6761f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -81,7 +81,7 @@ uds_windows = "1.2"
+ # windows (wry's own versions) cover what wry leaves out on Windows.
+ wry = { version = "=0.57.1", default-features = false }
+ webview2-com = "=0.39.1"
+-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
++windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+ raw-window-handle = "0.6"
+ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia"] }
+ 
+diff --git a/src/web.rs b/src/web.rs
+index fd96d5d..4bf2231 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -240,8 +240,10 @@ pub fn store_id(name: &str, id: &str) -> [u8; 16] {
+ struct View {
+     page: imp::Page,
+     spec: Spec,
+-    /// The visible part of the element when last painted (window px).
+-    rect: Option<Bounds<Pixels>>,
++    /// The element's whole bounds and the part of them visible when last
++    /// painted (window px): the page keeps its whole size and is cut to the
++    /// visible part, so scrolling it half out of view doesn't shrink it.
++    rect: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+     /// The paint that put it on screen (`Painter`); 0: not on screen.
+     painter: u64,
+     zoom: f64,
+@@ -494,7 +496,7 @@ impl Element for Probe {
+         with_views_mut(|v| {
+             if let Some(view) = v.get_mut(&self.key) {
+                 view.painter = serial;
+-                view.rect = Some(visible);
++                view.rect = Some((bounds, visible));
+             }
+         });
+     }
+@@ -539,7 +541,7 @@ fn apply(frame: Frame, window: &mut Window, cx: &mut App) {
+         for (key, view) in v.iter_mut().filter(|(_, view)| view.page.window() == here) {
+             let layer = frame.layer.get(&key.copy).copied().unwrap_or(0);
+             let shown = frame.shown.contains(&key.copy) && view.painter != 0;
+-            let rect = view.rect.filter(|r| shown && r.size.width >= px(1.) && r.size.height >= px(1.));
++            let rect = view.rect.filter(|(_, r)| shown && r.size.width >= px(1.) && r.size.height >= px(1.));
+             let covered = |r: &Bounds<Pixels>| {
+                 frame.dragging
+                     || frame.covers.iter().filter(|(place, _)| *place > layer).any(|(_, slot)| match slot {
+@@ -547,7 +549,7 @@ fn apply(frame: Frame, window: &mut Window, cx: &mut App) {
+                         Some(slot) => frame.rects.borrow().get(slot).is_some_and(|w| w.intersects(r)),
+                     })
+             };
+-            view.page.place(rect.filter(|r| !covered(r)));
++            view.page.place(rect.filter(|(_, r)| !covered(r)));
+             if view.zoom != view.spec.zoom * zoom {
+                 view.zoom = view.spec.zoom * zoom;
+                 view.page.zoom(view.zoom);
+diff --git a/src/web/macos.rs b/src/web/macos.rs
+index 8c358d1..1046b26 100644
+--- a/src/web/macos.rs
++++ b/src/web/macos.rs
+@@ -76,6 +76,9 @@ fn url_of(view: &WKWebView) -> Option<String> {
+ pub struct Page {
+     web: wry::WebView,
+     view: Retained<WKWebView>,
++    /// The page's superview in GPUI's view, at the visible part: it cuts the
++    /// page, which keeps the element's whole size inside it.
++    clip: Retained<NSView>,
+     rules: Rc<Rules>,
+     _nav: Retained<NavDelegate>,
+     _ui: Retained<UiDelegate>,
+@@ -83,8 +86,8 @@ pub struct Page {
+     /// GPUI's view: the page's superview, and where the keys go back to.
+     gpui: Weak<NSView>,
+     window: usize,
+-    /// The frame last applied (None: hidden), in GPUI's view.
+-    placed: Option<Option<NSRect>>,
++    /// The cut and the page's frame in it last applied (None: hidden).
++    placed: Option<Option<(NSRect, NSRect)>>,
+ }
+ 
+ impl Page {
+@@ -137,8 +140,15 @@ impl Page {
+         }
+         let url = UrlObserver::new(mtm, view.clone(), status);
+         let gpui = unsafe { view.superview() }.ok_or("the web view is not in a window")?;
+-        view.setHidden(true);
+-        Ok(Page { web, view, rules, _nav: nav, _ui: ui, _url: url, gpui: Weak::from_retained(&gpui), window: here, placed: None })
++        let clip = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
++        // macOS 14 stopped clipping subviews by default
++        if clip.respondsToSelector(objc2::sel!(setClipsToBounds:)) {
++            let _: () = unsafe { objc2::msg_send![&*clip, setClipsToBounds: true] };
++        }
++        clip.setHidden(true);
++        gpui.addSubview(&clip);
++        clip.addSubview(&view);
++        Ok(Page { web, view, clip, rules, _nav: nav, _ui: ui, _url: url, gpui: Weak::from_retained(&gpui), window: here, placed: None })
+     }
+ 
+     pub fn load(&self, url: &url::Url) {
+@@ -146,23 +156,29 @@ impl Page {
+     }
+ 
+     /// Moves the page to `rect` (window px, top-left origin), or hides it.
+-    pub fn place(&mut self, rect: Option<Bounds<Pixels>>) {
++    /// `rect`: the element's whole bounds and their visible part.
++    pub fn place(&mut self, rect: Option<(Bounds<Pixels>, Bounds<Pixels>)>) {
+         let Some(gpui) = self.gpui.load() else { return };
+-        let frame = rect.map(|b| {
++        let frame = rect.map(|(all, b)| {
+             // Whole device pixels, so the page's edges are as sharp as GPUI's.
+             let scale = gpui.window().map_or(2.0, |w| w.backingScaleFactor());
+             let snap = |v: Pixels| (f64::from(v) * scale).round() / scale;
+             let (x, y, w, h) = (snap(b.origin.x), snap(b.origin.y), snap(b.size.width), snap(b.size.height));
+-            let y = if gpui.isFlipped() { y } else { gpui.bounds().size.height - y - h };
+-            NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
++            let (ax, ay, aw, ah) = (snap(all.origin.x), snap(all.origin.y), snap(all.size.width), snap(all.size.height));
++            let cut = NSRect::new(NSPoint::new(x, if gpui.isFlipped() { y } else { gpui.bounds().size.height - y - h }), NSSize::new(w, h));
++            // the whole page inside the cut (whose origin is its bottom left): GPUI's y runs down
++            let page = NSRect::new(NSPoint::new(ax - x, (y + h) - (ay + ah)), NSSize::new(aw, ah));
++            (cut, page)
+         });
+         if self.placed == Some(frame) {
+             return;
+         }
+         self.placed = Some(frame);
+         match frame {
+-            Some(f) => {
+-                self.view.setFrame(f);
++            Some((cut, page)) => {
++                self.clip.setFrame(cut);
++                self.view.setFrame(page);
++                self.clip.setHidden(false);
+                 self.view.setHidden(false);
+             }
+             None => {
+@@ -170,11 +186,11 @@ impl Page {
+                 if self.has_keys() {
+                     self.give_back_keys();
+                 }
+-                self.view.setHidden(true);
++                self.clip.setHidden(true);
+                 // AppKit still offers drags to a hidden view by its frame: a
+                 // page hidden where a terminal now is took the files dropped
+                 // on the terminal. No frame, no drops.
+-                self.view.setFrame(NSRect::ZERO);
++                self.clip.setFrame(NSRect::ZERO);
+             }
+         }
+     }
+@@ -220,10 +236,10 @@ impl Page {
+ 
+     /// Shown in `window` at `p` (window coordinates, bottom-left origin).
+     fn under(&self, window: &NSWindow, p: NSPoint) -> bool {
+-        if self.view.isHidden() || !self.in_window(window) {
++        if self.clip.isHidden() || !self.in_window(window) {
+             return false;
+         }
+-        let f = self.view.convertRect_toView(self.view.bounds(), None);
++        let f = self.clip.convertRect_toView(self.clip.bounds(), None);
+         p.x >= f.origin.x && p.y >= f.origin.y && p.x < f.origin.x + f.size.width && p.y < f.origin.y + f.size.height
+     }
+ }
+@@ -238,7 +254,8 @@ impl Drop for Page {
+             self.view.setNavigationDelegate(None);
+             self.view.setUIDelegate(None);
+         }
+-        // wry's WebView, dropped next, takes the view out of the window.
++        // wry's WebView, dropped next, takes the view out of the cut.
++        self.clip.removeFromSuperview();
+     }
+ }
+ 
+diff --git a/src/web/win.rs b/src/web/win.rs
+index 6922839..05305e4 100644
+--- a/src/web/win.rs
++++ b/src/web/win.rs
+@@ -35,6 +35,7 @@ use webview2_com::{
+     ProcessFailedEventHandler, SourceChangedEventHandler, take_pwstr,
+ };
+ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
++use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+ use windows::Win32::UI::HiDpi::GetDpiForWindow;
+ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_F24, VK_MENU, VK_SHIFT, VK_TAB};
+ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN, WM_SYSKEYDOWN};
+@@ -85,7 +86,7 @@ pub struct Page {
+     window: usize,
+     /// The bounds last applied (None: hidden), in window px, and the window's
+     /// DPI then (wry turns them into device px with it).
+-    placed: Option<(Option<Bounds<Pixels>>, u32)>,
++    placed: Option<(Option<(Bounds<Pixels>, Bounds<Pixels>)>, u32)>,
+ }
+ 
+ impl Page {
+@@ -315,7 +316,9 @@ impl Page {
+     }
+ 
+     /// Moves the page to `rect` (window px, top-left origin), or hides it.
+-    pub fn place(&mut self, rect: Option<Bounds<Pixels>>) {
++    /// `rect`: the element's whole bounds and their visible part. The page
++    /// keeps the whole size; its window is cut to the visible part.
++    pub fn place(&mut self, rect: Option<(Bounds<Pixels>, Bounds<Pixels>)>) {
+         // A new DPI (another screen) keeps the logical rect but not the device one.
+         let dpi = unsafe { GetDpiForWindow(HWND(self.window as _)) };
+         if self.placed == Some((rect, dpi)) {
+@@ -323,12 +326,20 @@ impl Page {
+         }
+         self.placed = Some((rect, dpi));
+         match rect {
+-            Some(b) => {
++            Some((all, b)) => {
+                 let bounds = Rect {
+-                    position: LogicalPosition::new(f64::from(b.origin.x), f64::from(b.origin.y)).into(),
+-                    size: LogicalSize::new(f64::from(b.size.width), f64::from(b.size.height)).into(),
++                    position: LogicalPosition::new(f64::from(all.origin.x), f64::from(all.origin.y)).into(),
++                    size: LogicalSize::new(f64::from(all.size.width), f64::from(all.size.height)).into(),
+                 };
+                 let _ = self.web.set_bounds(bounds);
++                // the cut, in device pixels from the page window's top left
++                let d = |v: Pixels| (f64::from(v) * f64::from(dpi) / 96.0).round() as i32;
++                let (x, y) = (d(b.origin.x - all.origin.x), d(b.origin.y - all.origin.y));
++                let mut hwnd = HWND::default();
++                if unsafe { self.web.controller().ParentWindow(&mut hwnd) }.is_ok() {
++                    // the window owns the region from here on
++                    unsafe { SetWindowRgn(hwnd, Some(CreateRectRgn(x, y, x + d(b.size.width), y + d(b.size.height))), true) };
++                }
+                 let _ = self.web.set_visible(true);
+             }
+             None => {

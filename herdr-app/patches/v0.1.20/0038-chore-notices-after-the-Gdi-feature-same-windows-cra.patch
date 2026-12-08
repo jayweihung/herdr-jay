@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:00:21 +0800
+Subject: [PATCH 38/54] chore: notices after the Gdi feature (same windows
+ crate, same license)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ THIRD-PARTY-NOTICES | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/THIRD-PARTY-NOTICES b/THIRD-PARTY-NOTICES
+index 300f618..448696d 100644
+--- a/THIRD-PARTY-NOTICES
++++ b/THIRD-PARTY-NOTICES
+@@ -3,7 +3,7 @@ Herdr third-party notices
+ Regenerate with just notices. See licenses/README.md.
+ 
+ Input-SHA256: a5a9c2ea6ba99069a1a8998ef97414e1038c8309bd30c0e123275ce77f3bc064 Cargo.lock
+-Input-SHA256: a771bf32f9d7a6acab77d8e2ecb74090bc6a0f9274a7799273e25847e0fe935a Cargo.toml
++Input-SHA256: 196b58ec0f04a5d0abc4c7389fea7f4e0835bc59962abe9d501587c9d928da27 Cargo.toml
+ Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
+ Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
+ Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt

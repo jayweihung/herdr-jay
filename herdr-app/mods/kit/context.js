@@ -300,7 +300,9 @@ export const resumeByHand = (tool, id) => (!id ? null : tool === "claude" ? `cla
 // hc get --json: the program has ended and its shell is in front again
 export function shellBack(g) {
   const fg = g?.foreground;
-  if (!fg) return true;
+  // no foreground of a live terminal: not known (a core being replaced answers so for a moment), never "its shell" (#91:
+  // win-trade/t5 at 22:26, a relaunch then typed its resume line, refused only because the core was restarting)
+  if (!fg) return g?.state === "live" ? null : true;
   if (fg.pid != null && fg.pid === g.pid) return true;
   if (!/^(zsh|bash|sh|fish|dash|ksh|tcsh|nu|pwsh|powershell|cmd)$/i.test(progName(fg))) return false;   // (Windows' shells: t18)
   // a shell running a script or a command (kit open is a bash script: bash …/kit open claude …) still works: not its prompt

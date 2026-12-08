@@ -461,6 +461,9 @@ test("自動重開接回 (context.js): who is closed and opened again and why no
   // hc get: the shell in front again; a shell left when it ends; a helper at work
   assert.equal(X.shellBack({ pid: 10, foreground: { pid: 50, argv: ["claude"], name: "2.1.330" } }), false);
   assert.deepEqual([{ pid: 10, foreground: { pid: 10, argv: ["/bin/zsh"] } }, { pid: 10, foreground: { pid: 77, argv: ["-zsh"] } }, { pid: 10 }].map(X.shellBack), [true, true, true]);
+  // a live terminal with no foreground (its core being replaced): not known, so a relaunch never types (#91)
+  assert.equal(X.shellBack({ pid: 10, state: "live" }), null);
+  assert.equal(X.relaunchStep({ state: "quitting", sent: 1000, tool: "claude", menu: true }, { shell: X.shellBack({ pid: 10, state: "live" }) }, 3000), null);
   // a shell running a script or a command still works (#91: kit open, a bash script, judged 接不回 while it synced)
   assert.deepEqual([["bash", "/Users/j/.local/bin/kit", "open", "claude"], ["zsh", "-c", "x"], ["pwsh", "-File", "a.ps1"], ["cmd.exe", "/c", "kit"], ["/bin/zsh", "-li"], ["pwsh", "-NoLogo"]]
     .map((argv) => X.shellBack({ pid: 10, foreground: { pid: 50, argv } })), [false, false, false, false, true, true]);

@@ -277,10 +277,13 @@ const STEPS = {
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {
+    // once more right before typing: its shell in front and no agent saying its status (the agent still runs: never typed into it, #91)
+    const g = await getJson(addr);
+    if (!g || shellBack(g) !== true || g.status) return skip(e, "看起來還沒關掉（它還在跑，或讀不到那一格），沒有打接回指令");
     const r = parseResume(e.tool, await screen(addr)), by = byHand(e);
     if (!r) return failed(addr, e, "畫面上找不到它印的接回指令", by);
     if (r.id !== e.id) return failed(addr, e, "畫面上的接回指令不是原本那個對話，沒有打", by);
-    const cmd = resumeTyped(e.tool, e.tab ? tabResume(e.tool, r.cmd) : r.cmd, await getJson(addr));   // its shell's way (#151)
+    const cmd = resumeTyped(e.tool, e.tab ? tabResume(e.tool, r.cmd) : r.cmd, g);   // its shell's way (#151)
     if (!(await typeLine(addr, cmd))) return failed(addr, e, "接回指令沒打進去", cmd);
     return { ...e, state: "starting", cmd, sent: Date.now(), lock: 0 };
   },

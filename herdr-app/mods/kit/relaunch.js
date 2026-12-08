@@ -94,9 +94,15 @@ function queue(x) {
 // After a kit change (common.js reloadAfter): the agents it needs closed and opened again (list: [{ address, tool, name,
 // what }]). Each is looked at first (relaunchFacts: one kit run started, one the phone drives … is only told);
 // the rest are asked about once, or queued at once after 以後都直接做. -> address -> "queued" | "asked" | why not
+// kit api 1.49's "hold" in each machine's kit status --json (office.conf hold=, a trading machine in market hours): the
+// machine (null: this computer) -> its hold while inside it. kit lists no relaunch then; a change here offers none either (t1h)
+const holds = new Map();
+export const noteHold = (machine, hold) => holds.set(machine ?? null, typeof hold === "string" && hold ? hold.slice(0, 40) : null);
 export async function offerRelaunch(list) {
   const out = {}, go = [];
   for (const x of list) {
+    const h = holds.get(machineOf(x.address));
+    if (h) { out[x.address] = `那台在 hold=${h} 的時段裡（例如盤中），先不重開`; continue; }
     const f = await relaunchFacts(x.address, x.tool);
     if (f.why) out[x.address] = f.why; else go.push(x);
   }

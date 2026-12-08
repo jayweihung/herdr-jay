@@ -2485,6 +2485,14 @@ test("辦公室指標 (kit api 1.52, kit mod 1.59): a measure a row, yesterday's
   assert.doesNotMatch(out, /commit 對到任務卡|開工先講分工/, "the two older lines are measures here");
   await w.close(cx);
 });
+test("hold (kit api 1.49's kit status hold, office.conf hold=): offerRelaunch on that machine offers none and says why; out of it again: as before", async (M) => {
+  fresh();
+  M.relaunch.noteHold("trade", "08:30-13:40 1-5");
+  const out = await M.relaunch.offerRelaunch([{ address: "trade/t5", tool: "claude", name: "t5", what: "規則" }]);
+  assert.equal(out["trade/t5"], "那台在 hold=08:30-13:40 1-5 的時段裡（例如盤中），先不重開");
+  M.relaunch.noteHold("trade", null);
+  assert.notEqual((await M.relaunch.offerRelaunch([{ address: "trade/t5", tool: "claude", name: "t5", what: "規則" }]))["trade/t5"], out["trade/t5"], "out of it: looked at as before");
+});
 test("目標數字 (kit api 1.59, kit mod 1.78): on top of 主管早報, a goal a row: its number / its max, short of it with who carries it and its card, not measured said so; an older kit: none", async (M) => {
   fresh(); fakeKit({ api: "1.59" });
   const now = Date.now(), base = H.answer;

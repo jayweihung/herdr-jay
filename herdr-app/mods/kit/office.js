@@ -659,6 +659,9 @@ export class Office extends Agents {
     const sub = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where].filter(Boolean).join(" · ");
     const typed = this.typeRow(t, S, hk);
     const go = (label, id, on) => btn(t, S.small, id, label, { roomy: true, kind: "outline", on });
+    // #198 steps and kit's check: running, ok (one green line, the steps folded) or fail (red, why, 再檢查一次)
+    const steps = p.steps?.length ? p.steps : null, ck = p.check_result, done = ck?.state === "ok";
+    const again = (p.choices ?? []).find((c) => c === "做好了") ?? p.choices?.[0] ?? null;
     const acts = answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
       : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
@@ -676,14 +679,40 @@ export class Office extends Agents {
         .child(div().truncate().child(sub))))
       // kit api 1.55: the words to type, and where (a permission only you can give)
       // #171 行動 16: a 複製 beside it (jay couldn't copy a long sudo line to paste in a terminal)
-      .when(Boolean(p.say), (el) => el.child(h_flex().pl(16).gap(8).items_start()
+      .when(Boolean(steps) && !done, (el) => el.child(this.stepsBox(t, S, p, key)))
+      .when(Boolean(ck), (el) => el.child(this.checkLine(t, S, p, key, again)))
+      .when(Boolean(p.say) && !steps, (el) => el.child(h_flex().pl(16).gap(8).items_start()
         .child(div().flex_1().min_w(0).text_size(S.small).text_color(t.accent).child(`${p.in ? `到 ${p.in} ` : ""}打：${p.say}`))
         .child(btn(t, S.small, `kit-office-say-copy-${key}`, "複製", { tiny: true, kind: "outline", on: (cx) => copyOn(p.say)({}, cx) }))))
       // #180: the page it points to (a design draft, a 說明頁), one press away
       .when(p.pages?.length > 0, (el) => el.child(div().pl(16).pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null))))
-      .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)))
-      .when(Boolean(typed), (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
+      .when(Boolean(acts) && !ck, (el) => el.child(div().pl(16).pt(4).child(acts)))
+      .when(Boolean(typed) && !steps, (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
       .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));
+  }
+  // #198 the steps of a 要你做: a number each, its words; a long command is a 複製指令 button and one grey line, a page an
+  // 打開 button (pagesRow)
+  stepsBox(t, S, p, key) {
+    const box = v_flex().id(`kit-office-steps-${key}`).pl(16).pt(4).gap(8).on_mouse_down("left", stop);
+    p.steps.forEach((s, i) => box.child(h_flex().gap(10).items_start()
+      .child(div().size(20).flex_none().rounded(10).border_1().border_color(T(t, 0.24)).flex().items_center().justify_center()
+        .font_family(mono()).text_size(S.meta).text_color(t.muted).child(String(i + 1)))
+      .child(v_flex().flex_1().min_w(0).gap(4)
+        .child(div().text_size(S.body).line_height(1.45).child(s.text))
+        .when(Boolean(s.copy), (el) => el.child(h_flex().gap(8).items_center()
+          .child(btn(t, S.small, `kit-office-step-copy-${key}-${i}`, "複製指令", { tiny: true, kind: "outline", on: (cx) => copyOn(s.copy)({}, cx) }))
+          .when(Boolean(s.note), (r) => r.child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(s.note)))))
+        .when(Boolean(s.open), (el) => el.child(pagesRow(t, S.small, `kit-office-step-open-${key}-${i}`, [s.open], p.host ?? null))))));
+    return box;
+  }
+  // kit's check after 做好了: 檢查中…（what it checks）; ✓ the check (when), green; ✗ why, red, and 再檢查一次 (做好了 again)
+  checkLine(t, S, p, key, again) {
+    const ck = p.check_result, at = ck.at ? new Date(ck.at) : null, hm = at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : null;
+    const line = h_flex().id(`kit-office-check-${key}`).pl(16).pt(4).gap(8).items_center().text_size(S.small);
+    if (ck.state === "running") return line.child(moving() ? spin(10, t.working) : dotEl(t.working)).child(div().text_color(t.muted).child(`檢查中…${p.check ? `（${p.check}）` : ""}`));
+    if (ck.state === "ok") return line.child(div().text_color(t.done).child(`✓ ${p.check ?? "檢查過了"}${hm ? `（${hm}）` : ""}`));
+    return line.child(div().flex_1().min_w(0).text_color(t.ansi1).child(`✗ ${ck.why ?? "檢查沒過"}`))
+      .when(Boolean(again), (el) => el.child(btn(t, S.small, `kit-office-check-again-${key}`, "再檢查一次", { small: true, kind: "outline", on: (cx) => this.answer(p, again, cx) })));
   }
   // what you just answered stays 10 s, saying so (else the row was gone at once and a press looked like nothing)
   // kit's words after 回答 or 任務 (kit mod 1.47): one quiet line under the title, a dot and the words in the body's

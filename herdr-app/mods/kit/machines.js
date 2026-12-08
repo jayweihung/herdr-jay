@@ -172,6 +172,7 @@ export function pendingOf(list) {
     head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
     sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
     say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true, pages: pagesOf(p.pages),
+    steps: stepsOf(p.steps), check: str(p.check, 200), check_result: checkOf(p.check_result),   // #198
   })).filter((p) => p.what || p.name);
 }
 // the pages a question or a card points to (kit e410398, #180: kit pending add --page, a card's pages, or 說明頁 <name> in
@@ -183,6 +184,17 @@ export function pagesOf(list) {
   // kit 3ad669c: --page given a web address: { path: null, url } (http or https only), opened in the browser
   return list.filter((x) => x && typeof x === "object").map((x) => ({ path: str(x.path, 500), url: /^https?:\/\/\S+$/.test(x.url ?? "") ? str(x.url, 500) : null, title: str(x.title, 120), machine: str(x.machine, 64) }))
     .map((x) => (page(x) ? { ...x, url: null } : { ...x, path: null })).filter((x) => x.path || x.url).slice(0, 6);
+}
+// #198 a 要你做 question as steps (kit pending add --step): [{ text, copy, note, open }], at most 8; copy: the words a
+// 複製指令 button puts on the clipboard (a long command never laid out), note: one grey line saying what it does, open: a
+// page (as pagesOf). check: what kit checks when you say 做好了 (or patrol does); check_result: { state: running | ok |
+// fail, at, why }
+export function stepsOf(list) {
+  return (Array.isArray(list) ? list : []).filter((x) => x && typeof x === "object" && str(x.text, 300)).slice(0, 8)
+    .map((x) => ({ text: str(x.text, 300), copy: str(x.copy, 4000), note: str(x.note, 200), open: x.open && typeof x.open === "object" ? pagesOf([x.open])[0] ?? null : null }));
+}
+export function checkOf(c) {
+  return c && typeof c === "object" && ["running", "ok", "fail"].includes(c.state) ? { state: c.state, at: ms(c.at), why: str(c.why, 300) } : null;
 }
 // where agent-page shows a page: its folder here (the cell's; another machine's under <machine>_<term>, as the ⎙ button
 // names it), the file, and machine/term for a page agent-page copies from there. host: the machine whose kit said it.

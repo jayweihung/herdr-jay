@@ -2544,6 +2544,41 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   assert.match(render(wm), /這類沒有/, "cleared: gone at once");
   await wm.close(cx); H.answer = base;
 });
+test("#198 要你做 as steps (kit mod 1.90): a number a step, 複製指令 and its grey line, 做好了; kit's check: 檢查中…, ✓ one green line (steps folded), ✗ why and 再檢查一次", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  const now = Date.now(), base = H.answer, ran = [];
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "pending" && a[1] === "answer") { ran.push(a); return { code: 0, stdout: JSON.stringify({ id: a[2], answer: a.at(-1), sent: true }), stderr: "" }; }
+    return base(argv, on);
+  };
+  const P = (cr) => M.machines.pendingOf([{ kind: "owner", id: "pin", what: "要你做：把手機簽章公鑰釘在 Mac", since: now - 3 * 3600000, choices: ["做好了"], say: "sudo sh -c 'x'",
+    steps: [{ text: "手機 設定›簽章鑰匙 → 產生／顯示" }, { text: "到 Mac 終端機貼上（要管理員密碼）", copy: "sudo sh -c 'x'", note: "把手機那把公鑰寫進 /etc/herdr" }, { text: "指紋一樣才打 y" }, { copy: "no words" }],
+    check: "Mac 上的公鑰跟手機那把一樣", check_result: cr }]);
+  assert.equal(P(null)[0].steps.length, 3, "a step with no words dropped"); assert.equal(P({ state: "weird" })[0].check_result, null);
+  const put = (cr) => { H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [], mine: null, tasks: [], pending: P(cr) }] }; };
+  put(null);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const wm = view(M, { role: "office", page: "mine" }); await settle();
+  let out = render(wm);
+  assert.match(out, /1\n手機 設定›簽章鑰匙 → 產生／顯示\n2\n到 Mac 終端機貼上（要管理員密碼）\n複製指令\n把手機那把公鑰寫進 \/etc\/herdr\n3\n指紋一樣才打 y\n/, "a number a step; the command a button and a grey line");
+  assert.doesNotMatch(out, /打：sudo/, "the command not laid out (it is the step's 複製指令)");
+  H.clicks["kit-office-step-copy-pin-1"]({}, cx); assert.deepEqual(H.clipboard, ["sudo sh -c 'x'"]);
+  H.clicks["kit-graph-answer-pin-0"]({}, cx); await settle();
+  assert.equal(ran.at(-1).at(-1), "做好了", "做好了 is the answer");
+  wm.part.answered?.clear?.();
+  put({ state: "running" }); out = render(wm);
+  assert.match(out, /檢查中…（Mac 上的公鑰跟手機那把一樣）/); assert.match(out, /指紋一樣才打 y\n檢查中…/, "checking: no 做好了 under the steps");
+  put({ state: "fail", at: now, why: "還沒寫進去：/etc/herdr/decision-sign.pub 不存在" }); out = render(wm);
+  assert.match(out, /✗ 還沒寫進去：\/etc\/herdr\/decision-sign.pub 不存在\n再檢查一次/, "fail: why, red, 再檢查一次"); assert.match(out, /1\n手機 設定/, "the steps stay");
+  const n = ran.length; H.clicks["kit-office-check-again-pin"]({}, cx); await settle(); assert.equal(ran.length, n + 1); assert.equal(ran.at(-1).at(-1), "做好了");
+  wm.part.answered?.clear?.();
+  const at = new Date(2026, 11, 9, 1, 10).getTime();
+  put({ state: "ok", at }); out = render(wm);
+  assert.match(out, /✓ Mac 上的公鑰跟手機那把一樣（01:10）/, "ok: one green line with its time"); assert.doesNotMatch(out, /手機 設定›簽章鑰匙/, "the steps folded");
+  await wm.close(cx); H.answer = base;
+});
 test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits that name a task card, all and each repo's (under 90% marked); 停下來就重開 lists the agents kit restarts by itself, a click goes to the cell", async (M) => {
   fresh(); fakeKit({ api: "1.49" });
   const now = Date.now(), base = H.answer;
@@ -4903,8 +4938,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [] },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [] }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

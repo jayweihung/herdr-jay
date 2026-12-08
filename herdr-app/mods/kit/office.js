@@ -902,7 +902,7 @@ export class Office extends Agents {
       .child(div().truncate().text_size(S.small).text_color(t.dim).child(sub));
     const sep = () => div().w(1).flex_none().my(10).bg(T(t, 0.08)), qAt = oldest(q);
     const row = h_flex().id("kit-office-tiles").mx(S.pad).mt(12).flex_none().rounded(8).bg(T(t, 0.06))
-      .child(tile("kit-office-tile-ask", "等你答", q.length, q.length ? t.blocked : null, Number.isFinite(qAt) ? `最久 ${agoText(qAt, D.now)}` : "沒有", "q"))
+      .child(tile("kit-office-tile-ask", "等你答", q.length, q.length ? t.blocked : null, Number.isFinite(qAt) ? `最久 ${agoText(qAt, D.now)}` : q.length ? "" : "沒有", "q"))   // asked when unknown: not 沒有
       .child(sep()).child(tile("kit-office-tile-turn", "輪到你", u.length, u.length ? t.working : null, u.length ? (over ? `逾期 ${over}` : "沒有逾期") : "沒有", "q"))
       .child(sep()).child(tile("kit-office-tile-stuck", "卡住", sN, sN ? t.ansi5 : null, sCard ? `最久 #${sCard}${sAt ? ` · ${agoText(sAt, D.now)}` : ""}` : "沒有", "stuck"));
     if (c) row.child(sep()).child(tile("kit-office-tile-ci", "CI", c.red.n ? `紅 ${c.red.n}` : "全綠", c.red.n ? t.ansi1 : t.done, c.red.n ? c.red.step ?? "" : "一天內沒有紅的", "ci"));

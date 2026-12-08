@@ -1,7 +1,7 @@
 // Tests for herdr-app/mods/agent-page without Herdr: node tests/agent-page/run.js (macOS, Linux, Windows; Node 18+).
 // The mod's imports (gpui-kit, gpui-base, herdr) are replaced by stubs; fs/promises is Node's own, on a temporary
 // Herdr home. watchFolder is a fake the test answers by hand.
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, readdirSync, utimesSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, readdirSync, utimesSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -371,6 +371,8 @@ test("an agent on another machine: lists its folder there, copies what changed t
   world({ props: { dir: "box_t3", beside: "pA", pane: "pM", machine: "box", term: "t3" } });
   H.remote = { "status.json": STATUS({ doing: ["remote work"] }), "2026-11-16-0500-x.html": "<p>x</p>" };
   const v = await open(V);
+  const got = join(H.home, "mods", "agent-page", ".pages", "box_t3", "2026-11-16-0500-x.html");
+  await until(() => copied().length >= 2 && existsSync(got) && /remote work/.test(render(v)));   // a busy CI: the copies take longer than settle
   const list = H.execs.find(([c, , on]) => c === "sh" && on === "box");
   assert.ok(list, "listed there");
   assert.deepEqual(list[1].slice(-2), [".config/herdr-app/mods/agent-page", "t3"]);
@@ -388,12 +390,14 @@ test("an agent on another machine: lists its folder there, copies what changed t
   assert.deepEqual(copied(), []);
   H.remote["2026-11-16-0600-y.html"] = "<p>y</p>";
   H.every(cx); await settle();
+  await until(() => v.tab === "2026-11-16-0600-y.html");
   assert.deepEqual(copied(), [`${there}/2026-11-16-0600-y.html`], "only what changed");
   assert.equal(v.tab, "2026-11-16-0600-y.html");
   // the copy fails: says so on 進度
   H.catFails = true;
   H.remote["status.json"] = STATUS({ doing: ["changed"] });
   H.every(cx); await settle();
+  await until(() => { v.tab = "status"; return /從 box 拿頁面失敗/.test(render(v)); });
   v.tab = "status";
   assert.match(render(v), /從 box 拿頁面失敗：cat: Permission denied/);
 });

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 21:52:07 +0800
-Subject: [PATCH 38/42] tests: wait until the joined queued sends are marked
+Subject: [PATCH 38/44] tests: wait until the joined queued sends are marked
  sent, a moment after their text shows
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

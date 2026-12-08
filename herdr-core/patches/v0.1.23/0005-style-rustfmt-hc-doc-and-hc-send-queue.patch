@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 18:51:02 +0800
-Subject: [PATCH 05/42] style: rustfmt hc doc and hc send --queue
+Subject: [PATCH 05/44] style: rustfmt hc doc and hc send --queue
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

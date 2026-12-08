@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 22:10:14 +0800
+Subject: [PATCH 44/44] docs: hc report --said in the command reference
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 171
+---
+ docs/commands.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/docs/commands.md b/docs/commands.md
+index f0edd18..7f809b3 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -566,6 +566,7 @@ Arguments:
+ Options:
+       --app <APP>      Who reports, as 7501's `app` (`claude-code`)
+       --json           JSON output even in a terminal
++      --said <SAID>    The end of its last reply, kept on the terminal as `said` until the next one (its last 600 bytes)
+       --to <TERMINAL>  The terminal: `t7`, a name, or `machine/t7` (default: this one, `HC_TERMINAL_ID`)
+   -h, --help           Print help
+ ```

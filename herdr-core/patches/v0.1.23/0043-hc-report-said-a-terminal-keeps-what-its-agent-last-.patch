@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 22:03:26 +0800
+Subject: [PATCH 43/44] hc report --said: a terminal keeps what its agent last
+ said
+
+The office's tab page shows each agent's last words; only kit on the
+same machine could read them from transcripts. hc report <state> --said
+keeps the end of it (its last 600 bytes, cut on a character) on the
+terminal as said, with said_ms, kept through later reports without it;
+hc get and hc ls carry it everywhere. Schema regenerated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 171
+---
+ CHANGELOG.md                           |  1 +
+ crates/herdr-core/src/api.rs           | 15 +++++++++++
+ crates/herdr-core/src/api/types.rs     |  4 +++
+ crates/herdr-core/src/runtime/tests.rs | 25 ++++++++++++++++++
+ crates/herdr-core/src/terminals.rs     |  9 +++++++
+ schema/hc.openrpc.json                 | 35 ++++++++++++++++++++++++++
+ 6 files changed, 89 insertions(+)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 36f1c2d..a435e96 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -5,6 +5,7 @@
+ ### New
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
+ - **Queued sends that wait together go in together.** When a busy agent stops, every send queued for it is typed in as one message (a `/command` still goes alone), instead of one per turn: before, the last of several waited through each earlier one's turn and could arrive an hour late.
++- **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
+ - **A message from an agent on another machine says which machine in words.** A machine that dialed in names itself by its core id, so an agent here saw `<hc from="45e4…/t1d">` instead of `home/t1d`; now it is the name this core uses for that machine, as `hc send` already did when the message went the other way.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 70353ad..20a485a 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -449,12 +449,27 @@ async fn terminal_report(core: Ctx<'_>, p: ReportParams) -> Result<Public, RpcEr
+             message: String::new(),
+         };
+         core.report_status(&mut st, id, &[report]);
++        if !p.said.is_empty() {
++            let t = st.reg.terminals.get_mut(&id).expect("checked live above");
++            t.said = said_tail(&p.said);
++            t.said_ms = Some(crate::runtime::now_ms());
++        }
+     }
+     let result = record(core, id).map(Public);
+     core.flush_saved().await?;
+     result
+ }
+ 
++/// A reply's last 600 bytes, cut on a character boundary.
++fn said_tail(s: &str) -> String {
++    let s = s.trim();
++    let mut i = s.len().saturating_sub(600);
++    while !s.is_char_boundary(i) {
++        i += 1;
++    }
++    s[i..].to_string()
++}
++
+ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcError> {
+     let id = resolve(core, &p.terminal)?;
+     core.saw(p.caller.as_deref(), id);
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 94fdaa2..d53af36 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -374,6 +374,10 @@ pub struct ReportParams {
+     #[arg(long, default_value = "", hide_default_value = true)]
+     #[serde(default, skip_serializing_if = "String::is_empty")]
+     pub app: String,
++    /// The end of its last reply, kept on the terminal as `said` until the next one (its last 600 bytes).
++    #[arg(long, default_value = "", hide_default_value = true)]
++    #[serde(default, skip_serializing_if = "String::is_empty")]
++    pub said: String,
+     /// The terminal: `t7`, a name, or `machine/t7` (default: this one, `HC_TERMINAL_ID`).
+     #[arg(long = "to", value_name = "TERMINAL", default_value = "", hide_default_value = true)]
+     pub terminal: String,
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index d52ec54..29ffc63 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -457,6 +457,31 @@ async fn a_report_sets_status_as_its_program_writing_7501_would() {
+     remove_root(&root);
+ }
+ 
++#[tokio::test]
++async fn a_reports_said_stays_through_later_reports_cut_to_its_last_600_bytes() {
++    let (core, root) = test_core();
++    let id = core
++        .lock()
++        .reg
++        .create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, now_ms());
++    let at = crate::terminals::address(id.unwrap());
++    let call = crate::api::Call { core: &core, conn: None, plain: None };
++    let long = format!("開頭{}", "好".repeat(300));
++    let done = crate::api::dispatch(&call, "terminal.report", json!({"terminal": at, "state": "done", "said": long}))
++        .await
++        .unwrap();
++    let said = done["said"].as_str().unwrap().to_string();
++    assert!(said.len() <= 600 && said.len() > 590 && long.ends_with(&said), "{done}");
++    assert!(done["said_ms"].as_u64().is_some(), "{done}");
++    let working =
++        crate::api::dispatch(&call, "terminal.report", json!({"terminal": at, "state": "working"})).await.unwrap();
++    assert_eq!(working["said"], said.as_str(), "a report without said keeps it: {working}");
++    let listed = crate::api::dispatch(&call, "terminal.list", json!({})).await.unwrap();
++    assert_eq!(listed["terminals"][0]["said"], said.as_str(), "{listed}");
++    drop(core);
++    remove_root(&root);
++}
++
+ #[cfg(unix)]
+ #[test]
+ fn a_blocked_registry_write_does_not_hold_the_core_lock() {
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 7ecf398..cceb7dc 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -71,6 +71,13 @@ pub struct Terminal {
+     /// Goes up each time the status leaves `working`.
+     #[serde(default)]
+     pub turn: u64,
++    /// The end of its last reply, as its program reported it (`hc report --said`,
++    /// at most 600 bytes); kept until the next one, through later reports.
++    #[serde(default, skip_serializing_if = "String::is_empty")]
++    pub said: String,
++    /// When that came, ms since the epoch; null if it never said.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub said_ms: Option<u64>,
+     /// A sent launch task still awaiting its first completed turn (private).
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub first_task_turn: Option<u64>,
+@@ -367,6 +374,8 @@ impl Registry {
+                 records: BTreeMap::new(),
+                 turn: 0,
+                 first_task_turn: None,
++                said: String::new(),
++                said_ms: None,
+                 reported: false,
+                 title: String::new(),
+                 parent: new.parent,
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 1219735..d0fa0cf 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1331,6 +1331,19 @@
+             "minimum": 0,
+             "type": "integer"
+           },
++          "said": {
++            "description": "The end of its last reply, as its program reported it (`hc report --said`,\nat most 600 bytes); kept until the next one, through later reports.",
++            "type": "string"
++          },
++          "said_ms": {
++            "description": "When that came, ms since the epoch; null if it never said.",
++            "format": "uint64",
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "screen": {
+             "description": "\"exact\", or \"inexact\" after a core crash (older history may be missing).",
+             "type": "string"
+@@ -1883,6 +1896,19 @@
+             "minimum": 0,
+             "type": "integer"
+           },
++          "said": {
++            "description": "The end of its last reply, as its program reported it (`hc report --said`,\nat most 600 bytes); kept until the next one, through later reports.",
++            "type": "string"
++          },
++          "said_ms": {
++            "description": "When that came, ms since the epoch; null if it never said.",
++            "format": "uint64",
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "screen": {
+             "description": "\"exact\", or \"inexact\" after a core crash (older history may be missing).",
+             "type": "string"
+@@ -3000,6 +3026,15 @@
+             "type": "string"
+           }
+         },
++        {
++          "description": "The end of its last reply, kept on the terminal as `said` until the next one (its last 600 bytes).",
++          "name": "said",
++          "required": false,
++          "schema": {
++            "description": "The end of its last reply, kept on the terminal as `said` until the next one (its last 600 bytes).",
++            "type": "string"
++          }
++        },
+         {
+           "description": "idle, working, done, blocked, error, or clear (removes it): OSC 7501's words.",
+           "name": "state",

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 18:39:40 +0800
-Subject: [PATCH 04/42] feat: hc send --queue --key holds a message until the
+Subject: [PATCH 04/44] feat: hc send --queue --key holds a message until the
  program stops working
 
 The core types it in once the terminal is no longer working or blocked (one

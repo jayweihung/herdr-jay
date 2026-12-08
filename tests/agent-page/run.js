@@ -91,6 +91,8 @@ const write = (folder, name, text = `<p>${name}</p>`) => { mkdirSync(folder, { r
 async function open(V) { const v = new V(); v.init({}, cx); await settle(); return v; }
 function render(v) { H.strings = []; H.web = []; v.render(cx); return H.strings.join("\n"); }
 async function changed(folder, names) { H.wake(names.map((n) => join(folder, n))); await settle(); }
+// A busy machine (CI under load) can take longer than settle's 100 ms: wait for what is expected, 2 s at most
+async function until(f) { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); }
 
 // ---------- tests ----------
 const tests = [];
@@ -209,9 +211,11 @@ test("a page written while open opens in its tab; one rewritten in place reloads
   assert.equal(v.tab, "2026-11-16-0500-b.html");
   assert.deepEqual(H.calls, [], "a different page loads by src, no reload");
   await changed(folder, ["2026-11-16-0500-b.html"]);
+  await until(() => H.calls.length > 0);
   assert.deepEqual(H.calls, [["page", "reload"]]);
   rmSync(join(folder, "2026-11-16-0500-b.html"));
   await changed(folder, [""]);
+  await until(() => v.tab === "status");
   assert.equal(v.tab, "status");
   assert.equal(H.watching.length, 4, "keeps watching");
 });

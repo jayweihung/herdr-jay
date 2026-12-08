@@ -2525,6 +2525,7 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   const w = view(M, { role: "office" }); await settle();
   const out = render(w);
   assert.match(out, /卡住\n2\n最久 #4 · 2 小時前\nCI\n紅 1\nwin-build · kit 599\/1\n/, "卡住 by card and CI 紅 with its step, from kit office mine (not patrol's 1)");
+  assert.match(out, /巡邏發現\n#4 很久沒有動靜：手機三分頁\n/, "早報's 卡住: kit office mine's, a card once"); assert.doesNotMatch(out, /patrol's/);
   await w.close(cx);
   const wm = view(M, { role: "office", page: "mine" }); await settle();
   let om = render(wm);

@@ -1128,11 +1128,16 @@ export class Office extends Agents {
     if (this.report?.split && !this.metrics) { const { talked, all } = this.report.split;
       box.child(head("開工先講分工")).child(div().text_size(S.body).text_color(talked < all ? t.blocked : t.foreground).child(`昨天 ${all} 張卡問了分工，${talked} 張有人回`)); }
     box.child(head("巡邏發現"));
-    if (!D.stuck.length) box.child(div().text_size(S.small).text_color(t.dim).child(D.office ? "沒找到卡住的" : "這台還沒有主管巡邏"));
-    for (const s of D.stuck) {
-      const task = D.tasks.find((x) => x.key === `here#${s.id}`);
-      box.child(line(`kit-office-brief-stuck-${s.id}`, `#${s.id} ${task?.title ?? s.text}：${WHY[s.why] ?? s.why}`, t.ansi5, task ? (cx) => this.openTask(task, cx) : null));
+    // kit office mine's 卡住 (one a card, #171) when there is one: patrol's list names a card once per reason (#185 three times)
+    const st = D.mine ? D.mine.items.filter((i) => i.kind === "stuck").map((i) => ({ key: i.id, id: i.card, text: i.card ? `#${i.card} ${i.text}` : i.text }))
+      : D.stuck.map((s) => ({ key: `${s.id}-${s.why}`, id: s.id, text: `#${s.id} ${D.tasks.find((x) => x.key === `here#${s.id}`)?.title ?? s.text}：${WHY[s.why] ?? s.why}` }));
+    if (!st.length) box.child(div().text_size(S.small).text_color(t.dim).child(D.office ? "沒找到卡住的" : "這台還沒有主管巡邏"));
+    for (const s of st.slice(0, 6)) {
+      const task = s.id ? D.tasks.find((x) => x.key === `here#${s.id}`) : null;
+      box.child(line(`kit-office-brief-stuck-${s.key}`, s.text, t.ansi5, task ? (cx) => this.openTask(task, cx) : null));
     }
+    if (st.length > 6) box.child(div().id("kit-office-brief-stuck-more").text_size(S.small).text_color(t.accent).cursor_pointer().on_mouse_down("left", stop)
+      .on_click(() => goView({ v: "mine", f: "stuck" })).child(`還有 ${st.length - 6} 張 → 找我的`));
     if (meets.length) {
       box.child(head("開會中"));
       for (const x of meets) box.child(line(`kit-office-brief-meet-${x.key}`, `#${x.id} ${x.meets.find((m) => m.open).topic || x.title}`, t.working, (cx) => this.openTask(x, cx)));

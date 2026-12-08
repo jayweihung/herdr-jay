@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 15:16:48 +0800
+Subject: [PATCH 52/54] test: the kitchen-sink drag methods on an element of
+ their own
+
+The action element already has drag_paths, which is gpui's on_drag, and
+gpui allows one on_drag per element ("calling on_drag more than once on
+the same element is not supported", d9b1271). on_drag, drop_key,
+drag_over and on_drag_drop now go on a small element beside it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 88
+---
+ tests/fixtures/kitchen-sink/main.js | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
+index 2c184c4..1b8fba4 100644
+--- a/tests/fixtures/kitchen-sink/main.js
++++ b/tests/fixtures/kitchen-sink/main.js
+@@ -695,6 +695,16 @@ export default class KitchenSink extends View {
+             this.events.push("drop");
+             cx.notify();
+           })
++          .on_pinch((ev, cx) => {
++            this.events.push(`pinch:${ev.delta}:${ev.touch_phase}`);
++            cx.notify();
++          })
++          .child("Action"),
++      )
++      .child(/** @type {any} */ (herdrWeb).new("ks-web", { src: "https://example.org" }))
++      .child(
++        div()
++          .id("ks-span-drag")
+           .on_drag("ks-payload", "Kitchen sink", "ks-refused", "Not here")
+           .drop_key("ks-target")
+           .drag_over((el) => el.bg("#1e293b"))
+@@ -702,13 +712,8 @@ export default class KitchenSink extends View {
+             this.events.push(`drag-drop:${ev.payload}`);
+             cx.notify();
+           })
+-          .on_pinch((ev, cx) => {
+-            this.events.push(`pinch:${ev.delta}:${ev.touch_phase}`);
+-            cx.notify();
+-          })
+-          .child("Action"),
++          .child("Drag"),
+       )
+-      .child(/** @type {any} */ (herdrWeb).new("ks-web", { src: "https://example.org" }))
+       .child(
+         div()
+           .id("ks-key-box")

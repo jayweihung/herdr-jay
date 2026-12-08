@@ -1,0 +1,604 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 16:04:06 +0800
+Subject: [PATCH 47/54] perf: mods' shared(), agents() and the other snapshot
+ reads convert a value once per change, shared.json is encoded off the UI
+ thread, and `herdr-app status` shows each mod's renders, host calls and bytes
+ per second
+
+A sample showed half the main thread inside mod host calls: every shared(key)
+rebuilt the whole value for the script, and every changed setShared encoded
+the whole 3.7 MB store on the UI thread.
+
+- HostValue::Shared(Arc) lets the host hand out a value it built once; the
+  script still gets a fresh object on every call, so a mod changing what it
+  read cannot reach the next read.
+- shared(key) keeps each key's converted value until that key changes;
+  agents(), spaces(), terminals() and the other snapshot readers keep one per
+  revision. panes() stays live (scroll numbers move without a revision).
+- The shared.json writer keeps its own copy and encodes the file on its
+  thread; the UI thread only sends the changed key.
+- status.mod_costs.by_mod: per mod copy, renders/calls/KB per second since the
+  previous status, heaviest first, plus totals.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 24
+---
+ .../src/engine/quickjs/host_modules.rs        |  45 +++++--
+ crates/herdr-shell/src/engine/quickjs/mod.rs  |   3 +-
+ crates/herdr-shell/src/host_modules.rs        |  43 +++++-
+ crates/herdr-shell/src/metrics.rs             |  36 ++++-
+ src/mods.rs                                   | 123 ++++++++++++++++--
+ src/mods/lifecycle_tests.rs                   |  51 ++++++++
+ src/window.rs                                 |   1 +
+ tests/kitchen_sink.rs                         |   1 +
+ 8 files changed, 267 insertions(+), 36 deletions(-)
+
+diff --git a/crates/herdr-shell/src/engine/quickjs/host_modules.rs b/crates/herdr-shell/src/engine/quickjs/host_modules.rs
+index 9507b99..0eeb3aa 100644
+--- a/crates/herdr-shell/src/engine/quickjs/host_modules.rs
++++ b/crates/herdr-shell/src/engine/quickjs/host_modules.rs
+@@ -150,10 +150,10 @@ fn host_async_call<'js>(
+ 
+     let cancelled = host_modules::modules().get(&module)
+         .map_err(|error| Exception::throw_message(&ctx, error.message()))?
+-        .cancellation_value(&function).map(Bridged);
++        .cancellation_value(&function).map(|value| Bridged(value, None));
+     scheduler::awaiting_cancellable(&ctx, ASYNC_API, async move {
+         work.await
+-            .map(Bridged)
++            .map(|value| Bridged(value, None))
+             .map_err(|error| format!("`{module}.{function}`: {error}"))
+     }, cancelled)
+ }
+@@ -350,7 +350,7 @@ impl<'js> IntoJs<'js> for Binding {
+                     None => host_modules::dispatch(&module, &function, &arguments),
+                 };
+                 match dispatched {
+-                    Ok(value) => Ok(Bridged(value)),
++                    Ok(value) => Ok(Bridged(value, Some(crate::scope::policy().application().to_owned()))),
+                     // The registry's messages never name their own function, so
+                     // the call site is named exactly once.
+                     Err(error) => Err(Exception::throw_message(
+@@ -431,35 +431,52 @@ pub(super) fn from_js<'js>(ctx: &Ctx<'js>, value: Value<'js>, depth: usize) -> J
+     ))
+ }
+ 
+-/// One result, converted on the way out.
+-struct Bridged(HostValue);
++/// One result, converted on the way out. A synchronous call carries the
++/// calling application's name, so its cost is charged to that application
++/// (`metrics::application_costs`).
++struct Bridged(HostValue, Option<String>);
+ 
+ impl<'js> IntoJs<'js> for Bridged {
+     fn into_js(self, ctx: &Ctx<'js>) -> JsResult<Value<'js>> {
+-        into_js(ctx, self.0)
++        let mut bytes = 0;
++        let value = into_js(ctx, &self.0, &mut bytes)?;
++        if let Some(application) = self.1 {
++            crate::metrics::charge(&application, |cost| {
++                cost.host_calls += 1;
++                cost.host_bytes += bytes as u64;
++            });
++        }
++        Ok(value)
+     }
+ }
+ 
+-pub(super) fn into_js<'js>(ctx: &Ctx<'js>, value: HostValue) -> JsResult<Value<'js>> {
++/// `bytes` adds up the strings (keys too) and 8 per other scalar: roughly the
++/// value's size as JSON, which is what the script had built for it.
++pub(super) fn into_js<'js>(ctx: &Ctx<'js>, value: &HostValue, bytes: &mut usize) -> JsResult<Value<'js>> {
+     Ok(match value {
+-        HostValue::Null => Value::new_null(ctx.clone()),
+-        HostValue::Bool(flag) => Value::new_bool(ctx.clone(), flag),
+-        HostValue::Number(number) => Value::new_number(ctx.clone(), number),
+-        HostValue::Str(text) => rquickjs::String::from_str(ctx.clone(), &text)?.into_value(),
++        HostValue::Null => { *bytes += 8; Value::new_null(ctx.clone()) }
++        HostValue::Bool(flag) => { *bytes += 8; Value::new_bool(ctx.clone(), *flag) }
++        HostValue::Number(number) => { *bytes += 8; Value::new_number(ctx.clone(), *number) }
++        HostValue::Str(text) => {
++            *bytes += text.len();
++            rquickjs::String::from_str(ctx.clone(), text)?.into_value()
++        }
+         HostValue::Array(values) => {
+             let array = Array::new(ctx.clone())?;
+-            for (index, value) in values.into_iter().enumerate() {
+-                array.set(index, into_js(ctx, value)?)?;
++            for (index, value) in values.iter().enumerate() {
++                array.set(index, into_js(ctx, value, bytes)?)?;
+             }
+             array.into_value()
+         }
+         HostValue::Object(fields) => {
+             let object = Object::new(ctx.clone())?;
+             for (key, value) in fields {
+-                object.set(key, into_js(ctx, value)?)?;
++                *bytes += key.len();
++                object.set(key.as_str(), into_js(ctx, value, bytes)?)?;
+             }
+             object.into_value()
+         }
++        HostValue::Shared(inner) => into_js(ctx, inner, bytes)?,
+     })
+ }
+ 
+diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
+index aeea63c..4256dce 100644
+--- a/crates/herdr-shell/src/engine/quickjs/mod.rs
++++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
+@@ -3302,6 +3302,7 @@ impl ShellRuntime {
+ 
+         let first_render = !object.jit_warm.get();
+         let render = || {
++            crate::metrics::charge(policy.application(), |cost| cost.renders += 1);
+             self.metrics.time_script_render(|| {
+                 let (_guard, generation) = scope::enter_with_application(
+                     self,
+@@ -4743,7 +4744,7 @@ impl ShellRuntime {
+         );
+         let result = self.with_js(|ctx| {
+             let handler = entry.value.clone().restore(ctx)?;
+-            let payload = host_modules::into_js(ctx, payload)?;
++            let payload = host_modules::into_js(ctx, &payload, &mut 0)?;
+             handler.call::<_, ()>((
+                 payload,
+                 context_object(ctx, ContextBinding::Call(generation))?,
+diff --git a/crates/herdr-shell/src/host_modules.rs b/crates/herdr-shell/src/host_modules.rs
+index b0f6300..11a2f3b 100644
+--- a/crates/herdr-shell/src/host_modules.rs
++++ b/crates/herdr-shell/src/host_modules.rs
+@@ -114,7 +114,7 @@ use crate::component::ComponentFactory;
+ /// The six cases are the intersection of what a script engine and JSON can both
+ /// carry, which is what keeps one registry usable from any engine behind the
+ /// seam rather than from QuickJS alone.
+-#[derive(Clone, Debug, PartialEq)]
++#[derive(Clone, Debug)]
+ pub enum HostValue {
+     Null,
+     Bool(bool),
+@@ -124,43 +124,71 @@ pub enum HostValue {
+     /// Insertion-ordered, because an object is frequently a record the script
+     /// renders in order, and a map would decide that order for it.
+     Object(Vec<(String, HostValue)>),
++    /// A value the host built once and hands out again until it changes: a
++    /// clone is a reference count, not a copy. The script still gets a fresh
++    /// value on every call, so what it does to one cannot reach the next.
++    Shared(std::sync::Arc<HostValue>),
++}
++
++impl PartialEq for HostValue {
++    /// Compares what the script would see: a shared value equals its contents.
++    fn eq(&self, other: &Self) -> bool {
++        match (self.resolved(), other.resolved()) {
++            (HostValue::Null, HostValue::Null) => true,
++            (HostValue::Bool(a), HostValue::Bool(b)) => a == b,
++            (HostValue::Number(a), HostValue::Number(b)) => a == b,
++            (HostValue::Str(a), HostValue::Str(b)) => a == b,
++            (HostValue::Array(a), HostValue::Array(b)) => a == b,
++            (HostValue::Object(a), HostValue::Object(b)) => a == b,
++            _ => false,
++        }
++    }
+ }
+ 
+ impl HostValue {
++    /// The value itself, looking through [`HostValue::Shared`].
++    pub fn resolved(&self) -> &HostValue {
++        let mut value = self;
++        while let HostValue::Shared(inner) = value {
++            value = inner;
++        }
++        value
++    }
++
+     pub fn is_null(&self) -> bool {
+-        matches!(self, HostValue::Null)
++        matches!(self.resolved(), HostValue::Null)
+     }
+ 
+     pub fn as_bool(&self) -> Option<bool> {
+-        match self {
++        match self.resolved() {
+             HostValue::Bool(value) => Some(*value),
+             _ => None,
+         }
+     }
+ 
+     pub fn as_number(&self) -> Option<f64> {
+-        match self {
++        match self.resolved() {
+             HostValue::Number(value) => Some(*value),
+             _ => None,
+         }
+     }
+ 
+     pub fn as_str(&self) -> Option<&str> {
+-        match self {
++        match self.resolved() {
+             HostValue::Str(value) => Some(value),
+             _ => None,
+         }
+     }
+ 
+     pub fn as_array(&self) -> Option<&[HostValue]> {
+-        match self {
++        match self.resolved() {
+             HostValue::Array(values) => Some(values),
+             _ => None,
+         }
+     }
+ 
+     pub fn as_object(&self) -> Option<&[(String, HostValue)]> {
+-        match self {
++        match self.resolved() {
+             HostValue::Object(fields) => Some(fields),
+             _ => None,
+         }
+@@ -183,6 +211,7 @@ impl HostValue {
+             HostValue::Str(_) => "a string",
+             HostValue::Array(_) => "an array",
+             HostValue::Object(_) => "an object",
++            HostValue::Shared(inner) => inner.describe(),
+         }
+     }
+ }
+diff --git a/crates/herdr-shell/src/metrics.rs b/crates/herdr-shell/src/metrics.rs
+index 9fe1bf9..3bd94c4 100644
+--- a/crates/herdr-shell/src/metrics.rs
++++ b/crates/herdr-shell/src/metrics.rs
+@@ -42,7 +42,41 @@
+ //! Timing uses `instant`, which is `std::time::Instant` everywhere except wasm,
+ //! where `std::time::Instant::now` panics outright.
+ 
+-use std::{cell::Cell, time::Duration};
++use std::{
++    cell::{Cell, RefCell},
++    collections::BTreeMap,
++    time::Duration,
++};
++
++/// What one application (by [`Policy::application`](crate::policy::Policy::application))
++/// has cost so far: how often its script `render` ran, how many synchronous
++/// host calls it made, and how much those calls handed back (string bytes plus
++/// 8 per other scalar). Totals since start; a reader takes two readings and
++/// divides by the time between them for a rate.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct ApplicationCost {
++    pub renders: u64,
++    pub host_calls: u64,
++    pub host_bytes: u64,
++}
++
++thread_local! {
++    // shortcut: one small entry per application name ever seen, never pruned; prune by live names if overlays with changing props pile up.
++    static APPLICATION_COSTS: RefCell<BTreeMap<String, ApplicationCost>> =
++        const { RefCell::new(BTreeMap::new()) };
++}
++
++pub(crate) fn charge(application: &str, add: impl FnOnce(&mut ApplicationCost)) {
++    APPLICATION_COSTS.with_borrow_mut(|costs| match costs.get_mut(application) {
++        Some(cost) => add(cost),
++        None => add(costs.entry(application.to_owned()).or_default()),
++    });
++}
++
++/// Every application's [`ApplicationCost`] on this thread, by name.
++pub fn application_costs() -> BTreeMap<String, ApplicationCost> {
++    APPLICATION_COSTS.with_borrow(Clone::clone)
++}
+ 
+ /// A reading of the runtime's counters.
+ ///
+diff --git a/src/mods.rs b/src/mods.rs
+index 901e517..d25acaa 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -620,9 +620,11 @@ pub fn finish_shared() {
+ 
+ struct SharedStore {
+     values: serde_json::Map<String, Value>,
++    /// Each read key as mods receive it, built once and dropped when the key changes.
++    hosts: HashMap<String, HostValue>,
+     path: PathBuf,
+     writable: bool,
+-    writer: Option<(std::sync::mpsc::Sender<String>, std::thread::JoinHandle<()>)>,
++    writer: Option<(std::sync::mpsc::Sender<(String, Value)>, std::thread::JoinHandle<()>)>,
+ }
+ 
+ impl SharedStore {
+@@ -651,20 +653,33 @@ impl SharedStore {
+                 serde_json::Map::new()
+             }
+         };
+-        Self { values, path, writable, writer: None }
++        Self { values, hosts: HashMap::new(), path, writable, writer: None }
++    }
++
++    /// What `shared(key)` returns: converted on the first read after a change only.
++    fn host(&mut self, key: &str) -> HostValue {
++        if let Some(value) = self.hosts.get(key) {
++            return value.clone();
++        }
++        let Some(value) = self.values.get(key) else { return HostValue::Null };
++        let value = HostValue::Shared(std::sync::Arc::new(to_host(value)));
++        self.hosts.insert(key.to_owned(), value.clone());
++        value
+     }
+ 
+     fn set(&mut self, key: String, value: Value) -> bool {
+         if self.values.get(&key) == Some(&value) {
+             return false;
+         }
+-        self.values.insert(key, value);
++        self.hosts.remove(&key);
+         if self.writable {
+-            let (writer, _) = self.writer.get_or_insert_with(|| shared_writer(self.path.clone()));
+-            if let Err(error) = writer.send(serde_json::to_string(&self.values).expect("shared values encode as JSON")) {
++            // The writer keeps its own copy and encodes the whole file off the UI thread.
++            let (writer, _) = self.writer.get_or_insert_with(|| shared_writer(self.path.clone(), self.values.clone()));
++            if let Err(error) = writer.send((key.clone(), value.clone())) {
+                 tracing::warn!("shared writer stopped: {error}");
+             }
+         }
++        self.values.insert(key, value);
+         true
+     }
+ 
+@@ -678,14 +693,16 @@ impl SharedStore {
+     }
+ }
+ 
+-fn shared_writer(path: PathBuf) -> (std::sync::mpsc::Sender<String>, std::thread::JoinHandle<()>) {
+-    let (tx, rx) = std::sync::mpsc::channel::<String>();
++fn shared_writer(path: PathBuf, mut values: serde_json::Map<String, Value>) -> (std::sync::mpsc::Sender<(String, Value)>, std::thread::JoinHandle<()>) {
++    let (tx, rx) = std::sync::mpsc::channel::<(String, Value)>();
+     let worker = std::thread::spawn(move || {
+-        while let Ok(mut text) = rx.recv() {
++        while let Ok((key, value)) = rx.recv() {
++            values.insert(key, value);
+             // A burst needs only its newest snapshot. Never let an older write land last.
+-            for newer in rx.try_iter() {
+-                text = newer;
++            for (key, value) in rx.try_iter() {
++                values.insert(key, value);
+             }
++            let text = serde_json::to_string(&values).expect("shared values encode as JSON");
+             if let Err(error) = crate::persist::write_atomic(&path, text) {
+                 tracing::warn!("cannot write {}: {error}", path.display());
+             }
+@@ -718,6 +735,8 @@ thread_local! {
+     static SHOWN_COPIES: RefCell<std::collections::HashSet<u64>> = RefCell::new(std::collections::HashSet::new());
+     static LIVE_READS: RefCell<HashMap<u64, Weak<RefCell<LiveReads>>>> = RefCell::new(HashMap::new());
+     static REVISIONS: RefCell<HashMap<&'static str, u64>> = RefCell::new(HashMap::new());
++    /// Snapshot parts as mods receive them, with the revision they were built at.
++    static HOST_SNAPSHOT: RefCell<HashMap<&'static str, (u64, HostValue)>> = RefCell::new(HashMap::new());
+     static COPY_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+     static OVERLAY_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+ }
+@@ -988,8 +1007,25 @@ fn terminal_rows(args: &herdr_shell::HostArguments) -> herdr_shell::HostResult {
+     ]))
+ }
+ 
++/// Like `read`, but converts each revision once. Not for `panes`: their scroll
++/// numbers move with output, without a new revision.
++fn read_cached(reads: &RefCell<LiveReads>, key: &'static str, f: fn(&Snapshot) -> &Value) -> HostValue {
++    let revision = REVISIONS.with_borrow(|r| {
++        reads.borrow_mut().record(key, r);
++        r.get(key).copied().unwrap_or(0)
++    });
++    HOST_SNAPSHOT.with_borrow_mut(|cache| match cache.get(key) {
++        Some((built, value)) if *built == revision => value.clone(),
++        _ => {
++            let value = HostValue::Shared(std::sync::Arc::new(SNAPSHOT.with_borrow(|s| to_host(f(s)))));
++            cache.insert(key, (revision, value.clone()));
++            value
++        }
++    })
++}
++
+ fn reader(reads: Rc<RefCell<LiveReads>>, key: &'static str, f: fn(&Snapshot) -> &Value) -> impl Fn(&herdr_shell::HostArguments) -> herdr_shell::HostResult {
+-    move |_| Ok(read(&reads, key, f))
++    move |_| Ok(if key == "panes" { read(&reads, key, f) } else { read_cached(&reads, key, f) })
+ }
+ 
+ /// Reads in callbacks and child views count too: keep their dependencies until the copy unloads.
+@@ -1079,6 +1115,7 @@ pub fn from_host(v: &HostValue) -> Value {
+         HostValue::Str(s) => Value::String(s.clone()),
+         HostValue::Array(a) => Value::Array(a.iter().map(from_host).collect()),
+         HostValue::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), from_host(v))).collect()),
++        HostValue::Shared(v) => from_host(v),
+     }
+ }
+ 
+@@ -1621,7 +1658,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+         .function("props", move |_| Ok(to_host(&props)))
+         .function("shared", |a| {
+             let k = a.string(0)?;
+-            Ok(with_shared(|s| s.values.get(k).map(to_host).unwrap_or(HostValue::Null)))
++            Ok(with_shared(|s| s.host(k)))
+         })
+         .function("setShared", |a| {
+             set_shared(a.string(0)?.to_owned(), from_host(a.value(1)?));
+@@ -1724,12 +1761,13 @@ fn capabilities_at(home: PathBuf, app: PathBuf, read_mods: bool) -> Capabilities
+ /// and its exec and write side effects warn.
+ pub fn install_check_policy() {
+     CHECKING.with(|c| c.set(true));
+-    SHARED.with_borrow_mut(|slot| *slot = Some(SharedStore { values: Default::default(), path: app_dir().join("shared.json"), writable: false, writer: None }));
++    SHARED.with_borrow_mut(|slot| *slot = Some(SharedStore { values: Default::default(), hosts: HashMap::new(), path: app_dir().join("shared.json"), writable: false, writer: None }));
+     install_policy();
+ }
+ 
+ /// What mods may touch, and the `herdr` module they import.
+ pub fn install_policy() -> async_channel::Receiver<Request> {
++    COSTS_SINCE.with_borrow_mut(|since| { since.get_or_insert_with(|| (std::time::Instant::now(), BTreeMap::new())); });
+     herdr_shell::policy::update_default(|p| {
+         p.with_capabilities(capabilities())
+             .with_host_module(module(Instance { name: String::new(), props: Value::Null }, 0))
+@@ -1740,6 +1778,34 @@ pub fn install_policy() -> async_channel::Receiver<Request> {
+     rx
+ }
+ 
++thread_local! {
++    /// The reading the previous `herdr-app status` took (at first, when mods started).
++    static COSTS_SINCE: RefCell<Option<(std::time::Instant, BTreeMap<String, herdr_shell::metrics::ApplicationCost>)>> = const { RefCell::new(None) };
++}
++
++/// For `herdr-app status`: what each mod copy (by name and props) cost per second
++/// since the previous status, heaviest first, and its totals.
++pub fn mod_costs() -> Value {
++    let now = std::time::Instant::now();
++    let costs = herdr_shell::metrics::application_costs();
++    let (then, before) = COSTS_SINCE.with_borrow_mut(|since| since.replace((now, costs.clone()))).unwrap_or((now, BTreeMap::new()));
++    let seconds = now.duration_since(then).as_secs_f64().max(0.001);
++    let rate = |n: u64, b: u64, unit: f64| (n.saturating_sub(b) as f64 / unit / seconds * 10.0).round() / 10.0;
++    let mut list: Vec<Value> = costs.iter().map(|(name, c)| {
++        let b = before.get(name).copied().unwrap_or_default();
++        json!({
++            "mod": name,
++            "renders_per_sec": rate(c.renders, b.renders, 1.0),
++            "calls_per_sec": rate(c.host_calls, b.host_calls, 1.0),
++            "kb_per_sec": rate(c.host_bytes, b.host_bytes, 1024.0),
++            "renders": c.renders, "calls": c.host_calls, "mb": (c.host_bytes as f64 / 1e5).round() / 10.0,
++        })
++    }).collect();
++    let key = |v: &Value| (v["kb_per_sec"].as_f64().unwrap_or(0.0), v["calls_per_sec"].as_f64().unwrap_or(0.0));
++    list.sort_by(|a, b| key(b).partial_cmp(&key(a)).unwrap_or(std::cmp::Ordering::Equal));
++    json!({ "seconds": (seconds * 10.0).round() / 10.0, "by_mod": list })
++}
++
+ /// Gives the next mod copy to load a policy of its own: its `herdr` module
+ /// (its props, its identity) and its localStorage file. The shell hands every
+ /// view a copy of the default, so each copy needs a fresh policy for its host
+@@ -2345,6 +2411,37 @@ mod tests {
+         std::fs::remove_dir_all(dir).unwrap();
+     }
+ 
++    fn same(a: &HostValue, b: &HostValue) -> bool {
++        matches!((a, b), (HostValue::Shared(a), HostValue::Shared(b)) if std::sync::Arc::ptr_eq(a, b))
++    }
++
++    #[test]
++    fn shared_reads_convert_once_until_the_key_changes() {
++        SHARED.with_borrow_mut(|s| *s = Some(SharedStore { values: Default::default(), hosts: HashMap::new(), path: PathBuf::from("unused.json"), writable: false, writer: None }));
++        set_shared("k".into(), json!({"rows": ["a"]}));
++        let first = with_shared(|s| s.host("k"));
++        assert!(same(&first, &with_shared(|s| s.host("k"))), "a second read reuses the conversion");
++        set_shared("k".into(), json!({"rows": ["b"]}));
++        let changed = with_shared(|s| s.host("k"));
++        assert!(!same(&first, &changed));
++        assert_eq!(from_host(&changed), json!({"rows": ["b"]}));
++        set_shared("k".into(), json!({"rows": ["b"]}));
++        assert!(same(&changed, &with_shared(|s| s.host("k"))), "an unchanged write keeps it");
++        assert_eq!(with_shared(|s| s.host("missing")), HostValue::Null);
++    }
++
++    #[test]
++    fn snapshot_reads_convert_once_per_revision() {
++        let reads = RefCell::new(LiveReads::default());
++        publish_agents(json!([{"address": "t1"}]));
++        let first = read_cached(&reads, "agents", |s| &s.agents);
++        assert!(same(&first, &read_cached(&reads, "agents", |s| &s.agents)));
++        publish_agents(json!([{"address": "t2"}]));
++        let changed = read_cached(&reads, "agents", |s| &s.agents);
++        assert!(!same(&first, &changed));
++        assert_eq!(from_host(&changed), json!([{"address": "t2"}]));
++    }
++
+     #[test]
+     fn corrupt_shared_file_is_kept_before_starting_empty() {
+         let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
+index 5ce5e15..3dad10d 100644
+--- a/src/mods/lifecycle_tests.rs
++++ b/src/mods/lifecycle_tests.rs
+@@ -711,6 +711,56 @@ export default class extends View {
+     assert_eq!(*seen.borrow(), ["false"]);
+ }
+ 
++/// `herdr-app status` shows what each mod costs. A shared value is converted
++/// once, but each read is still a fresh object: changing one reaches no other.
++#[gpui::test]
++fn mod_costs_count_renders_host_calls_and_bytes(cx: &mut TestAppContext) {
++    cx.update(herdr_shell::init);
++    SHARED.with_borrow_mut(|slot| *slot = Some(SharedStore {
++        values: [("cost.rows".to_owned(), json!({"rows": ["abc"]}))].into_iter().collect(),
++        hosts: HashMap::new(),
++        path: PathBuf::from("unused.json"),
++        writable: false,
++        writer: None,
++    }));
++    let fixture = Fixture::new(r#"
++import { View, div } from "gpui-kit";
++import { shared } from "herdr";
++import { note } from "fixture";
++export default class extends View {
++  render() {
++    shared("cost.rows").rows.push("changed by the mod");
++    note(JSON.stringify(shared("cost.rows")));
++    return div();
++  }
++}"#);
++    let seen = Rc::new(RefCell::new(Vec::new()));
++    let calls = seen.clone();
++    herdr_shell::policy::set_default(Policy::new()
++        .with_application("cost-test")
++        .with_host_module(module(Instance { name: "cost-test".into(), props: Value::Null }, 0)).unwrap()
++        .with_host_module(HostModule::new("fixture").function("note", move |a| {
++            calls.borrow_mut().push(a.string(0)?.to_owned());
++            Ok(HostValue::Null)
++        })).unwrap());
++    let runtime = ShellRuntime::new_isolated().unwrap();
++    let window = cx.add_window(|window, cx| Mounted(runtime.try_load(&fixture.0, window, cx).unwrap()));
++    let mut visual = VisualTestContext::from_window(*window.deref(), cx);
++    visual.update(|window, cx| window.draw(cx).clear(cx));
++    visual.run_until_parked();
++    assert_eq!(seen.borrow().first().map(String::as_str), Some(r#"{"rows":["abc"]}"#));
++    let cost = herdr_shell::metrics::application_costs().get("cost-test").copied().unwrap_or_default();
++    let renders = cost.renders;
++    assert!(renders >= 1, "{cost:?}");
++    // Two shared() reads and one note() per render.
++    assert_eq!(cost.host_calls, 3 * renders, "{cost:?}");
++    assert!(cost.host_bytes >= 2 * "rowsabc".len() as u64 * renders, "{cost:?}");
++    let status = mod_costs();
++    let row = status["by_mod"].as_array().unwrap().iter().find(|r| r["mod"] == "cost-test").cloned().unwrap();
++    assert_eq!(row["renders"], json!(renders));
++    assert!(row["calls_per_sec"].as_f64().unwrap() > 0.0, "{row}");
++}
++
+ #[gpui::test]
+ fn herdr_checking_is_true_while_a_check_loads_the_mod(cx: &mut TestAppContext) {
+     cx.update(herdr_shell::init);
+@@ -1076,6 +1126,7 @@ export default class extends View {
+ }"#);
+     SHARED.with_borrow_mut(|slot| *slot = Some(SharedStore {
+         values: [("agents.sort".to_owned(), json!("grouped"))].into_iter().collect(),
++        hosts: HashMap::new(),
+         path: panel.0.join("shared.json"),
+         writable: false,
+         writer: None,
+diff --git a/src/window.rs b/src/window.rs
+index 961b146..f2bc48e 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -4595,6 +4595,7 @@ impl AppWindow {
+                     None => self.copies.get(&o.slot).map(|c| c.inst.name.clone()),
+                 }).collect::<Vec<_>>(),
+                 "errors": errors,
++                "mod_costs": mods::mod_costs(),
+             });
+         }
+         json!({ "error": "expected { do }, { ls }, { commands } or { status }" })
+diff --git a/tests/kitchen_sink.rs b/tests/kitchen_sink.rs
+index c97aa5e..d6728bc 100644
+--- a/tests/kitchen_sink.rs
++++ b/tests/kitchen_sink.rs
+@@ -120,6 +120,7 @@ fn from_host(value: &HostValue) -> Value {
+         HostValue::Object(map) => {
+             Value::Object(map.iter().map(|(k, v)| (k.clone(), from_host(v))).collect())
+         }
++        HostValue::Shared(v) => from_host(v),
+     }
+ }
+ 

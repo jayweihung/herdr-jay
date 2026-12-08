@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 20:27:02 +0800
-Subject: [PATCH 22/42] feat: per-machine calls back (send only by default; hc
+Subject: [PATCH 22/44] feat: per-machine calls back (send only by default; hc
  machine set --calls-back, --reach)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

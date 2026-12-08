@@ -1878,6 +1878,25 @@ test("任務卡 (kit mod 1.81, #171 盤點 #10): a waiting act is one line, who 
   assert.match(out, /3 收齊\na1 · 等時間 20:00\n/);
   assert.doesNotMatch(out, /time:\d|叫醒/, "no raw key, no second line for the same time");
 });
+test("說明頁 (#180, kit e410398): a question's and a card's pages, checked; 看說明頁 opens it in an agent-page tab on its folder (another machine's as <machine>_<term>)", async (M) => {
+  const { pagesOf, pageAt, pendingOf } = M.machines;
+  const P = "/home/u/.config/herdr-app/mods/agent-page/.pages/a1/20261208-1950-設計稿.html";
+  assert.deepEqual(pagesOf([{ path: P, title: "設計稿", machine: null }, { path: "/etc/passwd" }, { path: "/x/agent-page/.pages/a1/../b.html" }, null, { path: P.replace(".pages", "pages"), title: 3 }]),
+    [{ path: P, title: "設計稿", machine: null }, { path: P.replace(".pages", "pages"), title: null, machine: null }], "an agent-page .html only, no ..");
+  assert.deepEqual(pagesOf("x"), []);
+  assert.deepEqual(pageAt({ path: P, machine: null }), { dir: "a1", file: "20261208-1950-設計稿.html", machine: null, term: "a1" });
+  assert.deepEqual(pageAt({ path: P, machine: "srv" }), { dir: "srv_a1", file: "20261208-1950-設計稿.html", machine: "srv", term: "a1" }, "another machine's: agent-page copies it from there");
+  assert.equal(pageAt({ path: P, machine: null }, "srv").dir, "srv_a1", "null on a remote kit: that kit's machine");
+  assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "看稿", pages: [{ path: P, title: "設計稿" }] }])[0].pages, [{ path: P, title: "設計稿", machine: null }]);
+  assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "舊 kit" }])[0].pages, [], "an older kit: none");
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3, host: "srv" }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], pages: [{ path: P, title: "辦公室三分頁設計稿", machine: null }] } }, {}, () => {}, Date.now());
+  assert.ok(H.strings.includes("說明頁") && H.strings.includes("看說明頁：辦公室三分頁設計稿"), "a 說明頁 row with its button");
+  H.runs = []; H.store = {};
+  M.tasks.openPageTab({ path: P, title: "設計稿", machine: null }, "srv");
+  assert.equal(H.store["agent-page/srv_a1/tab"], "20261208-1950-設計稿.html", "that page's tab picked");
+  assert.deepEqual(H.runs, [["tab.new", { name: "設計稿", mod: "agent-page", props: { dir: "srv_a1", machine: "srv", term: "a1" } }]]);
+});
 test("任務卡 (kit api 1.43): 為什麼 and 邊界 after 目標 when written; none (an older kit): no rows", async (M) => {
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };
@@ -4814,8 +4833,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [] },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [] }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

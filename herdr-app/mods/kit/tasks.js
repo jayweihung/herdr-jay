@@ -9,7 +9,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -50,7 +50,21 @@ export async function showTask(task) {
     asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null,
     shas: shasOf(d.shas),
     // kit api 1.58: where the card is stuck now, a sentence (its first act not done nor moving); null: moving, done, an older kit
-    stuck: typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null };
+    stuck: typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null,
+    // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
+    pages: pagesOf(d.pages) };
+}
+// #180 (jay 21:5x: 有一個按鈕讓我看設計稿): a page a question or card points to, in an agent-page tab of its own on its
+// tab; one already open for that folder takes it (the new copy closes itself) and shows that tab
+export function openPageTab(pg, host = null) {
+  const { dir, file, machine, term } = pageAt(pg, host);
+  setShared(`agent-page/${dir}/tab`, file);
+  run("tab.new", { name: (pg.title ?? file.replace(/\.html?$/i, "")).slice(0, 30), mod: "agent-page", props: { dir, ...(machine ? { machine, term } : {}) } });
+}
+// a 看說明頁 button per page (its title, cut), quiet outlines that wrap
+export function pagesRow(t, z, id, pages, host = null) {
+  const label = (pg) => { const s = pg.title ?? pg.path.split("/").pop().replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
+  return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { tiny: true, kind: "outline", on: () => openPageTab(pg, host) })));
 }
 // a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the
 // one now on a faint accent), one line each asked (a filled dot: handed in its way, a ring: not yet), then the ways with
@@ -309,6 +323,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       v.child(field("格子", cells.length ? cs : none("還沒有格子接")));
     }
     if (d.part) return input ? sayBox() : v;
+    if (d.pages?.length) v.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null)));
     if (d.shas) v.child(field("放行", shasBox(t, S, d.shas, x.key)));
     const decided = d.thread.filter((l) => l.kind === "meetend");
     if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));

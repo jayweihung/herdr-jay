@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, spin, kitAction, kit, kitJson, isWindows } from "./common.js";
-import { sayOffice, channelShow, channelSay, cardView, askText, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
+import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -675,6 +675,8 @@ export class Office extends Agents {
         .child(div().truncate().child(sub))))
       // kit api 1.55: the words to type, and where (a permission only you can give)
       .when(Boolean(p.say), (el) => el.child(div().pl(16).text_size(S.small).text_color(t.accent).child(`${p.in ? `到 ${p.in} ` : ""}打：${p.say}`)))
+      // #180: the page it points to (a design draft, a 說明頁), one press away
+      .when(p.pages?.length > 0, (el) => el.child(div().pl(16).pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null))))
       .when(Boolean(acts), (el) => el.child(div().pl(16).pt(4).child(acts)))
       .when(Boolean(typed), (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
       .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));

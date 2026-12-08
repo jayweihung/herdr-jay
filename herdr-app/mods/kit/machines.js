@@ -156,8 +156,23 @@ export function pendingOf(list) {
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],
     head: str(p.head, 64), task: Number.isInteger(p.task) && p.task > 0 ? p.task : null, choices: Array.isArray(p.choices) ? p.choices.slice(0, 20).map((c) => str(c, 80)).filter(Boolean).slice(0, 6) : [],
     sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
-    say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true,
+    say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true, pages: pagesOf(p.pages),
   })).filter((p) => p.what || p.name);
+}
+// the pages a question or a card points to (kit e410398, #180: kit pending add --page, a card's pages, or 說明頁 <name> in
+// its words): [{ path, title, machine }], machine null = the kit's own machine; at most 6, an .html file, no "..". A path
+// outside an agent-page folder can't be shown there: left out.
+export function pagesOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((x) => x && typeof x === "object").map((x) => ({ path: str(x.path, 500), title: str(x.title, 120), machine: str(x.machine, 64) }))
+    .filter((x) => x.path && /\/agent-page\/\.?pages\/[^/]+\/[^/]+\.html?$/i.test(x.path) && !x.path.split("/").includes("..")).slice(0, 6);
+}
+// where agent-page shows a page: its folder here (the cell's; another machine's under <machine>_<term>, as the ⎙ button
+// names it), the file, and machine/term for a page agent-page copies from there. host: the machine whose kit said it.
+export function pageAt(pg, host = null) {
+  const parts = pg.path.split("/"), term = parts.at(-2), file = parts.at(-1), machine = pg.machine ?? host ?? null;
+  const dir = String(machine ? `${machine}/${term}` : term).replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "") || "default";
+  return { dir, file, machine, term };
 }
 // one line of a task card's talk (kit task show's thread, kit status's last), each field checked; null: not one
 export function lineOf(x) {

@@ -226,11 +226,12 @@ export function waitOf(w) {
   return { kind, key, since: ms(w.since), eta: ms(w.eta), met: end(w.met), progress: end(w.progress) };
 }
 const WAIT_KINDS = { ci: "CI", pr: "PR", review: "審查", ask: "你回答", time: "時間", on: "事件" };
-// when a wait is overdue (as kit's wdue): its eta; once CI says running, the eta window again from then, if later; no eta: null
+// when a wait is overdue (as kit's wdue): its eta; once CI says running or queued (kit 467f872, #188: a queue isn't late),
+// the eta window again from then, if later; no eta: null
 export function waitDue(w) {
   if (!w?.eta) return null;
   const p = w.progress;
-  return p?.result === "running" && w.since ? Math.max(w.eta, p.at + w.eta - w.since) : w.eta;
+  return ["running", "queued"].includes(p?.result) && w.since ? Math.max(w.eta, p.at + w.eta - w.since) : w.eta;
 }
 // a wait (waitOf) for people -> { text, over, met }: 等 CI 34be41c · 排第 2，約 03:40（3 分鐘前）, … · 到了：ok（note),
 // … · 超過預計 12 分 (over: not met, past waitDue)

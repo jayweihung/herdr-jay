@@ -1811,9 +1811,10 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   assert.deepEqual(waitOf({ kind: "ask", key: "a", since: "x", eta: -1, met: { result: "ok" }, progress: [] }), { kind: "ask", key: "a", since: null, eta: null, met: null, progress: null }, "bad parts dropped");
   assert.equal(waitOf({ kind: "ci", key: "a", met: { at: now, result: "x".repeat(41), note: 5 } }).met.result, "", "a too long result: empty");
   assert.deepEqual(actsOf([{ k: 1, text: "x" }])[0].wait, null, "an older kit: no wait");
-  // queued past its eta: overdue, kit's way
+  // queued past its eta: the eta window again from the queue's word (kit 467f872, #188: a queue isn't late)
   let w = waitText(waitOf(ci), now);
-  assert.deepEqual(w, { text: "等 CI 34be41c · 排第 2，約 03:40（3 分鐘前） · 超過預計 10 分", over: true, met: false });
+  assert.deepEqual(w, { text: "等 CI 34be41c · 排第 2，約 03:40（3 分鐘前）", over: false, met: false });
+  assert.match(waitText(waitOf({ ...ci, progress: { at: now - 25 * MIN, result: "queued", note: null } }), now).text, /超過預計 5 分$/, "a queue that hangs: overdue");
   // running: the eta window (20 min) again from when it came
   const run = { ...ci, progress: { at: now - 5 * MIN, result: "running", note: null } };
   assert.equal(waitDue(waitOf(run)), now + 15 * MIN);
@@ -1834,7 +1835,7 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, meets: [], thread: [],
     acts: actsOf([{ k: 1, text: "推 ci", agent: "dev", after: [], done: false, wait: ci }, { k: 2, text: "上線", after: [], done: false }]) } }, {}, () => {}, now);
   const out = H.strings.join("\n");
-  assert.match(out, /1 推 ci\n等 CI 34be41c · 排第 2，約 03:40（3 分鐘前） · 超過預計 10 分\ndev\n/);
+  assert.match(out, /1 推 ci\n等 CI 34be41c · 排第 2，約 03:40（3 分鐘前）\ndev\n/, "queued: the eta again from then, not late (#188)");
   assert.match(out, /2 上線\n行動 0\/2/, "no wait: nothing more");
 });
 test("任務卡 (kit api 1.58): each act's now (在做／在等／還沒動, who, since, the last word) and the card's 卡在 line; an older kit: as before", async (M) => {

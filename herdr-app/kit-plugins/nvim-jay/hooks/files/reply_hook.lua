@@ -220,6 +220,7 @@ pcall(function()
   vim.uv.fs_close(r)
   -- a notice no one answers: said so, or what kit and app-ci send by themselves (a wake, an event, CI queued or green, an
   -- answer kept), relayed by another agent too; one that asks something (？) still wants an answer (win-trade/t5, #152)
+  local ASK = { "請", "要你", "麻煩", "幫忙", "幫我", "嗎", "呢", "哪", "什麼", "怎麼" }
   local NOTICE = { "自動通知", "等的事到了", "等的時間到了", "事件：", "站長答了", "[你的回答]", "已排第", "開始跑", "全部通過", "記在任務" }
   local function no_reply(s)
     local l = s:lower()
@@ -227,6 +228,13 @@ pcall(function()
       or l:find("[fyi]", 1, true) then return true end
     if s:find("？", 1, true) or s:find("?", 1, true) then return false end
     for _, w in ipairs(NOTICE) do if s:find(w, 1, true) then return true end end
+    -- a report on a card ([#channel #N] near the start: the card keeps it, kit stopcheck the actions it hands out) is
+    -- answered only when it asks or requests something: "結果：…", "我收了", "行動 20 看了…" not (t4yj, t1d6, #171)
+    local tag = s:find("%[#[^%]\n]-#%d+%]")
+    if tag and tag <= 40 then
+      for _, w in ipairs(ASK) do if s:find(w, 1, true) then return false end end
+      return true
+    end
     return false
   end
   -- Only what really came in: a prompt that starts with the tag (typed in by herdr-core, or queued while the agent

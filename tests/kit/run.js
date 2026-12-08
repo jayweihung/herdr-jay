@@ -1885,12 +1885,14 @@ test("說明頁 (#180, kit e410398): a question's and a card's pages, checked; �
   const { pagesOf, pageAt, pendingOf } = M.machines;
   const P = "/home/u/.config/herdr-app/mods/agent-page/.pages/a1/20261208-1950-設計稿.html";
   assert.deepEqual(pagesOf([{ path: P, title: "設計稿", machine: null }, { path: "/etc/passwd" }, { path: "/x/agent-page/.pages/a1/../b.html" }, null, { path: P.replace(".pages", "pages"), title: 3 }]),
-    [{ path: P, title: "設計稿", machine: null }, { path: P.replace(".pages", "pages"), title: null, machine: null }], "an agent-page .html only, no ..");
+    [{ path: P, url: null, title: "設計稿", machine: null }, { path: P.replace(".pages", "pages"), url: null, title: null, machine: null }], "an agent-page .html only, no ..");
+  assert.deepEqual(pagesOf([{ path: null, url: "https://example.com/a", title: "稿", machine: null }, { path: null, url: "javascript:alert(1)" }, { path: null, url: "file:///etc/passwd" }]),
+    [{ path: null, url: "https://example.com/a", title: "稿", machine: null }], "kit 3ad669c's web address: http(s) only");
   assert.deepEqual(pagesOf("x"), []);
   assert.deepEqual(pageAt({ path: P, machine: null }), { dir: "a1", file: "20261208-1950-設計稿.html", machine: null, term: "a1" });
   assert.deepEqual(pageAt({ path: P, machine: "srv" }), { dir: "srv_a1", file: "20261208-1950-設計稿.html", machine: "srv", term: "a1" }, "another machine's: agent-page copies it from there");
   assert.equal(pageAt({ path: P, machine: null }, "srv").dir, "srv_a1", "null on a remote kit: that kit's machine");
-  assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "看稿", pages: [{ path: P, title: "設計稿" }] }])[0].pages, [{ path: P, title: "設計稿", machine: null }]);
+  assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "看稿", pages: [{ path: P, title: "設計稿" }] }])[0].pages, [{ path: P, url: null, title: "設計稿", machine: null }]);
   assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "舊 kit" }])[0].pages, [], "an older kit: none");
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3, host: "srv" }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], pages: [{ path: P, title: "辦公室三分頁設計稿", machine: null }] } }, {}, () => {}, Date.now());
@@ -1899,6 +1901,10 @@ test("說明頁 (#180, kit e410398): a question's and a card's pages, checked; �
   M.tasks.openPageTab({ path: P, title: "設計稿", machine: null }, "srv");
   assert.equal(H.store["agent-page/srv_a1/tab"], "20261208-1950-設計稿.html", "that page's tab picked");
   assert.deepEqual(H.runs, [["tab.new", { name: "設計稿", mod: "agent-page", props: { dir: "srv_a1", machine: "srv", term: "a1" } }]]);
+  H.runs = []; H.calls = [];
+  M.tasks.openPageTab({ path: null, url: "https://example.com/a", title: "稿", machine: null });
+  assert.deepEqual(H.runs, [], "a web address: no agent-page tab");
+  assert.ok(H.calls.some((c) => JSON.stringify(c).includes("/usr/bin/open") && JSON.stringify(c).includes("https://example.com/a")), "the browser, with the address");
 });
 test("任務卡 (kit api 1.43): 為什麼 and 邊界 after 目標 when written; none (an older kit): no rows", async (M) => {
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });

@@ -160,12 +160,14 @@ export function pendingOf(list) {
   })).filter((p) => p.what || p.name);
 }
 // the pages a question or a card points to (kit e410398, #180: kit pending add --page, a card's pages, or 說明頁 <name> in
-// its words): [{ path, title, machine }], machine null = the kit's own machine; at most 6, an .html file, no "..". A path
+// its words): [{ path, url, title, machine }], machine null = the kit's own machine; at most 6, an .html file, no "..". A path
 // outside an agent-page folder can't be shown there: left out.
 export function pagesOf(list) {
   if (!Array.isArray(list)) return [];
-  return list.filter((x) => x && typeof x === "object").map((x) => ({ path: str(x.path, 500), title: str(x.title, 120), machine: str(x.machine, 64) }))
-    .filter((x) => x.path && /\/agent-page\/\.?pages\/[^/]+\/[^/]+\.html?$/i.test(x.path) && !x.path.split("/").includes("..")).slice(0, 6);
+  const page = (x) => x.path && /\/agent-page\/\.?pages\/[^/]+\/[^/]+\.html?$/i.test(x.path) && !x.path.split("/").includes("..");
+  // kit 3ad669c: --page given a web address: { path: null, url } (http or https only), opened in the browser
+  return list.filter((x) => x && typeof x === "object").map((x) => ({ path: str(x.path, 500), url: /^https?:\/\/\S+$/.test(x.url ?? "") ? str(x.url, 500) : null, title: str(x.title, 120), machine: str(x.machine, 64) }))
+    .map((x) => (page(x) ? { ...x, url: null } : { ...x, path: null })).filter((x) => x.path || x.url).slice(0, 6);
 }
 // where agent-page shows a page: its folder here (the cell's; another machine's under <machine>_<term>, as the ⎙ button
 // names it), the file, and machine/term for a page agent-page copies from there. host: the machine whose kit said it.

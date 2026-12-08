@@ -7,7 +7,7 @@
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces } from "herdr";
+import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
 import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
 import { answerable, answerBox } from "./graph.js";
@@ -57,13 +57,18 @@ export async function showTask(task) {
 // #180 (jay 21:5x: 有一個按鈕讓我看設計稿): a page a question or card points to, in an agent-page tab of its own on its
 // tab; one already open for that folder takes it (the new copy closes itself) and shows that tab
 export function openPageTab(pg, host = null) {
+  if (pg.url) {   // a web address: the system's browser (as the trend mod opens links)
+    const p = window()?.platform;
+    (p === "windows" ? exec("C:\\Windows\\System32\\rundll32.exe", ["url.dll,FileProtocolHandler", pg.url]) : exec(p === "macos" ? "/usr/bin/open" : "xdg-open", [pg.url])).catch?.(() => {});
+    return;
+  }
   const { dir, file, machine, term } = pageAt(pg, host);
   setShared(`agent-page/${dir}/tab`, file);
   run("tab.new", { name: (pg.title ?? file.replace(/\.html?$/i, "")).slice(0, 30), mod: "agent-page", props: { dir, ...(machine ? { machine, term } : {}) } });
 }
 // a 看說明頁 button per page (its title, cut), quiet outlines that wrap
 export function pagesRow(t, z, id, pages, host = null) {
-  const label = (pg) => { const s = pg.title ?? pg.path.split("/").pop().replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
+  const label = (pg) => { const s = pg.title ?? (pg.url ? pg.url.replace(/^https?:\/\//, "") : pg.path.split("/").pop()).replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
   return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { tiny: true, kind: "outline", on: () => openPageTab(pg, host) })));
 }
 // a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the

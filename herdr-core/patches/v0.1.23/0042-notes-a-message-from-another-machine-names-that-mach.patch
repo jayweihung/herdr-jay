@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 08:32:47 +0800
+Subject: [PATCH 42/42] notes: a message from another machine names that
+ machine as this core calls it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A machine that dialed in names itself by its core id, so the tag read
+<hc from="45e4…/t1d"> instead of home/t1d (and kit kept that on the card).
+The same lookup the outgoing side already did (machines, then peers), now
+shared.
+
+Task: 152
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md                   |  3 +++
+ crates/herdr-core/src/notes.rs | 36 ++++++++++++++++++++++++++++------
+ 2 files changed, 33 insertions(+), 6 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cc3ec84..36f1c2d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,6 +6,9 @@
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
+ - **Queued sends that wait together go in together.** When a busy agent stops, every send queued for it is typed in as one message (a `/command` still goes alone), instead of one per turn: before, the last of several waited through each earlier one's turn and could arrive an hour late.
+ 
++### Fixed
++- **A message from an agent on another machine says which machine in words.** A machine that dialed in names itself by its core id, so an agent here saw `<hc from="45e4…/t1d">` instead of `home/t1d`; now it is the name this core uses for that machine, as `hc send` already did when the message went the other way.
++
+ ## [0.1.23] - 2026-12-01
+ 
+ ### New
+diff --git a/crates/herdr-core/src/notes.rs b/crates/herdr-core/src/notes.rs
+index 2256885..9febb2d 100644
+--- a/crates/herdr-core/src/notes.rs
++++ b/crates/herdr-core/src/notes.rs
+@@ -149,11 +149,7 @@ impl Core {
+         let mut st = self.lock();
+         let here = |local: &str| st.reg.resolve(local).map_or_else(|_| local.to_string(), crate::terminals::address);
+         let to = match to.split_once('/') {
+-            Some((m, local)) if m != self.info.id && m != self.info.name => {
+-                let machine = st.machines.iter().find(|x| x.id == m || x.name == m).map(|x| x.name.as_str());
+-                let peer = st.peers.iter().find(|(id, p)| *id == m || p.name == m).map(|(_, p)| p.name.as_str());
+-                format!("{}/{local}", machine.or(peer).unwrap_or(m))
+-            }
++            Some((m, local)) if m != self.info.id && m != self.info.name => format!("{}/{local}", machine_name(&st, m)),
+             Some((_, local)) => here(local),
+             None => here(to),
+         };
+@@ -177,7 +173,8 @@ impl Core {
+         if let Some(afar) = from.filter(|f| f.rsplit_once('/').is_some_and(|(_, local)| parse_id(local).is_some()))
+             && target.is_some_and(|t| t.reported)
+         {
+-            return format!("<hc from=\"{afar}\">{text}</hc>");
++            let (m, local) = afar.rsplit_once('/').unwrap_or_default();
++            return format!("<hc from=\"{}/{local}\">{text}</hc>", machine_name(&st, m));
+         }
+         match sender.filter(|s| s.reported && target.is_some_and(|t| t.reported)) {
+             Some(s) if reach => {
+@@ -329,6 +326,15 @@ impl Core {
+     }
+ }
+ 
++/// A machine as this core calls it: a peer calling in names itself by its id
++/// (`45e4…/t1d`), which says nothing to whoever reads it; unknown ones as given.
++fn machine_name<'a>(st: &'a State, m: &'a str) -> &'a str {
++    let machine = st.machines.iter().find(|x| x.id == m || x.name == m).map(|x| x.name.as_str());
++    machine
++        .or_else(|| st.peers.iter().find(|(id, p)| *id == m || p.name == m).map(|(_, p)| p.name.as_str()))
++        .unwrap_or(m)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -375,6 +381,24 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_machine_calling_in_by_its_id_is_named_as_this_core_calls_it() {
++        let mut st = State::default();
++        st.machines = serde_json::from_value(serde_json::json!([{"name": "home", "target": "home", "id": "45e4", "host": "home", "version": "0", "session": null}])).unwrap();
++        st.peers.insert(
++            "45e4".into(),
++            serde_json::from_value(serde_json::json!({"name": "45e4", "calls_me": "mac"})).unwrap(),
++        );
++        st.peers.insert(
++            "52e7".into(),
++            serde_json::from_value(serde_json::json!({"name": "quark", "calls_me": "mac"})).unwrap(),
++        );
++        assert_eq!(machine_name(&st, "45e4"), "home", "a peer that is also a machine here: the machine's name");
++        assert_eq!(machine_name(&st, "52e7"), "quark");
++        assert_eq!(machine_name(&st, "home"), "home");
++        assert_eq!(machine_name(&st, "nowhere"), "nowhere");
++    }
++
+     #[test]
+     fn a_kept_parent_without_a_program_takes_no_note_until_it_has_one() {
+         let mut r = Registry::default();

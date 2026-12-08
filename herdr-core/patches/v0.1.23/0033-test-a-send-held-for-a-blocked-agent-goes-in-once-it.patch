@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 10:13:08 +0800
-Subject: [PATCH 33/41] test: a send held for a blocked agent goes in once it
+Subject: [PATCH 33/42] test: a send held for a blocked agent goes in once it
  is back at its input; hc ls shows how many wait
 
 The blocked-send test now runs a program named claude (a held send has no

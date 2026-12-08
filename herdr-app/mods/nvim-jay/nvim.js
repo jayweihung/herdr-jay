@@ -366,7 +366,9 @@ pcall(function()
     -- answered only when it asks or requests something: "結果：…", "我收了", "行動 20 看了…" not (t4yj, t1d6, #171)
     local tag = s:find("%[#[^%]\n]-#%d+%]")
     if tag and tag <= 40 then
-      for _, w in ipairs(ASK) do if s:find(w, 1, true) then return false end end
+      -- what another tab is asked (請 t2…, 請 home/t2…) and words quoted from a screen (「請你重開…」) ask nothing of you (#193)
+      local b = s:gsub("「.-」", ""):gsub("『.-』", ""):gsub("請%s*[%w%-]*/?t%d[%w]*", ""):gsub("請%s*[%w%-]+/[%w%-]+", "")
+      for _, w in ipairs(ASK) do if b:find(w, 1, true) then return false end end
       return true
     end
     return false

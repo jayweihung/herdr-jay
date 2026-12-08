@@ -236,11 +236,17 @@ async function kept(addr, e) {
 }
 const stopped = (addr, e) => failed(addr, e, "停在 Claude 的問題回報選單：送不送你決定，選完它就關掉", byHand(e), "feedback");
 // it came back and asks something before its prompt: said once (never answered for you); done once the question is gone
+// Claude's "Do you trust the files in this folder?": trusting a folder is jay's (never an agent's), and a home folder's
+// trust Claude does not keep, so a tab opened in ~ asks again each time it comes back (#82: home/t1h, every relaunch)
+const TRUST_Q = /trust the files|trust this folder|信任/i;
 function asking(addr, e, q) {
   if (e.state === "asking") return { ...e, lock: 0 };
-  tellBoss({ who: who(e, addr), why: "停在問題上", ask: true, line: `接回了但停在問題上：${who(e, addr)}在問：${q || "（看那一格）"}，沒人回答它不會動` });
+  const trust = TRUST_Q.test(q ?? "");
+  tellBoss({ who: who(e, addr), why: "停在問題上", ask: true, line: trust
+    ? `接回了但停在「信任這個資料夾」：${who(e, addr)}要站長本人到那一格選 Yes（放寬信任，agent 不能代答）；它開在家目錄的話 Claude 不會記住，每次重開都會再問，長久解是改開在自己的專案資料夾`
+    : `接回了但停在問題上：${who(e, addr)}在問：${q || "（看那一格）"}，沒人回答它不會動` });
   notify({ title: "接回了，在問你", level: "warning", action: { name: "pane.focus", args: { terminal: addr } },
-    body: `${e.name} 接回了，但它在問你：${q || "（看那一格）"}。請到那一格回答` });
+    body: trust ? `${e.name} 接回了，在問要不要信任這個資料夾。這要你本人到那一格選；開在家目錄的格每次重開都會再問` : `${e.name} 接回了，但它在問你：${q || "（看那一格）"}。請到那一格回答` });
   return { ...e, state: "asking", question: q, lock: 0 };
 }
 const STEPS = {

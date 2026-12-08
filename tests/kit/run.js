@@ -709,6 +709,16 @@ test("自動重開接回 (relaunch.js): a question after it came back (Claude's 
   H.window = { platform: "macos", active: false };
   assert.match(render(head), /等它停下來就重開接回/);
 });
+test("自動重開接回 (relaunch.js): it came back asking to trust its folder: jay's to answer, said so, and that a home folder asks every time (#82)", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH, t = fakeTerm("claude");
+  H.agents = [{ address: "t3", app: "claude-code", status: "blocked", tab_name: "審查" }];
+  H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "審查（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };
+  t.screen = "Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit\nEnter to confirm · Esc to cancel";
+  await relaunchStep(M); skew += 3001; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3.state, t.sent], ["asking", []], "nothing typed or pressed for you");
+  assert.equal(H.notes.at(-1).body, "審查（t3） 接回了，在問要不要信任這個資料夾。這要你本人到那一格選；開在家目錄的格每次重開都會再問");
+});
 test("自動重開接回 (relaunch.js): only told for kit run, Windows, another account; 以後都直接做 queues without asking", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nkitrun\nsession {"sessionId":"${SID}","bridgeSessionId":"s1"}\ntranscript\n`);

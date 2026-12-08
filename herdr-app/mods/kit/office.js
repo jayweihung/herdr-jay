@@ -156,6 +156,14 @@ export function metricsOf(d) {
   return list.length ? { date: typeof d.date === "string" ? d.date : null, list,
     unmeasured: (Array.isArray(d.unmeasured) ? d.unmeasured : []).filter((x) => typeof x === "string").slice(0, 12) } : null;
 }
+// kit office metrics --json's goals (kit api 1.59): the office's goal numbers (office.conf goal.<key>=), last read by the
+// patrol; ok null: not measured. kit compares and opens the cards, the mod only draws
+export function goalsOf(d) {
+  return (Array.isArray(d?.goals) ? d.goals : []).slice(0, 12).filter((g) => g && typeof g.label === "string" && g.label.trim() && Number.isFinite(g.max))
+    .map((g) => ({ key: String(g.key ?? "").slice(0, 60), label: g.label.slice(0, 60), value: Number.isFinite(g.value) ? g.value : null, max: g.max,
+      ok: g.ok === true ? true : g.ok === false ? false : null, owner: typeof g.owner === "string" ? g.owner.slice(0, 40) : "",
+      card: Number.isInteger(g.card) ? g.card : null, at: Number.isFinite(g.at) ? g.at : null }));
+}
 const commitsOf = (list) => (Array.isArray(list) ? list.slice(0, 50) : []).filter((c) => c && typeof c.repo === "string" && Number.isInteger(c.task) && Number.isInteger(c.all) && c.all >= c.task && c.task >= 0)
   .map((c) => ({ repo: c.repo.slice(0, 100), task: c.task, all: c.all }));
 
@@ -397,7 +405,7 @@ export class Office extends Agents {
         // kit api 1.52: the six measures (their own read: office report only sums them up in a line)
         if (apiCmp(apiOf(here?.api) ?? [0, 0], [1, 52]) >= 0) {
           const m = kitJson(await kit(["office", "metrics", "--json"], 30000), "kit office metrics");
-          if (!m.error) this.metrics = metricsOf(m.data);
+          if (!m.error) { this.metrics = metricsOf(m.data); this.goals = apiCmp(apiOf(here?.api) ?? [0, 0], [1, 59]) >= 0 ? goalsOf(m.data) : []; }
         }
       } finally { this.reportBusy = false; cx.notify(); }
     });
@@ -745,6 +753,19 @@ export class Office extends Agents {
     }
     if (M.unmeasured.length) box.child(div().text_size(S.small).text_color(t.dim).child(`沒量到：${M.unmeasured.join("、")}（連不到）`));
   }
+  // 目標數字 (kit api 1.59): a goal a row, its number / its max, short of it in the blocked colour with who carries it and
+  // its card; not measured said so. On top: these are what jay set, the measures below are how the office works
+  goalsBox(t, S, box, head, now) {
+    const at = this.goals.find((g) => g.at)?.at;
+    box.child(head(`目標數字${at ? ` · ${agoText(at, now)}` : ""}`));
+    for (const g of this.goals) {
+      const c = g.ok == null ? t.dim : g.ok ? t.foreground : t.blocked;
+      box.child(h_flex().id(`kit-goal-${g.key}`).py(2).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(S.body).child(g.label))
+        .child(div().flex_none().text_size(S.body).font_semibold().text_color(c).child(g.value == null ? "沒量到" : String(g.value)))
+        .child(div().flex_none().text_size(S.small).text_color(t.dim).child(`/ ${g.max}${g.ok === false ? ` · ${g.owner}${g.card ? ` #${g.card}` : ""}` : ""}`)));
+    }
+  }
   commitsBox(t, S, box, head) {
     const cs = this.report.commits, task = cs.reduce((n, c) => n + c.task, 0), all = cs.reduce((n, c) => n + c.all, 0);
     const pct = (a, b) => (b ? Math.round((a / b) * 100) : 100), low = (a, b) => pct(a, b) < 90;
@@ -1051,6 +1072,7 @@ export class Office extends Agents {
       .child(h_flex().items_center().child(div().flex_1().text_size(S.title).font_semibold().child("主管早報"))
         .child(div().text_size(S.small).text_color(t.dim).child(o?.boss ? `${o.boss}${o.tab ? ` · ${o.tab}` : "（沒開格）"}` : "還沒有主管")));
     // the supervisor's own words this morning (kit office report), above what the patrol found
+    if (this.goals?.length) this.goalsBox(t, S, box, head, D.now);
     if (this.report?.text) box.child(head("早報")).child(div().text_size(S.body).line_height(1.5).child(this.report.text))
       .child(div().text_size(S.small).text_color(t.dim).child([this.report.agent, this.report.at ? agoText(this.report.at < 1e12 ? this.report.at * 1000 : this.report.at, D.now) : null].filter(Boolean).join(" · ")));
     if (this.metrics) this.metricsBox(t, S, box, head);   // commit 有寫 Task and 接卡後有講分工 are two of them

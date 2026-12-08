@@ -2485,6 +2485,29 @@ test("辦公室指標 (kit api 1.52, kit mod 1.59): a measure a row, yesterday's
   assert.doesNotMatch(out, /commit 對到任務卡|開工先講分工/, "the two older lines are measures here");
   await w.close(cx);
 });
+test("目標數字 (kit api 1.59, kit mod 1.78): on top of 主管早報, a goal a row: its number / its max, short of it with who carries it and its card, not measured said so; an older kit: none", async (M) => {
+  fresh(); fakeKit({ api: "1.59" });
+  const now = Date.now(), base = H.answer;
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "office" && a[1] === "metrics") return { code: 0, stdout: JSON.stringify({ date: "2026-12-07", days: 7, unmeasured: [], metrics: [
+      { name: "wait", label: "說在等的行動有 --wait", yes: 50, all: 51, pct: 98, target: 90, ok: true, miss: [], trend: [] }], goals: [
+      { key: "merge_to_live_median_min", label: "合併到上線中位數（分）", value: 59.9, max: 30, ok: false, owner: "home/t2", card: 160, at: now - 120000 },
+      { key: "main_reruns_today", label: "main CI 重跑（次）", value: 0, max: 1, ok: true, owner: "t6f", card: null, at: now - 120000 },
+      { key: "gone", label: "沒量到的", value: null, max: 5, ok: null, owner: "t6f", card: null, at: null }, { label: "" }] }), stderr: "" };
+    return base(argv, on);
+  };
+  assert.deepEqual(M.office.goalsOf({}), []); assert.deepEqual(M.office.goalsOf({ goals: [{ label: "x" }] }), [], "no max: nothing to draw");
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.59", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { home: { v: "home" } };
+  const w = view(M, { role: "office" }); await settle();
+  const out = render(w);
+  assert.match(out, /目標數字 · [^\n]+\n合併到上線中位數（分）\n59\.9\n\/ 30 · home\/t2 #160\nmain CI 重跑（次）\n0\n\/ 1\n沒量到的\n沒量到\n\/ 5\n/, "short: who and its card; on target: the max only");
+  assert.ok(out.indexOf("目標數字") < out.indexOf("辦公室指標"), "on top");
+  await w.close(cx);
+});
 test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks there (kit channel say), the talk as messages with answers under their question, one not answered waits for the lead, 開成任務 #N opens that card; an older kit: the box hands it to the supervisor with --channel", async (M) => {
   fresh(); fakeKit({ api: "1.44" });
   const now = Date.now(), MIN = 60000, said = [], base = H.answer;

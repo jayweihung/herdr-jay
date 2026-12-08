@@ -1683,7 +1683,8 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.35",
     pending: [{ kind: "owner", id: "buy", what: "要你同意：買", since: Date.now() - 60000, machine: "q", choices: ["買", "不買"], sign: true }] }] };
   localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
-  const v = view(M, { role: "agents" }); await settle();
+  // this Mac has herdr-sign and a key: the probe (sh -c "command -v herdr-sign && [ -f key.blob ]") answers 0
+  const v = view(M, { role: "agents" }); render(v); await settle();
   assert.match(render(v), /要按指紋/);
   H.calls = [];
   H.clicks["kit-graph-answer-buy-0"]({}, cx); await settle();

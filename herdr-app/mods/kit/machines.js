@@ -228,7 +228,9 @@ function timeKey(k, now) {
 }
 export function waitText(w, now = Date.now()) {
   const label = WAIT_KINDS[w.kind] ?? w.kind, key = w.kind === "time" ? timeKey(w.key, now) : /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
-  const parts = [`等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
+  // an ask: the question's own words (jay #171: 等你回答 1796724420-70870 was its id), 一題 when it's gone from the list
+  const ask = w.kind === "ask" ? (() => { try { return pendingRows(machinesData()?.rows).find((p) => p.id === w.key)?.what ?? null; } catch { return null; } })() : null;
+  const parts = [w.kind === "ask" ? `等你回答${ask ? `：${ask.length > 40 ? `${ask.slice(0, 39)}…` : ask}` : "一題"}` : `等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
   if (w.met) return { text: [...parts, `到了：${w.met.result}${w.met.note ? `（${w.met.note}）` : ""}`].join(" · "), over: false, met: true };
   if (w.progress) parts.push(`${w.progress.note ?? w.progress.result}（${agoText(w.progress.at, now)}）`);
   const due = waitDue(w), over = due != null && now >= due;

@@ -1821,7 +1821,10 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   assert.equal(waitText(waitOf({ ...run, progress: { at: now - 25 * MIN, result: "running" } }), now).text, "等 CI 34be41c · running（25 分鐘前） · 超過預計 5 分", "a run that hangs: still overdue");
   assert.deepEqual(waitText(waitOf({ ...ci, met: { at: now, result: "ok", note: "全綠" } }), now), { text: "等 CI 34be41c · 到了：ok（全綠）", over: false, met: true }, "met: never overdue");
   assert.match(M.tasks.lineText({ kind: "wait", text: "time:1796693400" }), /^等時間 (\d+\/\d+ )?\d\d:\d\d$/, "a wait line in words, never time:<epoch> (a task's last line)");
-  assert.equal(waitText(waitOf({ kind: "ask", key: "sign-accept", since, eta: null, met: null, progress: null }), now).text, "等你回答 sign-accept");
+  assert.equal(waitText(waitOf({ kind: "ask", key: "sign-accept", since, eta: null, met: null, progress: null }), now).text, "等你回答一題", "an ask not in the list: not its id (jay #171)");
+  H.store["kit.machines.v1"] = { rows: [{ state: "ok", here: true, api: "1.59", pending: [{ kind: "owner", id: "press-switch", what: "請你：重開電腦版，按「改走模擬」並送出" }] }] };
+  assert.equal(waitText(waitOf({ kind: "ask", key: "press-switch", since, eta: null, met: null, progress: null }), now).text, "等你回答：請你：重開電腦版，按「改走模擬」並送出", "the question's own words");
+  delete H.store["kit.machines.v1"];
   assert.equal(waitText(waitOf({ kind: "on", key: "home-core-upgrade", since }), now).text, "等事件 home-core-upgrade");
   assert.equal(waitText(waitOf({ kind: "review", key: "abc1234", since, eta: now + MIN }), now).text, "等審查 abc1234", "before its eta: no warning");
   assert.equal(waitText(waitOf({ kind: "zap", key: "x", since }), now).text, "等 zap x", "a newer kind: its own name");

@@ -2519,7 +2519,8 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   assert.deepEqual(mine.items.map((i) => i.id), ["reply:4:1", "ci:ab", "stuck:4:1"], "ask and turn are kit status's pending; an unknown kind or no id dropped");
   assert.equal(M.machines.mineOf(null), null); assert.equal(M.machines.mineOf([]), null);
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
-    { key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true, pending: [], office: { boss: "boss", tab: "t3" }, stuck: [{ id: 9, why: "idle", since: now - 60000, text: "patrol's" }], mine,
+    { key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [{ id: 9, why: "idle", since: now - 60000, text: "patrol's" }], mine,
+      pending: M.machines.pendingOf([{ kind: "owner", id: "key", what: "要你做：貼公鑰", since: now - 60000, say: "sudo sh -c 'echo k > /etc/x'", in: null }]),
       tasks: M.machines.tasksOf([{ id: 4, title: "手機三分頁", channel: "herdr", state: "doing", agents: [], tabs: [], acts: [], meets: [] }]) }] };
   H.layout = { id: "root", children: [NAV_BLOCK] };
   H.store["kit.office.view"] = { home: { v: "home" } };
@@ -2533,6 +2534,8 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   assert.match(om, /回你\n收到，<先做>首頁\n#4 手機三分頁 · mac-main · ＋1 則 · 1 分鐘前\n清掉\n/, "回你: the words; its card, who, how many more, when");
   assert.match(om, /CI 紅\nkit 測試紅\nagentkit · home\/jay · 2 分鐘前\n清掉\n/); assert.match(om, /卡住\n很久沒有動靜：手機三分頁\n#4 · 2 小時前\n清掉/);
   assert.doesNotMatch(om, /patrol's/, "卡住 is kit office mine's, not patrol's");
+  assert.match(om, /打：sudo sh -c 'echo k > \/etc\/x'\n複製\n/, "what to type, a 複製 beside it (#171 行動 16)");
+  H.clicks["kit-office-say-copy-key"]({}, cx); assert.deepEqual(H.clipboard, ["sudo sh -c 'echo k > /etc/x'"], "copied as it is");
   H.clicks["kit-mine-f-ci"]({}, cx); om = render(wm);
   assert.ok(!om.includes("收到") && om.includes("kit 測試紅"), "the CI filter");
   H.clicks["kit-mine-f-reply"]({}, cx); om = render(wm);

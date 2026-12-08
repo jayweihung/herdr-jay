@@ -1694,7 +1694,7 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   assert.deepEqual(c, [["srv", ["sign-message", "buy", "--at", at, "--host", "mac1", "--json", "--", "買"]],
     ["srv", ["answer", "buy", "--sig", "MEUCIQ==", "--at", at, "--host", "mac1", "--json", "--", "買"]]], "on the ask's machine, the same time and name");
   assert.match(render(v), /已回答（按過指紋）：買/);
-  for (const [code, said] of [[127, /這台不能簽，到 Mac 回/], [126, /herdr-sign init/], [1, /沒簽成/]]) {
+  for (const [code, said] of [[127, /要簽章：到手機 App 按/], [126, /herdr-sign init/], [1, /沒簽成/]]) {
     hs = code; H.calls = [];
     render(v); H.clicks["kit-graph-answer-buy-1"]({}, cx); await settle();
     assert.match(render(v), said, String(code));
@@ -1702,8 +1702,12 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   }
   H.window = { platform: "windows" };
   const out = render(v);
-  assert.match(out, /這台不能簽，到 Mac 回/);
+  assert.match(out, /要簽章：到手機 App 按/);
   assert.ok(!Object.keys(H.clicks).some((k) => k.startsWith("kit-graph-answer-buy")), "no buttons on Windows");
+  // a Mac with no herdr-sign key (the Macs now: signing is in the phone App): no buttons either, where to answer it
+  H.window = { platform: "macos" }; H.store["kit.sign.here"] = { ok: false, at: Date.now() };
+  assert.match(render(v), /要簽章：到手機 App 按/);
+  assert.ok(!Object.keys(H.clicks).some((k) => k.startsWith("kit-graph-answer-buy")), "no buttons without a key");
 });
 test("關係 任務 (kit api 1.28): every machine's task cards grouped by channel; a click opens one (kit task show there), say a line (kit task say there); private and older kits", async (M) => {
   const { tasksOf, taskRows } = M.machines;

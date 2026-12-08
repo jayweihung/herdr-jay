@@ -313,14 +313,18 @@ export function kitAction(owner, cx, { label, args, msg, ttl = 120000, machine =
 // the same --at / --host. Nothing is answered unless it was signed. -> { ok, text }
 export const NO_SIGN = "要簽章：到手機 App 按（按了跳指紋）";
 // 這台能不能簽：有 herdr-sign 也有鑰匙（Mac 現在都沒有，簽在手機 App；站長 12/9「要指紋，到底要去哪按」）。
-// 沒鑰匙就跟 Windows 一樣不放按不動的按鈕，直接寫去哪按。查一次記著，查完之前先當不能簽。
-// shortcut: 之後才跑 herdr-sign init 的，要重開 Herdr 才會出按鈕；真有人在電腦上 init 再改成定時重查
+// 沒鑰匙就跟 Windows 一樣不放按不動的按鈕，直接寫去哪按。結果記在 shared，每 10 分鐘重查（之後才 init 的也會出按鈕），
+// 第一次查完之前先當不能簽
 const SIGN_PROBE = 'PATH="$HOME/.local/bin:$PATH"; command -v herdr-sign >/dev/null 2>&1 && [ -f "$HOME/.config/herdr-app/sign/key.blob" ]';
-let signHere = null;
+const SIGN_HERE = "kit.sign.here", SIGN_RECHECK = 600000;
 export function canSignHere() {
   if (isWindows()) return false;
-  if (signHere === null) { signHere = "wait"; exec("sh", ["-c", SIGN_PROBE]).then((r) => { signHere = r.code === 0; }, () => { signHere = false; }); }
-  return signHere === true;
+  const c = shared(SIGN_HERE), now = Date.now();
+  if (!c || now - c.at > SIGN_RECHECK) {
+    setShared(SIGN_HERE, { ok: Boolean(c?.ok), at: now });   // 查的時候不重複查
+    exec("sh", ["-c", SIGN_PROBE]).then((r) => setShared(SIGN_HERE, { ok: r.code === 0, at: now }), () => setShared(SIGN_HERE, { ok: false, at: now }));
+  }
+  return Boolean(c?.ok);
 }
 const SIGN_SH = 'PATH="$HOME/.local/bin:$PATH"; command -v herdr-sign >/dev/null 2>&1 || exit 127; [ -f "$HOME/.config/herdr-app/sign/key.blob" ] || exit 126;'
   + ' [ "$1" = host ] && exec hostname -s; printf %s "$2" | herdr-sign sign';

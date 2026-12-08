@@ -732,7 +732,8 @@ export class Office extends Agents {
         .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(AGENTS_MSG, null); cx.notify(); }).child("×"));
   }
   answer(p, text, cx) {
-    (this.answered ??= new Map()).set(`${p.host ?? ""}|${p.id ?? p.name}`, { p, text: /decide-yourself/.test(text) ? "你自己決定" : text, at: Date.now() });
+    // one kit checks (#198, kit 64fb953) stays where it is: not passed, kit says why (check-failed) and the row shows ✗
+    if (!p.check) (this.answered ??= new Map()).set(`${p.host ?? ""}|${p.id ?? p.name}`, { p, text: /decide-yourself/.test(text) ? "你自己決定" : text, at: Date.now() });
     super.answer(p, text, cx);
   }
   // what you just answered, a moment: with 收回 while kit still takes it back (kit api 1.46's undo time)

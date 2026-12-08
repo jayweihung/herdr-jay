@@ -2572,7 +2572,7 @@ test("#198 要你做 as steps (kit mod 1.90): a number a step, 複製指令 and 
   H.clicks["kit-office-step-copy-pin-1"]({}, cx); assert.deepEqual(H.clipboard, ["sudo sh -c 'x'"]);
   H.clicks["kit-graph-answer-pin-0"]({}, cx); await settle();
   assert.equal(ran.at(-1).at(-1), "做好了", "做好了 is the answer");
-  wm.part.answered?.clear?.();
+  assert.match(render(wm), /1\n手機 設定›簽章鑰匙/, "a question kit checks stays (not 已回 for 10 s): a check that fails keeps it");
   put({ state: "running" }); out = render(wm);
   assert.match(out, /檢查中…（Mac 上的公鑰跟手機那把一樣）/); assert.match(out, /指紋一樣才打 y\n檢查中…/, "checking: no 做好了 under the steps");
   put({ state: "fail", at: now, why: "還沒寫進去：/etc/herdr/decision-sign.pub 不存在" }); out = render(wm);

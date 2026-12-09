@@ -628,12 +628,13 @@ export function jumpTo(addr, x, tab = null) {
   run("pane.focus", { terminal: addr });
   return true;
 }
-// 回到 #N: its page's tab again (the card still open there); that tab gone: 首頁 with the card, else the card's window
+// 回到 #N: its page's tab again (the card still open there); 首頁 or that tab gone: 首頁 with the card, else the card's window
 export function backToCard() {
   const b = shared(JUMP);
   if (!b) return;
   setShared(JUMP, null);
-  if (b.tab && (spaces() ?? []).some((s) => (s.tabs ?? []).some((tb) => tb.id === b.tab))) run("tab.select", { id: b.tab });
+  // kit mod 1.108 (#253): 首頁 drops its card when left, so it is asked for again there (toOffice)
+  if (b.tab && b.tab !== pageTab("home") && (spaces() ?? []).some((s) => (s.tabs ?? []).some((tb) => tb.id === b.tab))) run("tab.select", { id: b.tab });
   else if (!toOffice({ host: b.host, id: b.id })) openTask(b.host, b.id);
 }
 // the layout to leave an older kit's office layout for: the one it was entered from, else jay, else the first other

@@ -124,10 +124,12 @@ const KINDS = Object.keys(PAGES);
 export const viewOf = (kind = "home") => { const v = shared(VIEW)?.[kind]; return v && typeof v === "object" && v.v === kind ? v : { v: kind }; };
 export function goView(v) {
   const all = shared(VIEW);
-  setShared(VIEW, { ...(all && typeof all === "object" && !("v" in all) ? all : {}), [v.v]: v });
+  // kit mod 1.108 (#253): 首頁 pressed (each time a new one): its tab drops a card open there, the overview again
+  setShared(VIEW, { ...(all && typeof all === "object" && !("v" in all) ? all : {}), [v.v]: v.v === "home" ? { ...v, at: Date.now() } : v });
   openPage(v.v);
 }
 const NONE = "還沒分";
+const IDLE = 10 * 60000;   // kit mod 1.108: 首頁 back to the overview after this long untouched
 const MINE_F = [[null, "全部"], ["q", "等你答"], ["you", "輪到你"], ["reply", "回你"], ["ci", "CI"], ["stuck", "卡住"]];   // 找我的's filter
 // 等你答 (a question with choices to press) vs 輪到你 (要你做: words to type, steps, 做好了, a signature), as the phone app
 // splits them (0.0.187); each its own filter on 找我的 (kit mod 1.102)
@@ -277,6 +279,7 @@ const DAY = 86400000;
 const COLS = { id: 52, state: 116, acts: 96, who: 140, where: 96, at: 76 };
 // a task's state in the table: [words, color]; one asking you first, 等你 amber, 卡住 red
 function stateLook(t, x, D) {
+  if (x.state === "done") return [STATES.done, t.done];   // kit mod 1.108 (#253): a card kit closed said 在做
   if (x.asks > 0 || x.stuckYou) return [x.asks > 0 ? `等你 ${x.asks} 題` : "等你", t.blocked];   // stuckYou: kit api 1.61 (#240)
   const k = stateOf(x, D.stuckKeys);
   if (k === "meet") return [splitText(x) ? "分工中" : "開會中", t.working];
@@ -371,8 +374,12 @@ export class Office extends Agents {
     this.sayPh = SAY[this.kind];
     this.talk = null;   // the channel's talk: { ch, list, error, at, loading }
     const o = shared(OPEN);
-    this.openAt = o?.at ?? null;
-    this.showOpen(cx);
+    // kit mod 1.108 (#253): 首頁 is the overview: a card open there isn't shown again (reload, Herdr restarted); only one a
+    // pane header's chip asked for just now (its tab made for it) opens, at the next tick
+    const asked = this.kind === "home" && o?.at && Date.now() - o.at < 10000;
+    this.openAt = asked ? null : o?.at ?? null;
+    if (this.kind !== "home") this.showOpen(cx);
+    this.touchedAt = Date.now();
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
     nameOfficePanes(); this.liveNow(); this.readReport(cx); cx.timer.every(60000, (cx) => this.readReport(cx));
@@ -383,9 +390,11 @@ export class Office extends Agents {
     // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once
     const n = shared(OPEN);
     if (this.kind === "home" && n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx); cx.notify(); }
-    // another page or channel: kit's words from before it are not shown (message)
+    // another page or channel: kit's words from before it are not shown (message); 首頁 pressed again: the overview
     const vk = JSON.stringify(viewOf(this.kind));
-    if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); cx.notify(); } this.viewKey = vk; }
+    if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); if (this.kind === "home") this.closeCard(cx); cx.notify(); } this.viewKey = vk; }
+    this.cardGone(cx);
+    if (this.kind === "home") this.homeAgain(cx);
     if (this.kind === "mine") this.typeBoxes(cx);
     this.sayBox(cx);
     if (this.kind === "channel") this.loadTalk(cx);
@@ -459,6 +468,22 @@ export class Office extends Agents {
     setShared(AGENTS_MSG, { ok: false, label: "任務", text: `${name} 現在不在清單上（${where ?? "這台"}沒連上，或格子關了）`, at: Date.now() });
     cx.notify();
   }
+  // kit mod 1.108 (#253): the open card read again every 5 s (Agents' timer) said done, or its machine's list has it no
+  // more: 這張已經收了 on it, and the page underneath after 3 s
+  cardGone(cx) {
+    const k = this.taskOpen;
+    if (!k) { this.gone = null; return; }
+    if (this.gone?.key === k) { if (Date.now() - this.gone.at >= 3000) { this.gone = null; this.closeCard(cx); } return; }
+    const s = this.taskShown, rk = k.slice(0, k.lastIndexOf("#")), r = (machinesData()?.rows ?? []).find((y) => y.key === rk);
+    const listed = r?.state === "ok" && !r.reported && Array.isArray(r.tasks) ? r.tasks.find((y) => `${rk}#${y.id}` === k) ?? null : undefined;
+    if ((s?.key === k && s.data?.state === "done") || listed?.state === "done" || listed === null) { this.gone = { key: k, at: Date.now() }; cx.notify(); }
+  }
+  // kit mod 1.108 (#253): 首頁 is the overview: a card opened there goes when you leave its tab, or after 10 minutes untouched
+  homeAgain(cx) {
+    const tab = pageTab("home"), shown = Boolean(tab) && shownTab() === tab, left = this.homeShown && !shown;
+    this.homeShown = shown;
+    if (this.taskOpen && (left || Date.now() - (this.touchedAt ?? 0) > IDLE)) this.closeCard(cx);
+  }
   showOpen(cx) {
     const o = shared(OPEN), x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
     if (x) this.openTask(x, cx);
@@ -469,7 +494,7 @@ export class Office extends Agents {
   onCard() { return Boolean(this.taskOpen && this.taskOpenTask) && !(this.sayTo === "channel" && this.canTalkChannel()); }
   sayToward(to, cx) { if (this.sayTo === to) return; this.sayTo = to; this.sayBox(cx); cx.notify(); }
   toggleTask(x, cx) {
-    this.sayTo = null;
+    this.sayTo = null; this.touchedAt = Date.now();
     super.toggleTask(x, cx);
     this.viewAt = Date.now();   // another card: kit's words from before go (message)
     setShared(OPEN, this.taskOpen ? { host: x.host, id: x.id, ...(this.openAt ? { at: this.openAt } : {}) } : null);
@@ -520,7 +545,8 @@ export class Office extends Agents {
     const root = v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
-      .on_key_down((e, cx) => { if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } });
+      .on_mouse_move(() => { this.touchedAt = Date.now(); })   // kit mod 1.108: 首頁's card stays while you are here
+      .on_key_down((e, cx) => { this.touchedAt = Date.now(); if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } });
     const head = (el) => el.child(this.topBar(t, S, D, v)).when(["任務", "回答", "收回", "知道了"].includes(msg?.label), (e2) => e2.child(this.message(t, z, msg)));
     const scroll = (id, inner) => v_flex().id(id).flex_1().min_h(0).overflow_y_scrollbar().child(inner);
     if (!split) return root.child(h_flex().flex_1().min_h(0).items_start()
@@ -554,12 +580,15 @@ export class Office extends Agents {
     const d = new Date(D.now), pad = (n) => String(n).padStart(2, "0"), a = v.v === "role" ? D.ags.find((y) => y.address === v.a) : null;
     const list = v.v === "channel" ? D.cards.filter((x) => chOf(x) === v.ch) : [];
     const title = v.v === "tasks" ? "卡片" : v.v === "mine" ? "找我的" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
+    const back = v.v === "home" && Boolean(this.taskOpen);   // kit mod 1.108 (#253): a card open on 首頁, the way back to the overview
     const note = v.v === "home" ? `${d.getMonth() + 1}/${d.getDate()} 星期${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`
       : v.v === "tasks" ? `${D.cards.length} 張，照狀態分組` : v.v === "mine" ? "要你答的題、別格回你、CI 紅、卡住的卡" : v.v === "channel" ? this.channelNote(D, v.ch, list)
       : a ? `${a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}${a.space_name ? ` · ${a.space_name}` : ""}` : "";
     const bar = h_flex().flex_none().h(56).px(S.pad).gap(8).items_center().border_b(1).border_color(T(t, 0.08))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().truncate().text_size(S.title).font_bold().child(title))
+        .child(back ? h_flex().id("kit-office-back-home").flex_none().cursor_pointer().text_size(S.title).font_bold().text_color(t.accent).hover((s) => s.text_color(t.foreground))
+          .tooltip("回到首頁（Esc）").on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("‹ 首頁")
+          : div().truncate().text_size(S.title).font_bold().child(title))
         .when(Boolean(note), (el) => el.child(div().truncate().text_size(S.small).text_color(t.muted).child(note))));
     if (D.stale?.length) bar.child(h_flex().id("kit-office-stale").flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
       .child(dotEl(t.blocked))
@@ -1287,7 +1316,8 @@ export class Office extends Agents {
   // inside (a channel page, whose right column is the channel's talk); else cardTalk beside it
   cardColumn(t, z, S, D, x, talk = true) {
     const shown = this.taskShown?.key === x.key ? this.taskShown : { loading: true };
-    const [words, color] = stateLook(t, x, D);
+    // kit mod 1.108 (#253): the state as the 5 s read says (the list's row may be minutes old, or gone once it is done)
+    const [words, color] = stateLook(t, shown.data?.state ? { ...x, state: shown.data.state } : x, D), gone = this.gone?.key === x.key;
     // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
     // at work now as 誰在做's faces with the yellow ring (kit mod 1.98)
     const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
@@ -1308,6 +1338,7 @@ export class Office extends Agents {
           .child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.muted)
             .child(dotEl(color)).child(div().flex_none().child(words))
             .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
+          .when(gone, (el) => el.child(div().id("kit-office-card-gone").text_size(S.small).font_semibold().text_color(t.done).child(`這張已經收了，馬上回到${PAGES[this.kind]}`)))
           .when(acts.length > 0, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
             .child(div().flex_1().h(4).rounded(2).overflow_hidden().bg(T(t, 0.08)).child(div().h_full().rounded(2).bg(t.done).w(`${Math.round((done / acts.length) * 100)}%`)))
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${acts.length} 做完`))

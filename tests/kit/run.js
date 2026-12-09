@@ -6330,6 +6330,75 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
   assert.doesNotMatch(out, /跟你有關|跟你的關係|只看跟你有關的/); assert.ok(!H.ids.includes("kit-office-rel"));
 });
 
+// ---------- kit mod 1.108 (#253): 首頁 is the overview; an open card keeps up and goes once it is closed ----------
+test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read; done or gone: 這張已經收了, the page underneath after 3 s; 首頁's card not kept (reload, tab left, 10 min untouched, 首頁 pressed), ‹ 首頁 back", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), base = H.answer;
+  let state = "doing";
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ id: Number(a[2]), title: "舊卡", state, acts: [{ k: 1, text: "a", done: state === "done" }], meets: [], thread: [] }), stderr: "" };
+    return base(argv, on); };
+  const card = (id) => ({ id, title: "舊卡", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false, acts: [{ k: 1, text: "a" }] });
+  const put = (ids) => { H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: M.machines.tasksOf(ids.map(card)), office: { boss: "boss", tab: "t3" }, stuck: [] }] }; };
+  put([240, 241]);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.panes = [{ pane: "ph", mod: "kit", tab: "th", terminal: null }, { pane: "pt", mod: "kit", tab: "tt", terminal: null }];
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "th", name: "首頁", active: true }, { id: "tt", name: "卡片" }, { id: "tz", name: "zsh" }] }];
+  const shown = (id) => { for (const tb of H.spaces[0].tabs) tb.active = tb.id === id; };
+  // 1. the open card's state as the 5 s read says, though the list's row is the old one
+  const wk = view(M, { role: "office", page: "tasks" }); await settle();
+  render(wk); H.clicks["kit-task-here#240"]({}, cx); await settle();
+  assert.match(render(wk), /在做\n · #herdr/);
+  state = "review"; await tick();
+  assert.match(render(wk), /等審查\n · #herdr/, "the next read's state, the list not read again");
+  // 2. closed: 做完 and 這張已經收了 on it; 3 s later the page underneath, nothing kept
+  state = "done"; await tick(); await tick();   // the read, then the 400 ms tick that sees it
+  let out = render(wk);
+  assert.match(out, /做完\n · #herdr/); assert.match(out, /這張已經收了，馬上回到卡片/); assert.match(out, /1\/1 做完/);
+  await tick(); assert.equal(wk.part.taskOpen, "here#240", "still there before 3 s");
+  wk.part.gone.at -= 3100; await tick();
+  assert.equal(wk.part.taskOpen, null, "back to 卡片"); assert.equal(H.store["kit.office.open"], null); assert.doesNotMatch(render(wk), /已經收了/);
+  // gone from its machine's list (kit no longer lists it): the same
+  state = "doing"; render(wk); H.clicks["kit-task-here#241"]({}, cx); await settle(); put([240]); await tick();
+  assert.match(render(wk), /這張已經收了/); wk.part.gone.at -= 3100; await tick(); assert.equal(wk.part.taskOpen, null);
+  put([240, 241]);
+  // 3. 首頁: a card opened there shows, ‹ 首頁 in the title brings the overview back
+  const wh = view(M, { role: "office" }); await settle(); await tick();
+  wh.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows)[0], cx); await settle();
+  out = render(wh);
+  assert.equal(wh.part.taskOpen, "here#240"); assert.match(out, /‹ 首頁/); assert.doesNotMatch(out, /主管早報/);
+  H.clicks["kit-office-back-home"]({}, cx); out = render(wh);
+  assert.equal(wh.part.taskOpen, null); assert.match(out, /主管早報/); assert.doesNotMatch(out, /‹ 首頁/);
+  // not kept: the panel opened again (or Herdr restarted) shows the overview, though another page keeps its card
+  wh.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows)[0], cx); await settle();
+  assert.deepEqual(H.store["kit.office.open"], { host: null, id: 240 });
+  const wh2 = view(M, { role: "office" }); await settle(); await tick();
+  assert.equal(wh2.part.taskOpen ?? null, null, "reopened 首頁: the overview");
+  const wk2 = view(M, { role: "office", page: "tasks" }); await settle();
+  assert.equal(wk2.part.taskOpen, "here#240", "卡片 keeps the card open last, as before");
+  // a pane header's chip asking for it just now still opens it there
+  H.store["kit.office.open"] = { host: null, id: 240, at: Date.now() };
+  const wh3 = view(M, { role: "office" }); await settle(); await tick(); assert.equal(wh3.part.taskOpen, "here#240", "asked for now: shown");
+  // another tab shown: 首頁 drops its card
+  await tick(); assert.equal(wh.part.taskOpen, "here#240");
+  shown("tz"); await tick();
+  assert.equal(wh.part.taskOpen, null, "tab left: the overview when you come back"); shown("th"); await tick();
+  // 10 minutes untouched: the overview; 9 is not enough; a move of the mouse or a key counts
+  wh.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows)[0], cx); await settle();
+  wh.part.touchedAt = Date.now() - 9 * 60000; await tick(); assert.equal(wh.part.taskOpen, "here#240");
+  wh.part.touchedAt = Date.now() - 10 * 60000 - 1; await tick(); assert.equal(wh.part.taskOpen, null, "10 minutes untouched");
+  // 首頁 pressed in the left column while a card is open there: the overview
+  wh.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows)[0], cx); await settle();
+  const nav = view(M, { role: "office-nav" }); render(nav); H.clicks["kit-office-nav-home"]({}, cx); await tick();
+  assert.equal(wh.part.taskOpen, null, "首頁 pressed: the overview");
+  // 回到 #N from a cell shown from 首頁's card: 首頁 asks for that card again (it dropped it when its tab was left)
+  H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] };
+  H.store["kit.task.jump"] = { to: "t2", host: null, id: 240, tab: "th", at: Date.now() }; H.runs = [];
+  M.tasks.backToCard();
+  assert.equal(H.store["kit.office.open"].id, 240); assert.ok(H.store["kit.office.open"].at > 0); assert.deepEqual(H.runs, [["tab.select", { id: "th" }]]);
+  await tick(); assert.equal(wh.part.taskOpen, "here#240", "the card on 首頁 again");
+});
+
 // ---------- run ----------
 const M = await loadMod();
 let fail = 0;

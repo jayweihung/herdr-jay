@@ -114,7 +114,15 @@ export function talkOf(d) {
   return list.slice(-200).filter((m) => m && typeof m === "object" && id(m.id) != null && typeof m.text === "string")
     .map((m) => ({ id: m.id, from: str(m.from, 128) ?? null, at: when(m.at), text: m.text.slice(0, 2000), replyTo: id(m.reply_to), answered: m.answered === true,
       // kit api 1.46: for, the tab an agent relayed it for (from null and for null: the owner); delivered: where it went
-      for: str(m.for, 128) ?? null, delivered: deliveredOf(m.delivered) }));
+      for: str(m.for, 128) ?? null, delivered: deliveredOf(m.delivered),
+      // kit mod 1.98, worked out here, not while drawing: kit's 開工 line (startOf), the cards it names (#205), long (4+ lines)
+      start: startOf(m.text), cards: [...new Set([...m.text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1])))], long: m.text.length > 160 || m.text.split("\n").length > 4 }));
+}
+// kit's own 開工 line on a channel ([#ch #N] 開工：title。分工：… or 。請回自己接哪塊：…) -> { n, title, split }; else null
+const START = /^\[#[^\] ]+ #(\d+)\] 開工：([\s\S]*?)。((?:分工|請回)[\s\S]*)$/;
+export function startOf(text) {
+  const m = START.exec(String(text ?? ""));
+  return m ? { n: Number(m[1]), title: m[2].replace(/\s+/g, " ").trim(), split: m[3].replace(/^分工：/, "").trim() } : null;
 }
 const DELIVERED = new Set(["sent", "queued", "failed", "answered"]);
 function deliveredOf(d) {

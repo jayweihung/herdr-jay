@@ -2392,8 +2392,13 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.match(out, /已回答：升/); assert.match(out, /已回：升 · up 要上嗎/, "what you answered stays a moment, saying so"); assert.doesNotMatch(out, /up 要上嗎\n5 分鐘前/, "not as a question");
   assert.ok(ids(wm).includes("kit-office-msg"), "kit's words: one quiet line (kit mod 1.47)");
   H.store["kit.agents.msg"] = { ...H.store["kit.agents.msg"], at: Date.now() - 9000 }; assert.ok(!ids(wm).includes("kit-office-msg"), "a good one goes after 8 s");
-  H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() - 60000 };
-  assert.match(render(wm), /沒做成：kit 壞了/, "a failure stays, said so"); H.store["kit.agents.msg"] = null;
+  H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了（打 kit pending 看有哪些）", at: Date.now() - 5000 };
+  out = render(wm); assert.match(out, /沒做成：kit 壞了/, "a failure stays a while, said so"); assert.doesNotMatch(out, /打 kit/, "kit's terminal hint left out (kit mod 1.98)");
+  H.store["kit.agents.msg"].at = Date.now() - 11000; assert.ok(!ids(wm).includes("kit-office-msg"), "a failure goes after 10 s (kit mod 1.98: one stayed for hours)");
+  H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() }; assert.ok(ids(wm).includes("kit-office-msg"));
+  H.store["kit.agents.msg"].at = Date.now() - 1; wm.part.viewAt = Date.now(); assert.ok(!ids(wm).includes("kit-office-msg"), "another page, channel or card: the one from before goes");
+  H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() + 1 }; assert.ok(ids(wm).includes("kit-office-msg"), "the next action's words show");
+  H.store["kit.agents.msg"] = null;
   // 卡片: the table; 誰 goes to that agent, not the card; one not in the list says where it is
   const wk = view(M, { role: "office", page: "tasks" }); await settle();
   out = render(wk);
@@ -2776,6 +2781,78 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   w2.part.say.set_value("Windows 也紅"); render(w2); H.clicks["kit-office-send-line"]({}, cx); await settle();
   assert.deepEqual(said, [[null, ["office", "say", "--json", "--channel", "herdr", "--", "Windows 也紅"]]]);
   await w2.close(cx);
+});
+test("頻道好讀 (kit mod 1.98, #245): kit's 開工 line on one line with 分工 ›; a run of old lines by one folded; a long line clamped with 展開; a card open on the right: only the lines naming it; the card's title cut to 2 lines and a done bar; a quote line once; a gone question in plain words", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), MIN = 60000, HOUR = 60 * MIN, base = H.answer, sec = (ms) => Math.floor(ms / 1000);
+  assert.deepEqual(M.machines.startOf("[#qt-app #196] 開工：K 線頁手勢。分工：t2 做前端，t7 做 API"), { n: 196, title: "K 線頁手勢", split: "t2 做前端，t7 做 API" });
+  assert.equal(M.machines.startOf("[#qt-app #196] 開工：x。請回自己接哪塊：kit task act 196").split, "請回自己接哪塊：kit task act 196");
+  assert.equal(M.machines.startOf("開工了"), null);
+  const long = "很長的一段話。".repeat(40);
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "channel" && a[1] === "show") return { code: 0, stdout: JSON.stringify([
+      { id: 1, from: "t7", at: sec(now - 20 * HOUR), text: "[#herdr #3] 開工：舊的一張。分工：t7 全做", reply_to: null },
+      { id: 2, from: "t7", at: sec(now - 19 * HOUR), text: "[#herdr #4] 開工：又一張。分工：t7 全做", reply_to: null },
+      { id: 3, from: "t7", at: sec(now - 18 * HOUR), text: "#3 做完了", reply_to: null },
+      { id: 4, from: "t7", at: sec(now - 10 * MIN), text: "[#herdr #5] 開工：修 CI 的那個很長很長的標題。分工：t7 查 flaky test，t9 看 Windows 那台為什麼紅", reply_to: null },
+      { id: 5, from: null, at: sec(now - 5 * MIN), text: long, reply_to: null },
+      { id: 6, from: null, at: sec(now - 4 * MIN), text: "#5 好了嗎？", reply_to: null },
+      { id: 7, from: "t7", at: sec(now - 3 * MIN), text: "快了", reply_to: 6 }]), stderr: "" };
+    return base(argv, on);
+  };
+  const title = "修 CI：Windows 那台的 flaky test 一直紅，要找出是哪個測試在搶同一個暫存資料夾，然後修好再請 CI 重跑一次確認";
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending: [],
+    tasks: M.machines.tasksOf([{ id: 5, title, channel: "herdr", state: "doing", agents: [], tabs: ["t7"], since: now, at: now, private: false,
+      acts: [{ k: 1, text: "a", done: true }, { k: 2, text: "b", done: true }, { k: 3, text: "c", done: false }] },
+      { id: 8, title: "別的", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }]),
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["ci"], configured: true, lead: "ci", lead_tab: "t7" }]) }] };
+  H.spaces = [{ id: "s2", name: "srv", machine: "srv", tabs: [{ id: "tab2", name: "ci", named: true }] }];
+  H.agents = [{ address: "srv/t7", tab: "tab2", space_name: "srv", status: "working", title: "ci" }];
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
+  const w = view(M, { role: "office", page: "channel" }); await settle();
+  let out = render(w);
+  // 1. 開工 on one line, 分工 › opens the rest; the old run folded; a long line with 展開
+  assert.match(out, /#5 開工：修 CI 的那個很長很長的標題\n分工 ›/, "kit's 開工 line: one line and 分工 ›");
+  assert.doesNotMatch(out, /t9 看 Windows 那台為什麼紅/, "the 分工 text folded");
+  H.clicks["kit-office-split-4"]({}, cx); out = render(w);
+  assert.match(out, /分工 ‹\nt7 查 flaky test，t9 看 Windows 那台為什麼紅/, "opened on click");
+  assert.match(out, /ci 早先 3 則 ›/, "3 lines by one, all older than 12 hours: one row"); assert.doesNotMatch(out, /舊的一張|#3 做完了/);
+  H.clicks["kit-office-talk-old-1"]({}, cx); out = render(w);
+  assert.match(out, /ci 早先 3 則 ‹/); assert.match(out, /#3 開工：舊的一張/); assert.match(out, /#3 做完了/, "opened: all three");
+  assert.ok(out.includes(long) && /展開/.test(out), "a long line: clamped, 展開 under it");
+  assert.doesNotMatch(out, /的對話|看整個頻道/, "no card open: the whole channel, no head");
+  // 5. a card open: only the lines naming it, under its head; 看整個頻道 shows all; another card not named: said so
+  w.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows).find((x) => x.id === 5), cx); await settle();
+  out = render(w);
+  assert.match(out, /#5 的對話\n看整個頻道 ›/);
+  assert.match(out, /#5 開工：修 CI/); assert.match(out, /#5 好了嗎？/); assert.match(out, /快了/, "its answer with it");
+  assert.doesNotMatch(out, /早先 3 則|很長的一段話/, "lines not naming #5 left out");
+  // 6 and 3: the card's head: the title cut (…) with the whole one on click; the done bar
+  assert.ok(out.includes("2/3 做完"), "done acts / all");
+  const cut = M.office.clip(title, 34), n = (o, x) => o.split("\n").filter((l) => l === x).length;
+  assert.ok(cut.endsWith("…") && cut.length < title.length && n(out, cut) === 1, "a long title cut, … at its end");
+  assert.ok(H.ids.includes("kit-office-card-live-srv/t7"), "t7 works now: its face with the ring on the bar's line");
+  H.clicks["kit-office-card-title"]({}, cx); out = render(w); assert.ok(n(out, cut) === 0 && n(out, title) === 2, "a click shows the whole title");
+  assert.equal(M.office.clip("短標題", 34), "短標題");
+  H.clicks["kit-office-talk-all"]({}, cx); out = render(w);
+  assert.match(out, /整個頻道\n只看 #5 ›/); assert.match(out, /很長的一段話/, "the whole channel again");
+  H.clicks["kit-office-talk-only"]({}, cx); assert.doesNotMatch(render(w), /很長的一段話/);
+  w.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows).find((x) => x.id === 8), cx); await settle();
+  assert.match(render(w), /#8 的對話\n看整個頻道 ›\n頻道裡還沒有講到 #8/, "none names it: said so");
+  w.part.closeCard(cx); out = render(w); assert.match(out, /很長的一段話/, "closed: the whole channel");
+  await w.close(cx);
+  // 4. an owner's last line (now.last, the same under each of its acts) quoted once, under its first act not done
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
+  const last = { at: now - MIN, who: "t2", text: "477 已經裝好" };
+  H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, meets: [], thread: [], acts: M.machines.actsOf([1, 2, 3].map((k) => ({ k, text: `act ${k}`, agent: "t2", now: { state: "doing", who: "t2", since: now, last } }))) } }, {}, () => {}, now);
+  assert.equal(H.strings.filter((s) => s.includes("477 已經裝好")).length, 1, "the same quote once, not under every act");
+  assert.ok(H.strings.indexOf("「477 已經裝好」") > H.strings.indexOf("#1 act 1") && H.strings.indexOf("「477 已經裝好」") < H.strings.indexOf("#2 act 2"), "under the first act");
+  // 2. a question gone (kit's not_found): plain words, not kit's hint to type kit pending
+  H.answer = (argv) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1); return a[0] === "pending" ? kitError("not_found", "沒有 gh-rebase-push2 這一項（打 kit pending 看有哪些）") : { code: 0, stdout: "", stderr: "" }; };
+  M.agents.answerPending({}, { id: "gh-rebase-push2", host: "srv", from: true }, "好", cx); await settle();
+  assert.equal(H.store["kit.agents.msg"].text, "那一題已經不在了（可能已經答過或收掉）");
 });
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);

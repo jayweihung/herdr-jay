@@ -172,7 +172,8 @@ function answerFrom(owner, p, text, cx) {
     try {
       const j = kitJson(await kit(["pending", "answer", p.id, "--from", "desktop", "--json", "--", text], 120000, p.host ?? null), "kit pending answer");
       const until = Number.isFinite(j.data?.undo) && j.data.undo > Date.now() ? j.data.undo : null;
-      setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.message, at: Date.now() }
+      // not_found: kit's words tell you to type kit pending; jay only needs to know the question is gone
+      setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.code === "not_found" ? "那一題已經不在了（可能已經答過或收掉）" : j.error.message, at: Date.now() }
         : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now(), undo: until ? { id: p.id, host: p.host ?? null, until, text } : null });
     } finally { giveBusy(owner.mine); owner.mine = null; refreshPending(cx); cx.notify(); }
   });

@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean } from "./common.js";
-import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
+import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -328,6 +328,12 @@ export class OfficeNav {
 // what the box at the bottom says, per page (Enter: 首頁 / 任務 / a channel hand it to the supervisor, a role is sent it)
 const SAY = { home: "跟主管說…（Enter 交給主管；⌘K 在哪都能叫出來）", tasks: "跟主管說…（開成新任務）", mine: "跟主管說…（開成新任務）", channel: "在這個頻道說一句…", role: "跟它說一句…（hc send）" };
 
+// a title cut to about n wide characters (CJK one, the rest about half), … at the end; a short one as it is (kit mod 1.98)
+export function clip(s, n) {
+  let w = 0;
+  for (let i = 0; i < s.length; i++) { w += /[\u2e80-\uffff]/.test(s[i]) ? 1 : 0.55; if (w > n) return `${s.slice(0, i).trimEnd()}…`; }
+  return s;
+}
 // a page in its tab: what the left column picked; the task open on the right (the one open last time, or the one a pane
 // header's chip asked for), 主管早報 there on 首頁 when none is
 export class Office extends Agents {
@@ -357,6 +363,9 @@ export class Office extends Agents {
     // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once
     const n = shared(OPEN);
     if (this.kind === "home" && n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx); cx.notify(); }
+    // another page or channel: kit's words from before it are not shown (message)
+    const vk = JSON.stringify(viewOf(this.kind));
+    if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); cx.notify(); } this.viewKey = vk; }
     if (this.kind === "mine") this.typeBoxes(cx);
     if (this.kind !== "channel") return;
     this.loadTalk(cx);
@@ -433,6 +442,7 @@ export class Office extends Agents {
   }
   toggleTask(x, cx) {
     super.toggleTask(x, cx);
+    this.viewAt = Date.now();   // another card: kit's words from before go (message)
     setShared(OPEN, this.taskOpen ? { host: x.host, id: x.id, ...(this.openAt ? { at: this.openAt } : {}) } : null);
     try { this.keys?.focus(); } catch {}
   }
@@ -723,11 +733,13 @@ export class Office extends Agents {
   }
   // what you just answered stays 10 s, saying so (else the row was gone at once and a press looked like nothing)
   // kit's words after 回答 or 任務 (kit mod 1.47): one quiet line under the title, a dot and the words in the body's
-  // font, not a framed mono box over the first question; a good one goes by itself after 8 s, a failure stays till ×
+  // font, not a framed mono box over the first question; a good one goes by itself after 8 s, a failure after 10 s (kit
+  // mod 1.98: one stayed at the top for hours), or once you open another page, channel or card; × closes it at once.
+  // kit's hints for a terminal (（打 kit pending 看有哪些）) are left out: jay doesn't type kit
   message(t, z, msg) {
     const S = sizes(z), ok = msg.ok !== false;
-    if (ok && Date.now() - (msg.at ?? 0) > 8000) return div();
-    const text = String(msg.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean).join(" · ");
+    if (Date.now() - (msg.at ?? 0) > (ok ? 8000 : 10000) || (this.viewAt && (msg.at ?? 0) < this.viewAt)) return div();
+    const text = String(msg.text ?? "").replace(/[（(][^（）()]*打 kit[^（）()]*[）)]/g, "").split("\n").map((l) => l.trim()).filter(Boolean).join(" · ");
     return h_flex().id("kit-office-msg").flex_none().mx(S.pad).mt(8).px(12).py(6).gap(8).items_center().rounded(8).bg(T(t, 0.06)).text_size(S.small)
       .child(dotEl(ok ? t.done : t.ansi1))
       .child(div().flex_1().min_w(0).text_color(ok ? t.foreground : t.ansi1).when(ok, (el) => el.truncate()).child(ok ? text : `沒做成：${text}`))
@@ -1082,20 +1094,63 @@ export class Office extends Agents {
     };
     const face = (from) => { const g = D.ags.find((y) => y.address === from); return g ? { program: g.program } : null; };
     const leadBusy = D.ags.find((g) => g.address === lead)?.status === "working";
+    // kit mod 1.98: kit's 開工 line on one line, 「分工 ›」 opens the rest; a long line 4 lines and 「展開」
+    const fold = (id, set, words) => div().id(id).flex_none().text_size(S.small).text_color(t.muted).cursor_pointer().hover((st) => st.text_color(t.foreground))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { (set.has(id) ? set.delete(id) : set.add(id)); cx.notify(); }).child(words(set.has(id)));
+    const body = (m) => {
+      const open = (this.openTalk ??= new Set()), sid = `kit-office-split-${m.id}`, mid = `kit-office-more-${m.id}`;
+      if (m.start) return v_flex().min_w(0).gap(2)
+        .child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(S.body).child(`#${m.start.n} 開工：${m.start.title}`))
+          .when(Boolean(m.start.split), (el) => el.child(fold(sid, open, (o) => (o ? "分工 ‹" : "分工 ›")))))
+        .when(open.has(sid), (el) => el.child(div().text_size(S.small).line_height(1.45).text_color(t.muted).child(m.start.split)));
+      if (!m.long) return m.text;
+      return v_flex().min_w(0).items_start()
+        .child(div().text_size(S.body).line_height(1.45).when(!open.has(mid), (el) => el.max_h(Math.ceil(S.body * 1.45 * 4)).overflow_hidden()).child(m.text))
+        .child(fold(mid, open, (o) => (o ? "收起" : "展開")));
+    };
     const row = (m, i, same) => {
       const n = /開成任務 #(\d+)/.exec(m.text)?.[1], task = n ? D.tasks.find((x) => x.id === Number(n) && sameHost(x.host, D.chanHost)) : null;
       // not answered yet: whether the lead is at it now (its turn runs) or not yet
       const g = m.replyTo == null ? went(m) : null;
       const wait = g ? g[0] : m.replyTo == null && !m.answered && leadName && !m.delivered ? (leadBusy ? `${leadName} 在跑，等它回` : `等 ${leadName} 回`) : null;
-      return msgRow(t, `kit-office-talk-${m.id}`, { name: who(m), face: face(m.from ? chanAddr(D, m.from) : null), at: m.at, now: D.now, same, body: m.text,
+      return msgRow(t, `kit-office-talk-${m.id}`, { name: who(m), face: face(m.from ? chanAddr(D, m.from) : null), at: m.at, now: D.now, same, body: body(m),
         sub: [wait, task ? `→ 任務 #${task.id} ${task.title}（點一下打開）` : null].filter(Boolean).join(" · ") || null, subColor: g ? g[1] : wait ? (leadBusy ? t.working : t.blocked) : null,
         click: task ? (cx) => this.openTask(task, cx) : null });
     };
-    const ids = new Set(msgs.map((m) => m.id)), tops = msgs.filter((m) => m.replyTo == null || !ids.has(m.replyTo));
-    tops.forEach((q, i) => {
-      box.child(row(q, i, i > 0 && who(tops[i - 1]) === who(q) && !msgs.some((r) => r.replyTo === tops[i - 1].id)));
-      msgs.filter((r) => r.replyTo === q.id && r !== q).forEach((r, j, rs) => box.child(div().pl(44).child(row(r, j, j > 0 && who(rs[j - 1]) === who(r)))));
-    });
+    const ids = new Set(msgs.map((m) => m.id)), replies = (q) => msgs.filter((r) => r.replyTo === q.id && r !== q);
+    let tops = msgs.filter((m) => m.replyTo == null || !ids.has(m.replyTo));
+    // kit mod 1.98 (jay: 左邊跟右邊的關係是?): a card open on the right, only the lines that name it (#205) and their
+    // answers, under 「#205 的對話 · 看整個頻道 ›」; that, or closing the card, shows the whole channel again
+    const x = this.taskOpen ? D.tasks.find((y) => y.key === this.taskOpen) ?? this.taskOpenTask : null, only = x && this.talkAll !== x.key ? x.id : null;
+    const link = (id, text, on) => div().id(id).flex_none().text_size(S.small).text_color(t.accent).cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { on(); cx.notify(); }).child(text);
+    if (x) box.child(h_flex().id("kit-office-talk-card").px(S.pad).py(4).gap(8).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(S.small).font_semibold().text_color(only ? t.foreground : t.muted).child(only ? `#${x.id} 的對話` : "整個頻道"))
+      .child(only ? link("kit-office-talk-all", "看整個頻道 ›", () => { this.talkAll = x.key; }) : link("kit-office-talk-only", `只看 #${x.id} ›`, () => { this.talkAll = null; })));
+    if (only) {
+      tops = tops.filter((q) => q.cards.includes(only) || replies(q).some((r) => r.cards.includes(only)));
+      if (!tops.length) return box.child(this.quiet(t, S, `頻道裡還沒有講到 #${only}`));
+    }
+    // a run of 2+ lines by the same one, all older than 12 hours: one row 「<who> 早先 N 則 ›」 till clicked
+    const old = (m) => m.at != null && D.now - m.at > 12 * 3600000, flip = (set, k) => (set.has(k) ? set.delete(k) : set.add(k));
+    let prev = null;
+    const put = (q) => {
+      box.child(row(q, 0, Boolean(prev) && who(prev) === who(q) && !replies(prev).length));
+      replies(q).forEach((r, j, rs) => box.child(div().pl(44).child(row(r, j, j > 0 && who(rs[j - 1]) === who(r)))));
+      prev = q;
+    };
+    for (let i = 0; i < tops.length;) {
+      const q = tops[i];
+      let j = i;
+      while (old(q) && j + 1 < tops.length && old(tops[j + 1]) && who(tops[j + 1]) === who(q)) j++;
+      if (j === i) { put(q); i++; continue; }
+      const open = (this.openOld ??= new Set()).has(q.id);
+      box.child(h_flex().id(`kit-office-talk-old-${q.id}`).pl(S.pad + S.avatar + 8).pr(S.pad).py(4).gap(6).items_center().cursor_pointer().rounded(8)
+        .hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { flip(this.openOld, q.id); cx.notify(); })
+        .child(div().text_size(S.small).text_color(t.muted).child(`${who(q)} 早先 ${j - i + 1} 則 ${open ? "‹" : "›"}`)));
+      prev = null;
+      if (open) tops.slice(i, j + 1).forEach(put);
+      i = j + 1;
+    }
     return this.typing(t, S, D, v.ch, box);
   }
   // under the talk, as a chat app's 正在輸入: the members whose turn runs now (kit mod 1.48); gone when they stop
@@ -1131,15 +1186,26 @@ export class Office extends Agents {
   cardColumn(t, z, S, D, x) {
     const shown = this.taskShown?.key === x.key ? this.taskShown : { loading: true };
     const [words, color] = stateLook(t, x, D);
+    // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
+    // at work now as 誰在做's faces with the yellow ring (kit mod 1.98)
+    const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
+    const acts = shown.data?.acts ?? x.acts ?? [], done = acts.filter((a) => a.done).length;
+    const live = acts.length ? cellsOf(x, D).filter((c) => D.ags.find((g) => g.address === c.address)?.status === "working") : [];
     return v_flex().w(440).flex_none().h_full().border_l(1).border_color(T(t, 0.08)).bg(t.surface)
       .child(h_flex().flex_none().min_h(56).px(S.pad).py(10).gap(8).items_start().border_b(1).border_color(T(t, 0.08))
         .child(v_flex().flex_1().min_w(0).gap(4)
           .child(h_flex().gap(8).items_start()
             .child(copyOnRight(div().flex_none().pt(3).font_family(mono()).text_size(S.meta).text_color(t.dim).child(`#${x.id}`), `#${x.id}`))
-            .child(div().flex_1().min_w(0).text_size(S.title).font_semibold().line_height(1.3).child(x.title || "（沒有標題）")))
+            .child(div().id("kit-office-card-title").flex_1().min_w(0).text_size(S.title).font_semibold().line_height(1.3)
+              .when(cut !== title, (el) => el.tooltip(title).cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { this.titleOpen = wide ? null : x.key; cx.notify(); }))
+              .when(!wide, (el) => el.max_h(Math.ceil(S.title * 1.3 * 2)).overflow_hidden()).child(wide ? title : cut)))
           .child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.muted)
             .child(dotEl(color)).child(div().flex_none().child(words))
-            .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`))))
+            .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
+          .when(acts.length > 0, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
+            .child(div().flex_1().h(4).rounded(2).overflow_hidden().bg(T(t, 0.08)).child(div().h_full().rounded(2).bg(t.done).w(`${Math.round((done / acts.length) * 100)}%`)))
+            .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${acts.length} 做完`))
+            .children(live.map((c) => div().id(`kit-office-card-live-${c.address}`).flex_none().tooltip(`${c.name} 正在做`).child(faceEl(t, S, c.name, true)))))))
         .child(h_flex().id("kit-office-card-close").size(32).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(T(t, 0.06)).text_color(t.foreground)).tooltip("關掉（Esc）")
           .on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("×")))

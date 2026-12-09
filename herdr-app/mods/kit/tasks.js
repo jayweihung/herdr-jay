@@ -294,8 +294,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     const foldRow = () => h_flex().id(`kit-task-done-${x.key}`).gap(6).items_center().cursor_pointer().rounded(4).hover((s) => s.bg(t.hover))
       .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
       .child(div().flex_none().text_color(t.done).child("✓")).child(div().text_color(t.dim).child(fold ? `做完 ${done.length} 個（點開）` : `做完 ${done.length} 個（收起）`));
+    // kit's now.last is its owner's last line on the card, the same under each of its acts: quoted once, under the first
+    const quoted = new Set();
     for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : actLine(a, now);
+      if (st?.said) { const q = `${st.said.at}|${st.said.text}`; if (quoted.has(q)) st.said = null; else quoted.add(q); }
       list.child(h_flex().gap(6).items_start()
         .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
@@ -393,10 +396,12 @@ function whoRow(t, S, x, cells, now) {
   const on = faces.filter((f) => f.on).map((f) => f.name);
   const words = [on.length ? `${on.join("、")} 正在做` : (x.agents ?? []).join("、"), x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ");
   return h_flex().flex_1().min_w(0).gap(6).items_center().flex_wrap()
-    .children(faces.map((f) => div().h(24).min_w(24).px(5).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
-      .text_size(S.meta - 1).font_semibold().text_color(f.on ? t.foreground : t.muted).when(f.on, (el) => el.border_2().border_color(t.working)).child(f.name.slice(0, 8))))
+    .children(faces.map((f) => faceEl(t, S, f.name, f.on)))
     .when(Boolean(words), (el) => el.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words)));
 }
+// a cell's face (誰在做): its name on a round chip, a yellow ring while Herdr says it works now
+export const faceEl = (t, S, name, on) => div().h(24).min_w(24).px(5).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
+  .text_size(S.meta - 1).font_semibold().text_color(on ? t.foreground : t.muted).when(on, (el) => el.border_2().border_color(t.working)).child(name.slice(0, 8));
 // a list row's pill (pillOf): 等你 solid orange, the rest a colored outline or words
 export function pillEl(t, z, x) {
   const p = x.pill ?? { text: null, tone: "wait" }, c = p.tone === "wait" ? t.muted : toneColor(t, p.tone === "run" ? "ci" : p.tone);

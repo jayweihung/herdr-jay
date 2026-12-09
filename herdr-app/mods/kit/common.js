@@ -535,7 +535,8 @@ const TIMED_OUT = /took longer than/;
 const READS = new Set(["list", "used", "status", "statusline", "agents", "api", "context", "usage", "outdated", "--version"]);
 const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].includes(args[0]) && (args[1] === "list" || args[1] === "show"))   // kit tab rm / keep change
   || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"))
-  || (args[0] === "office" && ["report", "mine"].includes(args[1]) && args.slice(2).every((a) => a === "--json"));   // reading the morning report, 找我的
+  || (args[0] === "office" && ["report", "mine"].includes(args[1]) && args.slice(2).every((a) => a === "--json"))   // reading the morning report, 找我的
+  || (args[0] === "push" && args[1] === "--status");   // kit api 1.62: how far a push is (the panel asks every 2 s)
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);
 export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes up after each kit change there (not a read)

@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, takeBusy, signAnswer, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, clean } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, clean } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -191,17 +191,18 @@ function answerFrom(p, text, cx) {
   });
 }
 // 收回 (kit pending undo, kit api 1.46): the answer back, the question waiting again
-export function undoAnswer(owner, u, cx) {
-  const mine = takeBusy("收回", 60000);
+// kit mod 1.105 (#253): no kit.busy (a kit sync running doesn't hold it), the question's own marker as 1.103's answers
+export function undoAnswer(_owner, u, cx) {
+  const mine = takeAnswer(u, "收回", 60000);
   if (!mine) return;
-  owner.mine = mine;
+  cx.notify();
   cx.spawn(async (cx) => {
     try {
       const j = kitJson(await kit(["pending", "undo", u.id, "--from", "desktop", "--json"], 60000, u.host), "kit pending undo");
       if (!j.error) unmarkAnswered(askKey(u));   // waiting again: back in the lists
       setShared(AGENTS_MSG, j.error ? { ok: false, label: "收回", text: j.error.message, at: Date.now() }
         : { ok: true, plain: true, label: "收回", text: `收回了「${u.text}」，這題又在等你`, at: Date.now() });
-    } finally { giveBusy(mine); if (owner.mine === mine) owner.mine = null; refreshPending(cx); cx.notify(); }
+    } finally { giveAnswer(u, mine); refreshPending(cx); cx.notify(); }
   });
 }
 

@@ -12,7 +12,7 @@
 // the command: nothing here ever changes a machine.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify } from "herdr";
+import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify, agents } from "herdr";
 import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey } from "./common.js";
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 
@@ -361,7 +361,7 @@ export function actStepsOf(acts, stuck = null, stuckYou = false, now = Date.now(
       : quietOf(n, now) ? "stale" : n?.state === "doing" ? (a.move && a.move.k !== "moving" ? "wait" : "doing") : n?.state === "idle" ? "idle" : "wait";
     // kit mod 1.104 (#250): live: its cell really at it now (the node turns); taken but not moving: grey 已接 / 忙別的
     const what = tone !== "wait" ? "" : a.move ? (a.move.k === "else" ? "忙別的" : "已接") : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? `等 ${w.kind}`) : n ? "在等" : "";
-    return { k: a.k, tone, live: tone === "doing" && a.move?.k === "moving", quiet: tone === "stale" ? quietOf(n, now) : 0, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
+    return { k: a.k, tone, live: tone === "doing" && a.move?.k === "moving", move: tone === "wait" && a.move ? a.move.k : null, quiet: tone === "stale" ? quietOf(n, now) : 0, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
   });
 }
 // a step's few words under its dot: 做完, 跑 12 分 (CI), 等你, 沒過, 在做, 還沒動, what it waits on
@@ -379,6 +379,9 @@ export function pillOf(x) {
   if (steps.some((s) => s.tone === "bad")) return { text: "沒過", tone: "bad" };
   if (steps.some((s) => s.tone === "ci")) return { text: "● 等 CI", tone: "run" };
   if (steps.some((s) => s.tone === "doing")) return { text: "在做", tone: "run" };
+  // kit mod 1.105 (#253): taken but its cell not at it now (1.104's dots): grey 已接 / 忙別的
+  const m = steps.find((s) => s.move);
+  if (m) return { text: m.what, tone: "wait", move: true };
   const w = steps.find((s) => s.tone === "idle" || s.tone === "stale" || (s.tone === "wait" && s.what));   // an older kit (no now, no wait): its state's words
   return w ? { text: w.tone === "idle" ? "還沒動" : w.tone === "stale" ? stepText(w) : w.what || "在等", tone: "wait" } : { text: null, tone: x.state === "doing" ? "run" : "wait" };
 }
@@ -458,7 +461,17 @@ export function tasksOf(list) {
 // null: no machine's kit has task cards (all older than kit 0.23.0)
 export function taskRows(rows) {
   const has = (rows ?? []).filter((r) => r.state === "ok" && !r.reported && Array.isArray(r.tasks));
-  return has.length ? has.flatMap((r) => r.tasks.map((x) => ({ ...x, key: `${r.key}#${x.id}`, where: rowLabel(r), host: r.here ? null : r.machine ?? null }))) : null;
+  if (!has.length) return null;
+  const ags = agents() ?? [], now = Date.now();
+  return has.flatMap((r) => r.tasks.map((x) => withMoves({ ...x, key: `${r.key}#${x.id}`, where: rowLabel(r), host: r.here ? null : r.machine ?? null }, ags, now)));
+}
+// kit mod 1.105 (#253): a list row's steps and pill as 1.104's dots: an act in the doing is 在做 only while its cell really
+// works on it now (Herdr's word at this read, moveOf), else 已接 / 忙別的; a card with none in the doing as it was
+function withMoves(x, ags, now) {
+  if (!(x.acts ?? []).some((a) => !a.done && a.now?.state === "doing")) return x;
+  const live = (c) => { const g = ags.find((y) => y.address === (c.includes("/") || !x.host ? c : `${x.host}/${c}`)); return g ? { on: g.status === "working" } : null; };
+  const steps = actStepsOf(x.acts.map((a) => ({ ...a, move: moveOf(a, live, now) })), x.stuck, x.stuckYou, now);
+  return { ...x, steps, pill: pillOf({ ...x, steps }) };
 }
 // what waits for a person on every machine and account the 各機器 load asked (rows), each with where it was read and
 // the Herdr machine it is on (host: null is this computer), for finding the agent that waits (its pid); answer: its kit

@@ -41,10 +41,46 @@ const PUSH_KIND = { pr: "團隊 · 送出要審", direct: "自己的 · 直接�
 // once, not first when you press 送出. Its answer stays until the files change; one copy asks (busy, for CHECK_TTL).
 const CHECK_TTL = 300000;
 // 送出 under way, in steps (kit says nothing while it runs, and a big source takes minutes): { name, step, of, text, started }
+const secsText = (secs) => (secs >= 60 ? `${Math.floor(secs / 60)} 分 ${secs % 60} 秒` : `${secs} 秒`);
 export function stageText(st, now = Date.now()) {
   if (!st) return "";
   const secs = Math.max(0, Math.round((now - (st.started ?? now)) / 1000));
-  return `${st.of > 1 ? `${st.step}/${st.of} ` : ""}${st.text} · 已 ${secs >= 60 ? `${Math.floor(secs / 60)} 分 ${secs % 60} 秒` : `${secs} 秒`}`;
+  return `${st.of > 1 ? `${st.step}/${st.of} ` : ""}${st.text} · 已 ${secsText(secs)}`;
+}
+// kit mod 1.105 (#252 jay: 自動吧): kit 0.32.33 (kit api 1.62) sends clean changes by itself (kit push --auto, from Claude's
+// Stop hook) and says how far each push is (kit push --status). Then 現在送 is kit push alone (no dry run, no 確定送出), and
+// a push under way, ours or --auto's, shows kit's own step and seconds, read every 2 s from the timer. An older kit: the
+// old 送出 → 確定送出, as it was.
+const PUSH_STATUS = "kit.pushStatus.v1";   // { at, asking, list: kit push --status's pushes }
+const PUSH_NOW = "kit.pushNow.v1";         // source -> { at, build, done: { ok, text, at } | null }: a 現在送 started here
+const PUSH_EVERY = 2000, PUSH_SHOWN = 10000, PUSH_OLD = 3600000;
+const pushAuto = () => apiAtLeast(null, 62);
+// a push's end in plain words: kit push --status's result, or kit push --json's answer (pushJson)
+export function pushDoneText(r, text = "") {
+  if (r?.error) return { ok: false, text: `沒送出：${r.error}` };
+  if (r?.sent) return { ok: true, text: r.pr_url ? `送出了，開了 PR：${r.pr_url}（合併、kit sync 之後才回到這裡）` : "送出了" };
+  return { ok: true, text: text && text !== "送出了" ? text : "沒有要送的，已經都送出去了" };
+}
+// one source's push line -> { kind: run | stalled | done, text, step, of, ok } or null. st: its kit push --status entry
+// (dry runs, the 送不出去 check's, aren't shown; one an hour quiet is old); mine: a 現在送 from here (PUSH_NOW). A done
+// one shows PUSH_SHOWN, then goes
+export function pushView(st, mine, now = Date.now()) {
+  if (mine?.done && now - mine.done.at < PUSH_SHOWN) return { kind: "done", ok: mine.done.ok, text: mine.done.text };
+  const going = mine && !mine.done && mine.build === BUILD && now - mine.at < LONG;
+  // an entry from before this press (the file is written again once kit starts) doesn't count
+  if (!st || st.dry_run || now - (st.beat ?? 0) > PUSH_OLD || (going && (st.started ?? 0) < mine.at - 5000)) st = null;
+  if (st && !st.done) {
+    if (st.stalled) return { kind: "stalled", text: `好像卡住了（${secsText(Math.max(0, Math.round((now - (st.beat ?? now)) / 1000)))}沒動靜）` };
+    return { kind: "run", step: st.step, of: st.of, text: stageText({ step: st.step, of: st.of, text: st.text, started: st.started }, now) };
+  }
+  if (going) return { kind: "run", step: 0, of: 0, text: stageText({ of: 1, text: "開始送出", started: mine.at }, now) };
+  if (st?.done && now - (st.beat ?? 0) < PUSH_SHOWN) return { kind: "done", ...pushDoneText(st.result, st.text) };
+  return null;
+}
+// the sources whose push (not a dry run) ended since the last read: the list is read again
+export function pushFinished(prev, next, now = Date.now()) {
+  return (next ?? []).filter((e) => !e.dry_run && e.done && now - (e.beat ?? 0) < 60000
+    && !(prev ?? []).some((p) => p.source === e.source && p.done && p.started === e.started)).map((e) => e.source);
 }
 export function checkDue(x, c, now = Date.now()) {
   if (!x) return false;
@@ -97,7 +133,7 @@ function unsentTell(d) {
   if (!d || d.error) return;
   const { state, tell } = unsentStep(shared(UNSENT), d.dirty);
   setShared(UNSENT, state);
-  for (const name of tell) notify({ title: `${name} 有改動 30 分鐘還沒送出：其他機器拿不到`, body: "點這裡打開 Kit 面板，按黃色那條的「送出」（沒送的話 2 小時後再提醒）",
+  for (const name of tell) notify({ title: `${name} 有改動 30 分鐘還沒送出：其他機器拿不到`, body: `點這裡打開 Kit 面板，按黃色那條的「${pushAuto() ? "現在送" : "送出"}」（沒送的話 2 小時後再提醒）`,
     level: "warning", timeout: 20000, action: { name: "layout.show", args: { id: NODES.repo } } });
 }
 export function unsentTick(cx, now = Date.now()) {
@@ -123,7 +159,7 @@ export function collectBlock(x, lk) {
 async function pushJson(name, dry, ttl) {
   const r = await kit(["push", "--to", name, ...(dry ? ["--dry-run"] : []), "--json"], ttl);
   const { data, error } = kitJson(r, "kit push --json"), said = clean(r.err ?? "");
-  if (error) return { ok: false, files: "", sent: false, code: error.code, text: said || error.message };
+  if (error) return { ok: false, files: "", sent: false, code: error.code, why: error.message, text: said || error.message };
   const files = Array.isArray(data.files) ? data.files : [];
   return { ok: files.length > 0, files: JSON.stringify(files), sent: data.sent === true, push: data.push, prUrl: data.pr_url ?? null,
     text: said || (files.length ? files.join("\n") : "沒有要送的") };
@@ -253,7 +289,10 @@ export class Repo {
       if (a.ok && shared(COLLECT) && !this.busy) this.resumeCollect(cx);
       if (a.ok && !this.busy && !shared(COLLECT) && !this.loading) this.checkPush(cx);
       if (a.ok && !this.busy && !shared(COLLECT) && this.outdatedDue()) this.checkOutdated(cx);
-      if (this.stage) cx.notify();   // its seconds
+      // kit api 1.62: how far each push is, every 2 s; the lines worked out here, not while drawing
+      const had = Object.keys(this.lines ?? {}).length;
+      if (a.ok && pushAuto()) { this.pollPush(cx); this.pushLines(); }
+      if (this.stage || had || Object.keys(this.lines ?? {}).length) cx.notify();   // its seconds
       // 等你放行: what the commit hook blocked (read every few seconds; a change shows at once)
       readTextFile(devFile("ask.txt")).catch(() => "").then((s) => { if ((s ?? "") !== (shared(ALLOW_ASK) ?? "")) { setShared(ALLOW_ASK, s ?? ""); cx.notify(); } });
     };
@@ -307,7 +346,8 @@ export class Repo {
     const d = this.data, all = shared(PUSH_CHECK) ?? {};
     const keep = Object.fromEntries(Object.entries(all).filter(([k]) => (d?.dirty ?? []).some((x) => x.name === k)));
     if (Object.keys(keep).length !== Object.keys(all).length) setShared(PUSH_CHECK, keep);
-    const x = (d?.dirty ?? []).find((y) => checkDue(y, keep[y.name]));
+    // not while it is being sent (kit's one progress file per source: a dry run would write over the push's)
+    const x = (d?.dirty ?? []).find((y) => checkDue(y, keep[y.name]) && !["run", "stalled"].includes(this.lines?.[y.name]?.kind));
     if (!x) return;
     const before = keep[x.name], started = Date.now();
     setShared(PUSH_CHECK, { ...keep, [x.name]: { ...(before ?? {}), sig: x.sig, busy: true, started } });
@@ -385,6 +425,57 @@ export class Repo {
     });
   }
 
+  // kit push --status (kit api 1.62), one copy asking every 2 s while there is something to show: changes not sent yet
+  // (an --auto push may start any time), a 現在送 from here, a push under way or just done
+  pollPush(cx) {
+    const now = Date.now(), ps = shared(PUSH_STATUS);
+    if ((ps?.asking && now - ps.asking < 15000) || now - (ps?.at ?? 0) < PUSH_EVERY - 300) return;
+    if (find(layout(), NODES.repo)?.hidden && !Object.keys(shared(PUSH_NOW) ?? {}).length) return;   // nobody looks (a 現在送 going: still)
+    if (!(this.data?.dirty ?? []).length && !Object.keys(shared(PUSH_NOW) ?? {}).length && !(ps?.list ?? []).some((e) => pushView(e, null, now))) return;
+    setShared(PUSH_STATUS, { ...(ps ?? {}), asking: now });
+    cx.spawn(async (cx) => {
+      let j = {};
+      try { j = kitJson(await kit(["push", "--status", "--json"], 15000), "kit push --status --json"); } catch {}
+      const was = shared(PUSH_STATUS)?.list ?? [], list = Array.isArray(j.data?.pushes) ? j.data.pushes.filter((e) => e && typeof e.source === "string") : was;
+      setShared(PUSH_STATUS, { at: Date.now(), asking: 0, list });
+      if (j.data && pushFinished(was, list).length) this.changed();   // sent by itself (--auto): the list is read again
+      this.pushLines();
+      cx.notify();
+    });
+  }
+  // each source's push line (pushView), for render to read; a 現在送 done and shown is forgotten
+  pushLines(now = Date.now()) {
+    const list = shared(PUSH_STATUS)?.list ?? [], mine = shared(PUSH_NOW) ?? {}, out = {};
+    const keep = Object.fromEntries(Object.entries(mine).filter(([, m]) => (m.done ? now - m.done.at < PUSH_SHOWN : m.build === BUILD && now - m.at < LONG)));
+    if (Object.keys(keep).length !== Object.keys(mine).length) setShared(PUSH_NOW, keep);
+    for (const name of new Set([...(this.data?.dirty ?? []).map((x) => x.name), ...list.map((e) => e.source), ...Object.keys(keep)])) {
+      const v = pushView(list.find((e) => e.source === name), keep[name], now);
+      if (v) out[name] = v;
+    }
+    this.lines = out;
+  }
+  // 現在送 (kit api 1.62): kit push for that source, at once, nothing to confirm; no kit.busy (kit waits for its own lock),
+  // one per source (PUSH_NOW: its button greys, a double click sends once; again: 再試一次 on one stuck). Its steps show
+  // from kit push --status; its end here for 10 s. -> a promise of pushJson's answer, or null when one already goes
+  sendNow(name, cx, again = false) {
+    const all = shared(PUSH_NOW) ?? {}, cur = all[name];
+    if (!again && cur && !cur.done && cur.build === BUILD && Date.now() - cur.at < LONG) return null;
+    setShared(PUSH_NOW, { ...all, [name]: { at: Date.now(), build: BUILD, done: null } });
+    this.pushLines();
+    cx.notify();
+    const go = (async () => {
+      const r = await pushJson(name, false, LONG).catch((e) => ({ ok: false, sent: false, code: "error", why: String(e?.message ?? e), text: String(e?.message ?? e) }));
+      const done = { ...pushDoneText(r.code ? { error: r.why || r.text } : { sent: r.sent, pr_url: r.prUrl }), at: Date.now() };
+      setShared(PUSH_NOW, { ...(shared(PUSH_NOW) ?? {}), [name]: { ...((shared(PUSH_NOW) ?? {})[name] ?? { at: Date.now(), build: BUILD }), done } });
+      const x = (this.data?.dirty ?? []).find((y) => y.name === name);
+      if (x && r.code === "check_failed") this.keepCheck(x, r);   // what kit check said, red in the strip
+      this.changed();
+      return r;
+    })();
+    cx.spawn(async (cx) => { await go; this.pushLines(); cx.notify(); });
+    return go;
+  }
+
   render(_cx) {
     if (this.role === "repo-toggle") return this.renderToggle();
     const t = theme(), z = fs(), msg = this.msg;
@@ -445,10 +536,13 @@ export class Repo {
           .on_mouse_down("left", stop).on_click(() => openOutside(`${g.repo}/${f.path}`)).child(f.path))
         .child(div().text_size(z - 2.5).text_color(t.muted).child(f.why.join("；")))));
   }
+  // kit mod 1.105 (#252): one press approves and sends; with kit api 1.62 the send is 現在送's (its live steps, no
+  // kit.busy held for minutes). The approval is as it was: only this press writes allow.txt
   allowFiles(g, yes, cx) {
     if (!this.startBusy(yes ? "放行" : "不放行", LONG)) return;
     cx.notify();
     cx.spawn(async (cx) => {
+      let send = null;
       try {
         // writeTextFile writes only over what was read (null: a new file)
         if (yes) { const cur = await readTextFile(devFile("allow.txt")).catch(() => null); await writeTextFile(devFile("allow.txt"), allowAdd(cur, g.files), cur); }
@@ -459,10 +553,16 @@ export class Repo {
         const src = (this.data?.sources ?? []).find((s) => slash(s.dir ?? "").replace(/\/+$/, "") === g.repo.replace(/\/+$/, ""));
         if (!yes) { this.setMsg({ ok: true, plain: true, label: "不放行", text: `沒放行，${g.name} 的改動還在這台，沒有送出`, at: Date.now() }); return; }
         if (!src) { this.setMsg({ ok: true, plain: true, label: "放行", text: `已放行 ${g.files.length} 個檔案。${g.name} 不是 kit 的來源，請再 commit／push 一次`, at: Date.now() }); return; }
-        const r = await pushJson(src.name, false, LONG).catch((e) => ({ sent: false, text: String(e?.message ?? e) }));
-        this.setMsg({ ok: r.sent, plain: r.sent, label: "送出", text: r.sent ? `已放行，${src.name} 已推上去` : `已放行，但 ${src.name} 沒推上去：\n${r.text}`, at: Date.now() });
-        this.changed();
+        if (pushAuto()) { send = src.name; this.setMsg({ ok: true, plain: true, label: "放行", text: `已放行 ${g.files.length} 個檔案，正在送出 ${src.name}（進度在黃色那條）`, at: Date.now() }); }
+        else {
+          const r = await pushJson(src.name, false, LONG).catch((e) => ({ sent: false, text: String(e?.message ?? e) }));
+          this.setMsg({ ok: r.sent, plain: r.sent, label: "送出", text: r.sent ? `已放行，${src.name} 已推上去` : `已放行，但 ${src.name} 沒推上去：\n${r.text}`, at: Date.now() });
+          this.changed();
+        }
       } finally { this.endBusy(); try { cx.notify(); } catch {} }
+      // the lock given back, the send goes on in the same press (an --auto push of it already going: its progress shows)
+      const r = send ? await this.sendNow(send, cx) : null;
+      if (r) { this.setMsg({ ok: r.sent, plain: r.sent, label: "送出", text: r.sent ? `已放行，${send} 已推上去` : `已放行，但 ${send} 沒推上去：\n${r.text}`, at: Date.now() }); try { cx.notify(); } catch {} }
     });
   }
 
@@ -546,7 +646,7 @@ export class Repo {
     const rows = items.filter((i) => i.kind === kind && hit(i.name, i.description, i.description_zh, i.source, i.from))
       .sort((a, b) => (b.changed - a.changed) || (b.new - a.new) || a.name.localeCompare(b.name));
     const body = v_flex().id(`kit-repo-body-${kind}`).flex_1().min_h(0).overflow_y_scrollbar().px(10).py(8).gap(2);   // named: a message appearing above must not reset the scroll
-    if (!this.plan && (d.dirty ?? []).length) body.child(this.unsent(t, z, d));
+    if (!this.plan && ((d.dirty ?? []).length || Object.keys(this.lines ?? {}).length)) body.child(this.unsent(t, z, d));
     // 收進來（N 個） going on with no card to show it in (the panel was reloaded mid-run, or another copy runs it)
     if (shared(COLLECT) && (kind === "skill" || kind === "plugin") && !this.making?.look) body.child(div().flex_none().p(8).mb(4).rounded(6).bg(t.background).border_1().border_color(t.accent).child(this.collectProgress(t, z)));
     if (this.making) body.child(this.maker(t, z, d, kind));   // in the scroll area: a long one (a skill looked at) can be scrolled
@@ -569,6 +669,7 @@ export class Repo {
 
   // changes not sent yet: one yellow strip above the list, per source what changed, and the one button that sends
   unsent(t, z, d) {
+    if (pushAuto()) return this.unsentAuto(t, z, d);
     const busy = this.busy, items = d.items ?? [];
     const bads = (d.dirty ?? []).map((x) => checkBad(d, x.name)).filter(Boolean), checking = (d.dirty ?? []).some((x) => (shared(PUSH_CHECK) ?? {})[x.name]?.busy);
     const lines = (d.dirty ?? []).flatMap((x) => {
@@ -588,6 +689,42 @@ export class Repo {
       .when(Boolean(this.stage && !this.stage.name), (el) => el.child(this.working(t, z, stageText(this.stage), this.stage.step - 1, this.stage.of)))
       .children(lines)
       .child(div().text_size(z - 1.5).text_color(t.dim).child(bads.length ? "改好（或把那樣移掉）再送；改過的檔案一變就會再檢查一次（改的是別的地方，例如不該公開的字清單：按 ⟳ 或「送出」）。" : "按了會先列出要上傳的檔案，再按「確定送出」才真的送。"));
+  }
+
+  // kit api 1.62 (kit mod 1.105, #252): per source 「N 個改動，沒問題的會自動送出」 and 現在送, its push line under it (kit's
+  // step and seconds, 好像卡住了 + 再試一次, 送出了 / why not for 10 s); a source sent meanwhile keeps its line a moment
+  unsentAuto(t, z, d) {
+    const items = d.items ?? [], dirty = d.dirty ?? [], lines = this.lines ?? {};
+    const bads = dirty.filter((x) => checkBad(d, x.name)), checking = dirty.some((x) => (shared(PUSH_CHECK) ?? {})[x.name]?.busy);
+    const color = bads.length ? t.ansi1 : t.working;
+    const box = v_flex().flex_none().mb(8).p(10).gap(6).rounded(8).bg(t.raised).border_1().border_color(dirty.length ? color : t.border);
+    if (dirty.length) box.child(h_flex().gap(5).items_center().font_semibold().text_color(color)
+      .child(bads.length ? "有改動送不出去：kit check 擋下了" : "有改動還沒送出")
+      .when(checking && !bads.length, (el) => el.child(spin(z - 3, t.muted)).child(div().font_normal().text_size(z - 2).text_color(t.muted).child("檢查能不能送…"))));
+    for (const x of dirty) {
+      const c = checkBad(d, x.name), ln = lines[x.name], going = ln?.kind === "run";
+      const names = items.filter((i) => i.changed && i.src === x.name).map((i) => i.name);
+      const what = [names.length ? names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 樣` : "") : "", x.agents ? `agent ${x.agents} 個` : ""].filter(Boolean).join("、");
+      box.child(v_flex().gap(3)
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_1().min_w(0).text_size(z - 1).text_color(t.foreground).child(textBlock(`unsent-${x.name}`, `${x.name}：${x.items + x.agents} 個改動，${c ? "kit check 擋下了，改好才會送出" : "沒問題的會自動送出"}`)))
+          .child(btn(t, z, `push-now-${x.name}`, going ? "送出中…" : "現在送", { small: true, kind: "primary", off: going || ln?.kind === "stalled", on: (cx) => this.sendNow(x.name, cx) })))
+        .when(Boolean(what), (el) => el.child(div().text_size(z - 2).text_color(t.muted).child(textBlock(`unsent-what-${x.name}`, what))))
+        .when(Boolean(c), (el) => el.child(div().p(6).rounded(6).bg(t.background).font_family(mono()).text_size(z - 2).text_color(t.ansi1).child(textBlock(`unsent-bad-${x.name}`, squeeze(c.text)))))
+        .when(Boolean(ln), (el) => el.child(this.pushLine(t, z, x.name, ln, false))));
+    }
+    for (const [name, ln] of Object.entries(lines)) if (!dirty.some((x) => x.name === name)) box.child(this.pushLine(t, z, name, ln, true));
+    if (dirty.length) box.child(div().text_size(z - 1.5).text_color(t.dim).child(bads.length ? "改好（或把那樣移掉）就會再檢查一次（改的是別的地方，例如不該公開的字清單：按 ⟳ 或「現在送」）。"
+      : "agent 停下來時，10 分鐘沒再改的改動會自動送出（kit check 過了才送）；要馬上送按「現在送」。"));
+    return box;
+  }
+  pushLine(t, z, name, ln, named) {
+    const who = named ? `${name}：` : "";
+    if (ln.kind === "run") return this.working(t, z, `${who}${ln.text}`, ln.of > 0 ? ln.step - 1 : null, ln.of > 0 ? ln.of : null);
+    if (ln.kind === "stalled") return h_flex().gap(8).items_center()
+      .child(div().flex_1().min_w(0).text_size(z - 1.5).text_color(t.ansi1).child(`${who}${ln.text}`))
+      .child(btn(t, z, `push-retry-${name}`, "再試一次", { small: true, on: (cx) => this.sendNow(name, cx, true) }));
+    return div().text_size(z - 1.5).text_color(ln.ok ? t.done : t.ansi1).child(textBlock(`push-done-${name}`, `${who}${ln.text}`));
   }
 
   // + 新增: write a new one from scratch (a name, which source; kit new makes the file and the editor opens it),

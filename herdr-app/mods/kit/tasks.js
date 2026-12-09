@@ -656,6 +656,8 @@ export class TaskPart {
     if (newOne) { try { this.input.focus(); } catch {} return; }
     this.id = Number.isInteger(p.id) ? p.id : 0;
     this.load(cx);
+    // kit mod 1.105 (#253): read again every 5 s, as the panel's open card (agents.js loadTask)
+    cx.timer.every(5000, (cx) => { if (!this.reading) this.load(cx); });
   }
   // as the list has it (title, state), else enough to ask its machine
   task() {
@@ -664,9 +666,13 @@ export class TaskPart {
   }
   load(cx) {
     this.shown ??= { loading: true };
+    const seq = (this.seq = (this.seq ?? 0) + 1);
+    this.reading = true;
     cx.spawn(async (cx) => {
       const got = await showTask(this.task()).catch((e) => ({ error: String(e?.message ?? e) }));
-      this.shown = got.error ? { error: got.error } : { data: got };
+      if (seq !== this.seq) return;   // a newer read (the one after you said a line) wins
+      this.reading = false;
+      if (!(got.error && this.shown?.data)) this.shown = got.error ? { error: got.error } : { data: got };   // a read again that failed keeps the card
       cx.notify();
     });
   }

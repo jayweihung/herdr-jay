@@ -4789,6 +4789,199 @@ test("等你放行: what the commit hook blocked (ask.txt) is a card; 放行並�
   assert.match(render(v), /沒放行，mine 的改動還在這台，沒有送出/);
 });
 
+// ---------- kit mod 1.105 (#252): 現在送, kit push --status, kit push --auto (kit 0.32.33, kit api 1.62) ----------
+const MINE_SRC = { name: "mine", source: "/s/mine", dir: "/s/mine", push: "direct", changed: ["rules/a.md"] };
+const MINE_LIST = { ...TEAM_LIST, sources: [MINE_SRC], items: [{ kind: "rule", name: "a", status: "used", new: false, changed: true, source: "mine", description: "", path: "/s/mine/rules/a.md" }] };
+const SENT = { source: "mine", push: "direct", dry_run: false, files: ["rules/a.md"], sent: true };
+// a kit 0.32.33: kit push --status says st() (null: no record), kit push answers send(); every kit push's args kept
+function autoKit({ api = "1.62", list = MINE_LIST, st = () => null, send = () => SENT } = {}) {
+  const pushes = [];
+  fakeKit({ api, list, push: (a) => {
+    pushes.push(a);
+    if (a.includes("--status")) { const e = st(); return { code: 0, stdout: `${JSON.stringify({ pushes: e ? [e] : [] })}\n`, stderr: "" }; }
+    if (a.includes("--dry-run")) return { code: 0, stdout: `${JSON.stringify({ ...SENT, dry_run: true, sent: false })}\n`, stderr: "" };
+    const r = send();
+    return r && typeof r.code === "number" ? r : { code: 0, stdout: `${JSON.stringify(r)}\n`, stderr: "kit：已推到 one\n" };
+  } });
+  return pushes;
+}
+const pushEntry = (o = {}) => ({ source: "mine", dry_run: false, step: 2, of: 5, text: "跑 kit check", started: Date.now() - 12000, beat: Date.now() - 1000, pid: 4242, done: false, result: null, stalled: false, ...o });
+const sends = (pushes) => pushes.filter((a) => !a.includes("--status") && !a.includes("--dry-run"));
+test("kit push --status (kit mod 1.105, #252): a push under way (--auto's) shows kit's own step and seconds, read every 2 s by the timer (never while drawing); stalled: 好像卡住了 + 再試一次; done: 送出了 for 10 s and the list read again", async (M) => {
+  const { pushView, pushDoneText, pushFinished } = M.repo, now = 1e12;
+  assert.equal(pushView(pushEntry({ dry_run: true, beat: now, started: now }), null, now), null, "a dry run (the 送不出去 check) isn't shown");
+  assert.equal(pushView(pushEntry({ beat: now - 3600001 }), null, now), null, "an hour quiet: an old record");
+  assert.deepEqual(pushView(pushEntry({ done: true, beat: now - 11000, result: { sent: true } }), null, now), null, "done 10 s ago: gone");
+  assert.equal(pushView(pushEntry({ started: now - 60000, beat: now - 50000 }), { at: now - 1000, build: M.common.BUILD, done: null }, now).text, "開始送出 · 已 1 秒", "a record from before this press: not this push's");
+  assert.deepEqual([pushDoneText({ error: "沒網路" }), pushDoneText({ sent: true, pr_url: "https://g/p/7" }).text, pushDoneText({ sent: false }, "沒有要送的").text],
+    [{ ok: false, text: "沒送出：沒網路" }, "送出了，開了 PR：https://g/p/7（合併、kit sync 之後才回到這裡）", "沒有要送的"]);
+  assert.deepEqual(pushFinished([pushEntry({ started: 5 })], [pushEntry({ started: 5, done: true, beat: now })], now), ["mine"]);
+  assert.deepEqual(pushFinished([pushEntry({ started: 5, done: true, beat: now })], [pushEntry({ started: 5, done: true, beat: now })], now), [], "seen done before");
+  fresh(); let e = pushEntry();
+  const pushes = autoKit({ st: () => e }), status = () => pushes.filter((a) => a.includes("--status"));
+  const v = view(M, { role: "repo" }); await settle(); await tick(); await tick();
+  assert.deepEqual(status()[0], ["push", "--status", "--json"]);
+  let out = render(v);
+  assert.match(out, /mine：1 個改動，沒問題的會自動送出/); assert.match(out, /2\/5 跑 kit check · 已 1[23] 秒/);
+  assert.match(out, /送出中…/); assert.ok(!H.clicks["push-now-mine"], "being sent: 現在送 grey");
+  assert.ok(!("push" in H.clicks), "no 送出 → 確定送出"); assert.match(out, /10 分鐘沒再改的改動會自動送出/);
+  const n = H.calls.length; render(v); assert.equal(H.calls.length, n, "render asks nothing");
+  const k = status().length; await tick(); assert.equal(status().length, k, "not again within 2 s");
+  skew += 2000; await tick(); assert.equal(status().length, k + 1, "again after 2 s");
+  e = pushEntry({ stalled: true, beat: Date.now() - 50000 });
+  skew += 2000; await tick(); out = render(v);
+  assert.match(out, /好像卡住了（5\d 秒沒動靜）/); assert.ok(H.clicks["push-retry-mine"], "再試一次");
+  H.clicks["push-retry-mine"]({}, cx); await settle();
+  assert.deepEqual(sends(pushes), [["push", "--to", "mine", "--json"]], "再試一次: kit push again");
+  // --auto sent it: 送出了, the list read again, gone 10 s later
+  fresh(); e = pushEntry();
+  autoKit({ st: () => e });
+  const v2 = view(M, { role: "repo" }); await settle(); await tick(); await settle();
+  const lists = kitCalls("list").length;
+  e = pushEntry({ done: true, step: 5, text: "送出了", beat: Date.now(), result: { sent: true, pr_url: null, error: null } });
+  skew += 2000; await tick(); await tick();
+  assert.ok(kitCalls("list").length > lists, "sent by itself: the list read again");
+  assert.match(render(v2), /\n送出了/);
+  skew += 11000; await tick(); assert.doesNotMatch(render(v2), /\n送出了/, "gone after 10 s");
+});
+test("現在送 (kit mod 1.105, #252): one press is kit push --to <source> --json at once (no dry run, no 確定送出, no kit.busy); a double click sends once; 送出了 for 10 s; kit check stopping it: why in plain words, its lines red", async (M) => {
+  fresh(); let busyAt = "unset";
+  const pushes = autoKit({ send: () => { busyAt = H.store["kit.busy"] ?? null; return SENT; } });
+  const v = view(M, { role: "repo" }); await settle(); await tick(); await settle();
+  render(v); const press = H.clicks["push-now-mine"];
+  press({}, cx);
+  let out = render(v);
+  assert.match(out, /開始送出 · 已 0 秒/, "at once, before kit says anything"); assert.match(out, /送出中…/); assert.ok(!H.clicks["push-now-mine"]);
+  press({}, cx); await settle();
+  assert.deepEqual(sends(pushes), [["push", "--to", "mine", "--json"]], "once, no dry run first");
+  assert.equal(busyAt, null, "no kit.busy held while it sends");
+  assert.match(render(v), /\n送出了/);
+  skew += 11000; await tick(); assert.doesNotMatch(render(v), /\n送出了/, "gone after 10 s");
+  fresh();
+  autoKit({ send: () => ({ ...kitError("check_failed", "kit check 有問題，什麼都沒送（改好再 kit push）"), stderr: "kit check: rules/a.md:1: 有不該公開的字\nkit：kit check 有問題，什麼都沒送（改好再 kit push）\n" }) });
+  const w = view(M, { role: "repo" }); await settle(); await tick(); await settle();
+  render(w); H.clicks["push-now-mine"]({}, cx); await settle();
+  out = render(w);
+  assert.match(out, /沒送出：kit check 有問題，什麼都沒送/); assert.match(out, /有改動送不出去：kit check 擋下了/);
+  assert.match(out, /mine：1 個改動，kit check 擋下了，改好才會送出/); assert.match(out, /rules\/a\.md:1: 有不該公開的字/);
+});
+test("現在送 (kit mod 1.105): a kit older than 0.32.33 (kit api 1.61, no --status): 送出 → 確定送出 as before, kit push --status never asked", async (M) => {
+  fresh(); const pushes = autoKit({ api: "1.61" });
+  const v = view(M, { role: "repo" }); await settle(); await tick(); skew += 2000; await tick(); await settle();
+  const out = render(v);
+  assert.ok("push" in H.clicks && !("push-now-mine" in H.clicks)); assert.match(out, /按了會先列出要上傳的檔案/); assert.doesNotMatch(out, /沒問題的會自動送出/);
+  assert.equal(pushes.filter((a) => a.includes("--status")).length, 0);
+  H.clicks.push({}, cx); await settle(); assert.match(render(v), /送出前看一下/);
+});
+test("放行並送出 (kit mod 1.105, kit api 1.62): one press approves as before (that content in allow.txt, kit pending done) and sends in the same go, 現在送's way (no kit.busy while it sends, its line)", async (M) => {
+  const b1 = "a".repeat(40), ask = `/s/mine\t${b1}\tskills/x/run\tfile mode 100755 not allowed\n`;
+  fresh(); let busyAt = "unset";
+  const pushes = autoKit({ list: { ...TEAM_LIST, sources: [{ ...MINE_SRC, changed: ["skills/x/run"] }], items: [] }, send: () => { busyAt = H.store["kit.busy"] ?? null; return SENT; } });
+  H.files = { "/Users/amy/.config/agentkit-dev/ask.txt": ask };
+  const v = view(M, { role: "repo" }); await settle(); await tick(); await settle();
+  assert.match(render(v), /等你放行：mine 送出被擋，1 個檔案/);
+  H.clicks["allow-yes-mine"]({}, cx); await settle(); await settle();
+  assert.equal(H.files["/Users/amy/.config/agentkit-dev/allow.txt"], `${b1} skills/x/run\n`, "approved as before");
+  assert.deepEqual(kitCalls("pending").map((c) => c.argv.slice(1)), [["pending", "done", "allow-mine"]]);
+  assert.deepEqual(sends(pushes), [["push", "--to", "mine", "--json"]], "sent in the same press");
+  assert.equal(busyAt, null, "the send holds no kit.busy");
+  const out = render(v);
+  assert.match(out, /已放行，mine 已推上去/); assert.match(out, /\n送出了/); assert.doesNotMatch(out, /等你放行：mine/);
+});
+
+// ---------- kit mod 1.105 (#253): leftovers of the interaction review ----------
+test("卡片清單 (kit mod 1.105, #253): a row's pill says 在做 only while that act's cell really works on it now (1.104's dots), else 已接 / 忙別的; the others as before; 辦公室's table too", async (M) => {
+  fresh(); fakeKit({ api: "1.61" });
+  const now = Date.now(), MIN = 60000;
+  const task = (acts, o = {}) => ({ id: 7, title: "改字大小", channel: "herdr", state: "doing", agents: [], tabs: ["t2"], since: now, at: now, private: false, acts, ...o });
+  const doing = (ago) => ({ k: 1, text: "改字", agent: "t2", now: { state: "doing", who: "t2", since: now - 60 * MIN, last: { at: now - ago * MIN, who: "t2", text: "推了" } } });
+  const rows = (tasks, machine = null) => [{ key: machine ? `m:${machine}` : "here", machine, here: !machine, state: "ok", api: "1.61", hasStatus: true, pending: [], tasks: M.machines.tasksOf(tasks) }];
+  const pill = (t, machine) => M.machines.taskRows(rows([t], machine))[0].pill;
+  H.agents = [{ address: "t2", status: "working" }];
+  assert.deepEqual(pill(task([doing(3)])), { text: "在做", tone: "run" }, "its cell at it now");
+  H.agents[0].status = "idle"; assert.deepEqual(pill(task([doing(3)])), { text: "已接", tone: "wait", move: true });
+  H.agents[0].status = "working"; assert.deepEqual(pill(task([doing(30)])), { text: "忙別的", tone: "wait", move: true }, "working, nothing here for 30 minutes");
+  H.agents = []; assert.equal(pill(task([doing(3)])).text, "已接", "not in Herdr's list: never 在做");
+  H.agents = [{ address: "srv/t2", status: "working" }]; assert.equal(pill(task([doing(3)]), "srv").text, "在做", "another machine's cell, by its address there");
+  assert.deepEqual(pill(task([{ k: 1, text: "a", agent: "t2", now: { state: "idle", who: "t2", since: now } }])), { text: "還沒動", tone: "wait" }, "no act in the doing: as before");
+  assert.deepEqual(pill(task([doing(3)], { stuck_you: true })), { text: "等你", tone: "you" });
+  assert.deepEqual(M.machines.tasksOf([task([doing(3)])])[0].pill, { text: "在做", tone: "run" }, "kit's read alone (no Herdr word yet): as before");
+  // the list rows (tasks.js pillEl) and 辦公室's table read it
+  H.agents = [{ address: "t2", status: "idle" }];
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: rows([task([doing(3)])]) };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const w = view(M, { role: "office", page: "tasks" }); await settle();
+  let out = render(w); assert.match(out, /改字大小\n#herdr\n已接\n/); assert.doesNotMatch(out, /#herdr\n在做\n0\/1/);
+  H.agents[0].status = "working"; out = render(w); assert.match(out, /改字大小\n#herdr\n在做\n0\/1/);
+  await w.close(cx); H.agents = null;
+});
+test("頻道開著卡 (kit mod 1.105, #253): the box can talk in the channel too (對 #N / 對頻道, the card first each time); narrow, the 討論串 side has the × too", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), base = H.answer, said = [];
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "channel" && a[1] === "show") return { code: 0, stdout: "[]", stderr: "" };
+    if ((a[0] === "channel" || a[0] === "task") && a[1] === "say") { said.push(a.slice(0, 3)); return { code: 0, stdout: JSON.stringify({ channel: "herdr", id: 4, lead: "ci", sent: true }), stderr: "" }; }
+    return base(argv, on); };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending: [],
+    tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false, acts: [{ k: 1, text: "a" }] }]),
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["ci"], configured: true, lead: "ci", lead_tab: "t7" }]) }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
+  const w = view(M, { role: "office", page: "channel" }); await settle();
+  render(w); assert.ok(!H.ids.includes("kit-office-say-chan"), "no card open: no switch");
+  const x = M.machines.taskRows(H.store["kit.machines.v1"].rows)[0];
+  w.part.openTask(x, cx); await settle(); w.part.width = 1500;
+  let out = render(w);
+  assert.match(out, /對 #5\n對頻道/); assert.equal(w.part.sayPh, "在 #5 上說一句…", "the card first");
+  w.part.say.set_value("卡上的"); H.clicks["kit-office-send-line"]({}, cx); await settle();
+  H.clicks["kit-office-say-chan"]({}, cx); render(w);
+  assert.match(w.part.sayPh, /^在 #herdr 問一句/); assert.ok(H.ids.includes("kit-office-card-col"), "the card stays open");
+  w.part.say.set_value("頻道的"); H.clicks["kit-office-send-line"]({}, cx); await settle();
+  assert.deepEqual(said, [["task", "say", "5"], ["channel", "say", "herdr"]]);
+  H.clicks["kit-office-say-card"]({}, cx); assert.equal(w.part.sayPh, "在 #5 上說一句…");
+  H.clicks["kit-office-say-chan"]({}, cx); w.part.closeCard(cx); w.part.openTask(x, cx); await settle();
+  assert.equal(w.part.sayPh, "在 #5 上說一句…", "opened again: the card first");
+  // narrow: the 討論串 (here 對話) side has the × too
+  w.part.width = 800; render(w); assert.ok(!H.ids.includes("kit-office-talk-close"), "the card's side: its own ×");
+  H.clicks["kit-office-show-talk"]({}, cx); render(w);
+  assert.ok(!H.ids.includes("kit-office-card-col") && H.ids.includes("kit-office-talk-close"));
+  H.clicks["kit-office-talk-close"]({}, cx);
+  assert.equal(w.part.taskOpen, null); assert.match(w.part.sayPh, /^在 #herdr 問一句/);
+  await w.close(cx);
+});
+test("收回 (kit mod 1.105, #253): kit pending undo takes no kit.busy (a sync running doesn't hold it), the question's own marker as 1.103's answers: 送出中… and once on a double click", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const base = H.answer, ran = []; let release;
+  const hold = new Promise((r) => { release = r; });
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "pending" && a[1] === "undo") { ran.push([on, a]); return hold.then(() => ({ code: 0, stdout: "{}", stderr: "" })); }
+    return base(argv, on); };
+  H.store["kit.busy"] = { label: "同步", at: Date.now(), ttl: 600000, id: "sync", build: M.common.BUILD };
+  const u = { id: "up", host: "srv", until: Date.now() + 10000, text: "好" }, owner = {};
+  M.agents.undoAnswer(owner, u, cx); M.agents.undoAnswer(owner, u, cx);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(ran, [["srv", ["pending", "undo", "up", "--from", "desktop", "--json"]]], "sent once, behind no sync");
+  assert.equal(M.common.answeringNow(u), "收回", "its own marker while it goes");
+  assert.equal(H.store["kit.busy"].id, "sync", "the sync's lock untouched");
+  release(); await settle();
+  assert.equal(M.common.answeringNow(u), null); assert.match(H.store["kit.agents.msg"].text, /收回了「好」/);
+  H.store["kit.busy"] = null;
+});
+test("卡片視窗 (kit mod 1.105, #253): the card's own window (from a pane header's chip) reads the card again every 5 s, as the panel does; a read that fails keeps the card", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const base = H.answer; let title = "第一版", fail = false;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") return fail ? { code: 1, stdout: JSON.stringify({ error: { code: "error", message: "壞了" } }), stderr: "" } : { code: 0, stdout: JSON.stringify({ id: 3, title, state: "doing", thread: [], acts: [] }), stderr: "" };
+    return base(argv, on); };
+  const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await settle();
+  assert.match(render(w), /第一版/);
+  assert.ok(timers.some((f) => f.ms === 5000), "a 5 s timer");
+  title = "第二版"; await tick();
+  assert.match(render(w), /第二版/, "read again");
+  fail = true; await tick();
+  assert.match(render(w), /第二版/, "a failed read again keeps it");
+});
+
 // ---------- an agent in a space (place.js, agents.js): kit open in a new tab there (kit 0.17.0 there) ----------
 const AGENTS = { kit: "0.5.0", tools: ["claude", "codex"], available: {}, agents: [{ name: "reviewer", description: "看 PR", rules: [], skills: [], mcp: [], source: "team", path: "/s/agents/reviewer.md" }] };
 const OPEN_ARGV = (agent = "reviewer", tool = "claude") => ["kit", "open", tool, "--agent", agent, "--tab-env", "HC_TERMINAL_ID", ...(tool === "codex" ? ["--", "--no-daemon"] : [])];
@@ -5709,15 +5902,26 @@ async function realRepo(M, exe, home, env) {
   assert.ok(!d.error, d.error);
   assert.deepEqual(d.dirty.map(({ sig, ...x }) => x), [{ name: "mine", push: "direct", items: 1, agents: 0 }]);
   assert.deepEqual(d.items.filter((i) => i.changed).map((i) => [i.name, i.rel]), [["hello", "rules/hello.md"]]);
-  render(v); H.clicks.push({}, cx); await settle();
-  assert.match(render(v), /rules\/hello\.md/);
-  H.clicks["push-mine"]({}, cx); await settle();
-  const msg = H.store["kit.msg.repo"];
-  assert.equal(msg.ok, true, msg.text);
+  // kit api 1.62 (kit mod 1.105): 現在送 sends at once, its steps read from kit push --status; older: 送出 → 確定送出
+  const auto = M.common.apiAtLeast(null, 62);
+  if (auto) {
+    assert.match(render(v), /mine：1 個改動，沒問題的會自動送出/);
+    H.clicks["push-now-mine"]({}, cx); await settle();
+    assert.equal(H.store["kit.pushNow.v1"].mine.done.ok, true, H.store["kit.pushNow.v1"].mine.done.text);
+    skew += 2000; await tick();
+    const st = H.store["kit.pushStatus.v1"].list.find((e) => e.source === "mine");
+    assert.deepEqual([st.done, st.result.sent, st.text], [true, true, "送出了"], "kit push --status says how it ended");
+  } else {
+    render(v); H.clicks.push({}, cx); await settle();
+    assert.match(render(v), /rules\/hello\.md/);
+    H.clicks["push-mine"]({}, cx); await settle();
+    const msg = H.store["kit.msg.repo"];
+    assert.equal(msg.ok, true, msg.text);
+  }
   assert.match(git(remote, "log", "--format=%s", "-1", "main"), /^kit: update rule:hello/);
   await tick();
   assert.deepEqual(H.store["kit.data.v2"].dirty, [], "nothing unsent after 送出");
-  return "; a source of its own: listed as unsent, sent by 送出 → 確定送出";
+  return auto ? "; a source of its own: listed as unsent, sent by 現在送 (kit push --status read)" : "; a source of its own: listed as unsent, sent by 送出 → 確定送出";
 }
 
 // ---------- kit 0.17 (api 1.22): each tab its own copy (kit open --tab, kit tab) ----------

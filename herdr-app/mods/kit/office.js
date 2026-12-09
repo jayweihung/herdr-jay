@@ -130,6 +130,10 @@ export function goView(v) {
 }
 const NONE = "還沒分";
 const IDLE = 10 * 60000;   // kit mod 1.108: 首頁 back to the overview after this long untouched
+// kit mod 1.109 (#253): your last answer on each card ("<host>|<task>" -> its words), whichever copy you pressed it in:
+// a card kit closes after it says 你驗收通過 when that was 通過
+const lastOn = new Map();
+const SAID = 4000, NEXT = 20000;   // 答好了 shows 4 s; 還有 N 件等你 › 帶我走 stays till 20 s
 const MINE_F = [[null, "全部"], ["q", "等你答"], ["you", "輪到你"], ["reply", "回你"], ["ci", "CI"], ["stuck", "卡住"]];   // 找我的's filter
 // 等你答 (a question with choices to press) vs 輪到你 (要你做: words to type, steps, 做好了, a signature), as the phone app
 // splits them (0.0.187); each its own filter on 找我的 (kit mod 1.102)
@@ -394,6 +398,7 @@ export class Office extends Agents {
     const vk = JSON.stringify(viewOf(this.kind));
     if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); if (this.kind === "home") this.closeCard(cx); cx.notify(); } this.viewKey = vk; }
     this.cardGone(cx);
+    this.afterStep(cx);
     if (this.kind === "home") this.homeAgain(cx);
     if (this.kind === "mine") this.typeBoxes(cx);
     this.sayBox(cx);
@@ -502,6 +507,42 @@ export class Office extends Agents {
     try { this.keys?.focus(); } catch {}
   }
   openTask(x, cx) { if (this.taskOpen !== x.key) this.toggleTask(x, cx); }
+  // kit mod 1.109 (#253 站長 answered 通過 on an open card, then nothing told him what came of it or what was next): an
+  // answer pressed here (a card, 找我的, 首頁's 最久的題目) is remembered with where; afterStep follows it
+  answer(p, text, cx) {
+    if (p.task != null) lastOn.set(`${p.host ?? ""}|${p.task}`, text);
+    this.after = { key: askKey(p), p, card: this.taskOpen ?? null, home: this.kind === "home" && Boolean(this.taskOpen), view: JSON.stringify(viewOf(this.kind)), pressAt: Date.now(), at: null };
+    this.afterNow = null;
+    super.answer(p, text, cx);
+  }
+  // on the timer, not while drawing: once kit took it (common.js ANSWERED), afterNow says 答好了 (and kit's 按了之後) for
+  // 4 s, with the next step: 還有 N 件等你 › 帶我走 (opened on the next one; stays till 20 s), or 沒有要你做的了 ✓ (and a
+  // card opened on 首頁 goes back to the overview at 4 s). Not taken: dropped (kit's red words say why); another page
+  // or card: dropped
+  afterStep(cx) {
+    const a = this.after, now = Date.now();
+    if (!a || a.over) return;
+    if (JSON.stringify(viewOf(this.kind)) !== a.view || (this.taskOpen && this.taskOpen !== a.card)) { this.after = null; this.afterNow = null; cx.notify(); return; }
+    if (!a.at) {
+      const got = answeredNow(now).get(a.key);
+      if (!got) { if (answeringNow(a.p) == null) { this.after = null; cx.notify(); } return; }
+      a.at = now; a.text = got.text;
+    }
+    const asks = guideOrder(pendingRows(machinesData()?.rows).filter((p) => !p.fyi)), said = now - a.at < SAID;
+    const next = said || (asks.length && now - a.at < NEXT) ? { said, text: a.text, then: a.p.then ?? null, left: asks.length, next: asks[0] ? askKey(asks[0]) : null, card: a.card } : null;
+    if (!next) { a.over = true; if (a.home && !asks.length && this.taskOpen === a.card) this.closeCard(cx); }
+    if (JSON.stringify(next) !== JSON.stringify(this.afterNow)) { this.afterNow = next; cx.notify(); }
+  }
+  // the block afterStep made: on the card it was pressed on (its body's top), or 首頁 / 找我的 once no card is open
+  afterBox(t, S, card = null) {
+    const a = this.afterNow;
+    if (!a || (card != null && a.card !== card)) return null;   // a page draws its list only with no card open
+    return v_flex().id("kit-office-after").mx(S.pad).mt(8).px(12).py(8).gap(6).rounded(8).bg(T(t, 0.06)).text_size(S.small)
+      .when(a.said, (el) => el.child(h_flex().gap(8).items_center().child(dotEl(t.done)).child(div().flex_1().min_w(0).font_semibold().child(`答好了：${a.text}`))))
+      .when(a.said && Boolean(a.then), (el) => el.child(div().pl(16).text_color(t.muted).child(`按了之後：${a.then}`)))
+      .child(a.left ? h_flex().child(btn(t, S.small, "kit-office-after-guide", `還有 ${a.left} 件等你 › 帶我走`, { small: true, kind: "primary", on: () => openGuide(a.next) }))
+        : div().id("kit-office-after-none").pl(16).text_color(t.done).child("沒有要你做的了 ✓"));
+  }
   closeCard(cx) { if (this.taskOpen) { this.taskOpen = null; this.sayTo = null; setShared(OPEN, null); this.sayBox(cx); try { this.keys?.focus(); } catch {} cx.notify(); } }
 
   // the box at the bottom: 首頁 / 任務 hand the line to the supervisor; a channel asks it there (kit channel say, its lead
@@ -547,7 +588,9 @@ export class Office extends Agents {
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
       .on_mouse_move(() => { this.touchedAt = Date.now(); })   // kit mod 1.108: 首頁's card stays while you are here
       .on_key_down((e, cx) => { this.touchedAt = Date.now(); if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } });
-    const head = (el) => el.child(this.topBar(t, S, D, v)).when(["任務", "回答", "收回", "知道了"].includes(msg?.label), (e2) => e2.child(this.message(t, z, msg)));
+    // kit mod 1.109: an answer pressed here is said where it was pressed (afterBox), not again at the top
+    const mine = msg?.label === "回答" && msg.ok !== false && this.after && msg.at >= this.after.pressAt && msg.at - this.after.pressAt < 130000;
+    const head = (el) => el.child(this.topBar(t, S, D, v)).when(["任務", "回答", "收回", "知道了"].includes(msg?.label) && !mine, (e2) => e2.child(this.message(t, z, msg)));
     const scroll = (id, inner) => v_flex().id(id).flex_1().min_h(0).overflow_y_scrollbar().child(inner);
     if (!split) return root.child(h_flex().flex_1().min_h(0).items_start()
       .child(head(v_flex().flex_1().h_full().min_w(0)).child(scroll("kit-office-body", page())).child(this.composer(t, S, v)))
@@ -968,6 +1011,8 @@ export class Office extends Agents {
     const box = v_flex().pb(16);
     // the first read of every machine isn't done: its zeros would say nothing waits, so say it is reading instead
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
+    const after = this.afterBox(t, S);
+    if (after) box.child(after);
     this.oldAsks(t, S, D, box);
     box.child(this.tiles(t, S, D));
     this.nowBox(t, S, D, box);
@@ -989,7 +1034,10 @@ export class Office extends Agents {
     const box = v_flex().pb(16), f = MINE_F.some(([k]) => k === v.f) ? v.f : null, show = (k) => f == null || f === k;
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
     // kit mod 1.106 (#256): one at a time, the most urgent first
-    if (D.asks.length) box.child(h_flex().px(S.pad).pt(12).child(btn(t, S.body, "kit-office-guide", `帶我走（${D.asks.length}）`, { roomy: true, kind: "primary", on: () => openGuide() })));
+    // kit mod 1.109: just answered here: 答好了 and its next step in its place (one 帶我走, not two)
+    const after = this.afterBox(t, S);
+    if (after) box.child(after);
+    else if (D.asks.length) box.child(h_flex().px(S.pad).pt(12).child(btn(t, S.body, "kit-office-guide", `帶我走（${D.asks.length}）`, { roomy: true, kind: "primary", on: () => openGuide() })));
     box.child(h_flex().px(S.pad).pt(12).gap(8).flex_wrap().items_center().children(MINE_F.map(([k, label]) => {
       const on = f === k;
       return h_flex().id(`kit-mine-f-${k ?? "all"}`).h(28).px(12).flex_none().items_center().rounded(8).border_1().border_color(on ? T(t, 0.32) : T(t, 0.16))
@@ -1338,7 +1386,9 @@ export class Office extends Agents {
           .child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.muted)
             .child(dotEl(color)).child(div().flex_none().child(words))
             .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
-          .when(gone, (el) => el.child(div().id("kit-office-card-gone").text_size(S.small).font_semibold().text_color(t.done).child(`這張已經收了，馬上回到${PAGES[this.kind]}`)))
+          // kit mod 1.109 (#253): your last answer on it was 通過 (an acceptance), so that is why it closed
+          .when(gone, (el) => el.child(div().id("kit-office-card-gone").text_size(S.small).font_semibold().text_color(t.done)
+            .child(`${lastOn.get(`${x.host ?? ""}|${x.id}`) === "通過" ? "你驗收通過，這張收了" : "這張已經收了"}，馬上回到${PAGES[this.kind]}`)))
           .when(acts.length > 0, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
             .child(div().flex_1().h(4).rounded(2).overflow_hidden().bg(T(t, 0.08)).child(div().h_full().rounded(2).bg(t.done).w(`${Math.round((done / acts.length) * 100)}%`)))
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${acts.length} 做完`))
@@ -1347,6 +1397,7 @@ export class Office extends Agents {
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(T(t, 0.06)).text_color(t.foreground)).tooltip("關掉（Esc）")
           .on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("×")))
       .child(div().id("kit-office-card").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(this.afterBox(t, S, x.key) ?? div())
         .child(cardView(t, z, x, shown, null, null, D.now,   // no box of its own: the bar at the bottom says on it (kit mod 1.103)
           { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk })));
   }

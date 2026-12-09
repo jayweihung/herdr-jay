@@ -2414,11 +2414,14 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   H.calls = [];
   render(wm); H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending").filter((c) => c.argv.includes("answer")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "升"]]]);
-  out = render(wm);
-  assert.match(out, /已回答：升/); assert.match(out, /已回：升 · up 要上嗎/, "what you answered stays a moment, saying so"); assert.doesNotMatch(out, /up 要上嗎\n5 分鐘前/, "not as a question");
-  assert.ok(ids(wm).includes("kit-office-msg"), "kit's words: one quiet line (kit mod 1.47)");
+  await tick(); out = render(wm);
+  assert.match(out, /答好了：升/); assert.match(out, /已回：升 · up 要上嗎/, "what you answered stays a moment, saying so"); assert.doesNotMatch(out, /up 要上嗎\n5 分鐘前/, "not as a question");
+  assert.ok(!ids(wm).includes("kit-office-msg"), "kit mod 1.109: your own answer is said where you pressed it, not again at the top");
+  H.store["kit.agents.msg"] = { ...H.store["kit.agents.msg"], ok: true, label: "任務", text: "交給主管了", at: Date.now() };
+  assert.ok(ids(wm).includes("kit-office-msg"), "kit's other words: one quiet line (kit mod 1.47)");
   H.store["kit.agents.msg"] = { ...H.store["kit.agents.msg"], at: Date.now() - 9000 }; assert.ok(!ids(wm).includes("kit-office-msg"), "a good one goes after 8 s");
   H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了（打 kit pending 看有哪些）", at: Date.now() - 5000 };
+  wm.part.viewAt = Date.now() - 6000;   // the filter pressed above, before it (the tick above saw it only now)
   out = render(wm); assert.match(out, /沒做成：kit 壞了/, "a failure stays a while, said so"); assert.doesNotMatch(out, /打 kit/, "kit's terminal hint left out (kit mod 1.98)");
   H.store["kit.agents.msg"].at = Date.now() - 11000; assert.ok(!ids(wm).includes("kit-office-msg"), "a failure goes after 10 s (kit mod 1.98: one stayed for hours)");
   H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() }; assert.ok(ids(wm).includes("kit-office-msg"));
@@ -2544,7 +2547,9 @@ test("kit mod 1.100 (#247): a press shows at once (送出中…, the others grey
   assert.equal(H.store["kit.busy"] ?? null, null, "kit mod 1.103: an answer takes no kit.busy (a kit sync doesn't hold it up)");
   assert.ok(kitCalls("status").length > 0, "the read after it started and still waits");
   out = render(wm);
-  assert.ok(!H.clicks["kit-graph-answer-up-0"], "answered: gone before the read after it"); assert.match(out, /已回：通過 · /); assert.match(out, /已回答：通過/);
+  assert.ok(!H.clicks["kit-graph-answer-up-0"], "answered: gone before the read after it"); assert.match(out, /已回：通過 · /);
+  for (const f of [...timers]) f(cx);   // the 400 ms tick (not settle: the read after it is held)
+  out = render(wm); assert.match(out, /答好了：通過/); assert.doesNotMatch(out, /已回答：通過/, "kit mod 1.109: said where pressed, not twice");
   assert.doesNotMatch(out, /送出中…/);
   release(); hold = null; await settle();
   assert.ok(!H.clicks["kit-graph-answer-up-0"], "kit's read still lists it (not caught up): stays gone");
@@ -6397,6 +6402,77 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   M.tasks.backToCard();
   assert.equal(H.store["kit.office.open"].id, 240); assert.ok(H.store["kit.office.open"].at > 0); assert.deepEqual(H.runs, [["tab.select", { id: "th" }]]);
   await tick(); assert.equal(wh.part.taskOpen, "here#240", "the card on 首頁 again");
+});
+
+// ---------- kit mod 1.109 (#253): after an answer, 答好了 where it was pressed and the next step ----------
+test("kit mod 1.109 (#253): an answer says 答好了 (and 按了之後) where it was pressed for 4 s, then 還有 N 件等你 › 帶我走 on the next one, or 沒有要你做的了 ✓ (a card from 首頁: back to the overview); 你驗收通過，這張收了", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), MIN = 60000, base = H.answer;
+  let state = "doing";
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "pending" && a[1] === "answer") return { code: 0, stdout: JSON.stringify({ id: a[2], answer: a.at(-1), sent: true }), stderr: "" };
+    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ id: Number(a[2]), title: "字大小", state, acts: [{ k: 1, text: "a", done: false }], meets: [], thread: [] }), stderr: "" };
+    return base(argv, on); };
+  const acc = { kind: "owner", id: "acc", what: "驗收：字大小", task: 7, since: now - 50 * MIN, machine: "srv", choices: ["通過", "要改"], then: "這張卡收掉" };
+  const other = { kind: "owner", id: "q2", what: "要你同意：升 kit", since: now - 5 * MIN, machine: "srv", choices: ["好", "不要"] };
+  const put = (pending) => { H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending,
+    tasks: M.machines.tasksOf([{ id: 7, title: "字大小", channel: "herdr", state: "review", agents: [], tabs: [], since: now, at: now, private: false, acts: [{ k: 1, text: "a" }] }]) },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }] }; };
+  put([acc, other]);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const card = () => M.machines.taskRows(H.store["kit.machines.v1"].rows).find((x) => x.id === 7);
+  // 1. on a card opened on 首頁, another one waiting: 答好了：通過, kit's 按了之後, 還有 1 件等你 › 帶我走 at once
+  const w = view(M, { role: "office" }); await settle(); await tick();
+  w.part.openTask(card(), cx); await settle(); render(w);
+  H.clicks["kit-graph-answer-acc-0"]({}, cx); await settle(); await tick();
+  let out = render(w);
+  assert.match(out, /答好了：通過/); assert.match(out, /按了之後：這張卡收掉/); assert.match(out, /還有 1 件等你 › 帶我走/);
+  assert.ok(H.ids.indexOf("kit-office-card-col") < H.ids.indexOf("kit-office-after"), "on the card, where it was pressed");
+  assert.ok(!H.ids.includes("kit-office-msg"), "not said again at the top");
+  H.overlays = []; H.clicks["kit-office-after-guide"]({}, cx);
+  assert.equal(H.store["kit.guide.go"].key, "srv|q2", "帶我走 on the next one"); assert.equal(H.overlays.at(-1)?.props?.role, "guide");
+  // 4 s on: the words go, the next step stays; 20 s: all gone; the card stays (one still waits)
+  w.part.after.at -= 4100; await tick(); out = render(w);
+  assert.doesNotMatch(out, /答好了|按了之後/); assert.match(out, /還有 1 件等你 › 帶我走/); assert.equal(w.part.taskOpen, "m:srv#7");
+  w.part.after.at -= 16000; await tick(); out = render(w);
+  assert.ok(!H.ids.includes("kit-office-after"), "20 s: gone"); assert.equal(w.part.taskOpen, "m:srv#7");
+  // 2. none left: 沒有要你做的了 ✓, and 4 s later 首頁's overview again
+  H.store["kit.answered"] = {}; put([acc]); render(w);
+  H.clicks["kit-graph-answer-acc-0"]({}, cx); await settle(); await tick(); out = render(w);
+  assert.match(out, /答好了：通過/); assert.match(out, /沒有要你做的了 ✓/); assert.doesNotMatch(out, /件等你/);
+  w.part.after.at -= 3000; await tick(); assert.equal(w.part.taskOpen, "m:srv#7", "not before 4 s");
+  w.part.after.at -= 1100; await tick(); out = render(w);
+  assert.equal(w.part.taskOpen, null, "back to 首頁"); assert.match(out, /主管早報/); assert.doesNotMatch(out, /沒有要你做的了/, "the words gone with it");
+  // 3. 首頁's 最久的題目: the block above them, on 首頁; another card opened meanwhile drops it
+  H.store["kit.answered"] = {}; put([acc, other]); render(w);
+  H.clicks["kit-graph-answer-q2-0"]({}, cx); await settle(); await tick(); out = render(w);
+  assert.match(out, /答好了：好/); assert.match(out, /還有 1 件等你 › 帶我走/); assert.ok(out.indexOf("答好了：好") < out.indexOf("最久的題目"), "above the questions");
+  w.part.openTask(card(), cx); await tick(); assert.equal(w.part.after, null, "another card: dropped");
+  // 4. 找我的: in place of 帶我走（N） (one, not two), none left there too
+  H.store["kit.answered"] = {}; put([acc, other]); w.part.closeCard(cx);
+  const wm = view(M, { role: "office", page: "mine" }); await settle(); await tick();
+  assert.match(render(wm), /帶我走（2）/);
+  H.clicks["kit-graph-answer-q2-1"]({}, cx); await settle(); await tick(); out = render(wm);
+  assert.match(out, /答好了：不要/); assert.match(out, /還有 1 件等你 › 帶我走/); assert.doesNotMatch(out, /帶我走（/);
+  // not taken by kit: no 答好了, kit's red words
+  H.store["kit.answered"] = {}; const plain = H.answer;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1); return a[0] === "pending" && a[1] === "answer" ? kitError("busy", "kit 在忙") : plain(argv, on); };
+  render(wm); H.clicks["kit-graph-answer-q2-0"]({}, cx); await settle(); await tick(); out = render(wm);
+  assert.doesNotMatch(out, /答好了/); assert.match(out, /沒做成：kit 在忙/); assert.equal(wm.part.after, null);
+  H.answer = plain; await wm.close(cx);
+  // 5. kit closes the card after your 通過: 你驗收通過，這張收了 (another answer, or none: 這張已經收了 as 1.108)
+  H.store["kit.answered"] = {}; put([acc, other]);
+  const wk = view(M, { role: "office", page: "tasks" }); await settle(); await tick();
+  wk.part.openTask(card(), cx); await settle(); render(wk);
+  H.clicks["kit-graph-answer-acc-0"]({}, cx); await settle();
+  state = "done"; await tick(); await tick();
+  assert.match(render(wk), /你驗收通過，這張收了，馬上回到卡片/);
+  wk.part.gone.at -= 3100; await tick(); assert.equal(wk.part.taskOpen, null);
+  state = "doing"; H.store["kit.answered"] = {}; wk.part.openTask(card(), cx); await settle(); render(wk);
+  H.clicks["kit-graph-answer-acc-1"]({}, cx); await settle();
+  state = "done"; await tick(); await tick();
+  out = render(wk); assert.match(out, /這張已經收了，馬上回到卡片/); assert.doesNotMatch(out, /你驗收通過/, "要改 was the last answer");
+  await wk.close(cx); await w.close(cx);
 });
 
 // ---------- run ----------

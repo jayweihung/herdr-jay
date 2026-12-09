@@ -94,10 +94,66 @@ export function checkLine(source, bad) {
   return `${source} 有改動送不出去${first ? `（${first}${b.length > 2 ? ` 等 ${b.length} 樣` : ""}）` : ""}`;
 }
 export const fs = () => Number(settings().ui_font_size) || 13;
-// 辦公室's sizes, all from here (kit mod 1.46's spec, from the UI size z = 13): meta 12 only for numbers and ids (Chinese
-// at 12 is too small on Windows), small 13 for Chinese labels and buttons, body 15 (jay finds smaller hard to read),
-// title 17, num 22 (the big number of a tile, as qt-app's index card); rows 32, table lines 36, all on a 4px grid
-export const sizes = (z = fs()) => ({ meta: z - 1, small: z, body: z + 2, title: z + 4, num: z + 9, row: 32, line: 36, avatar: 28, face: 20, icon: 16, pad: 16 });
+// 辦公室's sizes, all from here (kit mod 1.46's spec, from the UI size z = 13): meta 12 for times, numbers and ids, small 13
+// for Chinese labels and buttons, name 14 for a list row's name (kit mod 1.112), body 15 for what is read (jay finds
+// smaller hard to read), title 17, num 22; rows 32, table lines 36, all on a 4px grid
+export const sizes = (z = fs()) => ({ meta: z - 1, small: z, name: z + 1, body: z + 2, title: z + 4, num: z + 9, row: 32, line: 36, avatar: 28, face: 20, icon: 16, pad: 16 });
+
+// ---------- kit mod 1.112 (#265 站長: the office looked plain next to the CI panel): that panel's look ----------
+// Layers are a grey band and real lines, not the text color at a few %: Herdr's theme names (border, chrome, selected,
+// hover, raised), so light and dark themes both read. S: sizes()
+// a section's head: a chrome band across, a line under it; its name and count, what it is about (muted) after them;
+// toggle: ▸ / ▾ in front and the band folds it
+export function band(t, S, id, label, { n = null, note = null, color = null, open = true, toggle = null } = {}) {
+  return h_flex().id(id).flex_none().px(14).py(7).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+    .text_size(S.small).font_semibold().text_color(color ?? t.muted)
+    .when(Boolean(toggle), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click(toggle).child(div().w(10).flex_none().child(open ? "▾" : "▸")))
+    .child(div().flex_none().child(label))
+    .when(n != null, (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).child(String(n))))
+    .child(note == null ? div().flex_1() : typeof note === "string" ? div().flex_1().min_w(0).truncate().font_normal().text_color(t.muted).child(note) : h_flex().flex_1().min_w(0).justify_end().font_normal().child(note));
+}
+// a list row: a 14 wide column for its mark (✓ ○ ● a spinner), its name, grey words on the right (n/m · who · when);
+// sub: a second line under the name; on: the open one (selected); click: the row opens it
+export function listRow(t, S, id, { mark = null, name, right = null, sub = null, on = false, click = null }) {
+  const grey = (x) => (typeof x === "string" ? div().flex_none().text_size(S.meta).text_color(t.muted).child(x) : x);
+  return v_flex().id(id).flex_none().px(14).py(5).gap(2).border_b(1).border_color(t.border)
+    .when(on, (el) => el.bg(t.selected))
+    .when(Boolean(click), (el) => el.cursor_pointer().hover((st) => st.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
+    .child(h_flex().min_w(0).gap(8).items_center()
+      .child(h_flex().w(14).flex_none().justify_center().child(mark ?? ""))
+      .child(typeof name === "string" ? div().flex_1().min_w(0).truncate().text_size(S.name).child(name) : name)
+      .when(right != null, (el) => el.child(grey(right))))
+    .when(sub != null, (el) => el.child(typeof sub === "string" ? div().pl(22).min_w(0).truncate().text_size(S.small).text_color(t.muted).child(sub) : div().pl(22).min_w(0).child(sub)));
+}
+// a filter or a count to press: a pill (rounded 13); on: picked (selected); dot: a 7px dot in front (its color)
+export function chip(t, S, id, label, { on = false, dot = null, mark = null, n = null, click }) {
+  return h_flex().id(id).flex_none().h(26).px(12).gap(6).items_center().rounded(13).border_1().cursor_pointer()
+    .bg(on ? t.selected : t.background).border_color(on ? t.selected : t.border).text_size(S.small).font_semibold().text_color(on ? t.foreground : t.muted)
+    .hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx))
+    .when(Boolean(dot), (el) => el.child(div().size(7).flex_none().rounded(4).bg(dot))).when(Boolean(mark), (el) => el.child(mark))
+    .child(label).when(n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().child(String(n))));
+}
+// one of two or three views (segments): each as wide, the one shown selected
+export function segTabs(t, S, id, tabs) {
+  return h_flex().id(id).flex_none().px(10).py(6).gap(6).border_b(1).border_color(t.border).text_size(S.small)
+    .children(tabs.map(([tid, label, on, click]) => h_flex().id(tid).flex_1().h(30).justify_center().items_center().rounded(6).cursor_pointer().font_semibold()
+      .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((st) => st.bg(t.hover))
+      .on_mouse_down("left", stop).on_click((_e, cx) => click(cx)).child(label)));
+}
+// a block: rounded, a thin line round it, a title bar (a 10px color square, the title, a grey note, something on the
+// right) over its body
+export function frame(t, S, id, { title, color = null, note = null, right = null }, body) {
+  return v_flex().id(id).flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
+    .child(h_flex().id(`${id}-hd`).px(14).py(10).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(div().size(10).flex_none().rounded(2).bg(color ?? t.border))
+      .child(div().flex_none().text_size(S.name).font_semibold().child(title))
+      .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(note ?? ""))
+      .when(right != null, (el) => el.child(right)))
+    .child(body);
+}
+// done of all as a bar: a 6 tall track in the line color, filled in its color
+export const bar = (t, done, all, color = t.done) => div().flex_1().h(6).rounded(3).overflow_hidden().bg(t.border)
+  .child(div().h_full().rounded(3).bg(color).w(`${all ? Math.round((done / all) * 100) : 0}%`));
 // a theme color at that opacity (qt-app's look: lines, fills and the lit row are its text color at 6–16%, never a new
 // color; 6% is the faintest a Windows screen still shows); a color that isn't #rrggbb[aa] (a name) is given back as it is
 export function tint(c, a) {

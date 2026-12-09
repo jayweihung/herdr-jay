@@ -8,7 +8,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents, terminals } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast } from "./common.js";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf } from "./names.js";
@@ -98,7 +98,7 @@ export function openPageTab(pg, host = null) {
 // a 看說明頁 button per page (its title, cut), quiet outlines that wrap
 export function pagesRow(t, z, id, pages, host = null) {
   const label = (pg) => { const s = pg.title ?? (pg.url ? pg.url.replace(/^https?:\/\//, "") : pg.path.split("/").pop()).replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
-  return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { tiny: true, kind: "outline", on: () => openPageTab(pg, host) })));
+  return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { small: true, kind: "outline", on: () => openPageTab(pg, host) })));
 }
 // a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the
 // one now on a faint accent), one line each asked (a filled dot: handed in its way, a ring: not yet), then the ways with
@@ -295,10 +295,13 @@ const openDone = new Set();   // cards whose done acts are unfolded (this screen
 // talk false (辦公室 with its talk beside the card, kit mod 1.103): no 討論串 here (cardTalk draws it there)
 export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true } = {}) {
   const S = sizes(z);
-  const v = plain ? v_flex().px(S.pad).py(8).gap(8) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
+  const v = plain ? v_flex().px(14).py(12).gap(10) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
+  // kit mod 1.112 (#265, plain: 辦公室): three blocks as the CI panel's, 現在 (what it waits on, who, its goal…), 行動 k/n
+  // (a row an act), 討論串 N; elsewhere one column as before (cur and the acts' list are v itself)
+  const cur = plain ? v_flex().px(14).py(12).gap(8) : v;
   // a labelled row: the label in a narrow column, what it says beside it
   const field = (label, body) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
-    .child(div().flex_none().w(64).text_size(S.small).text_color(t.muted).child(label))
+    .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).text_color(t.muted).child(label))
     .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
   // not read yet, or kit didn't answer (a busy machine): what the list already has (acts, meetings, asks), a grey line
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
@@ -311,51 +314,55 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   const youOn = d.stuckYou && !(youStep?.ask && answeredNow(now).has(`${x.host ?? ""}|${youStep.ask}`));
   const bandAsk = youOn && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
   const rel = relLine(t, S.small, shown.data?.forYouWhy ? shown.data : x, `kit-task-rel-${x.key}`);
-  if (rel) v.child(rel);
-  if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
-  else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
+  if (rel) cur.child(rel);
+  if (shown.loading) cur.child(waiting(t, S.small, "讀取中…"));
+  else if (shown.error) cur.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
+  let actsEl = null, actsN = "", talkEl = null, talkN = 0;
   {
     // kit mod 1.101 (#250 jay: 正在做，然後呢？): the card's next move on top (kit's own 在等 line below says the same wait)
-    if (!d.part && d.next && d.state !== "done" && !(d.next.wait && (d.stuck || youOn))) v.child(div().id(`kit-task-next-${x.key}`).truncate().text_size(S.small).text_color(t.muted).child(d.next.text));
+    if (!d.part && d.next && d.state !== "done" && !(d.next.wait && (d.stuck || youOn))) cur.child(div().id(`kit-task-next-${x.key}`).truncate().text_size(S.small).text_color(t.muted).child(d.next.text));
     // jay 12/8 #93: 有目標有行動但是沒有狀態、不知道卡在哪: kit's one sentence first, the 等你 color, no frame
     // jay 12/9 #240 「不知道誰在處理、要去哪動作」: 要你處理 (the 等你 color, its buttons below) only when kit says it is on
     // you (stuck_you, api 1.61), else 在等 in grey and 不用你處理; then who has the card
     // jay 12/9 #240 design (1209-1630): on you, an orange band on top with the question's buttons on it
-    if (youOn) v.child(v_flex().id(`kit-task-you-${x.key}`).px(12).py(8).gap(6).rounded(8).bg(t.blocked)
-      .child(div().text_size(S.body).font_semibold().text_color(t.background).child(`輪到你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
-      .when(Boolean(bandAsk), (el) => el.child(h_flex().px(6).py(4).rounded(6).bg(t.background).child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap()))));
-    else if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
-      .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
+    // kit mod 1.112: not a solid orange block, the CI panel's to-do line: 輪到你 in its color, the buttons under it
+    if (youOn) cur.child(v_flex().id(`kit-task-you-${x.key}`).pb(8).gap(6).border_b(1).border_color(t.border)
+      .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.blocked).child(`輪到你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
+      .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
+    else if (!d.part && d.stuck) cur.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+      .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
       .child(div().flex_1().min_w(0).text_color(t.foreground).child(`${d.stuck} · 不用你處理`)));
-    if (steps.length) v.child(flowEl(t, S, x, flow, now));
-    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) v.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners)));
+    if (steps.length) cur.child(flowEl(t, S, x, flow, now));
+    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners)));
     if (!d.part) {
-      if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
-      if (d.why) v.child(field("為什麼", d.why));
-      if (d.bounds) v.child(field("邊界", d.bounds));
-      if (d.verify) v.child(field("怎麼證明", d.verify));
+      if (d.goal) cur.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
+      if (d.why) cur.child(field("為什麼", d.why));
+      if (d.bounds) cur.child(field("邊界", d.bounds));
+      if (d.verify) cur.child(field("怎麼證明", d.verify));
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
     // 13 to go showed the 37 first: kit mod 1.48)
-    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(2), done = acts.filter((a) => a.done), fold = done.length > 3 && !openDone.has(x.key);
-    const foldRow = () => h_flex().id(`kit-task-done-${x.key}`).gap(6).items_center().cursor_pointer().rounded(4).hover((s) => s.bg(t.hover))
+    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(plain ? 0 : 2), done = acts.filter((a) => a.done), fold = done.length > 3 && !openDone.has(x.key);
+    // plain: the CI panel's job rows (a 14 wide mark column, a line under each)
+    const rowLook = (el) => (plain ? el.px(14).py(5).border_b(1).border_color(t.border).text_size(S.name) : el.rounded(4));
+    const foldRow = () => rowLook(h_flex().id(`kit-task-done-${x.key}`).gap(6).items_center().cursor_pointer().hover((s) => s.bg(t.hover)))
       .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
-      .child(div().flex_none().text_color(t.done).child("✓")).child(div().text_color(t.dim).child(fold ? `做完 ${done.length} 個（點開）` : `做完 ${done.length} 個（收起）`));
+      .child(div().w(14).flex_none().flex().justify_center().text_color(t.done).child("✓")).child(div().text_color(t.muted).child(fold ? `▸ 做完 ${done.length} 個` : `▾ 做完 ${done.length} 個`));
     // kit's now.last is its owner's last line on the card, the same under each of its acts: quoted once, under the first
     const quoted = new Set();
     for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : actLine(a, now);
       if (st?.said) { const q = `${st.said.at}|${st.said.text}`; if (quoted.has(q)) st.said = null; else quoted.add(q); }
       const lit = picked.get(x.key) === a.k;   // its node clicked in the chart: lit, with its proof
-      list.child(h_flex().gap(6).items_start().rounded(4).when(lit, (el) => el.bg(t.selected))
+      list.child(rowLook(h_flex().gap(6).items_start()).when(lit, (el) => el.bg(t.selected))
         // kit mod 1.104 (#250): its cell really at it now: the turning yellow mark (1.48's at work), else ✓ / ○
-        .child(a.move?.k === "moving" ? div().flex_none().pt(3).child(window()?.active !== false ? spin(12, t.working) : div().size(8).rounded(4).bg(t.working))
-          : div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
-        .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
+        .child(a.move?.k === "moving" ? div().w(14).flex_none().flex().justify_center().pt(3).child(window()?.active !== false ? spin(12, t.working) : div().size(8).rounded(4).bg(t.working))
+          : div().w(14).flex_none().flex().justify_center().text_color(a.done ? t.done : t.muted).child(a.done ? "✓" : "○"))
+        .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.muted : t.foreground).child(`#${a.k} ${a.text}`))
           .when(lit && Boolean(a.proof), (el) => el.child(div().text_size(S.meta).text_color(t.done).child(`證明：${a.proof}`)))
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
           .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ idle: t.blocked, over: t.blocked, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
-            .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.dim).truncate()
+            .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.muted).truncate()
               .child(`「${st.said.text}」${st.said.who && st.said.who !== a.now.who ? ` — ${nameOf(st.said.who, x.host ?? null)}` : ""}`))))
           // an older kit (no now): the wait on its own line, as before
           .when(!st && Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
@@ -365,12 +372,14 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
         .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());
-    if (acts.length) v.child(field(`行動 ${acts.filter((a) => a.done).length}/${acts.length}`, list));
+    actsN = `${done.length}/${acts.length}`;
+    if (acts.length && plain) actsEl = list;
+    else if (acts.length) v.child(field(`行動 ${actsN}`, list));
     const rest = asks.filter((p) => p !== bandAsk);
     if (rest.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);
       for (const p of rest) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.blocked))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
-      v.child(field("等你", qs));
+      cur.child(field("等你", qs));
     }
     // a meeting (kit mod 1.46): its own faint block, the open one first in look: #m and its topic, 進行中 / 已結論 as a dot
     // and words, a cell per one asked (filled: answered), n/m, whom it asked
@@ -379,48 +388,59 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       for (const m of d.meets) {
         const n = m.with.length, got = Math.min(m.replies, n);
         if (m.members) { ms.child(meetBox(t, S, x, m)); continue; }   // kit api 1.46: steps, who handed in what, the ways
-        ms.child(v_flex().id(`kit-task-meet-${x.key}-${m.m}`).px(12).py(8).gap(6).rounded(8).bg(tint(t.foreground, m.open ? 0.06 : 0.03))
+        ms.child(v_flex().id(`kit-task-meet-${x.key}-${m.m}`).px(12).py(8).gap(6).rounded(8).bg(m.open ? t.raised : t.background).border_1().border_color(t.border)
           .child(h_flex().gap(8).items_start()
             .child(div().flex_none().pt(2).font_family(mono()).text_size(S.meta).text_color(t.dim).child(`#${m.m}`))
             .child(div().flex_1().min_w(0).text_color(m.open ? t.foreground : t.muted).child(m.topic || "（沒有題目）"))
             .child(h_flex().flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
               .child(div().size(8).rounded(4).bg(m.open ? t.working : t.done)).child(m.open ? "進行中" : "已結論")))
           .when(n > 0, (el) => el.child(h_flex().gap(8).items_center()
-            .child(h_flex().gap(2).flex_none().children(m.with.map((_, i) => div().w(16).h(4).rounded(1).bg(i < got ? t.working : tint(t.foreground, 0.10)))))
+            .child(h_flex().gap(2).flex_none().children(m.with.map((_, i) => div().w(16).h(4).rounded(1).bg(i < got ? t.working : t.border))))
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${got}/${n}`))
             .child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(`問 ${m.with.map((a) => nameOf(a, x.host ?? null)).join("、")}`)))));
       }
-      v.child(field("會議", ms));
+      cur.child(field("會議", ms));
     }
     if (cells) {
       const cs = h_flex().flex_1().min_w(0).gap(4).flex_wrap().items_center();
-      for (const c of cells) cs.child(onCell ? btn(t, z, `kit-task-cell-${c.address}`, c.name, { tiny: true, on: (cx) => onCell(c.address, cx) }) : div().child(c.name));
-      v.child(field("格子", cells.length ? cs : none("還沒有格子接")));
+      for (const c of cells) cs.child(onCell ? btn(t, z, `kit-task-cell-${c.address}`, c.name, plain ? { small: true, kind: "outline", on: (cx) => onCell(c.address, cx) } : { tiny: true, on: (cx) => onCell(c.address, cx) }) : div().child(c.name));
+      cur.child(field("格子", cells.length ? cs : none("還沒有格子接")));
     }
-    if (d.part) return input ? sayBox() : v;
-    if (d.pages?.length) v.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null)));
-    if (d.shas) v.child(field("放行", shasBox(t, S, d.shas, x.key)));
+    if (d.part) return finish();
+    if (d.pages?.length) cur.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null)));
+    if (d.shas) cur.child(field("放行", shasBox(t, S, d.shas, x.key)));
     // kit mod 1.111 (#253): a conclusion kit wrote twice (the meeting's end and its notice) shown once
     const decided = [...new Set(d.thread.filter((l) => l.kind === "meetend").map((l) => String(l.text ?? "").trim()).filter(Boolean))];
-    if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l)))));
-    if (talk) talkInto(t, z, x, d, now, v);
+    if (decided.length) cur.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l)))));
+    if (talk && !plain) talkInto(t, z, x, d, now, v);
+    if (talk && plain) { const tv = v_flex().px(14).py(8).gap(8); talkInto(t, z, x, d, now, tv, true); talkEl = tv; talkN = talkCount({ data: d }); }
   }
-  return input ? sayBox() : v;
+  return finish();
+  // plain: the blocks in order (现在 always; 行動 when it has acts; 討論串 when it is drawn here)
+  function finish() {
+    if (plain) {
+      v.child(frame(t, S, `kit-task-now-${x.key}`, { title: "現在", color: youOn ? t.blocked : t.accent }, cur));
+      if (actsEl) v.child(frame(t, S, `kit-task-acts-${x.key}`, { title: `行動 ${actsN}`, color: t.done }, actsEl));
+      if (talkEl) v.child(frame(t, S, `kit-task-talk-${x.key}`, { title: `討論串 ${talkN}`, color: t.border }, talkEl));
+    }
+    return input ? sayBox() : v;
+  }
   // the say box: 辦公室's (plain) the same as the page's composer, 44 tall
   function sayBox() { return v.child(h_flex().pt(4).gap(8).items_center().when(plain, (el) => el.h(44).px(12).rounded(8).border_1().border_color(tint(t.foreground, 0.16)).bg(t.background))
     .child(Input.new(input).flex_1().when(!plain, (el) => el.h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background)).text_size(S.body).text_color(t.foreground))
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) }))); }
 }
 // the card's 討論串: the lines said, folded to the last FOLD, then yours still on the way (sayTask), greyed
-function talkInto(t, z, x, d, now, v) {
+// framed: in a 討論串 block (kit mod 1.112) that says its name: only 看全部 here
+function talkInto(t, z, x, d, now, v, framed = false) {
   const said = d.thread.filter((l) => !QUIET.has(l.kind)), all = unfolded.has(x.key), lines = all ? said : said.slice(-FOLD);
-  v.child(h_flex().pt(6).gap(6).items_center()
-    .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${said.length ? ` ${said.length}` : ""}`))
+  if (!framed || said.length > FOLD) v.child(h_flex().pt(framed ? 0 : 6).gap(6).items_center()
+    .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(framed ? "" : `討論串${said.length ? ` ${said.length}` : ""}`))
     .when(said.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${said.length}）`,
-      { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
+      { small: true, kind: "outline", on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
   // said here, not on the card yet (sayTask): under the rest, greyed
   const yours = (saying.get(sayKey(x)) ?? []).filter((l) => now - l.at < SAY_SHOW && !said.some((m) => whoOf(m) === "你" && m.text === l.text));
-  if (!said.length && !yours.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
+  if (!said.length && !yours.length) v.child(div().text_size(z - 1.5).text_color(t.muted).child("還沒有人說話"));
   // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
   // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
   // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)

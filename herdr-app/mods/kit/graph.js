@@ -594,8 +594,8 @@ export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer
 export function answerBox(t, z, p, text, onAnswer, opts = {}) {
   return v_flex().flex_1().min_w(0).gap(opts.roomy ? 6 : 3).child(div().child(text)).child(answerRow(t, z, p, onAnswer, opts).flex_wrap());
 }
-// its buttons in one row (a pane's header puts them beside the question: header.js). roomy: 辦公室's (28 tall; the
-// choice that says 建議 a faint fill, the others a hairline, 你自己決定 words only)
+// its buttons in one row (a pane's header puts them beside the question: header.js). roomy: 辦公室's (kit mod 1.112: 26
+// tall; the choice that says 建議 solid, the others bordered)
 // 你自己決定 only where the agent can decide: a 要你做 (only you can: a key, a password, typing in that cell) has none,
 // as a press there answers nothing (two such answers were pressed by mistake on 12/07)
 export const selfOk = (p) => !/^要你(做|親口)/.test(String(p?.what ?? ""));
@@ -605,10 +605,11 @@ export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
   const row = h_flex().gap(roomy ? 8 : 4).items_center(), sending = answeringNow(p), off = sending != null, say = (c, label) => (sending === c ? "送出中…" : label);
   if (p.sign && !canSignHere()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
-  const look = (c) => (!roomy ? { tiny: true } : { roomy: true, kind: /建議/.test(c) ? "suggest" : "outline" });
+  // roomy (辦公室, kit mod 1.112): the CI panel's two kinds at one height, the suggested answer solid, the rest bordered
+  const look = (c) => (!roomy ? { tiny: true } : { small: true, kind: /建議/.test(c) ? "primary" : "outline" });
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, say(c, c), { ...look(c), off, on: (cx) => onAnswer(p, c, cx) }));
   if (!selfOk(p)) return row;
-  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, say(SELF, "你自己決定"), { ...(roomy ? { roomy: true, kind: "text" } : { tiny: true }), off, on: (cx) => onAnswer(p, SELF, cx) }));
+  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, say(SELF, "你自己決定"), { ...(roomy ? { small: true, kind: "outline" } : { tiny: true }), off, on: (cx) => onAnswer(p, SELF, cx) }));
 }
 
 // under the drawing: the selected card's lines in words (or how to read the drawing)

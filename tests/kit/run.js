@@ -1663,7 +1663,8 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   const c = kitCalls("pending");
   assert.deepEqual(c.map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "先不要"]]]);
   assert.match(render(v), /已回答：先不要/);
-  H.calls = [];
+  assert.ok(!H.clicks["kit-graph-answer-up-0"], "answered: gone from the list before kit's next read (kit mod 1.100)");
+  H.calls = []; H.store["kit.answered"] = {}; render(v);
   H.clicks["kit-graph-answer-up-self"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-6), ["pending", "answer", "up", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]);
 });
@@ -1698,7 +1699,7 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
     ["srv", ["answer", "buy", "--sig", "MEUCIQ==", "--at", at, "--host", "mac1", "--json", "--", "買"]]], "on the ask's machine, the same time and name");
   assert.match(render(v), /已回答（按過指紋）：買/);
   for (const [code, said] of [[127, /要簽章：到手機 App 按/], [126, /herdr-sign init/], [1, /沒簽成/]]) {
-    hs = code; H.calls = [];
+    hs = code; H.calls = []; H.store["kit.answered"] = {};   // signed and answered above: gone from the list (kit mod 1.100)
     render(v); H.clicks["kit-graph-answer-buy-1"]({}, cx); await settle();
     assert.match(render(v), said, String(code));
     assert.ok(!kitCalls("pending").some((x) => x.argv.includes("answer")), `${code}: not answered`);
@@ -1786,12 +1787,20 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.ok(out.indexOf("3 上線") < out.indexOf("先看 log"), "acts above the talk");
   H.calls = [];
   v.part.taskInput().set_value("記得補測試");
-  H.clicks["kit-task-say-m:srv#3"]({}, cx); await settle();
+  H.clicks["kit-task-say-m:srv#3"]({}, cx);
+  assert.match(render(v), /記得補測試\n送出中…/, "kit mod 1.100: the line on the card at once, greyed, before kit answers or the card is read again");
+  await settle();
   assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "say", "3", "--json", "--", "記得補測試"]]]);
   assert.ok(kitCalls("task").some((c) => c.argv.includes("show")), "the card read again");
   out = render(v);
   assert.match(out, /記在任務 #3 了，送給 dev 了，等 dev 回/, "kit api 1.45: whom it waits for"); assert.match(out, /記得補測試/);
   assert.match(out, /記得補測試\n● 已送給 dev · 等回覆/, "your line not answered yet: under it, whom it went to");
+  assert.equal(out.match(/記得補測試/g).length, 1, "the card read again has it: shown once, not also the greyed one");
+  { const was = H.answer; H.answer = (argv, on) => ((argv[0] === "sh" ? argv[5] : argv[2]) === "say" ? kitError("not_found", "沒有這張卡") : was(argv, on));
+    v.part.taskInput().set_value("這句沒送到"); H.clicks["kit-task-say-m:srv#3"]({}, cx); assert.match(render(v), /這句沒送到\n送出中…/);
+    await settle(); out = render(v);
+    assert.equal(out.match(/這句沒送到/g)?.length ?? 0, 0, "not kept: off the card"); assert.equal(v.part.taskInput().value(), "這句沒送到", "given back to the box");
+    v.part.taskInput().set_value(""); H.answer = was; }
   // the open card read again every 5 s: an answer someone wrote meanwhile shows without a click; one read at a time
   const again = timers.filter((f) => f.ms === 5000).at(-1);
   talk.push({ at: Date.now(), kind: "reply", agent: "boss", tab: "t4", text: "主管回了", extra: null });
@@ -1910,6 +1919,10 @@ test("任務卡 (kit mod 1.97, #240 jay's design): 輪到你 band only when stuc
   H.clicks["kit-graph-answer-accept-1-0"]({}, cx); assert.deepEqual(answered, [["accept-1", "通過"]]);
   assert.equal(out.match(/驗收：字大小/g).length, 1, "not again under 等你"); assert.match(out, /另一題/, "the other question stays under 等你");
   assert.match(out, /✓ 1 個做完 ›\n#2\n等 CI\n跑 12 分\n!\n#3\n驗收\n等你\n#4\n改\n在做\n#5\n上線\n等 #3、#4\n✕\n#6\n補\n沒過\n#7\n舊\n/, "a node per act, in k order (kit mod 1.99: the flow chart; the done one in front)");
+  H.store["kit.answered"] = { "home|accept-1": { at: now, text: "通過" } };
+  out = card({}, { stuck: "行動 #3 等你回答（t16q，1 分鐘）", stuckYou: true, steps }, { asks: [other], onAnswer: () => {} });
+  assert.ok(!H.colors["kit-task-you-h#9"], "kit mod 1.100: its question just answered here: the band goes before the card is read again"); assert.doesNotMatch(out, /輪到你/);
+  H.store["kit.answered"] = {};
   out = card({}, { stuck: "行動 #2 等 CI abc1234（t2，3 分鐘）", stuckYou: false });
   assert.ok(!H.colors["kit-task-you-h#9"], "not on you: no band"); assert.doesNotMatch(out, /輪到你/); assert.match(out, /在等\n行動 #2 等 CI/);
   H.agents = undefined;
@@ -2492,6 +2505,47 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   render(w2); assert.ok(H.clicks["kit-office-go-tasks"]);
   await w2.close(cx);
 });
+test("kit mod 1.100 (#247): a press shows at once (送出中…, the others grey, a double click sends once); the answered question goes before kit's next read; a failure puts it back with kit's words", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), base = H.answer, ran = [];
+  let fail = null, hold = null;   // fail: kit's error for the answer; hold: the read after it (kit status) waits for this
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "pending" && a[1] === "answer") { ran.push(a.at(-1)); return fail ?? { code: 0, stdout: JSON.stringify({ id: a[2], answer: a.at(-1), sent: true }), stderr: "" }; }
+    if (a[0] === "status" && hold) return hold.then(() => base(argv, on));
+    return base(argv, on);
+  };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true,
+    pending: [{ kind: "owner", id: "up", what: "驗收：字大小", since: now - 60000, machine: "srv", choices: ["通過", "要改"] }], tasks: [] },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  const wm = view(M, { role: "office", page: "mine" }); await settle(); render(wm);
+  let release; hold = new Promise((r) => { release = r; });
+  const press = H.clicks["kit-graph-answer-up-0"];
+  press({}, cx); press({}, cx);   // a double click, before anything ran
+  let out = render(wm);
+  assert.match(out, /送出中…/, "the pressed one says so in the same frame");
+  assert.ok(!H.clicks["kit-graph-answer-up-0"] && !H.clicks["kit-graph-answer-up-1"] && !H.clicks["kit-graph-answer-up-self"], "the row's buttons greyed: nothing to press again");
+  await flush();
+  assert.deepEqual(ran, ["通過"], "a double click sends once");
+  assert.equal(H.store["kit.busy"], null, "and the second press didn't drop the lock the first held (it stayed until its ttl)");
+  assert.ok(kitCalls("status").length > 0, "the read after it started and still waits");
+  out = render(wm);
+  assert.ok(!H.clicks["kit-graph-answer-up-0"], "answered: gone before the read after it"); assert.match(out, /已回：通過 · /); assert.match(out, /已回答：通過/);
+  assert.doesNotMatch(out, /送出中…/);
+  release(); hold = null; await settle();
+  assert.ok(!H.clicks["kit-graph-answer-up-0"], "kit's read still lists it (not caught up): stays gone");
+  // kit didn't take it: the question back, its buttons live, kit's words in red
+  H.store["kit.answered"] = {}; H.store["kit.agents.msg"] = null; ran.length = 0;
+  fail = kitError("busy", "kit 在忙，等一下再按");
+  render(wm); H.clicks["kit-graph-answer-up-1"]({}, cx);
+  assert.match(render(wm), /送出中…/);
+  await settle(); out = render(wm);
+  assert.deepEqual(ran, ["要改"]);
+  assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-graph-answer-up-1"], "the question back, its buttons live");
+  assert.match(out, /沒做成：kit 在忙，等一下再按/); assert.doesNotMatch(out, /送出中…|已回：/);
+  await wm.close(cx);
+});
 test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop and 收回 shows until kit's undo time; 看就好 is not counted and 知道了 takes it off; a channel line says where it went (delivered) and whom it was relayed for; the lead is kit's lead_tab", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   const now = Date.now(), MIN = 60000, ran = [], base = H.answer;
@@ -2538,7 +2592,7 @@ test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop an
     key("2"); key("enter"); await settle();
     assert.deepEqual(ran.at(-1), ["srv", ["pending", "answer", "up", "--from", "desktop", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]], "Enter sends the armed one"); }
   // 等你 by typing (kit mod 1.52): a box under each question; 送出 shows once there are words; Enter or 送出 sends them
-  { wm.part.answered.clear(); render(wm); wm.part.tick(cx); out = render(wm);
+  { H.store["kit.answered"] = {}; render(wm); wm.part.tick(cx); out = render(wm);
     const box = wm.part.typed?.get("srv|up");
     assert.ok(box, "a box for the question"); assert.equal(box.state.placeholder, "或打你自己的回答，Enter 送出");
     assert.ok(!("kit-office-type-send-srv|up" in H.clicks), "no 送出 while empty");

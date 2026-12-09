@@ -8,7 +8,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin } from "./common.js";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow } from "./common.js";
 import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
 
@@ -141,8 +141,17 @@ function shasBox(t, S, h, key) {
 }
 
 // kit task say <id> "<text>" --json on its machine -> { ok, kept, text } (kept: kit wrote it on the card; text: the
-// 任務 message, like 傳話's)
-export async function sayTask(task, text) {
+// 任務 message, like 傳話's). kit mod 1.100 (#247): the line is on the card's talk from the call on (call it in the
+// click, not in a spawn), greyed until the card's next read has it; not kept: taken off again (the box gets it back)
+const saying = new Map(), SAY_SHOW = 60000;   // "<host>#<id>" -> [{ text, at, sent }] (module code: every copy here)
+const sayKey = (task) => `${task.host ?? ""}#${task.id}`;
+export function sayTask(task, text) {
+  const k = sayKey(task), line = { text, at: Date.now(), sent: false };
+  saying.set(k, [...(saying.get(k) ?? []).filter((l) => line.at - l.at < SAY_SHOW), line]);
+  const drop = () => saying.set(k, (saying.get(k) ?? []).filter((l) => l !== line));
+  return sayKit(task, text).then((r) => { if (r.kept) line.sent = true; else drop(); return r; }, (e) => { drop(); throw e; });
+}
+async function sayKit(task, text) {
   const j = kitJson(await kit(["task", "say", String(task.id), "--json", "--", text], SAY_TTL, task.host), "kit task say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const to = Array.isArray(j.data.to) ? j.data.to.filter((x) => typeof x === "string") : [];
@@ -267,7 +276,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now), flow = d.flow ?? flowOf(d.acts, steps);
   // #240 輪到你: the question the stuck act waits on (else the card's first) answered on the band, not again under 等你
   const youStep = d.stuckYou ? steps.find((s) => s.tone === "you") : null;
-  const bandAsk = d.stuckYou && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
+  // its question just answered here (kit mod 1.100): the band goes now, not after the card's next read
+  const youOn = d.stuckYou && !(youStep?.ask && answeredNow(now).has(`${x.host ?? ""}|${youStep.ask}`));
+  const bandAsk = youOn && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
   if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
   else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   {
@@ -275,7 +286,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     // jay 12/9 #240 「不知道誰在處理、要去哪動作」: 要你處理 (the 等你 color, its buttons below) only when kit says it is on
     // you (stuck_you, api 1.61), else 在等 in grey and 不用你處理; then who has the card
     // jay 12/9 #240 design (1209-1630): on you, an orange band on top with the question's buttons on it
-    if (d.stuckYou) v.child(v_flex().id(`kit-task-you-${x.key}`).px(12).py(8).gap(6).rounded(8).bg(t.blocked)
+    if (youOn) v.child(v_flex().id(`kit-task-you-${x.key}`).px(12).py(8).gap(6).rounded(8).bg(t.blocked)
       .child(div().text_size(S.body).font_semibold().text_color(t.background).child(`輪到你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
       .when(Boolean(bandAsk), (el) => el.child(h_flex().px(6).py(4).rounded(6).bg(t.background).child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap()))));
     else if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
@@ -359,7 +370,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${said.length ? ` ${said.length}` : ""}`))
       .when(said.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${said.length}）`,
         { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
-    if (!said.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
+    // said here, not on the card yet (sayTask): under the rest, greyed
+    const yours = (saying.get(sayKey(x)) ?? []).filter((l) => now - l.at < SAY_SHOW && !said.some((m) => whoOf(m) === "你" && m.text === l.text));
+    if (!said.length && !yours.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
     // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
     // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
     // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)
@@ -367,6 +380,8 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
       body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
       sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
+    yours.forEach((l, i) => v.child(msgRow(t, `kit-task-saying-${x.key}-${i}`, { name: "你", at: l.at, now, px: 0, same: i > 0 || (lines.length > 0 && whoOf(lines.at(-1)) === "你"),
+      body: l.text, bodyColor: t.dim, sub: l.sent ? "已送出" : "送出中…", subColor: t.dim })));
   }
   return input ? sayBox() : v;
   // the say box: 辦公室's (plain) the same as the page's composer, 44 tall
@@ -596,8 +611,10 @@ export class TaskPart {
     const text = this.input.value().trim();
     if (!text) return;
     this.input.set_value("");
+    const sent = sayTask(this.task(), text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
+    cx.notify();
     cx.spawn(async (cx) => {
-      const r = await sayTask(this.task(), text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
+      const r = await sent;
       this.msg = { ok: r.ok, text: r.text };
       if (!r.kept) { if (!this.input.value()) this.input.set_value(text); }   // given back to send again
       else { this.load(cx); refreshPending(cx); }

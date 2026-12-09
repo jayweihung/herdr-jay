@@ -13,7 +13,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify } from "herdr";
-import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared } from "./common.js";
+import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey } from "./common.js";
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 
 export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, settingsError }
@@ -420,12 +420,17 @@ export function taskRows(rows) {
 }
 // what waits for a person on every machine and account the 各機器 load asked (rows), each with where it was read and
 // the Herdr machine it is on (host: null is this computer), for finding the agent that waits (its pid); answer: its kit
-// takes kit pending answer (api 1.27; not a report file's, that is another account's kit)
-export const pendingRows = (rows) => (rows ?? []).filter((r) => r.state === "ok")
-  .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here),
-    answer: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 27]) >= 0,
-    // kit api 1.46: an answer says where it came from (--from) and can be taken back for a few seconds (kit pending undo)
-    from: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 })));
+// takes kit pending answer (api 1.27; not a report file's, that is another account's kit). One just answered here (kit
+// mod 1.100, common.js ANSWERED) is left out before kit's next read says so
+export function pendingRows(rows) {
+  const gone = answeredNow();
+  return (rows ?? []).filter((r) => r.state === "ok")
+    .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here),
+      answer: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 27]) >= 0,
+      // kit api 1.46: an answer says where it came from (--from) and can be taken back for a few seconds (kit pending undo)
+      from: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 })))
+    .filter((p) => !gone.has(askKey(p)));
+}
 // a report file's text -> { status } or { why }
 export function readReport(text, file) {
   if (text == null) return { why: `還沒有回報檔 ${file}` };

@@ -6,7 +6,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean } from "./common.js";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
@@ -763,22 +763,17 @@ export class Office extends Agents {
       .child(div().id("kit-office-msg-close").flex_none().px(4).cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
         .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(AGENTS_MSG, null); cx.notify(); }).child("×"));
   }
-  answer(p, text, cx) {
-    // one kit checks (#198, kit 64fb953) stays where it is: not passed, kit says why (check-failed) and the row shows ✗
-    if (!p.check) (this.answered ??= new Map()).set(`${p.host ?? ""}|${p.id ?? p.name}`, { p, text: /decide-yourself/.test(text) ? "你自己決定" : text, at: Date.now() });
-    super.answer(p, text, cx);
-  }
-  // what you just answered, a moment: with 收回 while kit still takes it back (kit api 1.46's undo time)
+  // what you just answered (common.js ANSWERED: once kit took it, kit mod 1.100), a moment: with 收回 while kit still
+  // takes it back (kit api 1.46's undo time)
   answeredRows(t, S, D) {
     const out = [], u = shared(AGENTS_MSG)?.undo;
-    for (const [k, a] of this.answered ?? []) {
+    for (const [k, a] of answeredNow(D.now)) {
       const back = u && `${u.host ?? ""}|${u.id}` === k && D.now < u.until ? u : null;
-      if (D.now - a.at > 10000 && !back) { this.answered.delete(k); continue; }
+      if (D.now - a.at > 10000 && !back) continue;
       out.push(h_flex().id(`kit-office-answered-${k}`).px(S.pad).h(S.line).flex_none().gap(8).items_center().border_b(1).border_color(T(t, 0.06))
         .child(dotEl(t.done)).child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(`已回：${a.text} · ${askText(a.p)}`))
         .when(Boolean(back), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(`${Math.ceil((back.until - D.now) / 1000)}s`))
-          .child(btn(t, S.small, `kit-office-undo-${k}`, "收回", { small: true, kind: "outline", on: (cx) => {
-            this.answered.delete(k); setShared(AGENTS_MSG, { ...shared(AGENTS_MSG), undo: null }); undoAnswer(this, back, cx); } }))));
+          .child(btn(t, S.small, `kit-office-undo-${k}`, "收回", { small: true, kind: "outline", on: (cx) => undoAnswer(this, back, cx) }))));
     }
     return out;
   }
@@ -895,8 +890,7 @@ export class Office extends Agents {
     let any = false;
     this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
     if (show("q")) {
-      const asked = new Set([...(this.answered ?? new Map()).keys()]);
-      const mine = D.asks.filter((p) => !asked.has(`${p.host ?? ""}|${p.id ?? p.name}`)).sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
+      const mine = D.asks.slice().sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
       const answered = this.answeredRows(t, S, D);
       for (const r of answered) box.child(r);
       const age = (p) => D.now - (p.since ?? D.now);

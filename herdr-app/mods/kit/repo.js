@@ -295,7 +295,7 @@ export class Repo {
   changed() { markChanged(null); }
 
   // one action at a time across every copy of every part; only the copy that took the lock gives it back
-  startBusy(label, ttl) { this.mine = takeBusy(label, ttl); return Boolean(this.mine); }
+  startBusy(label, ttl) { const mine = takeBusy(label, ttl); if (mine) this.mine = mine; return Boolean(mine); }   // a refused one keeps the held lock
   endBusy() { giveBusy(this.mine); this.mine = null; }
 
   // kit sync: one at a time, the result (kit's own words) shown above the list

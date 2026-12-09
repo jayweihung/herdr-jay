@@ -222,15 +222,20 @@ export const copyOnRight = (el, value) => el.on_mouse_down("right", copyOn(value
 // kind "outline": no fill, a hairline edge (a choice that isn't the recommended one); "suggest": the recommended one, a
 // faint fill and bold, solid only under the pointer (a solid one on every question outshouted the questions); "text":
 // the words only (你自己決定). roomy: 辦公室's size (28 tall, z text)
+// kit mod 1.100 (#247 jay: 按了感覺會卡一下): the button just pressed says 送出中… (greyed, pressed again does nothing)
+// while the kit action it started holds kit.busy, from the same frame on; any button, so every kitAction gets it
+let pressed = null;   // { id, at } the last button pressed in this copy
 export function btn(t, z, id, label, { kind, on, off, small, tiny, roomy } = {}) {
+  if (pressed?.id === id && busyNow() && (shared(BUSY)?.at ?? -1) >= pressed.at) { label = "送出中…"; off = true; }
+  const click = (_e, cx) => { cx.stop_propagation(); pressed = { id, at: Date.now() }; on?.(cx); };
   if (kind === "suggest" && !off)
     return div().id(id).h(roomy ? 28 : small ? 26 : tiny ? 22 : 30).px(tiny ? 8 : 12).flex().flex_none().items_center().justify_center().rounded(roomy ? 8 : 6)
       .text_size(tiny ? z - 2 : small ? z - 1 : z).font_semibold().bg(tint(t.foreground, 0.12)).text_color(t.foreground).cursor_pointer()
-      .hover((st) => st.bg(t.solid).text_color(t.solid_foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); })
+      .hover((st) => st.bg(t.solid).text_color(t.solid_foreground)).on_mouse_down("left", stop).on_click(click)
       .child(label);
   if (kind === "text" && !off)
     return div().id(id).h(roomy ? 28 : 22).px(8).flex().flex_none().items_center().rounded(roomy ? 8 : 6).text_size(roomy ? z : z - 2).text_color(t.muted)
-      .cursor_pointer().hover((st) => st.bg(tint(t.foreground, 0.06)).text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); })
+      .cursor_pointer().hover((st) => st.bg(tint(t.foreground, 0.06)).text_color(t.foreground)).on_mouse_down("left", stop).on_click(click)
       .child(label);
   const line = kind === "outline" && !off;
   const bg = off ? t.raised : kind === "primary" ? t.solid : kind === "danger" ? t.ansi1 : line ? tint(t.foreground, 0) : t.raised;
@@ -239,7 +244,7 @@ export function btn(t, z, id, label, { kind, on, off, small, tiny, roomy } = {})
   return div().id(id).h(h).px(px).flex().flex_none().items_center().justify_center().rounded(r)
     .text_size(ts).when(!line, (el) => el.font_semibold()).bg(bg).text_color(fg)
     .when(line, (el) => el.border_1().border_color(tint(t.foreground, 0.16)))
-    .when(!off, (el) => el.cursor_pointer().hover((st) => (line ? st.bg(tint(t.foreground, 0.08)) : st.opacity(0.85))).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); on?.(cx); }))
+    .when(!off, (el) => el.cursor_pointer().hover((st) => (line ? st.bg(tint(t.foreground, 0.08)) : st.opacity(0.85))).on_mouse_down("left", stop).on_click(click))
     .child(withSpin(label, tiny ? z - 3 : small ? z - 2 : roomy ? z - 1 : z - 1, fg));
 }
 
@@ -281,30 +286,53 @@ export function giveBusy(id) { if (id && shared(BUSY)?.id === id) setShared(BUSY
 // back), clears the message, runs kit there (machine null: this computer), puts kit's words in the shared key msg,
 // then what it did to the agents already open (reloadAfter), gives the lock back, then after(cx) (what changed is out
 // of date). okText: one plain sentence instead of kit's own lines when it worked (kit's warnings, stderr, still shown
-// under it). did: filled by reloadAfter (see there). false: another action holds the lock.
+// under it). did: filled by reloadAfter (see there). false: another action holds the lock. after(cx, ok): ok when kit did it
 export function kitAction(owner, cx, { label, args, msg, ttl = 120000, machine = null, okText = null, after = null, did = null }) {
-  owner.mine = takeBusy(label, ttl);
-  if (!owner.mine) return false;
+  // a press while it runs (a double click) gets no lock and must not drop the one held: it was left set to its ttl
+  const mine = takeBusy(label, ttl);
+  if (!mine) return false;
+  owner.mine = mine;
   setShared(msg, null);
   cx.notify();
   cx.spawn(async (cx) => {
+    let ok = false;
     try {
       // sync: what changed; rm of a plugin: whether it had hooks (reloadAfter)
       const before = args[0] === "sync" || (args[0] === "rm" && changeOfArgs(args)?.kinds[0] === "plugin") ? await listNow(machine) : null;
       const r = await kit(args, ttl, machine);
+      ok = r.code === 0;
       const text = clean([r.out, r.err].filter(Boolean).join("\n"));
       if (r.code === 0 && okText) setShared(msg, { ok: true, plain: true, label, text: [okText, clean(r.err ?? "")].filter(Boolean).join("\n"), at: Date.now() });
       else setShared(msg, { ok: r.code === 0, label, text: text || (r.code === 0 ? "完成" : `失敗（${r.code}）`), at: Date.now() });
       const line = r.code === 0 ? await reloadAfter(args, machine, before, did).catch(() => "") : "";
       if (line) { const m = shared(msg); setShared(msg, { ...m, text: `${m?.text ?? ""}\n${line}` }); }
     } finally {
-      giveBusy(owner.mine);
-      owner.mine = null;
-      (after ?? (() => markChanged(machine)))(cx);
+      giveBusy(mine);
+      if (owner.mine === mine) owner.mine = null;
+      (after ?? (() => markChanged(machine)))(cx, ok);
       cx.notify();
     }
   });
   return true;
+}
+
+// kit mod 1.100 (#247): a question answered here goes from every list at once (machines.js pendingRows), not after the
+// next kit pending read (1.6–1.8 s); 辦公室 says 已回 for it a moment. Taken back (收回): there again.
+// shortcut: hidden for ANSWER_HIDE whatever kit's reads say, so one re-asked with the same id in that time waits that long
+export const ANSWERED = "kit.answered";   // "<host>|<id>" -> { at, text, p }
+export const ANSWER_HIDE = 30000;
+export const askKey = (p) => `${p.host ?? ""}|${p.id}`;
+export function markAnswered(p, text) {
+  const now = Date.now(), all = {};
+  for (const [k, v] of Object.entries(shared(ANSWERED) ?? {})) if (now - (v?.at ?? 0) < ANSWER_HIDE) all[k] = v;
+  all[askKey(p)] = { at: now, text: /decide-yourself/.test(text) ? "你自己決定" : text, p };
+  setShared(ANSWERED, all);
+}
+export function unmarkAnswered(key) { const all = { ...(shared(ANSWERED) ?? {}) }; if (key in all) { delete all[key]; setShared(ANSWERED, all); } }
+export function answeredNow(now = Date.now()) {
+  const all = shared(ANSWERED) ?? {}, out = new Map();
+  for (const [k, v] of Object.entries(all)) if (now - (v?.at ?? 0) < ANSWER_HIDE) out.set(k, v);
+  return out;
 }
 
 // ---------- a --sign ask's answer (kit api 1.35): signed here with a fingerprint ----------

@@ -355,7 +355,9 @@ pcall(function()
   -- a notice no one answers: said so, or what kit and app-ci send by themselves (a wake, an event, CI queued or green, an
   -- answer kept), relayed by another agent too; one that asks something (？) still wants an answer (win-trade/t5, #152)
   local ASK = { "請", "要你", "麻煩", "幫忙", "幫我", "嗎", "呢", "哪", "什麼", "怎麼" }
-  local NOTICE = { "自動通知", "等的事到了", "等的時間到了", "事件：", "站長答了", "[你的回答]", "已排第", "開始跑", "全部通過", "記在任務" }
+  -- kit's own messages (the card or kit stopcheck carries what they hand out): no hc reply (#152 12/10, ten tabs)
+  local NOTICE = { "自動通知", "等的事到了", "等的時間到了", "事件：", "站長答了", "[你的回答]", "已排第", "開始跑", "全部通過", "記在任務",
+    "標成做完了", "行動都做完了", "收掉不做", "改給你了", "輪到你了", "在等你回", "開會：", "巡邏：", "通知，" }
   local function no_reply(s)
     local l = s:lower()
     if l:find("不用回", 1, true) or l:find("不用再回", 1, true) or l:find("不必回", 1, true) or l:find("不必再回", 1, true)
@@ -466,7 +468,8 @@ pcall(function()
           local to = args:match("%-%-to[%s=]+[\"']?([^%s\"']+)")
           local tid = to and (to:match("([^/]+)$") or "")
           for id, m in pairs(wants) do
-            if n > m.at and ((tid and (tid == id or to == m.name)) or (not to and args:find("%-%-kind[%s=]+reply") and m.card == card)) then wants[id] = nil end
+            -- (#152 12/10: any say on the card its message named is an answer there; home tabs cannot hc send to the Mac's)
+            if n > m.at and ((tid and (tid == id or to == m.name)) or m.card == card) then wants[id] = nil end
           end
         end
         -- every hc send in it (one line may hold several: hc send a … && hc send b …), past its options

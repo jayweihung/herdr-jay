@@ -159,12 +159,12 @@ export function officeRow(rows) {
 //                                                                  task, kit api 1.29: the task card it is for;
 //                                                                  sign, kit api 1.34: answered only with a fingerprint)
 //                                                                  say, in, blocking, kit api 1.55: the words to type and where;
-//                                                                  卡住上線 (kept first, before the 20 are cut)
+//                                                                  卡住上線 (kept first, before the 100 are cut)
 // since: Unix ms. Another kind: said by its what.
 export function pendingOf(list) {
   if (!Array.isArray(list)) return [];
   const all = list.filter((p) => p && typeof p === "object");
-  return [...all.filter((p) => p.blocking === true), ...all.filter((p) => p.blocking !== true)].slice(0, 20).map((p) => ({
+  return [...all.filter((p) => p.blocking === true), ...all.filter((p) => p.blocking !== true)].slice(0, 100).map((p) => ({   // (20 cut real ones: 27 open, jay's 要你做 at 23rd and 26th never showed, #152 12/9)
     kind: str(p.kind, 20) ?? "?", what: str(p.what, 300), name: str(p.name, 100), commits: count(p.commits),
     since: Number.isFinite(p.since) && p.since > 0 ? p.since : null, machine: str(p.machine, 64), id: str(p.id, 100),
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,

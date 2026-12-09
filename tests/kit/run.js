@@ -1638,9 +1638,10 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   const { pendingOf, pendingRows } = M.machines;
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x" }])[0].choices, [], "an older kit: none");
-  // kit api 1.55: 卡住上線 first (before the 20 are cut), the words to type and where
-  const bl = pendingOf([...Array.from({ length: 25 }, (_, i) => ({ kind: "owner", id: `n${i}`, what: "x" })), { kind: "owner", id: "b", what: "y", blocking: true, say: "你合 #5593", in: "home/t2" }]);
-  assert.deepEqual([bl.length, bl[0].id, bl[0].blocking, bl[0].say, bl[0].in, bl[1].blocking, bl[1].say], [20, "b", true, "你合 #5593", "home/t2", false, null]);
+  // kit api 1.55: 卡住上線 first (before the 100 are cut), the words to type and where; 27 open all show (#152 12/9: 20 hid the 23rd)
+  const bl = pendingOf([...Array.from({ length: 105 }, (_, i) => ({ kind: "owner", id: `n${i}`, what: "x" })), { kind: "owner", id: "b", what: "y", blocking: true, say: "你合 #5593", in: "home/t2" }]);
+  assert.deepEqual([bl.length, bl[0].id, bl[0].blocking, bl[0].say, bl[0].in, bl[1].blocking, bl[1].say], [100, "b", true, "你合 #5593", "home/t2", false, null]);
+  assert.equal(pendingOf(Array.from({ length: 27 }, (_, i) => ({ kind: "owner", id: `m${i}`, what: "x" }))).length, 27, "27 open: all 27");
   const rows = (api, more = {}) => [{ key: "r", machine: "srv", state: "ok", api, ...more, pending: [{ kind: "owner", id: "a", what: "x", choices: [] }] }];
   assert.deepEqual([rows("1.27"), rows("1.26"), rows("1.100"), rows("1.27", { reported: true })].map((r) => pendingRows(r)[0].answer), [true, false, true, false]);
   fresh(); fakeKit();

@@ -3131,6 +3131,55 @@ test("正在做，然後呢 (kit mod 1.101, #250): a working cell says what it d
   assert.ok(H.runs.some(([n]) => n === "tab.new" || n === "tab.select"), "首頁 shown");
   H.agents = null; H.terminals = null;
 });
+test("在做 only while its cell is at it (kit mod 1.104, #250, the phone's 0.0.189): moving yellow (turning) only when Herdr says its cell works and it reported on this act in the last 10 minutes; else grey 已接 / 正在忙別的; the acts' cells among 誰在做's faces", async (M) => {
+  const { actsOf, moveOf, actStepsOf, actLine, stepText } = M.machines;
+  const MIN = 60000, now = Date.now();
+  const act = (ago, who = "t2") => actsOf([{ k: 4, text: "改字", agent: "home/t2", now: { state: "doing", who, since: now - 60 * MIN, last: { at: now - ago * MIN, who, text: "CI 跑中" } } }])[0];
+  const on = (msg = "") => () => ({ on: true, msg }), off = () => ({ on: false, msg: "" });
+  let a = act(5); a.move = moveOf(a, on(), now);
+  assert.deepEqual(a.move, { k: "moving", c: "t2" });
+  assert.deepEqual(actStepsOf([a], null, false, now).map((s) => [s.tone, s.live]), [["doing", true]], "moving: yellow and turning");
+  assert.equal(actLine(a, now).text, "t2 · 在做 · 5 分鐘前回報");
+  a.move = moveOf(a, off, now);   // its cell not working
+  assert.deepEqual(actLine(a, now), { text: "t2 已接，上次 5 分鐘前回報", tone: "stale", said: null });
+  let st = actStepsOf([a], null, false, now)[0];
+  assert.deepEqual([st.tone, st.live, stepText(st, now)], ["wait", false, "已接"], "quiet: grey 已接");
+  assert.equal(moveOf(a, () => null, now).k, "quiet", "not in Herdr's list: unknown, never made up as moving");
+  a = act(30); a.move = moveOf(a, on("改 #171"), now);   // working, but nothing here for 30 minutes
+  assert.deepEqual(actLine(a, now), { text: "t2 正在忙別的：改 #171", tone: "stale", said: null });
+  assert.equal(stepText(actStepsOf([a], null, false, now)[0], now), "忙別的");
+  assert.equal(moveOf(act(180), on(), now), null, "quiet for hours: 1.101's N 小時沒動靜 stays");
+  assert.equal(actStepsOf([act(5)], null, false, now)[0].tone, "doing", "not worked out (the list's rows): as before");
+  // the card as read (showTask): each act's move from Herdr's word then; owners: the cells of the acts not done
+  fresh(); fakeKit(); const base = H.answer;
+  const raw = { id: 250, title: "在做", state: "doing", agents: ["dev"], tabs: ["t1"], thread: [], acts: [
+    { k: 1, text: "做完的", agent: "t9", done: true },
+    { k: 2, text: "改字大小", agent: "home/t2", now: { state: "doing", who: "home/t2", since: now - 60 * MIN, last: { at: now - 3 * MIN, who: "home/t2", text: "推了" } } },
+    { k: 3, text: "上線", agent: "t5", after: [2], now: { state: "idle", who: "t5", since: now - 60 * MIN } }] };
+  H.answer = (argv, o) => { const q = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    return q[0] === "task" && q[1] === "show" ? { code: 0, stdout: JSON.stringify(raw), stderr: "" } : base(argv, o); };
+  const x = { key: "home#250", id: 250, host: "home", tabs: ["t1"], agents: ["dev"] };
+  H.agents = [{ address: "home/t1", status: "idle" }, { address: "home/t2", status: "working" }, { address: "home/t5", status: "working" }];
+  let d = await M.tasks.showTask(x);
+  assert.deepEqual(d.owners, ["home/t2", "t5"], "the acts not done: their cells");
+  assert.equal(d.acts[1].move.k, "moving"); assert.equal(d.flow.todo.flat().find((n) => n.k === 2).live, true);
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const card = () => { H.strings = []; H.clicks = {}; H.colors = {}; H.ids = []; M.tasks.cardView(t, 14, x, { data: d }, {}, () => {}, now); return H.strings.join("\n"); };
+  let out = card();
+  assert.ok(["t1", "home/t2", "t5"].every((c) => H.ids.includes(`kit-task-who-home#250-${c}`)), "a face for the one that took it and for each act's cell");
+  assert.match(out, /home\/t2、t5 正在做/, "the ones Herdr says work: the yellow ring");
+  assert.equal(H.colors["kit-task-node-home#250-2"].border_color, "#working");
+  assert.match(out, /home\/t2 · 在做 · 3 分鐘前回報/);
+  H.runs = []; H.clicks["kit-task-who-home#250-t5"]({}, cx);
+  assert.deepEqual(H.runs, [["pane.focus", { terminal: "home/t5" }]], "a click on an act's cell: its terminal");
+  H.agents[1].status = "idle"; d = await M.tasks.showTask(x); out = card();   // read again (every 5 s): its cell stopped
+  assert.equal(d.acts[1].move.k, "quiet"); assert.equal(H.colors["kit-task-node-home#250-2"].border_color, "#border", "grey, not yellow");
+  assert.match(out, /home\/t2 已接，上次 3 分鐘前回報/); assert.match(out, /#2\nhome\/t2\n改字大小\n已接/); assert.doesNotMatch(out, /home\/t2 · 在做/);
+  H.agents[1].status = "working"; raw.acts[1].now.last.at = now - 30 * MIN; H.terminals = [{ address: "home/t2", report: { msg: "  改 #171\n第 3 步 " } }];
+  d = await M.tasks.showTask(x); out = card();
+  assert.match(out, /home\/t2 正在忙別的：改 #171 第 3 步/, "busy elsewhere: its own status line"); assert.match(out, /#2\nhome\/t2\n改字大小\n忙別的/);
+  H.agents = null; H.terminals = null;
+});
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
   const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });

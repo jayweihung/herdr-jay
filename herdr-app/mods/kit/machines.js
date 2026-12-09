@@ -319,10 +319,27 @@ export function quietOf(n, now = Date.now()) {
   const at = n?.state === "doing" ? n.last?.at ?? n.since : null;
   return at && now - at > QUIET ? Math.floor((now - at) / 3600000) : 0;
 }
+// kit mod 1.104 (#250 jay: 正在做也沒有正在做的感覺; the phone's 0.0.189): an act kit says is in the doing, as its cell is
+// now, worked out when the card is read (tasks.js showTask): moving (Herdr says the cell works and it reported on this act
+// in the last 10 minutes), else (the cell works on something else; msg: its status line), quiet (taken, its last report
+// at). live(cell) -> { on, msg }, null when Herdr doesn't list it (unknown: quiet, never made up). Not doing, or quiet for
+// hours (1.101's N 小時沒動靜): null
+const CELL = /^([\w.-]+\/)?t\w{1,12}$/;
+export const cellOfAct = (a) => [a?.now?.who, a?.agent].find((x) => CELL.test(x ?? "")) ?? null;
+export function moveOf(a, live, now = Date.now()) {
+  if (a?.done || a?.now?.state !== "doing" || quietOf(a.now, now)) return null;
+  const c = cellOfAct(a), s = c ? live?.(c) ?? null : null, at = a.now.last?.at ?? a.now.since;
+  if (s?.on && at && now - at < 10 * 60000) return { k: "moving", c };
+  if (s?.on) return { k: "else", c, msg: s.msg ?? "" };
+  return { k: "quiet", c: c ?? a.now.who ?? a.agent, at };
+}
 // an act's line on its card (#171 盤點 #10): nowText with its wait folded in (t16q · 等時間 20:00, not 在等 · 20:00 叫醒 and 等時間
 // 20:00 on two lines), and said: the last word only when someone said it (kit records a wait set as its key, time:1796731247)
 export function actLine(a, now = Date.now()) {
-  const st = nowText(a?.now, now);
+  const st = nowText(a?.now, now), mv = st?.tone === "doing" ? a.move : null;
+  // kit mod 1.104 (#250): not moving is grey: 已接 and its last report, or what its cell is busy with instead
+  if (mv?.k === "else") return { text: `${mv.c} 正在忙別的${mv.msg ? `：${mv.msg.length > 50 ? `${mv.msg.slice(0, 49)}…` : mv.msg}` : ""}`, tone: "stale", said: null };
+  if (mv?.k === "quiet") return { text: `${mv.c ?? ""} 已接${mv.at ? `，上次 ${agoText(mv.at, now)}回報` : ""}`.trim(), tone: "stale", said: null };
   if (!st) return null;
   const said = a.now.last && !/^[a-z]+:\S+$/.test(a.now.last.text) ? a.now.last : null;
   if (st.tone !== "waiting" || !a.wait || /^after:/.test(a.now.wait ?? "")) return { ...st, said };
@@ -341,9 +358,10 @@ export function actStepsOf(acts, stuck = null, stuckYou = false, now = Date.now(
   return [...acts].sort((a, b) => a.k - b.k).map((a) => {
     const w = a.wait, n = a.now, after = /^after:(.+)$/.exec(n?.wait ?? ""), run = w?.kind === "ci" && !w.met && ["running", "queued"].includes(w.progress?.result);
     const tone = a.done ? "done" : a.k === you ? "you" : w?.met && /^(fail|failed|error)$/.test(w.met.result) ? "bad" : run ? "ci"
-      : quietOf(n, now) ? "stale" : n?.state === "doing" ? "doing" : n?.state === "idle" ? "idle" : "wait";
-    const what = tone !== "wait" ? "" : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? `等 ${w.kind}`) : n ? "在等" : "";
-    return { k: a.k, tone, quiet: tone === "stale" ? quietOf(n, now) : 0, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
+      : quietOf(n, now) ? "stale" : n?.state === "doing" ? (a.move && a.move.k !== "moving" ? "wait" : "doing") : n?.state === "idle" ? "idle" : "wait";
+    // kit mod 1.104 (#250): live: its cell really at it now (the node turns); taken but not moving: grey 已接 / 忙別的
+    const what = tone !== "wait" ? "" : a.move ? (a.move.k === "else" ? "忙別的" : "已接") : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? `等 ${w.kind}`) : n ? "在等" : "";
+    return { k: a.k, tone, live: tone === "doing" && a.move?.k === "moving", quiet: tone === "stale" ? quietOf(n, now) : 0, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
   });
 }
 // a step's few words under its dot: 做完, 跑 12 分 (CI), 等你, 沒過, 在做, 還沒動, what it waits on

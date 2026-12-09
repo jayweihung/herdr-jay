@@ -1240,7 +1240,9 @@ export class Office extends Agents {
     // at work now as 誰在做's faces with the yellow ring (kit mod 1.98)
     const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
     const acts = shown.data?.acts ?? x.acts ?? [], done = acts.filter((a) => a.done).length;
-    const live = acts.length ? cellsOf(x, D).filter((c) => D.ags.find((g) => g.address === c.address)?.status === "working") : [];
+    // kit mod 1.104 (#250): the cells of its acts not done too (showTask's owners), not only the ones that took it
+    const mine = [...cellsOf(x, D), ...(shown.data?.owners ?? []).map((o) => ({ address: o.includes("/") ? o : tabAddr(x, o), name: D.names[o.includes("/") ? o : tabAddr(x, o)] ?? o }))];
+    const live = acts.length ? mine.filter((c, i) => mine.findIndex((y) => y.address === c.address) === i && D.ags.find((g) => g.address === c.address)?.status === "working") : [];
     const back = pageTab(this.kind);   // kit mod 1.101 (#250): a cell shown from here comes back to this page, the card open
 
     return v_flex().id("kit-office-card-col").flex_1().min_h(0).min_w(0).bg(t.surface)

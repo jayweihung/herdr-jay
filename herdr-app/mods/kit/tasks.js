@@ -9,7 +9,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents, terminals } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -41,12 +41,15 @@ export function groupTasks(list) {
 export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
-  const d = j.data, acts = actsOf(d.acts), stuck = typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null;
+  // kit mod 1.104 (#250): each act in the doing as its cell is now (moveOf), from Herdr's word when read, not while drawing
+  const live = cellNow(task, agents() ?? [], terminals() ?? []), at = Date.now();
+  const d = j.data, acts = actsOf(d.acts).map((a) => ({ ...a, move: moveOf(a, live, at) })), stuck = typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null;
   const steps = actStepsOf(acts, stuck, d.stuck_you === true), thread = Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [];
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
     goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
     thread, said: saidBy(thread, acts), next: nextOf(acts),   // kit mod 1.101 (#250): each cell's last word here; 接著
+    owners: [...new Set(acts.filter((a) => !a.done).map(cellOfAct).filter(Boolean))],   // kit mod 1.104 (#250): 誰在做 has them too
     // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
     asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null,
     shas: shasOf(d.shas),
@@ -304,7 +307,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
       .child(div().flex_1().min_w(0).text_color(t.foreground).child(`${d.stuck} · 不用你處理`)));
     if (steps.length) v.child(flowEl(t, S, x, flow, now));
-    if ((x.tabs ?? []).length || x.agents?.length) v.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back)));
+    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) v.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners)));
     if (!d.part) {
       if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
       if (d.why) v.child(field("為什麼", d.why));
@@ -324,7 +327,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       if (st?.said) { const q = `${st.said.at}|${st.said.text}`; if (quoted.has(q)) st.said = null; else quoted.add(q); }
       const lit = picked.get(x.key) === a.k;   // its node clicked in the chart: lit, with its proof
       list.child(h_flex().gap(6).items_start().rounded(4).when(lit, (el) => el.bg(t.selected))
-        .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
+        // kit mod 1.104 (#250): its cell really at it now: the turning yellow mark (1.48's at work), else ✓ / ○
+        .child(a.move?.k === "moving" ? div().flex_none().pt(3).child(window()?.active !== false ? spin(12, t.working) : div().size(8).rounded(4).bg(t.working))
+          : div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
           .when(lit && Boolean(a.proof), (el) => el.child(div().text_size(S.meta).text_color(t.done).child(`證明：${a.proof}`)))
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
@@ -432,7 +437,8 @@ function flowEl(t, S, x, flow, now) {
       .child(h_flex().h(24).gap(4).items_center()
         .when(Boolean(mark), (el) => el.child(div().flex_none().font_bold().text_color(you ? t.background : c).child(mark)))
         // CI running turns (a still ◐ when the window is behind, as office.js liveMark)
-        .when(s.tone === "ci", (el) => el.child(window()?.active !== false ? spin(14, c) : div().flex_none().text_color(c).child("◐")))
+        // kit mod 1.104 (#250): 在做 turns too, only while its cell really works on it (s.live)
+        .when(s.tone === "ci" || s.live === true, (el) => el.child(window()?.active !== false ? spin(14, c) : div().flex_none().text_color(c).child("◐")))
         .child(div().flex_1().min_w(0).font_family(mono()).text_size(S.meta).font_semibold().text_color(you ? t.background : t.foreground).child(`#${s.k}`))
         .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, s.agent, s.tone === "doing"))))
       .child(div().truncate().text_size(S.small).text_color(you ? t.background : s.tone === "done" ? t.muted : t.foreground).child(s.label))
@@ -450,19 +456,25 @@ function flowEl(t, S, x, flow, now) {
 }
 // a card's tab as Herdr's agents() names it: "t2" on the card's machine, or "home/t2" as kit wrote it
 const cellAddr = (x, tab) => (tab.includes("/") || !x.host ? tab : `${x.host}/${tab}`);
+// a cell's own status line (what Herdr says it is doing), on one line; none: ""
+const statusLine = (terms, addr) => { const r = terms.find((y) => y?.address === addr), rep = r?.report ?? (r?.status && typeof r.status === "object" ? r.status : null);
+  return String(rep?.msg ?? "").replace(/\s+/g, " ").trim(); };
+// kit mod 1.104 (#250): Herdr's word on a card's cell now, for moveOf -> (cell) => { on, msg } or null (not in its list)
+const cellNow = (x, ags, terms) => (c) => { const a = cellAddr(x, c), g = ags.find((y) => y.address === a);
+  return g ? { on: g.status === "working", msg: g.status === "working" ? statusLine(terms, a) : "" } : null; };
 // 誰在做 (#240): a face per tab (its name), a yellow ring on one whose Herdr status is working now (unknown: none, never
 // made up); 「X 正在做」 or the agents, and when the card last moved. kit mod 1.101 (#250 jay: 不知道在幹嘛，也不能切過去看):
 // under it, a line per working cell of what it does now (Herdr's status line for it, else its last word on this card);
-// a click on its face or line goes to its terminal (jumpTo); one not in Herdr's list: its address copied
-function whoRow(t, S, x, cells, now, said = null, back = null) {
-  const ags = agents() ?? [], names = new Map((cells ?? []).map((c) => [c.address, c.name]));
-  const faces = (x.tabs ?? []).map((tb) => { const a = cellAddr(x, tb), g = ags.find((y) => y.address === a); return { tb, a, name: names.get(a) ?? tb, here: Boolean(g), on: g?.status === "working" }; });
+// a click on its face or line goes to its terminal (jumpTo); one not in Herdr's list: its address copied.
+// kit mod 1.104 (#250): owners: the cells of the acts not done (showTask), a face each too (home/t2 doing #4 wasn't one)
+function whoRow(t, S, x, cells, now, said = null, back = null, owners = []) {
+  const ags = agents() ?? [], names = new Map((cells ?? []).map((c) => [c.address, c.name])), seen = new Set();
+  const faces = [...(x.tabs ?? []), ...(owners ?? [])].filter((tb) => !seen.has(cellAddr(x, tb)) && seen.add(cellAddr(x, tb))).map((tb) => { const a = cellAddr(x, tb), g = ags.find((y) => y.address === a); return { tb, a, name: names.get(a) ?? tb, here: Boolean(g), on: g?.status === "working" }; });
   const on = faces.filter((f) => f.on), terms = on.length ? terminals() ?? [] : [];
   const words = [on.length ? `${on.map((f) => f.name).join("、")} 正在做` : (x.agents ?? []).join("、"), x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ");
   const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.a}` : `${f.a} 不在這台的清單上：點一下複製位址`)
     .on_click((_e, cx) => { if (!jumpTo(f.a, x, back)) cx.write_to_clipboard(f.a); });
-  const doing = (f) => { const r = terms.find((y) => y?.address === f.a), rep = r?.report ?? (r?.status && typeof r.status === "object" ? r.status : null);
-    return String(rep?.msg ?? "").replace(/\s+/g, " ").trim() || said?.[f.tb] || said?.[f.a] || ""; };
+  const doing = (f) => statusLine(terms, f.a) || said?.[f.tb] || said?.[f.a] || "";
   const lines = on.map((f) => [f, doing(f)]).filter(([, w]) => w);
   return v_flex().flex_1().min_w(0).gap(2)
     .child(h_flex().min_w(0).gap(6).items_center().flex_wrap()

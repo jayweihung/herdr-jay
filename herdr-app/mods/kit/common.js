@@ -227,7 +227,9 @@ export const copyOnRight = (el, value) => el.on_mouse_down("right", copyOn(value
 let pressed = null;   // { id, at } the last button pressed in this copy
 export function btn(t, z, id, label, { kind, on, off, small, tiny, roomy } = {}) {
   if (pressed?.id === id && busyNow() && (shared(BUSY)?.at ?? -1) >= pressed.at) { label = "送出中…"; off = true; }
-  const click = (_e, cx) => { cx.stop_propagation(); pressed = { id, at: Date.now() }; on?.(cx); };
+  // a press that took no lock (a page button, an answer: kit mod 1.103) is forgotten: a kit sync started later doesn't
+  // make it say 送出中…
+  const click = (_e, cx) => { cx.stop_propagation(); const was = shared(BUSY)?.id; pressed = { id, at: Date.now() }; on?.(cx); if (!busyNow() || shared(BUSY)?.id === was) pressed = null; };
   if (kind === "suggest" && !off)
     return div().id(id).h(roomy ? 28 : small ? 26 : tiny ? 22 : 30).px(tiny ? 8 : 12).flex().flex_none().items_center().justify_center().rounded(roomy ? 8 : 6)
       .text_size(tiny ? z - 2 : small ? z - 1 : z).font_semibold().bg(tint(t.foreground, 0.12)).text_color(t.foreground).cursor_pointer()
@@ -335,6 +337,20 @@ export function answeredNow(now = Date.now()) {
   for (const [k, v] of Object.entries(all)) if (answeredLive(v, now)) out.set(k, v);
   return out;
 }
+// kit mod 1.103 (#251 jay: 回答要等 kit sync 跑完): an answer takes no kit.busy (kit keeps each question in its own file);
+// one answer in flight per question instead, every copy: "<host>|<id>" -> { text, at, ttl, id, build }
+export const ANSWERING = "kit.answering";
+const answering = (v) => Boolean(v) && v.build === BUILD && Date.now() - (v.at ?? 0) < (v.ttl ?? 0);
+export function answeringNow(p) { const v = (shared(ANSWERING) ?? {})[askKey(p)]; return answering(v) ? v.text : null; }
+export function takeAnswer(p, text, ttl) {
+  if (answeringNow(p) != null) return null;
+  const id = `${Date.now()}-${Math.random()}`, all = {};
+  for (const [k, v] of Object.entries(shared(ANSWERING) ?? {})) if (answering(v)) all[k] = v;
+  all[askKey(p)] = { text, at: Date.now(), ttl, id, build: BUILD };
+  setShared(ANSWERING, all);
+  return id;
+}
+export function giveAnswer(p, id) { const all = { ...(shared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id) { delete all[k]; setShared(ANSWERING, all); } }
 
 // ---------- a --sign ask's answer (kit api 1.35): signed here with a fingerprint ----------
 // kit on the ask's machine builds the message (kit pending sign-message, with this Mac's time and name), herdr-sign signs

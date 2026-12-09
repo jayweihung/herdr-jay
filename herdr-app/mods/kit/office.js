@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow } from "./common.js";
-import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
+import { sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -376,18 +376,21 @@ export class Office extends Agents {
     const vk = JSON.stringify(viewOf(this.kind));
     if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); cx.notify(); } this.viewKey = vk; }
     if (this.kind === "mine") this.typeBoxes(cx);
-    if (this.kind !== "channel") return;
-    this.loadTalk(cx);
-    // the box's words name the channel and who answers: a new box when they change (an InputState can't be made while
-    // it draws; the old one is left, not released, as the last frame may still hold it)
+    this.sayBox(cx);
+    if (this.kind === "channel") this.loadTalk(cx);
+  }
+  // the box's words name the card open, or the channel and who answers: a new box when they change (an InputState can't
+  // be made while it draws; the old one is left, not released, as the last frame may still hold it)
+  sayBox(cx) {
     const ph = this.placeholder();
-    if (ph !== this.sayPh) {
-      this.sayPh = ph;
-      try { const b = InputState.new({ placeholder: ph, value: this.say.value() }); b.on("submit", (_e, cx) => this.compose(cx)); this.say = b; cx.notify(); } catch {}
-    }
+    if (ph === this.sayPh) return;
+    this.sayPh = ph;
+    try { const b = InputState.new({ placeholder: ph, value: this.say.value() }); b.on("submit", (_e, cx) => this.compose(cx)); this.say = b; cx.notify(); } catch {}
   }
   placeholder() {
     const v = viewOf(this.kind);
+    // kit mod 1.103 (#251 jay typed in the wrong box and opened a stray card): a card open, the bar says on that card
+    if (this.taskOpen && this.taskOpenTask) return `在 #${this.taskOpenTask.id} 上說一句…`;
     if (this.kind !== "channel" || !v.ch || v.ch === NONE) return SAY[this.kind];
     const C = chanSource(machinesData()?.rows), lead = C.talk ? C.chans.find((c) => c.name === v.ch)?.lead : null;
     if (!C.talk) return `在 #${v.ch} 說一句（交給主管，開成這個頻道的任務）…`;
@@ -453,16 +456,19 @@ export class Office extends Agents {
     super.toggleTask(x, cx);
     this.viewAt = Date.now();   // another card: kit's words from before go (message)
     setShared(OPEN, this.taskOpen ? { host: x.host, id: x.id, ...(this.openAt ? { at: this.openAt } : {}) } : null);
+    this.sayBox(cx);
     try { this.keys?.focus(); } catch {}
   }
   openTask(x, cx) { if (this.taskOpen !== x.key) this.toggleTask(x, cx); }
-  closeCard(cx) { if (this.taskOpen) { this.taskOpen = null; setShared(OPEN, null); try { this.keys?.focus(); } catch {} cx.notify(); } }
+  closeCard(cx) { if (this.taskOpen) { this.taskOpen = null; setShared(OPEN, null); this.sayBox(cx); try { this.keys?.focus(); } catch {} cx.notify(); } }
 
   // the box at the bottom: 首頁 / 任務 hand the line to the supervisor; a channel asks it there (kit channel say, its lead
   // answers; an older kit: to the supervisor as a task of that channel); a role's page sends it to that terminal; given
   // back when it didn't go
+  // a card open (kit mod 1.103): said on that card, as its box did (sayTask: the line on its talk at once)
   compose(cx) {
     const text = this.say.value().trim(), v = viewOf(this.kind);
+    if (this.taskOpen && this.taskOpenTask) return this.sayTask(this.taskOpenTask, cx, this.say);
     if (!text || this.sending) return;
     this.say.set_value(""); this.sending = true;
     cx.spawn(async (cx) => {
@@ -490,30 +496,36 @@ export class Office extends Agents {
   render() {
     const t = theme(), z = fs(), S = sizes(z), D = officeData(), v = viewOf(this.kind), msg = shared(AGENTS_MSG);
     const x = this.taskOpen ? D.tasks.find((y) => y.key === this.taskOpen) ?? this.taskOpenTask : null;
-    const page = v.v === "tasks" ? this.tasksPage(t, S, D, v) : v.v === "mine" ? this.minePage(t, S, D, v) : v.v === "channel" ? this.channelPage(t, S, D, v) : v.v === "role" ? this.rolePage(t, S, D, v) : this.homePage(t, S, D);
-    const split = x && v.v === "channel" ? cardSplit(this.width) : null;
-    const right = x ? (split ? null : this.cardColumn(t, z, S, D, x)) : v.v === "home" ? this.brief(t, S, D) : null;
+    const page = () => v.v === "tasks" ? this.tasksPage(t, S, D, v) : v.v === "mine" ? this.minePage(t, S, D, v) : v.v === "channel" ? this.channelPage(t, S, D, v) : v.v === "role" ? this.rolePage(t, S, D, v) : this.homePage(t, S, D);
+    // kit mod 1.103 (#251): a card open on any page is the main area (1.99's channel layout), its talk the third beside it
+    const split = x ? cardSplit(this.width) : null;
+    const right = !x && v.v === "home" ? this.brief(t, S, D) : null;
     const root = v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
       .on_key_down((e, cx) => { if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } });
     const head = (el) => el.child(this.topBar(t, S, D, v)).when(["任務", "回答", "收回", "知道了"].includes(msg?.label), (e2) => e2.child(this.message(t, z, msg)));
-    const chat = (el) => el.child(v_flex().id("kit-office-body").flex_1().min_h(0).overflow_y_scrollbar().child(page)).child(this.composer(t, S, v));
+    const scroll = (id, inner) => v_flex().id(id).flex_1().min_h(0).overflow_y_scrollbar().child(inner);
     if (!split) return root.child(h_flex().flex_1().min_h(0).items_start()
-      .child(chat(head(v_flex().flex_1().h_full().min_w(0))))
+      .child(head(v_flex().flex_1().h_full().min_w(0)).child(scroll("kit-office-body", page())).child(this.composer(t, S, v)))
       .when(Boolean(right), (el) => el.child(right)));
-    // a card open on a channel page (kit mod 1.99): the channel's head across, the card the main area, its talk on the
-    // right; narrow: one of them, switched on a line under the head
-    const talkOn = split.stacked && this.talkSide === x.key;
-    const n = (this.talk?.ch === v.ch ? this.talk.list ?? [] : []).filter((m) => m.cards?.includes(x.id)).length;
+    // a card open (kit mod 1.99 a channel page, 1.103 every page): the page's head across, the card the main area, its
+    // talk on the right (a channel: what the channel said about it; else the card's own 討論串); narrow: one of them,
+    // switched on a line under the head. The one box (the bar, said on the card) sits under the card's 討論串
+    const ch = v.v === "channel", talkOn = split.stacked && this.talkSide === x.key;
+    const n = ch ? (this.talk?.ch === v.ch ? this.talk.list ?? [] : []).filter((m) => m.cards?.includes(x.id)).length : talkCount(this.taskShown?.key === x.key ? this.taskShown : null);
+    const talk = ch ? page() : cardTalk(t, z, x, this.taskShown?.key === x.key ? this.taskShown : { loading: true }, D.now);
+    const card = () => v_flex().h_full().flex_1().min_w(0).child(this.cardColumn(t, z, S, D, x, ch)).when(ch && !split.stacked, (el) => el.child(this.composer(t, S, v)));
     return head(root)
       .when(split.stacked, (el) => el.child(h_flex().id("kit-office-split-tabs").flex_none().px(S.pad).py(6).gap(6).items_center().border_b(1).border_color(T(t, 0.08))
         .child(btn(t, S.small, "kit-office-show-card", `卡片 #${x.id}`, { small: true, kind: talkOn ? "outline" : "primary", on: (cx) => { this.talkSide = null; cx.notify(); } }))
-        .child(btn(t, S.small, "kit-office-show-talk", `對話 ${n} 則`, { small: true, kind: talkOn ? "primary" : "outline", on: (cx) => { this.talkSide = x.key; cx.notify(); } }))))
+        .child(btn(t, S.small, "kit-office-show-talk", `${ch ? "對話" : "討論串"} ${n} 則`, { small: true, kind: talkOn ? "primary" : "outline", on: (cx) => { this.talkSide = x.key; cx.notify(); } }))))
       .child(h_flex().flex_1().min_h(0).items_start()
-        .when(!talkOn, (el) => el.child(this.cardColumn(t, z, S, D, x, true)))
-        .when(!split.stacked || talkOn, (el) => el.child(chat(v_flex().id("kit-office-talk-side").h_full().min_w(0)
-          .when(split.stacked, (e2) => e2.flex_1()).when(!split.stacked, (e2) => e2.w(split.talk).flex_none().border_l(1).border_color(T(t, 0.08)))))));
+        .when(!talkOn, (el) => el.child(card()))
+        .when(!split.stacked || talkOn, (el) => el.child(v_flex().id("kit-office-talk-side").h_full().min_w(0)
+          .when(split.stacked, (e2) => e2.flex_1()).when(!split.stacked, (e2) => e2.w(split.talk).flex_none().border_l(1).border_color(T(t, 0.08)))
+          .child(scroll("kit-office-body", talk)).when(!ch && !split.stacked, (e2) => e2.child(this.composer(t, S, v))))))
+      .when(split.stacked, (el) => el.child(this.composer(t, S, v)));
   }
 
   // the page's head: its name (16-18px, bold) and one grey line about it; a few buttons on the right
@@ -545,12 +557,12 @@ export class Office extends Agents {
   }
   // the box at the bottom, as a chat app's composer
   composer(t, S, v) {
-    const tag = v.v === "channel" && v.ch ? chName(v.ch) : v.v === "role" && v.a ? v.a : null;
+    const tag = this.taskOpen && this.taskOpenTask ? `#${this.taskOpenTask.id}` : v.v === "channel" && v.ch ? chName(v.ch) : v.v === "role" && v.a ? v.a : null;
     return h_flex().flex_none().px(S.pad).pt(8).pb(S.pad)
       .child(h_flex().id("kit-office-composer").w_full().h(44).px(12).gap(8).items_center().rounded(8).border_1().border_color(T(t, 0.16)).bg(t.background)
         .when(Boolean(tag), (el) => el.child(div().flex_none().text_size(S.small).font_semibold().text_color(t.muted).child(tag)))
         .child(Input.new(this.say).flex_1().text_size(S.body).text_color(t.foreground))
-        .child(btn(t, S.small, "kit-office-send-line", this.sending ? "送出中…" : "送出", { roomy: true, kind: "primary", off: Boolean(this.sending), on: (cx) => this.compose(cx) })));
+        .child(btn(t, S.small, "kit-office-send-line", this.sending && !this.taskOpen ? "送出中…" : this.taskOpen ? "說" : "送出", { roomy: true, kind: "primary", off: Boolean(this.sending) && !this.taskOpen, on: (cx) => this.compose(cx) })));
   }
 
   // a section's head (qt-app's): the accent's dot, its name, its count; something on the right (a filter, a legend)
@@ -638,7 +650,8 @@ export class Office extends Agents {
   askChoices(p) { return answerable(p) && !(p.sign && !canSignHere()) ? [...p.choices, ...(selfOk(p) ? [SELF] : [])] : []; }
   askKey(e, cx) {
     const m = e.modifiers ?? {};
-    if (viewOf(this.kind).v !== "mine" || !this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || e.is_held) return false;
+    // a card open (kit mod 1.103: the list is hidden behind it): no keys to its questions
+    if (viewOf(this.kind).v !== "mine" || this.taskOpen || !this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || e.is_held) return false;
     const list = this.keyAsks ?? [], k = (p) => `${p.host ?? ""}|${p.id ?? p.name}`;
     let i = list.findIndex((p) => k(p) === this.pick?.key);
     const done = () => { cx.stop_propagation(); cx.notify(); return true; };
@@ -878,10 +891,20 @@ export class Office extends Agents {
     const box = v_flex().pb(16);
     // the first read of every machine isn't done: its zeros would say nothing waits, so say it is reading instead
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
+    this.oldAsks(t, S, D, box);
     box.child(this.tiles(t, S, D));
     this.nowBox(t, S, D, box);
     if (this.notReady(t, S, D, box)) return box;
     return this.channelBars(t, S, D, box);
+  }
+  // kit mod 1.103 (#251): 首頁 answers without leaving it: the 3 oldest 等你答 (卡住上線 first, as 找我的 groups them),
+  // their buttons as 找我的's (askRow), 還有 N 題 › to 找我的's 等你答
+  oldAsks(t, S, D, box) {
+    const q = D.asks.filter(isQ).sort((a, b) => Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (a.since ?? D.now) - (b.since ?? D.now));
+    if (!q.length) return;
+    box.child(this.section(t, S, "最久的題目", null, q.length > 3 ? h_flex().id("kit-office-home-asks-more").text_size(S.small).text_color(t.accent).cursor_pointer()
+      .on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f: "q" })).child(`還有 ${q.length - 3} 題 ›`) : null));
+    for (const p of q.slice(0, 3)) box.child(this.askRow(t, S, D, p));
   }
   // 找我的 (#171): one list of what is yours: the questions (their buttons, a box to type your own, the keyboard), 看就好,
   // the agents kit restarts, then kit office mine's 回你, CI 紅, 卡住 (one a card; 清掉 kept by kit); a filter on top
@@ -1208,8 +1231,9 @@ export class Office extends Agents {
 
   // the task card on the right (畫面 4-1), as a chat app's thread panel: its head (#id, the title on up to two lines, its
   // state as a dot and words, its channel, who, which machine; ×), its fields one a row, its talk as messages; × or Esc closes it
-  // main (kit mod 1.99, a channel page): the main area, not a 440 column on the right
-  cardColumn(t, z, S, D, x, main = false) {
+  // the main area (kit mod 1.99 a channel page, 1.103 every page), not a 440 column on the right. talk: its 討論串
+  // inside (a channel page, whose right column is the channel's talk); else cardTalk beside it
+  cardColumn(t, z, S, D, x, talk = true) {
     const shown = this.taskShown?.key === x.key ? this.taskShown : { loading: true };
     const [words, color] = stateLook(t, x, D);
     // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
@@ -1219,8 +1243,7 @@ export class Office extends Agents {
     const live = acts.length ? cellsOf(x, D).filter((c) => D.ags.find((g) => g.address === c.address)?.status === "working") : [];
     const back = pageTab(this.kind);   // kit mod 1.101 (#250): a cell shown from here comes back to this page, the card open
 
-    return v_flex().id("kit-office-card-col").h_full().bg(t.surface)
-      .when(main, (el) => el.flex_1().min_w(0)).when(!main, (el) => el.w(440).flex_none().border_l(1).border_color(T(t, 0.08)))
+    return v_flex().id("kit-office-card-col").flex_1().min_h(0).min_w(0).bg(t.surface)
       .child(h_flex().flex_none().min_h(56).px(S.pad).py(10).gap(8).items_start().border_b(1).border_color(T(t, 0.08))
         .child(v_flex().flex_1().min_w(0).gap(4)
           .child(h_flex().gap(8).items_start()
@@ -1239,8 +1262,8 @@ export class Office extends Agents {
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(T(t, 0.06)).text_color(t.foreground)).tooltip("關掉（Esc）")
           .on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("×")))
       .child(div().id("kit-office-card").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(cardView(t, z, x, shown, this.taskInput(), (y, cx) => this.sayTask(y, cx), D.now,
-          { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back })));
+        .child(cardView(t, z, x, shown, null, null, D.now,   // no box of its own: the bar at the bottom says on it (kit mod 1.103)
+          { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk })));
   }
 
   // 主管早報 (畫面 1-1's right): kit keeps no report the supervisor wrote yet, so this says what the counts above don't:

@@ -25,7 +25,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run } from "herdr";
-import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN, busyNow } from "./common.js";
+import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN, answeringNow } from "./common.js";
 import { shortSpan } from "./names.js";
 import { noteView, limitOf, whenText } from "./context.js";
 import { saidNow, subsNow, STEPS, asks } from "./said.js";
@@ -599,15 +599,16 @@ export function answerBox(t, z, p, text, onAnswer, opts = {}) {
 // 你自己決定 only where the agent can decide: a 要你做 (only you can: a key, a password, typing in that cell) has none,
 // as a press there answers nothing (two such answers were pressed by mistake on 12/07)
 export const selfOk = (p) => !/^要你(做|親口)/.test(String(p?.what ?? ""));
-// kit mod 1.100: greyed while a kit action runs (one at a time); the one pressed says 送出中… (common.js btn)
+// kit mod 1.103 (#251): greyed only while this question's own answer is on its way (not behind a kit sync or another
+// question); the one pressed says 送出中… (common.js takeAnswer)
 export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
-  const row = h_flex().gap(roomy ? 8 : 4).items_center(), off = Boolean(busyNow());
+  const row = h_flex().gap(roomy ? 8 : 4).items_center(), sending = answeringNow(p), off = sending != null, say = (c, label) => (sending === c ? "送出中…" : label);
   if (p.sign && !canSignHere()) return row.child(div().text_size(z - 2).text_color(t.blocked).child(NO_SIGN));
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
   const look = (c) => (!roomy ? { tiny: true } : { roomy: true, kind: /建議/.test(c) ? "suggest" : "outline" });
-  for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, c, { ...look(c), off, on: (cx) => onAnswer(p, c, cx) }));
+  for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, say(c, c), { ...look(c), off, on: (cx) => onAnswer(p, c, cx) }));
   if (!selfOk(p)) return row;
-  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, "你自己決定", { ...(roomy ? { roomy: true, kind: "text" } : { tiny: true }), off, on: (cx) => onAnswer(p, SELF, cx) }));
+  return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, say(SELF, "你自己決定"), { ...(roomy ? { roomy: true, kind: "text" } : { tiny: true }), off, on: (cx) => onAnswer(p, SELF, cx) }));
 }
 
 // under the drawing: the selected card's lines in words (or how to read the drawing)

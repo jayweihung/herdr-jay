@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, takeBusy, signAnswer, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, takeBusy, signAnswer, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, clean } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -147,42 +147,47 @@ function publishWaiting() {
 }
 
 // the owner's answer (等你同意's buttons here, in 辦公室 and on a pane's header): kit records it and sends it to the agent
-// that asked, on the machine it waits on; kit's words in AGENTS_MSG. owner holds the kit.busy while it runs (owner.mine).
-// Once kit took it the question goes from every list (markAnswered, kit mod 1.100), before the read after it; not taken:
-// it stays, its buttons back, kit's words in red. One kit checks (#198, kit 64fb953) stays where it is either way
-// (not passed: kit says why and the row shows ✗)
+// that asked, on the machine it waits on; kit's words in AGENTS_MSG. kit mod 1.103 (#251): no kit.busy (a kit sync
+// running doesn't grey or hold the answers), one answer in flight per question (common.js takeAnswer: its buttons grey,
+// the pressed one says 送出中…, a double click sends once). Once kit took it the question goes from every list
+// (markAnswered, kit mod 1.100), before the read after it; not taken: it stays, its buttons back, kit's words in red.
+// One kit checks (#198, kit 64fb953) stays where it is either way (not passed: kit says why and the row shows ✗)
 const gotIt = (p, text, until = null) => { if (!p.check) markAnswered(p, text, until); };
-export function answerPending(owner, p, text, cx) {
-  if (p.sign) {   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
-    const mine = takeBusy("回答", 2 * 60000 + SIGN_WAIT);
-    if (!mine) return;
-    owner.mine = mine;
-    setShared(AGENTS_MSG, { ok: true, plain: true, label: "回答", text: "請按指紋…", at: Date.now() }); cx.notify();
-    cx.spawn(async (cx) => {
-      try { const r = await signAnswer(p, text, p.host ?? null); if (r.ok) gotIt(p, text); setShared(AGENTS_MSG, { ...r, plain: true, label: "回答", at: Date.now() }); }
-      finally { giveBusy(mine); if (owner.mine === mine) owner.mine = null; refreshPending(cx); cx.notify(); }
-    });
-    return;
-  }
-  if (p.from) return answerFrom(owner, p, text, cx);
-  kitAction(owner, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
-    okText: `已回答：${text}`, after: (cx, ok) => { if (ok) gotIt(p, text); refreshPending(cx); } });
+// start: the message shown at once (請按指紋…), else the last one cleared
+function answering(p, text, ttl, cx, work, start = null) {
+  const mine = takeAnswer(p, text, ttl);
+  if (!mine) return;
+  setShared(AGENTS_MSG, start); cx.notify();
+  cx.spawn(async (cx) => {
+    try { await work(); }
+    catch (e) { setShared(AGENTS_MSG, { ok: false, label: "回答", text: `沒送出：${e?.message ?? e}`, at: Date.now() }); }
+    finally { giveAnswer(p, mine); refreshPending(cx); cx.notify(); }
+  });
+}
+export function answerPending(_owner, p, text, cx) {
+  if (p.sign)   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
+    return answering(p, text, 2 * 60000 + SIGN_WAIT, cx, async () => {
+      const r = await signAnswer(p, text, p.host ?? null);
+      if (r.ok) gotIt(p, text);
+      setShared(AGENTS_MSG, { ...r, plain: true, label: "回答", at: Date.now() });
+    }, { ok: true, plain: true, label: "回答", text: "請按指紋…", at: Date.now() });
+  if (p.from) return answerFrom(p, text, cx);
+  answering(p, text, 120000, cx, async () => {
+    const r = await kit(["pending", "answer", p.id, "--json", "--", text], 120000, p.host ?? null);
+    if (r.code === 0) gotIt(p, text);
+    setShared(AGENTS_MSG, r.code === 0 ? { ok: true, plain: true, label: "回答", text: [`已回答：${text}`, clean(r.err ?? "")].filter(Boolean).join("\n"), at: Date.now() }
+      : { ok: false, label: "回答", text: clean([r.out, r.err].filter(Boolean).join("\n")) || `失敗（${r.code}）`, at: Date.now() });
+  });
 }
 // kit api 1.46: said as the desktop's answer, and taken back (收回) until kit's undo time: ANSWERED keeps that time
-function answerFrom(owner, p, text, cx) {
-  const mine = takeBusy("回答", 120000);
-  if (!mine) return;
-  owner.mine = mine;
-  setShared(AGENTS_MSG, null); cx.notify();
-  cx.spawn(async (cx) => {
-    try {
-      const j = kitJson(await kit(["pending", "answer", p.id, "--from", "desktop", "--json", "--", text], 120000, p.host ?? null), "kit pending answer");
-      const until = Number.isFinite(j.data?.undo) && j.data.undo > Date.now() ? j.data.undo : null;
-      if (!j.error) gotIt(p, text, until);   // 收回 kept with the answer (ANSWERED), not the message: a second answer doesn't take it
-      // not_found: kit's words tell you to type kit pending; jay only needs to know the question is gone
-      setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.code === "not_found" ? "那一題已經不在了（可能已經答過或收掉）" : j.error.message, at: Date.now() }
-        : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now() });
-    } finally { giveBusy(mine); if (owner.mine === mine) owner.mine = null; refreshPending(cx); cx.notify(); }
+function answerFrom(p, text, cx) {
+  answering(p, text, 120000, cx, async () => {
+    const j = kitJson(await kit(["pending", "answer", p.id, "--from", "desktop", "--json", "--", text], 120000, p.host ?? null), "kit pending answer");
+    const until = Number.isFinite(j.data?.undo) && j.data.undo > Date.now() ? j.data.undo : null;
+    if (!j.error) gotIt(p, text, until);   // 收回 kept with the answer (ANSWERED), not the message: a second answer doesn't take it
+    // not_found: kit's words tell you to type kit pending; jay only needs to know the question is gone
+    setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.code === "not_found" ? "那一題已經不在了（可能已經答過或收掉）" : j.error.message, at: Date.now() }
+      : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now() });
   });
 }
 // 收回 (kit pending undo, kit api 1.46): the answer back, the question waiting again
@@ -598,15 +603,16 @@ export class Agents {
     });
     cx.notify();
   }
-  sayTask(x, cx) {
-    const text = this.taskInput().value().trim();
+  // box: the one typed in (辦公室's bar at the bottom while a card is open, kit mod 1.103)
+  sayTask(x, cx, box = this.taskInput()) {
+    const text = box.value().trim();
     if (!x || !text) return;
-    this.taskInput().set_value("");
+    box.set_value("");
     const sent = sayTask(x, text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));   // on the card at once (kit mod 1.100)
     cx.spawn(async (cx) => {
       const r = await sent;
       setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
-      if (!r.kept) { if (!this.taskInput().value()) this.taskInput().set_value(text); }   // given back to send again
+      if (!r.kept) { if (!box.value()) box.set_value(text); }   // given back to send again
       else { if (this.taskOpen === x.key) this.loadTask(x, cx); refreshPending(cx); }   // its card and the list's last line
       cx.notify();
     });

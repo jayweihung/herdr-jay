@@ -270,7 +270,8 @@ const FOLD = 6;
 const unfolded = new Set();   // the task keys whose whole talk is shown (module code: shared by every copy)
 // plain: no frame of its own (辦公室's right column is one)
 const openDone = new Set();   // cards whose done acts are unfolded (this screen only)
-export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null } = {}) {
+// talk false (辦公室 with its talk beside the card, kit mod 1.103): no 討論串 here (cardTalk draws it there)
+export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true } = {}) {
   const S = sizes(z);
   const v = plain ? v_flex().px(S.pad).py(8).gap(8) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
   // a labelled row: the label in a narrow column, what it says beside it
@@ -375,23 +376,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (d.shas) v.child(field("放行", shasBox(t, S, d.shas, x.key)));
     const decided = d.thread.filter((l) => l.kind === "meetend");
     if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));
-    const said = d.thread.filter((l) => !QUIET.has(l.kind)), all = unfolded.has(x.key), lines = all ? said : said.slice(-FOLD);
-    v.child(h_flex().pt(6).gap(6).items_center()
-      .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${said.length ? ` ${said.length}` : ""}`))
-      .when(said.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${said.length}）`,
-        { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
-    // said here, not on the card yet (sayTask): under the rest, greyed
-    const yours = (saying.get(sayKey(x)) ?? []).filter((l) => now - l.at < SAY_SHOW && !said.some((m) => whoOf(m) === "你" && m.text === l.text));
-    if (!said.length && !yours.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
-    // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
-    // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
-    // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)
-    lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: whoOf(l), at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
-      on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
-      body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
-      sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
-    yours.forEach((l, i) => v.child(msgRow(t, `kit-task-saying-${x.key}-${i}`, { name: "你", at: l.at, now, px: 0, same: i > 0 || (lines.length > 0 && whoOf(lines.at(-1)) === "你"),
-      body: l.text, bodyColor: t.dim, sub: l.sent ? "已送出" : "送出中…", subColor: t.dim })));
+    if (talk) talkInto(t, z, x, d, now, v);
   }
   return input ? sayBox() : v;
   // the say box: 辦公室's (plain) the same as the page's composer, 44 tall
@@ -399,6 +384,34 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     .child(Input.new(input).flex_1().when(!plain, (el) => el.h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background)).text_size(S.body).text_color(t.foreground))
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) }))); }
 }
+// the card's 討論串: the lines said, folded to the last FOLD, then yours still on the way (sayTask), greyed
+function talkInto(t, z, x, d, now, v) {
+  const said = d.thread.filter((l) => !QUIET.has(l.kind)), all = unfolded.has(x.key), lines = all ? said : said.slice(-FOLD);
+  v.child(h_flex().pt(6).gap(6).items_center()
+    .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(`討論串${said.length ? ` ${said.length}` : ""}`))
+    .when(said.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${said.length}）`,
+      { tiny: true, on: (cx) => { if (all) unfolded.delete(x.key); else unfolded.add(x.key); cx.notify(); } }))));
+  // said here, not on the card yet (sayTask): under the rest, greyed
+  const yours = (saying.get(sayKey(x)) ?? []).filter((l) => now - l.at < SAY_SHOW && !said.some((m) => whoOf(m) === "你" && m.text === l.text));
+  if (!said.length && !yours.length) v.child(div().text_size(z - 1.5).text_color(t.dim).child("還沒有人說話"));
+  // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
+  // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
+  // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)
+  lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: whoOf(l), at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
+    on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
+    body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
+    sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
+  yours.forEach((l, i) => v.child(msgRow(t, `kit-task-saying-${x.key}-${i}`, { name: "你", at: l.at, now, px: 0, same: i > 0 || (lines.length > 0 && whoOf(lines.at(-1)) === "你"),
+    body: l.text, bodyColor: t.dim, sub: l.sent ? "已送出" : "送出中…", subColor: t.dim })));
+}
+// kit mod 1.103 (#251): the card's talk on its own, 辦公室's column beside the card (cardView with talk false)
+export function cardTalk(t, z, x, shown, now) {
+  const S = sizes(z), v = v_flex().px(S.pad).py(8).gap(8);
+  if (!shown.data) return v.child(shown.loading ? waiting(t, S.small, "讀取中…") : div().text_size(S.small).text_color(t.muted).child(`${shown.error ?? "還沒讀到"}：等一下自己再讀`));
+  talkInto(t, z, x, shown.data, now, v);
+  return v;
+}
+export const talkCount = (shown) => (shown?.data?.thread ?? []).filter((l) => !QUIET.has(l.kind)).length;
 // #240: the four meanings' colors (jay's design): orange needs you (Herdr's blocked), yellow runs, grey waits, green
 // done; red only a failure
 const toneColor = (t, tone) => ({ you: t.blocked, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);

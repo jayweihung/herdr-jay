@@ -25,7 +25,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run } from "herdr";
-import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN, answeringNow } from "./common.js";
+import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN, answeringNow, failedAnswer } from "./common.js";
 import { shortSpan } from "./names.js";
 import { noteView, limitOf, whenText } from "./context.js";
 import { saidNow, subsNow, STEPS, asks } from "./said.js";
@@ -607,6 +607,10 @@ export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
   if (p.sign) row.child(div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(t.blocked).child("要按指紋"));
   // roomy (辦公室, kit mod 1.112): the CI panel's two kinds at one height, the suggested answer solid, the rest bordered
   const look = (c) => (!roomy ? { tiny: true } : { small: true, kind: /建議/.test(c) ? "primary" : "outline" });
+  // kit mod 1.114 (ui-feel, as Slack's failed message): kit didn't take it: on this question in red, why, and 重試 (the same answer)
+  const failed = off ? null : failedAnswer(p);
+  if (failed) row.child(div().id(`kit-graph-failed-${p.id}`).flex_none().max_w(320).truncate().text_size(z - 1).text_color(t.ansi1).child(`✕ 沒送出：${failed.why || "kit 沒收下"}`))
+    .child(btn(t, z, `kit-graph-retry-${p.id}`, "重試", { ...(roomy ? { small: true } : { tiny: true }), kind: "outline", on: (cx) => onAnswer(p, failed.text, cx) }));
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, say(c, c), { ...look(c), off, on: (cx) => onAnswer(p, c, cx) }));
   if (!selfOk(p)) return row;
   return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, say(SELF, "你自己決定"), { ...(roomy ? { small: true, kind: "outline" } : { tiny: true }), off, on: (cx) => onAnswer(p, SELF, cx) }));

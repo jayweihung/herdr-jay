@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, clean } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, setFailed, clean } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -36,7 +36,7 @@ import { SAID, SUBS, BG, STEPS, saidTick, saidNow, asks } from "./said.js";
 import { timelineView, timelineHeight, SPANS } from "./timeline.js";
 import { sidebarNames } from "./names.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows, officeRow } from "./machines.js";
-import { tasksView, showTask, sayTask, sayOffice, refreshWho } from "./tasks.js";
+import { tasksView, showTask, sayTask, sayOffice, refreshWho, loadShots } from "./tasks.js";
 
 const PANEL = NODES.agents;
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
@@ -163,12 +163,14 @@ function answering(p, text, ttl, cx, work, start = null) {
   const mine = takeAnswer(p, text, ttl);
   if (!mine) return;
   if (early(p)) markAnswered(p, text);
+  setFailed(p, null);   // kit mod 1.114: pressed again, its red line goes
   setShared(AGENTS_MSG, start); cx.notify();
   cx.spawn(async (cx) => {
     let ok = false;
     try { ok = (await work()) !== false; }
     catch (e) { setShared(AGENTS_MSG, { ok: false, label: "回答", text: `沒送出：${e?.message ?? e}`, at: Date.now() }); }
-    finally { if (!ok && early(p)) unmarkAnswered(askKey(p)); giveAnswer(p, mine); refreshPending(cx); cx.notify(); }
+    // kit mod 1.114: not taken: kit's words on that question (red, with 重試), not only at the top
+    finally { if (!ok && early(p)) unmarkAnswered(askKey(p)); if (!ok) setFailed(p, { text, why: shared(AGENTS_MSG)?.text ?? "" }); giveAnswer(p, mine); refreshPending(cx); cx.notify(); }
   });
 }
 export function answerPending(_owner, p, text, cx) {
@@ -606,7 +608,7 @@ export class Agents {
   }
   loadTask(x, cx) {
     // kit mod 1.113: a card read before (here or in another copy) shows at once, read again behind it
-    if (this.taskShown?.key !== x.key) this.taskShown = CARDS_READ.has(x.key) ? { key: x.key, data: CARDS_READ.get(x.key) } : { key: x.key, loading: true };
+    if (this.taskShown?.key !== x.key) this.taskShown = CARDS_READ.has(x.key) ? { key: x.key, data: CARDS_READ.get(x.key) } : { key: x.key, loading: true, since: Date.now() };
     const seq = (this.taskSeq = (this.taskSeq ?? 0) + 1);
     this.taskReading = true;
     cx.spawn(async (cx) => {
@@ -616,6 +618,8 @@ export class Agents {
       const had = this.taskShown?.key === x.key && this.taskShown.data;
       // a read again that failed keeps what the card showed
       if (!got.error) { CARDS_READ.delete(x.key); CARDS_READ.set(x.key, got); if (CARDS_READ.size > 40) CARDS_READ.delete(CARDS_READ.keys().next().value); }
+      // kit mod 1.114 (#234): its screenshots, each fetched once (a card without any asks nothing more); drawn once one came
+      if (got.shots?.length) cx.spawn(async (cx) => { if (await loadShots(x, got.shots)) cx.notify(); });
       // the same card as shown (most 5-second reads): not drawn again
       if (had && !got.error && JSON.stringify(had) === JSON.stringify(got)) return;
       if (this.taskOpen === x.key && !(got.error && had)) this.taskShown = got.error ? { key: x.key, error: got.error } : { key: x.key, data: got };
@@ -627,10 +631,11 @@ export class Agents {
   sayTask(x, cx, box = this.taskInput()) {
     const text = box.value().trim();
     if (!x || !text) return;
-    box.set_value("");
+    box.set_value(""); this.sendFail = null;
     const sent = sayTask(x, text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));   // on the card at once (kit mod 1.100)
     cx.spawn(async (cx) => {
       const r = await sent;
+      this.sendFail = r.kept ? null : { why: r.text, at: Date.now() };   // kit mod 1.114: 辦公室's box says so in red, 重試
       setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
       if (!r.kept) { if (!box.value()) box.set_value(text); }   // given back to send again
       else { if (this.taskOpen === x.key) this.loadTask(x, cx); refreshPending(cx); }   // its card and the list's last line

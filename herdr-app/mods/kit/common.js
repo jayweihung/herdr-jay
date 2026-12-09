@@ -172,6 +172,19 @@ export const clean = (s) => String(s).split("\n").map((l) => l.replace(/^kit[:�
 export const spin = (size, color) => svg("mods/workspace-chrome/spinner.svg").size(size).flex_none().text_color(color).spin(900);
 export const withSpin = (label, size, color) => (typeof label === "string" && /中…$/.test(label) ? h_flex().gap(5).items_center().child(spin(size, color)).child(label) : label);
 export const waiting = (t, z, text, color = t.muted) => h_flex().gap(6).items_center().text_color(color).child(spin(z - 1, color)).child(text);
+// kit mod 1.114 (ui-feel, NN/g): what loads shows nothing its first second (no flash), then a page a grey skeleton in
+// its shape (rows: a mark, a title, grey words on the right), a block a small spinner. since: when it started loading
+export const LATE = 1000;
+export const late = (since, now = Date.now()) => since == null || now - since >= LATE;
+export const skeleton = (t, n = 6) => v_flex().id("kit-skeleton").children(Array.from({ length: n }, (_v, i) => h_flex().h(36).px(14).gap(10).items_center().border_b(1).border_color(t.border)
+  .child(div().size(10).flex_none().rounded(5).bg(t.raised)).child(div().h(10).w(`${[55, 40, 65, 48, 60, 35][i % 6]}%`).rounded(5).bg(t.raised)).child(div().flex_1()).child(div().h(8).w(60).flex_none().rounded(4).bg(t.raised))));
+// kit mod 1.114 (ui-feel: one set of state marks everywhere, as GitHub's checks): run turns (a still dot while the window
+// is behind), ok a green ✓, bad a red ✕, idle a grey dot
+export function markEl(t, kind, size = 11) {
+  if (kind === "run") return window()?.active !== false ? spin(size, t.working) : div().size(8).flex_none().rounded(4).bg(t.working);
+  if (kind === "ok" || kind === "bad") return div().flex_none().font_bold().text_color(kind === "ok" ? t.done : t.ansi1).child(kind === "ok" ? "✓" : "✕");
+  return div().size(8).flex_none().rounded(4).bg(t.dim);
+}
 export function find(node, id) {
   if (node?.id === id) return node;
   for (const c of node?.children ?? []) { const f = find(c, id); if (f) return f; }
@@ -406,6 +419,17 @@ export function takeAnswer(p, text, ttl) {
   setShared(ANSWERING, all);
   return id;
 }
+// kit mod 1.114 (ui-feel: a failure marked on that item, with 重試): an answer kit didn't take, per question, every copy:
+// "<host>|<id>" -> { text, why, at }; gone once answered or pressed again, or after a minute
+export const ANSWER_FAIL = "kit.answer.fail";
+const FAIL_KEEP = 60000;
+export function failedAnswer(p, now = Date.now()) { const v = (shared(ANSWER_FAIL) ?? {})[askKey(p)]; return v && now - v.at < FAIL_KEEP ? v : null; }
+export function setFailed(p, f) {
+  const all = {}, now = Date.now();
+  for (const [k, v] of Object.entries(shared(ANSWER_FAIL) ?? {})) if (now - v.at < FAIL_KEEP && k !== askKey(p)) all[k] = v;
+  if (f) all[askKey(p)] = { ...f, at: now };
+  if (f || Object.keys(all).length !== Object.keys(shared(ANSWER_FAIL) ?? {}).length) setShared(ANSWER_FAIL, all);
+}
 export function giveAnswer(p, id) { const all = { ...(shared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id) { delete all[k]; setShared(ANSWERING, all); } }
 
 // ---------- a --sign ask's answer (kit api 1.35): signed here with a fingerprint ----------
@@ -590,6 +614,7 @@ const TIMED_OUT = /took longer than/;
 // Module state: one per version, shared by every copy. Actions (add, rm, sync, push, collect …) are never shared.
 const READS = new Set(["list", "used", "status", "statusline", "agents", "api", "context", "usage", "outdated", "--version"]);
 const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].includes(args[0]) && (args[1] === "list" || args[1] === "show"))   // kit tab rm / keep change
+  || (args[0] === "task" && args[1] === "shot")   // kit mod 1.114 (#234): a card's screenshot
   || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"))
   || (args[0] === "office" && ["report", "mine"].includes(args[1]) && args.slice(2).every((a) => a === "--json"))   // reading the morning report, 找我的
   || (args[0] === "push" && args[1] === "--status");   // kit api 1.62: how far a push is (the panel asks every 2 s)

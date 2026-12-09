@@ -7,8 +7,9 @@
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents, terminals } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame } from "./common.js";
+import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents, terminals, appHome } from "herdr";
+import * as files from "fs/promises";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf } from "./names.js";
@@ -21,7 +22,7 @@ const SAYS = { new: (x) => `開了這張：${x.text}`, set: (x) => `把${x.extra
   wait: (x) => { const [k, ...v] = String(x.text ?? "").split(":"); return /^[a-z]+$/.test(k) && v.length ? waitText({ kind: k, key: v.join(":") }).text : x.text; },   // time:1796693400 -> 等到 12/8 09:30
   meet: (x) => `開會：${x.text}${x.extra ? `（${x.extra.split(",").map((a) => a.trim()).filter(Boolean).join("、")}）` : ""}`, meetend: (x) => `會議結論：${x.text}` };
 // on a card these are already in its title, 格子 and 行動: the talk leaves them out (jay 12/7: 記下行動 twice, time:<epoch>)
-const QUIET = new Set(["new", "take", "act", "actdone", "wait"]);
+const QUIET = new Set(["new", "take", "act", "actdone", "wait", "shot"]);   // shot (kit mod 1.114): a picture under the line it came with
 export const lineText = (x) => (SAYS[x.kind] ?? ((y) => y.text))(x);
 // who said it: its agent, else its tab, else you
 export const whoOf = (x) => x.agent ?? x.tab ?? "你";
@@ -68,7 +69,75 @@ export async function showTask(task) {
     stuck, stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
     steps, flow: flowOf(acts, steps),   // #240 / #245: the acts as a flow chart, worked out here, not while drawing
     // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
-    pages: pagesOf(d.pages), ...forYouOf(d) };
+    pages: pagesOf(d.pages), ...forYouOf(d), shots: shotsOf(d.shots) };
+}
+
+// ---------- kit mod 1.114 (#234): a card's screenshots (kit 0.32.37: kit task show's shots, kit task shot) ----------
+// [{ name, at, act (its act, null: said on the talk), by }]; a name kit wouldn't make is left out
+export const shotsOf = (list) => (Array.isArray(list) ? list : []).slice(-50).filter((x) => x && typeof x.name === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$/.test(x.name))
+  .map((x) => ({ name: x.name, at: Number.isFinite(x.at) ? x.at : null, act: Number.isInteger(x.act) ? x.act : null, by: typeof x.by === "string" ? x.by.slice(0, 64) : null }));
+// Herdr draws only pictures under its own folder (image()): each is fetched once (this computer's card: kit gives its
+// path, read here; another machine's: kit gives it in base64) and written there; one written before is not fetched
+// again. "<host>|<task>|<name>" -> { state: loading | ready | failed, file (under Herdr's folder), p, why }
+export const SHOT_DIR = "data/kit/shots";
+export const SHOTS = new Map();
+const shotKey = (x, name) => `${x.host ?? ""}|${x.id}|${name}`;
+const B64 = new Map([..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"].map((c, i) => [c, i]));
+export function fromBase64(text) {
+  const s = String(text).replace(/\s+/g, "");
+  if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);   // Herdr's QuickJS has it (native: a 5 MB picture doesn't stall)
+  const out = new Uint8Array(Math.floor((s.length * 3) / 4));
+  let n = 0, bits = 0, acc = 0;
+  for (const c of s) { const v = B64.get(c); if (v === undefined) continue; acc = ((acc << 6) | v) & 0xffff; bits += 6; if (bits >= 8) { bits -= 8; out[n++] = (acc >> bits) & 255; } }
+  return out.subarray(0, n);
+}
+function shotOf(x, name) {
+  const key = shotKey(x, name);
+  if (SHOTS.has(key)) return SHOTS.get(key);
+  const file = `${SHOT_DIR}/${String(x.host ?? "here").replace(/[^A-Za-z0-9._-]/g, "_")}-${x.id}-${name}`, path = `${String(appHome()).replace(/[\\/]+$/, "")}/${file}`;
+  const e = { state: "loading", file };
+  e.p = (async () => {
+    if (await files.exists(path)) return;
+    const r = await kit(["task", "shot", String(x.id), name, x.host ? "--base64" : "--path"], 60000, x.host ?? null);
+    if (r.code !== 0) throw new Error(clean(r.err || r.out) || `kit task shot 失敗（${r.code}）`);
+    const bytes = x.host ? fromBase64(r.out) : await files.readFile(String(r.out).trim());
+    await files.mkdir(path.slice(0, path.lastIndexOf("/")), { recursive: true });
+    await files.writeFile(path, bytes);
+  })().then(() => { e.state = "ready"; }, (err) => { e.state = "failed"; e.why = clean(String(err?.message ?? err)); });
+  SHOTS.set(key, e);
+  return e;
+}
+// the card's pictures not fetched yet, fetched (a card without any asks kit nothing) -> true once one came
+export function loadShots(x, shots) {
+  const todo = (shots ?? []).map((s) => shotOf(x, s.name)).filter((e) => e.state === "loading").map((e) => e.p);
+  return todo.length ? Promise.all(todo).then(() => true) : Promise.resolve(false);
+}
+// small pictures in a row (120×80, the whole picture inside): one on its way a grey box, one that failed says so; a
+// click opens it big (role "shot", a dialog: Esc or a click closes it)
+export function shotRow(t, S, x, shots, id) {
+  return h_flex().id(id).pt(4).gap(6).flex_wrap().children(shots.map((s) => {
+    const e = SHOTS.get(shotKey(x, s.name)), box = div().id(`${id}-${s.name}`).w(120).h(80).flex_none().rounded(6).overflow_hidden().border_1().border_color(t.border);
+    if (e?.state === "ready") return box.bg(t.background).cursor_pointer().hover((st) => st.border_color(t.accent)).tooltip("點一下放大")
+      .on_mouse_down("left", stop).on_click(() => openShot(e.file, `#${x.id} · ${s.name}${s.by ? ` · ${s.by}` : ""}`)).child(image(e.file).size_full());
+    if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").child("✕ 讀不到圖");
+    return box.bg(t.raised);
+  }));
+}
+export const openShot = (file, title) => openOverlay({ kind: "dialog", mod: "kit", props: { role: "shot", file, title }, width: 0.8, height: 0.85 });
+// role "shot": one picture as big as the dialog (the whole of it), its name on top; Esc, × or a click on it closes
+export class ShotPart {
+  init() { const p = props() ?? {}; this.overlay = p.overlay ?? null; this.file = typeof p.file === "string" && p.file.startsWith(`${SHOT_DIR}/`) && !p.file.includes("..") ? p.file : null; this.title = String(p.title ?? ""); }
+  render() {
+    const t = theme(), S = sizes(), shut = (_e, cx) => { closeOverlay(this.overlay); cx?.stop_propagation?.(); };
+    return v_flex().id("kit-shot").size_full().bg(t.popover).text_color(t.foreground).on_key_down((e, cx) => { if (e.key === "escape") shut(e, cx); })
+      .child(h_flex().h(40).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(this.title))
+        .child(div().flex_none().text_size(S.meta).text_color(t.dim).child("Esc 關"))
+        .child(h_flex().id("kit-shot-close").size(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer().text_size(S.title).text_color(t.muted)
+          .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(shut).child("×")))
+      .child(div().id("kit-shot-img").flex_1().min_h(0).p(12).cursor_pointer().on_click(shut)
+        .child(this.file ? image(this.file).size_full() : div().text_color(t.muted).child("沒有這張圖")));
+  }
 }
 // kit mod 1.107 (#259): 跟你的關係：<kit's sentence>, first on a card and its row; the accent when it waits on you
 export function relLine(t, size, x, id) {
@@ -315,12 +384,13 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   const bandAsk = youOn && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
   const rel = relLine(t, S.small, shown.data?.forYouWhy ? shown.data : x, `kit-task-rel-${x.key}`);
   if (rel) cur.child(rel);
-  if (shown.loading) cur.child(waiting(t, S.small, "讀取中…"));
+  if (shown.loading) { if (late(shown.since, now)) cur.child(waiting(t, S.small, "讀取中…")); }   // kit mod 1.114: nothing the first second
   else if (shown.error) cur.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   let actsEl = null, actsN = "", talkEl = null, talkN = 0;
   {
     // kit mod 1.101 (#250 jay: 正在做，然後呢？): the card's next move on top (kit's own 在等 line below says the same wait)
-    if (!d.part && d.next && d.state !== "done" && !(d.next.wait && (d.stuck || youOn))) cur.child(div().id(`kit-task-next-${x.key}`).truncate().text_size(S.small).text_color(t.muted).child(d.next.text));
+    // kit mod 1.114 (plain: 辦公室): it is the card's fixed head's one line (office.js cardColumn), not here again
+    if (!plain && !d.part && d.next && d.state !== "done" && !(d.next.wait && (d.stuck || youOn))) cur.child(div().id(`kit-task-next-${x.key}`).truncate().text_size(S.small).text_color(t.muted).child(d.next.text));
     // jay 12/8 #93: 有目標有行動但是沒有狀態、不知道卡在哪: kit's one sentence first, the 等你 color, no frame
     // jay 12/9 #240 「不知道誰在處理、要去哪動作」: 要你處理 (the 等你 color, its buttons below) only when kit says it is on
     // you (stuck_you, api 1.61), else 在等 in grey and 不用你處理; then who has the card
@@ -329,7 +399,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (youOn) cur.child(v_flex().id(`kit-task-you-${x.key}`).pb(8).gap(6).border_b(1).border_color(t.border)
       .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.blocked).child(`輪到你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
-    else if (!d.part && d.stuck) cur.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+    else if (!plain && !d.part && d.stuck) cur.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
       .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
       .child(div().flex_1().min_w(0).text_color(t.foreground).child(`${d.stuck} · 不用你處理`)));
     if (steps.length) cur.child(flowEl(t, S, x, flow, now));
@@ -357,9 +427,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       list.child(rowLook(h_flex().gap(6).items_start()).when(lit, (el) => el.bg(t.selected))
         // kit mod 1.104 (#250): its cell really at it now: the turning yellow mark (1.48's at work), else ✓ / ○
         .child(a.move?.k === "moving" ? div().w(14).flex_none().flex().justify_center().pt(3).child(window()?.active !== false ? spin(12, t.working) : div().size(8).rounded(4).bg(t.working))
-          : div().w(14).flex_none().flex().justify_center().text_color(a.done ? t.done : t.muted).child(a.done ? "✓" : "○"))
+          : div().w(14).flex_none().flex().justify_center().pt(a.done ? 0 : 5).child(markEl(t, a.done ? "ok" : "idle")))   // kit mod 1.114: one set of marks
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.muted : t.foreground).child(`#${a.k} ${a.text}`))
           .when(lit && Boolean(a.proof), (el) => el.child(div().text_size(S.meta).text_color(t.done).child(`證明：${a.proof}`)))
+          // kit mod 1.114 (#234): the screenshots handed in with it (kit task act N K done --shot)
+          .when((d.shots ?? []).some((p) => p.act === a.k), (el) => el.child(shotRow(t, S, x, d.shots.filter((p) => p.act === a.k), `kit-task-shots-${x.key}-${a.k}`)))
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
           .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ idle: t.blocked, over: t.blocked, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
             .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.muted).truncate()
@@ -430,6 +502,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     .child(Input.new(input).flex_1().when(!plain, (el) => el.h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background)).text_size(S.body).text_color(t.foreground))
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) }))); }
 }
+const sysOpen = new Set();   // kit mod 1.114: the runs of system lines opened (this screen only)
 // the card's 討論串: the lines said, folded to the last FOLD, then yours still on the way (sayTask), greyed
 // framed: in a 討論串 block (kit mod 1.112) that says its name: only 看全部 here
 function talkInto(t, z, x, d, now, v, framed = false) {
@@ -445,17 +518,42 @@ function talkInto(t, z, x, d, now, v, framed = false) {
   // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
   // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)
   const who = (l) => (whoOf(l) === "你" ? { name: "你", cell: null } : whoName(l.agent, l.tab, x.host ?? null));   // kit mod 1.110: Herdr's name
-  lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: who(l).name, cell: who(l).cell, at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
-    on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
-    body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
-    sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
+  // kit mod 1.114 (#234): a line said with --shot: its pictures under it (kit writes a shot line right after it; one
+  // with an act's number is that act's, under the act)
+  const pics = new Map(), S = sizes(z);
+  let last = null;
+  for (const l of d.thread) if (l.kind !== "shot") { if (!QUIET.has(l.kind)) last = l; } else if (last && !/^\d+\|/.test(l.extra ?? "")) pics.set(last, [...(pics.get(last) ?? []), { name: l.text, act: null }]);
+  let prev = null;
+  const line = (l, i) => {
+    const color = ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted;
+    v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: who(l).name, cell: who(l).cell, at: l.at, now, px: 0, same: prev != null && whoOf(prev) === whoOf(l),
+      on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
+      body: pics.has(l) ? v_flex().min_w(0).child(div().text_size(S.body).line_height(1.45).text_color(color).child(lineText(l))).child(shotRow(t, S, x, pics.get(l), `kit-task-shots-${x.key}-line-${i}`)) : lineText(l),
+      bodyColor: color, sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked }));
+    prev = l;
+  };
+  // kit mod 1.114 (ui-feel, as Linear's activity): kit's own lines and the card's events in a row one line 「N 則系統紀錄 ›」,
+  // a click opens them; what people and agents said stays open
+  const sys = (l) => (l.kind === "notice" || (Boolean(SAYS[l.kind]) && l.kind !== "reply" && l.kind !== "fyi")) && !pics.has(l);
+  for (let i = 0; i < lines.length;) {
+    let j = i;
+    while (j < lines.length && sys(lines[j])) j++;
+    if (j - i < 2) { line(lines[i], i); i++; continue; }
+    const k = `${x.key}|${lines[i].at ?? ""}|${lines[i].kind}|${lines[i].text.slice(0, 40)}`, on = sysOpen.has(k);
+    v.child(h_flex().id(`kit-task-sys-${x.key}-${i}`).pl(S.avatar + 8).py(4).gap(6).items_center().cursor_pointer().text_size(S.small).text_color(t.muted)
+      .hover((st) => st.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { if (on) sysOpen.delete(k); else sysOpen.add(k); cx.notify(); })
+      .child(markEl(t, "idle")).child(`${j - i} 則系統紀錄 ${on ? "‹" : "›"}`));
+    prev = null;
+    if (on) for (let m = i; m < j; m++) line(lines[m], m);
+    i = j;
+  }
   yours.forEach((l, i) => v.child(msgRow(t, `kit-task-saying-${x.key}-${i}`, { name: "你", at: l.at, now, px: 0, same: i > 0 || (lines.length > 0 && whoOf(lines.at(-1)) === "你"),
     body: l.text, bodyColor: t.dim, sub: l.sent ? "已送出" : "送出中…", subColor: t.dim })));
 }
 // kit mod 1.103 (#251): the card's talk on its own, 辦公室's column beside the card (cardView with talk false)
 export function cardTalk(t, z, x, shown, now) {
   const S = sizes(z), v = v_flex().px(S.pad).py(8).gap(8);
-  if (!shown.data) return v.child(shown.loading ? waiting(t, S.small, "讀取中…") : div().text_size(S.small).text_color(t.muted).child(`${shown.error ?? "還沒讀到"}：等一下自己再讀`));
+  if (!shown.data) return v.child(shown.loading ? (late(shown.since, now) ? waiting(t, S.small, "讀取中…") : div()) : div().text_size(S.small).text_color(t.muted).child(`${shown.error ?? "還沒讀到"}：等一下自己再讀`));
   talkInto(t, z, x, shown.data, now, v);
   return v;
 }
@@ -746,6 +844,7 @@ export class TaskPart {
       if (seq !== this.seq) return;   // a newer read (the one after you said a line) wins
       this.reading = false;
       if (!(got.error && this.shown?.data)) this.shown = got.error ? { error: got.error } : { data: got };   // a read again that failed keeps the card
+      if (got.shots?.length) cx.spawn(async (cx) => { if (await loadShots(this.task(), got.shots)) cx.notify(); });   // kit mod 1.114 (#234)
       cx.notify();
     });
   }

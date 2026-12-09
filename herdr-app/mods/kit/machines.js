@@ -81,8 +81,15 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
-    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact),
+    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered),
   };
+}
+// kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
+// from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)
+export function answeredOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 20).filter((x) => x && str(x.id, 200) && typeof x.question === "string" && typeof x.answer === "string" && ms(x.at))
+    .map((x) => ({ id: x.id, question: x.question.slice(0, 300), answer: x.answer.slice(0, 200), at: x.at, from: str(x.from, 20) }));
 }
 // kit api 1.53 (kit compact): where each agent's 自動壓縮 is, the last 30 minutes: [{ address, state, at (ms) }]
 export function compactsOf(list) {
@@ -495,6 +502,9 @@ export function pendingRows(rows) {
       from: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 })))
     .filter((p) => !gone.has(askKey(p)));
 }
+// kit mod 1.114: what was answered on every machine (answeredOf), newest first, with its host as pendingRows'
+export const doneRows = (rows) => (rows ?? []).filter((r) => r.state === "ok")
+  .flatMap((r) => (r.answered ?? []).map((a) => ({ ...a, where: rowLabel(r), host: r.here ? null : r.machine ?? null }))).sort((a, b) => b.at - a.at);
 // a report file's text -> { status } or { why }
 export function readReport(text, file) {
   if (text == null) return { why: `還沒有回報檔 ${file}` };
@@ -652,7 +662,7 @@ export function pendingDue() {
   if (now - all >= PEND_EVERY - SLACK) return "all";
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
-const PEND_KEYS = { pending: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [] };
+const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [] };
 const pendPart = (s) => Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none]));
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped
 export function refreshPending(cx, which = "all") {

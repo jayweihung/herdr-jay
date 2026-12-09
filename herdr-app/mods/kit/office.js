@@ -961,7 +961,7 @@ export class Office extends Agents {
         .child(h_flex().flex_1().min_w(0).h(6).rounded(1).bg(T(t, 0.06))
           .child(h_flex().h_full().w(`${Math.round((list.length / most) * 100)}%`).gap(1)
             .children(parts.map(([, c, n]) => div().h_full().rounded(1).bg(c).w(`${(n / list.length) * 100}%`)))))
-        .child(div().w(160).flex_none().flex().justify_end().text_size(S.small).text_color(t.muted)
+        .child(div().w(240).flex_none().flex().justify_end().whitespace_nowrap().text_size(S.small).text_color(t.muted)
           .child(parts.map(([name, , n]) => `${name} ${n}`).join(" · "))));
     }
     return box;

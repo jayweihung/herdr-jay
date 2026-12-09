@@ -1,5 +1,6 @@
 // 辦公室 (kit api 1.31): Herdr's one screen. The sidebar's lists are the office's left column (role "office-nav": 首頁, 卡片,
-// 找我的, 頻道, 角色; #171); 首頁, 卡片, 找我的, a channel and a role are tabs among the terminals' (role "office", props.page; tasks.js openPage),
+// 找我的, 頻道, 角色; #171); 首頁, 卡片, 找我的, a channel and a role show in one Kit tab among the terminals' (role "office";
+// the page it shows: tasks.js PAGE, openPage; kit mod 1.111),
 // the task card opens on the right. A layout from before (Herdr's lists, an older kit's 格子｜辦公室 switch) is turned
 // once when the mod loads (oneScreen). Keys (keys.json) reach every shown kit copy; the Agents button's acts (main.js):
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
@@ -7,7 +8,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow, answeringNow, askKey, localGet, localSet } from "./common.js";
-import { refreshWho, relLine, sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
+import { refreshWho, relLine, sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -57,7 +58,7 @@ export function oneScreenStep() {
   const tree = SHIPPED.includes(name) ? null : officeTree(layout());
   if (tree) run("layout.set", { layout: tree });
   // 首頁 when the office is there (its left column); done: this load asks no more, so a tab Herdr hasn't listed yet isn't made twice
-  if (find(tree ?? layout(), NAV.id) && !pageTab("home")) openPage("home");
+  if (find(tree ?? layout(), NAV.id) && !officeTab()) openPage("home");
   return true;
 }
 
@@ -124,11 +125,15 @@ const KINDS = Object.keys(PAGES);
 export const viewOf = (kind = "home") => { const v = shared(VIEW)?.[kind]; return v && typeof v === "object" && v.v === kind ? v : { v: kind }; };
 export function goView(v) {
   const all = shared(VIEW);
-  // kit mod 1.108 (#253): 首頁 pressed (each time a new one): its tab drops a card open there, the overview again
-  setShared(VIEW, { ...(all && typeof all === "object" && !("v" in all) ? all : {}), [v.v]: v.v === "home" ? { ...v, at: Date.now() } : v });
+  // kit mod 1.108 (#253): 首頁 pressed (each time a new one): its tab drops a card open there, the overview again;
+  // kit mod 1.111: 卡片 too (FORGET)
+  setShared(VIEW, { ...(all && typeof all === "object" && !("v" in all) ? all : {}), [v.v]: FORGET.has(v.v) ? { ...v, at: Date.now() } : v });
   openPage(v.v);
 }
 const NONE = "還沒分";
+// kit mod 1.108 (#253) 首頁, 1.111 卡片: a card opened there isn't kept (another page, the tab left, 10 minutes untouched,
+// the page pressed again, a reload: the overview or the list again); the other pages keep theirs
+const FORGET = new Set(["home", "tasks"]);
 const IDLE = 10 * 60000;   // kit mod 1.108: 首頁 back to the overview after this long untouched
 // kit mod 1.109 (#253): your last answer on each card ("<host>|<task>" -> its words), whichever copy you pressed it in:
 // a card kit closes after it says 你驗收通過 when that was 通過
@@ -421,7 +426,8 @@ export class Office extends Agents {
     super.init(p, cx);
     this.tab = "rel"; this.view = "tasks";
     this.handOff = true;   // an agent dropped on a space while this waits too: the Agents button places it (place.js)
-    this.kind = KINDS.includes(props()?.page) ? props().page : "home";
+    this.ownPage = KINDS.includes(props()?.page) ? props().page : "home";
+    this.kind = pageNow(this.ownPage);   // kit mod 1.111: the one Kit tab shows PAGE (tasks.js openPage)
     this.keys = cx.focus_handle?.() ?? null;   // Esc closes the card: the keyboard is here once a row is clicked
     this.hasNav = Boolean(find(layout(), NAV.id));
     this.find = InputState.new({ placeholder: "找任務：#編號、字、角色…" });
@@ -432,11 +438,11 @@ export class Office extends Agents {
     this.talk = null;   // the channel's talk: { ch, list, error, at, loading }
     try { this.talkScroll = ScrollHandle.new(); } catch { this.talkScroll = null; }   // kit mod 1.110: the talk's place, kept at its newest line
     const o = shared(OPEN);
-    // kit mod 1.108 (#253): 首頁 is the overview: a card open there isn't shown again (reload, Herdr restarted); only one a
-    // pane header's chip asked for just now (its tab made for it) opens, at the next tick
-    const asked = this.kind === "home" && o?.at && Date.now() - o.at < 10000;
+    // kit mod 1.108 (#253): 首頁 is the overview (1.111: 卡片 the list): a card open there isn't shown again (reload,
+    // Herdr restarted); only one asked for just now (a pane header's chip, 回到 #N) opens, at the next tick
+    const asked = o?.at && Date.now() - o.at < 10000;
     this.openAt = asked ? null : o?.at ?? null;
-    if (this.kind !== "home") this.showOpen(cx);
+    if (!FORGET.has(this.kind)) this.showOpen(cx);
     this.touchedAt = Date.now();
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
@@ -445,15 +451,17 @@ export class Office extends Agents {
     cx.timer.every(2000, (cx) => { if (!moving()) return; nameOfficePanes(); this.liveNow(); this.wantedCard(cx); cx.notify(); });
   }
   tick(cx) {
-    // a pane header's chip (tasks.js toOffice) asks 首頁 for a card while it is open: shown at once
-    const n = shared(OPEN);
-    if (this.kind === "home" && n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx); cx.notify(); }
-    // another page or channel: kit's words from before it are not shown (message); 首頁 pressed again: the overview
+    // kit mod 1.111: the left column picked another page for the one Kit tab
+    const n = shared(OPEN), k = pageNow(this.ownPage);
+    if (k !== this.kind) this.toPage(k, cx);
+    // a card asked for just now (a pane header's chip, tasks.js toOffice; 回到 #N): shown at once
+    if (n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx, n); cx.notify(); }
+    // another page or channel: kit's words from before it are not shown (message); 首頁 / 卡片 pressed again: the overview
     const vk = JSON.stringify(viewOf(this.kind));
-    if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); this.membersOpen = false; if (this.kind === "home") this.closeCard(cx); cx.notify(); } this.viewKey = vk; }
+    if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); this.membersOpen = false; if (FORGET.has(this.kind)) this.closeCard(cx); cx.notify(); } this.viewKey = vk; }
     this.cardGone(cx);
     this.afterStep(cx);
-    if (this.kind === "home") this.homeAgain(cx);
+    if (FORGET.has(this.kind)) this.forgetAgain(cx);
     if (this.kind === "mine") this.typeBoxes(cx);
     this.sayBox(cx);
     refreshWho();   // kit mod 1.110: Herdr's names now, for who said it (a tab renamed: the next tick)
@@ -538,15 +546,28 @@ export class Office extends Agents {
     const listed = r?.state === "ok" && !r.reported && Array.isArray(r.tasks) ? r.tasks.find((y) => `${rk}#${y.id}` === k) ?? null : undefined;
     if ((s?.key === k && s.data?.state === "done") || listed?.state === "done" || listed === null) { this.gone = { key: k, at: Date.now() }; cx.notify(); }
   }
-  // kit mod 1.108 (#253): 首頁 is the overview: a card opened there goes when you leave its tab, or after 10 minutes untouched
-  homeAgain(cx) {
-    const tab = pageTab("home"), shown = Boolean(tab) && shownTab() === tab, left = this.homeShown && !shown;
-    this.homeShown = shown;
+  // kit mod 1.108 (#253): 首頁 is the overview (1.111: 卡片 the list): a card opened there goes when you leave its tab, or
+  // after 10 minutes untouched
+  forgetAgain(cx) {
+    const tab = pageTab(this.kind), shown = Boolean(tab) && shownTab() === tab, left = this.pageShown && !shown;
+    this.pageShown = shown;
     if (this.taskOpen && (left || Date.now() - (this.touchedAt ?? 0) > IDLE)) this.closeCard(cx);
   }
-  showOpen(cx) {
-    const o = shared(OPEN), x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
+  showOpen(cx, o = shared(OPEN)) {
+    const x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
     if (x) this.openTask(x, cx);
+  }
+  // kit mod 1.111: the one Kit tab turned to another page: the card open here goes (kept for a page that keeps its card,
+  // opened again when you come back), and with it what was said about the last page
+  toPage(k, cx) {
+    const kept = (this.kept ??= {});
+    if (this.taskOpen && this.taskOpenTask && !FORGET.has(this.kind)) kept[this.kind] = this.taskOpenTask.key; else delete kept[this.kind];
+    this.closeCard(cx);
+    this.kind = k; this.viewKey = null; this.viewAt = Date.now(); this.pageShown = false;
+    this.after = null; this.afterNow = null; this.membersOpen = false; this.pick = null;
+    const x = kept[k] && (taskRows(machinesData()?.rows) ?? []).find((y) => y.key === kept[k]);
+    if (x) this.openTask(x, cx);
+    this.sayBox(cx); cx.notify();
   }
   // the box talks on the open card (kit mod 1.103); on a channel's page it can talk in the channel instead (kit mod 1.105,
   // #253: 對 #N / 對頻道 on the box, the card first each time one opens)
@@ -566,7 +587,7 @@ export class Office extends Agents {
   // answer pressed here (a card, 找我的, 首頁's 最久的題目) is remembered with where; afterStep follows it
   answer(p, text, cx) {
     if (p.task != null) lastOn.set(`${p.host ?? ""}|${p.task}`, text);
-    this.after = { key: askKey(p), p, card: this.taskOpen ?? null, home: this.kind === "home" && Boolean(this.taskOpen), view: JSON.stringify(viewOf(this.kind)), pressAt: Date.now(), at: null };
+    this.after = { key: askKey(p), p, card: this.taskOpen ?? null, home: FORGET.has(this.kind) && Boolean(this.taskOpen), view: JSON.stringify(viewOf(this.kind)), pressAt: Date.now(), at: null };
     this.afterNow = null;
     super.answer(p, text, cx);
   }
@@ -682,14 +703,14 @@ export class Office extends Agents {
     const d = new Date(D.now), pad = (n) => String(n).padStart(2, "0"), a = v.v === "role" ? D.ags.find((y) => y.address === v.a) : null;
     const list = v.v === "channel" ? D.cards.filter((x) => chOf(x) === v.ch) : [];
     const title = v.v === "tasks" ? "卡片" : v.v === "mine" ? "找我的" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
-    const back = v.v === "home" && Boolean(this.taskOpen);   // kit mod 1.108 (#253): a card open on 首頁, the way back to the overview
+    const back = FORGET.has(v.v) && Boolean(this.taskOpen);   // kit mod 1.108 (#253): a card open on 首頁 (1.111: 卡片), the way back
     const note = v.v === "home" ? `${d.getMonth() + 1}/${d.getDate()} 星期${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}`
       : v.v === "tasks" ? `${D.cards.length} 張，照狀態分組` : v.v === "mine" ? "要你答的題、別格回你、CI 紅、卡住的卡" : v.v === "channel" ? this.channelNote(D, v.ch, list)
       : a ? `${a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}${a.space_name ? ` · ${a.space_name}` : ""}` : "";
     const bar = h_flex().flex_none().h(56).px(S.pad).gap(8).items_center().border_b(1).border_color(T(t, 0.08))
       .child(v_flex().flex_1().min_w(0)
         .child(back ? h_flex().id("kit-office-back-home").flex_none().cursor_pointer().text_size(S.title).font_bold().text_color(t.accent).hover((s) => s.text_color(t.foreground))
-          .tooltip("回到首頁（Esc）").on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("‹ 首頁")
+          .tooltip(`回到${PAGES[v.v]}（Esc）`).on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child(`‹ ${PAGES[v.v]}`)
           : div().truncate().text_size(S.title).font_bold().child(title))
         .when(Boolean(note), (el) => el.child(div().truncate().text_size(S.small).text_color(t.muted).child(note))));
     if (D.stale?.length) bar.child(h_flex().id("kit-office-stale").flex_none().gap(6).items_center().text_size(S.small).text_color(t.muted)
@@ -1602,13 +1623,15 @@ export function guideStep(g, asks, now = Date.now()) {
   const done = g.seen.filter((k) => !keys.includes(k)).length;
   return { p: list[i] ?? null, n: done + i + 1, total: done + list.length, left: list.length };
 }
-// 跳過，下一題: the next in the order, after the last the first again
-export function guideSkip(g) { const i = g.prev.indexOf(g.cur); g.cur = g.prev.length ? g.prev[(i + 1) % g.prev.length] : null; }
+// 跳過，下一題: the next in the order, after the last the first again; 上一題 (kit mod 1.111): the one before, before the
+// first the last
+export function guideSkip(g, by = 1) { const i = g.prev.indexOf(g.cur), n = g.prev.length; g.cur = n ? g.prev[(((i + by) % n) + n) % n] : null; }
 export function openGuide(key = null, f = null) {
   setShared(GUIDE, { key, f, at: Date.now() });
   if (guided.id && Date.now() - guided.live < 3000) return;   // open: it jumps there (its step reads GUIDE)
   guided.live = Date.now();
-  guided.id = openOverlay({ kind: "dialog", mod: "kit", props: { role: "guide" }, width: 560, height: 520 });
+  // kit mod 1.111 (#253: a big empty space under the card): no height, the dialog as tall as what it shows
+  guided.id = openOverlay({ kind: "dialog", mod: "kit", props: { role: "guide" }, width: 560 });
 }
 export class Guide extends Office {
   init(_p, cx) {
@@ -1631,11 +1654,13 @@ export class Guide extends Office {
   }
   shut() { if (this.overlay) closeOverlay(this.overlay); }
   away() { this.shut(); }   // 到 Kit 簽, 打開那格: you go there, the dialog goes
-  skip(cx) { guideSkip(this.g); this.step(cx); }
+  skip(cx, by = 1) { guideSkip(this.g, by); this.step(cx); }
+  // its card (kit mod 1.111): opened in 辦公室 (首頁, the card on it), else in its window; you go there, the dialog goes
+  toCard(task) { if (!toOffice(task)) openTask(task.host ?? null, task.id); this.shut(); }
   list() { goView({ v: "mine", ...(this.f ? { f: this.f } : {}) }); this.shut(); }
   render() {
     const t = theme(), z = fs(), S = sizes(z), D = officeData(), s = this.now, msg = shared(AGENTS_MSG);
-    const root = v_flex().id("kit-guide").size_full().p(20).gap(12).bg(t.popover).text_size(S.body).text_color(t.foreground)
+    const root = v_flex().id("kit-guide").w_full().p(20).gap(12).bg(t.popover).text_size(S.body).text_color(t.foreground)
       .on_key_down((e, cx) => { if (e.key === "escape") { this.shut(); cx.stop_propagation(); } });
     const link = (id, label, on) => div().id(id).flex_none().text_size(S.small).text_color(t.accent).cursor_pointer().hover((x) => x.text_color(t.foreground))
       .on_mouse_down("left", stop).on_click((_e, cx) => on(cx)).child(label);
@@ -1643,20 +1668,25 @@ export class Guide extends Office {
       .child(div().flex_1().text_size(S.small).text_color(t.muted).child(s?.p ? `第 ${s.n} 題／共 ${s.total} 題` : "帶我走"))
       .child(link("kit-guide-list", "看清單", () => this.list())));
     if (!s) return root.child(waiting(t, S.body, "讀取等你的題目…"));
-    if (!s.p) return root.child(v_flex().flex_1().items_center().justify_center().gap(6)
+    if (!s.p) return root.child(v_flex().py(24).items_center().justify_center().gap(6)
       .child(div().text_size(S.num).font_semibold().text_color(t.done).child("都做完了"))
       .child(div().text_size(S.small).text_color(t.muted).child("沒有要你做的了，這個視窗會自己關掉")));
     const p = s.p, key = p.id ?? p.name, who = askerOf(p);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
-    // the card, the machine (not this one), how long it waits; not who asked (站長: he needn't know who)
-    const from = [task ? `#${task.id} ${task.title}` : null, p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    // its card on top (kit mod 1.111: #N and its title, a click opens it), then the machine (not this one) and how long it
+    // waits; not who asked (站長: he needn't know who)
+    const from = [p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const card = v_flex().id(`kit-guide-card-${key}`).gap(8).p(16).rounded(10).bg(T(t, 0.05)).border_1().border_color(p.blocking ? t.ansi1 : T(t, 0.12))
       .when(p.blocking, (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child("卡住上線：先做這件")))
+      .when(Boolean(task), (el) => el.child(h_flex().id("kit-guide-task").min_w(0).gap(6).items_center().cursor_pointer().text_size(S.small).text_color(t.muted)
+        .hover((st) => st.text_color(t.foreground)).tooltip("打開這張卡").on_mouse_down("left", stop).on_click(() => this.toCard(task))
+        .child(div().flex_none().font_family(mono()).child(`#${task.id}`)).child(div().min_w(0).truncate().child(task.title || "（沒有標題）")).child(div().flex_none().child("›"))))
       .child(div().text_size(S.title).font_semibold().line_height(1.4).child(askWords(p)))
       .when(Boolean(from), (el) => el.child(div().text_size(S.small).text_color(t.muted).child(from)));
-    root.child(v_flex().id("kit-guide-body").flex_1().min_h(0).overflow_y_scrollbar().child(this.askParts(t, S, p, key, who, card, 0)));
+    root.child(v_flex().id("kit-guide-body").max_h(440).overflow_y_scrollbar().child(this.askParts(t, S, p, key, who, card, 0)));
     if (["回答", "收回"].includes(msg?.label) && msg.ok === false) root.child(this.message(t, z, msg));
-    return root.when(s.left > 1, (el) => el.child(h_flex().justify_end()
+    return root.when(s.left > 1, (el) => el.child(h_flex().gap(8).justify_end()
+      .child(btn(t, S.small, "kit-guide-prev", "上一題", { small: true, kind: "text", on: (cx) => this.skip(cx, -1) }))
       .child(btn(t, S.small, "kit-guide-skip", "跳過，下一題", { small: true, kind: "text", on: (cx) => this.skip(cx) }))));
   }
 }

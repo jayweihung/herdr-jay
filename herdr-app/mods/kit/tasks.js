@@ -400,8 +400,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (d.part) return input ? sayBox() : v;
     if (d.pages?.length) v.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null)));
     if (d.shas) v.child(field("放行", shasBox(t, S, d.shas, x.key)));
-    const decided = d.thread.filter((l) => l.kind === "meetend");
-    if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l.text)))));
+    // kit mod 1.111 (#253): a conclusion kit wrote twice (the meeting's end and its notice) shown once
+    const decided = [...new Set(d.thread.filter((l) => l.kind === "meetend").map((l) => String(l.text ?? "").trim()).filter(Boolean))];
+    if (decided.length) v.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l)))));
     if (talk) talkInto(t, z, x, d, now, v);
   }
   return input ? sayBox() : v;
@@ -570,7 +571,7 @@ export const VIEW = "kit.office.view";
 export const NAV = { id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } };
 // #171 三分頁: 任務 is 卡片 now (its old tab is renamed when found), 找我的 is new
 export const PAGES = { home: "首頁", tasks: "卡片", mine: "找我的", channel: "頻道", role: "角色" };
-const OLD_NAMES = { tasks: "任務" }, renamed = new Set();
+const OLD_NAMES = { tasks: "任務" };
 const isToggle = (c) => c.id === "kit-office-toggle" || (c.content?.mod === "kit" && c.content?.props?.role === "office-toggle");
 
 // a layout -> the one screen: the sidebar's Herdr lists (spaces, agents) become the office's left column (the brand and
@@ -591,12 +592,24 @@ export function officeTree(root) {
   });
   return changed ? tree : null;
 }
-// a page's tab: a tab whose pane is a kit mod's, named as the page; null: none yet
+// kit mod 1.111 (#253 站長: every press in the left column made another tab, the bar filled with Kit tabs): one Kit tab
+// for every page; the page it shows is PAGE (shared), the tab renamed to that page's name. Herdr has no command to give a
+// mod pane new props, so the pane reads PAGE itself (office.js Office.tick) and the tab is only selected and renamed.
+export const PAGE = "kit.office.page";
+const pageName = (name) => Object.keys(PAGES).find((k) => PAGES[k] === name || OLD_NAMES[k] === name) ?? null;
+// the page the Kit tab shows: PAGE, else the page its own name says (a tab made by an older kit mod), else fallback
+export const pageNow = (fallback = "home") => { const p = shared(PAGE); return typeof p === "string" && Object.hasOwn(PAGES, p) ? p : fallback; };
+// the Kit tabs (a tab with a kit mod pane, named as a page), the shown one first; an older kit mod made one per page
+function officeTabs() {
+  const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit" && !p.terminal).map((p) => p.tab));
+  const tabs = (spaces() ?? []).flatMap((s) => (s.tabs ?? []).map((tb) => ({ ...tb, shown: Boolean(s.active && tb.active) }))).filter((tb) => ours.has(tb.id) && pageName(tb.name));
+  return tabs.sort((a, b) => Number(b.shown) - Number(a.shown));
+}
+export const officeTab = () => officeTabs()[0]?.id ?? null;
+// the tab showing that page now: the Kit tab while it shows it; null: not shown there (or no Kit tab yet)
 export function pageTab(kind) {
-  const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit").map((p) => p.tab)), tabs = (spaces() ?? []).flatMap((s) => s.tabs ?? []).filter((tb) => ours.has(tb.id));
-  const tb = tabs.find((x) => x.name === PAGES[kind]), old = !tb && OLD_NAMES[kind] ? tabs.find((x) => x.name === OLD_NAMES[kind]) : null;
-  if (old && !renamed.has(old.id)) { renamed.add(old.id); run("tab.rename", { id: old.id, name: PAGES[kind] }); }   // an older kit mod's 任務 tab: 卡片 now, once (pageTab runs while drawing)
-  return (tb ?? old)?.id ?? null;
+  const tb = officeTabs()[0];
+  return tb && pageNow(pageName(tb.name)) === kind ? tb.id : null;
 }
 // Herdr's bar over a mod's pane shows the pane's name, which is the mod's ("kit") until renamed: an office page's pane
 // (kit, no terminal, in a tab named for a page) is named 辦公室 once; one the user renamed is left as it is
@@ -609,10 +622,18 @@ export function nameOfficePanes() {
     named.add(p.pane); run("pane.rename", { pane: p.pane, name: "辦公室" });
   }
 }
-// a page shown: its tab selected, or made once (in this computer's first space; 首頁 moved to the front)
+// a page shown: the one Kit tab selected and renamed to it (the other Kit tabs an older kit mod made, mod panes only,
+// closed), or made once (in this computer's first space; 首頁 moved to the front)
 export function openPage(kind) {
-  const id = pageTab(kind);
-  if (id) { run("tab.select", { id }); return; }
+  setShared(PAGE, kind);
+  const [tb, ...more] = officeTabs();
+  if (tb) {
+    if (tb.name !== PAGES[kind]) run("tab.rename", { id: tb.id, name: PAGES[kind] });
+    run("tab.select", { id: tb.id });
+    const kitOnly = (id) => (panes() ?? []).filter((p) => p.tab === id).every((p) => p.mod === "kit" && !p.terminal);
+    for (const x of more) if (kitOnly(x.id)) { try { run("tab.close", { id: x.id }); } catch { /* gone meanwhile */ } }
+    return;
+  }
   const space = (spaces() ?? []).find((s) => !s.machine)?.id;
   run("tab.new", { name: PAGES[kind], ...(space ? { space } : {}), mod: "kit", props: { role: "office", page: kind } });
   if (kind === "home") run("tab.move", { index: 1 });   // the new tab is the selected one: moved first
@@ -637,18 +658,20 @@ export function focusCell(terminal = null) {
 export const JUMP = "kit.task.jump";
 export function jumpTo(addr, x, tab = null) {
   if (!(agents() ?? []).some((a) => a.address === addr)) return false;
-  setShared(JUMP, { to: addr, host: x.host ?? null, id: x.id, tab, at: Date.now() });
+  setShared(JUMP, { to: addr, host: x.host ?? null, id: x.id, tab, page: tab ? pageNow() : null, at: Date.now() });
   run("pane.focus", { terminal: addr });
   return true;
 }
-// 回到 #N: its page's tab again (the card still open there); 首頁 or that tab gone: 首頁 with the card, else the card's window
+// 回到 #N: its page's tab again, that page, the card asked for there again (首頁 and 卡片 drop a card once left);
+// that tab gone: 首頁 with the card, else the card's window
 export function backToCard() {
   const b = shared(JUMP);
   if (!b) return;
   setShared(JUMP, null);
-  // kit mod 1.108 (#253): 首頁 drops its card when left, so it is asked for again there (toOffice)
-  if (b.tab && b.tab !== pageTab("home") && (spaces() ?? []).some((s) => (s.tabs ?? []).some((tb) => tb.id === b.tab))) run("tab.select", { id: b.tab });
-  else if (!toOffice({ host: b.host, id: b.id })) openTask(b.host, b.id);
+  if (!(b.tab && (spaces() ?? []).some((s) => (s.tabs ?? []).some((tb) => tb.id === b.tab)))) { if (!toOffice({ host: b.host, id: b.id })) openTask(b.host, b.id); return; }
+  setShared(OPEN, { host: b.host ?? null, id: b.id, at: Date.now() });
+  if (b.page && Object.hasOwn(PAGES, b.page)) setShared(PAGE, b.page);
+  run("tab.select", { id: b.tab });
 }
 // the layout to leave an older kit's office layout for: the one it was entered from, else jay, else the first other
 export function gridName() {

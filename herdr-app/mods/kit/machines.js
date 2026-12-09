@@ -225,7 +225,34 @@ export function actsOf(list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 50).filter((a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0).map((a) => ({
     k: a.k, text: typeof a.text === "string" ? a.text.slice(0, 300) : "", agent: str(a.agent, 64),
-    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait), now: nowOf(a.now) }));
+    after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait), now: nowOf(a.now),
+    proof: typeof a.proof === "string" && a.proof.trim() ? a.proof.trim().slice(0, 300) : null }));
+}
+// kit mod 1.99 (#245 jay: 版面多一點流程圖): acts as columns left to right by after: 0 with no after (among the same
+// acts; one on an act outside them, e.g. a done one, counts as met), else 1 + the highest of what it waits on; a column
+// in k order. -> [[k, ...], ...]
+export function levelsOf(acts) {
+  const by = new Map(acts.map((a) => [a.k, a])), lv = new Map(), cols = [];
+  const of = (a, seen) => {
+    if (lv.has(a.k)) return lv.get(a.k);
+    if (seen.has(a.k)) return 0;   // a loop kit should not write: cut there
+    seen.add(a.k);
+    const ups = a.after.map((n) => by.get(n)).filter(Boolean), l = ups.length ? 1 + Math.max(...ups.map((b) => of(b, seen))) : 0;
+    lv.set(a.k, l);
+    return l;
+  };
+  for (const a of [...acts].sort((p, q) => p.k - q.k)) (cols[of(a, new Set())] ??= []).push(a.k);
+  return cols.filter(Boolean);
+}
+// the flow chart's nodes (cardView), worked out with the steps, not while drawing: the done acts and the rest each as
+// levelsOf's columns of { ...step, label (first 12 characters), text, agent, after (the ones in its own set), proof }
+export function flowOf(acts, steps) {
+  const st = new Map((steps ?? []).map((s) => [s.k, s]));
+  const cols = (list) => { const by = new Map(list.map((a) => [a.k, a]));
+    return levelsOf(list).map((ks) => ks.map((k) => { const a = by.get(k), cs = [...a.text];
+      return { ...(st.get(k) ?? { k, tone: a.done ? "done" : "wait", what: "" }), label: cs.length > 12 ? `${cs.slice(0, 12).join("")}…` : a.text,
+        text: a.text, agent: a.agent, after: a.after.filter((n) => by.has(n)), proof: a.proof }; })); };
+  return { done: cols((acts ?? []).filter((a) => a.done)), todo: cols((acts ?? []).filter((a) => !a.done)) };
 }
 // an act's now (kit api 1.58): { state: done|waiting|doing|idle, who, since, wait ("ci:abc" or "after:#1"), next, last: { at,
 // who, text } }, each checked; none or a state kit doesn't say yet (an older kit): null, the card draws as before

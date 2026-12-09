@@ -5,7 +5,7 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window } from "herdr";
+import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
@@ -329,6 +329,11 @@ export class OfficeNav {
 const SAY = { home: "跟主管說…（Enter 交給主管；⌘K 在哪都能叫出來）", tasks: "跟主管說…（開成新任務）", mine: "跟主管說…（開成新任務）", channel: "在這個頻道說一句…", role: "跟它說一句…（hc send）" };
 
 // a title cut to about n wide characters (CJK one, the rest about half), … at the end; a short one as it is (kit mod 1.98)
+// kit mod 1.99 (#245 jay: 左右視窗不是分配的很好，右邊太窄): a card open on a channel page is the main area, about two
+// thirds; its talk the third on the right (at least 320). Below NARROW one column: the card, or (「對話 N 則」) its talk.
+// width: the panel's (0: not known yet)
+export const NARROW = 900;
+export const cardSplit = (width) => (width && width < NARROW ? { stacked: true, talk: 0 } : { stacked: false, talk: Math.max(320, Math.round((width || 1200) / 3)) });
 export function clip(s, n) {
   let w = 0;
   for (let i = 0; i < s.length; i++) { w += /[\u2e80-\uffff]/.test(s[i]) ? 1 : 0.55; if (w > n) return `${s.slice(0, i).trimEnd()}…`; }
@@ -482,17 +487,29 @@ export class Office extends Agents {
     const t = theme(), z = fs(), S = sizes(z), D = officeData(), v = viewOf(this.kind), msg = shared(AGENTS_MSG);
     const x = this.taskOpen ? D.tasks.find((y) => y.key === this.taskOpen) ?? this.taskOpenTask : null;
     const page = v.v === "tasks" ? this.tasksPage(t, S, D, v) : v.v === "mine" ? this.minePage(t, S, D, v) : v.v === "channel" ? this.channelPage(t, S, D, v) : v.v === "role" ? this.rolePage(t, S, D, v) : this.homePage(t, S, D);
-    const right = x ? this.cardColumn(t, z, S, D, x) : v.v === "home" ? this.brief(t, S, D) : null;
-    return v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
+    const split = x && v.v === "channel" ? cardSplit(this.width) : null;
+    const right = x ? (split ? null : this.cardColumn(t, z, S, D, x)) : v.v === "home" ? this.brief(t, S, D) : null;
+    const root = v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
+      .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
-      .on_key_down((e, cx) => { if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } })
+      .on_key_down((e, cx) => { if (this.askKey(e, cx)) return; if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } });
+    const head = (el) => el.child(this.topBar(t, S, D, v)).when(["任務", "回答"].includes(msg?.label), (e2) => e2.child(this.message(t, z, msg)));
+    const chat = (el) => el.child(v_flex().id("kit-office-body").flex_1().min_h(0).overflow_y_scrollbar().child(page)).child(this.composer(t, S, v));
+    if (!split) return root.child(h_flex().flex_1().min_h(0).items_start()
+      .child(chat(head(v_flex().flex_1().h_full().min_w(0))))
+      .when(Boolean(right), (el) => el.child(right)));
+    // a card open on a channel page (kit mod 1.99): the channel's head across, the card the main area, its talk on the
+    // right; narrow: one of them, switched on a line under the head
+    const talkOn = split.stacked && this.talkSide === x.key;
+    const n = (this.talk?.ch === v.ch ? this.talk.list ?? [] : []).filter((m) => m.cards?.includes(x.id)).length;
+    return head(root)
+      .when(split.stacked, (el) => el.child(h_flex().id("kit-office-split-tabs").flex_none().px(S.pad).py(6).gap(6).items_center().border_b(1).border_color(T(t, 0.08))
+        .child(btn(t, S.small, "kit-office-show-card", `卡片 #${x.id}`, { small: true, kind: talkOn ? "outline" : "primary", on: (cx) => { this.talkSide = null; cx.notify(); } }))
+        .child(btn(t, S.small, "kit-office-show-talk", `對話 ${n} 則`, { small: true, kind: talkOn ? "primary" : "outline", on: (cx) => { this.talkSide = x.key; cx.notify(); } }))))
       .child(h_flex().flex_1().min_h(0).items_start()
-        .child(v_flex().flex_1().h_full().min_w(0)
-          .child(this.topBar(t, S, D, v))
-          .when(["任務", "回答"].includes(msg?.label), (el) => el.child(this.message(t, z, msg)))
-          .child(v_flex().id("kit-office-body").flex_1().min_h(0).overflow_y_scrollbar().child(page))
-          .child(this.composer(t, S, v)))
-        .when(Boolean(right), (el) => el.child(right)));
+        .when(!talkOn, (el) => el.child(this.cardColumn(t, z, S, D, x, true)))
+        .when(!split.stacked || talkOn, (el) => el.child(chat(v_flex().id("kit-office-talk-side").h_full().min_w(0)
+          .when(split.stacked, (e2) => e2.flex_1()).when(!split.stacked, (e2) => e2.w(split.talk).flex_none().border_l(1).border_color(T(t, 0.08)))))));
   }
 
   // the page's head: its name (16-18px, bold) and one grey line about it; a few buttons on the right
@@ -1053,7 +1070,10 @@ export class Office extends Agents {
   // a channel (one project): who is in it, its tasks by state, its latest lines as messages
   channelPage(t, S, D, v) {
     const box = v_flex().pb(16).gap(4), list = D.tasks.filter((x) => chOf(x) === v.ch), who = this.members(D, v.ch);
-    if (D.talk && v.ch !== NONE) this.talkBox(t, S, D, v, box);
+    if (D.talk && v.ch !== NONE) {
+      this.talkBox(t, S, D, v, box);
+      if (this.taskOpen) return box;   // kit mod 1.99: a card open, this is its talk beside it; × gives the channel back
+    }
     box.child(this.section(t, S, "成員", who.size, who.configured ? "加入這個頻道的角色（kit channel join）" : "在這個頻道的任務上的角色"));
     const people = h_flex().px(S.pad).gap(8).flex_wrap();
     for (const [addr, name] of who)
@@ -1183,7 +1203,8 @@ export class Office extends Agents {
 
   // the task card on the right (畫面 4-1), as a chat app's thread panel: its head (#id, the title on up to two lines, its
   // state as a dot and words, its channel, who, which machine; ×), its fields one a row, its talk as messages; × or Esc closes it
-  cardColumn(t, z, S, D, x) {
+  // main (kit mod 1.99, a channel page): the main area, not a 440 column on the right
+  cardColumn(t, z, S, D, x, main = false) {
     const shown = this.taskShown?.key === x.key ? this.taskShown : { loading: true };
     const [words, color] = stateLook(t, x, D);
     // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
@@ -1191,7 +1212,8 @@ export class Office extends Agents {
     const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
     const acts = shown.data?.acts ?? x.acts ?? [], done = acts.filter((a) => a.done).length;
     const live = acts.length ? cellsOf(x, D).filter((c) => D.ags.find((g) => g.address === c.address)?.status === "working") : [];
-    return v_flex().w(440).flex_none().h_full().border_l(1).border_color(T(t, 0.08)).bg(t.surface)
+    return v_flex().id("kit-office-card-col").h_full().bg(t.surface)
+      .when(main, (el) => el.flex_1().min_w(0)).when(!main, (el) => el.w(440).flex_none().border_l(1).border_color(T(t, 0.08)))
       .child(h_flex().flex_none().min_h(56).px(S.pad).py(10).gap(8).items_start().border_b(1).border_color(T(t, 0.08))
         .child(v_flex().flex_1().min_w(0).gap(4)
           .child(h_flex().gap(8).items_start()

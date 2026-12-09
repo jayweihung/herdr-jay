@@ -9,7 +9,7 @@ import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents } from "herdr";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText } from "./machines.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -42,6 +42,7 @@ export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
   const d = j.data, acts = actsOf(d.acts), stuck = typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null;
+  const steps = actStepsOf(acts, stuck, d.stuck_you === true);
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
     goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
@@ -51,7 +52,7 @@ export async function showTask(task) {
     shas: shasOf(d.shas),
     // kit api 1.58: where the card is stuck now, a sentence (its first act not done nor moving); null: moving, done, an older kit
     stuck, stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
-    steps: actStepsOf(acts, stuck, d.stuck_you === true),   // #240: the acts as dots, worked out here, not while drawing
+    steps, flow: flowOf(acts, steps),   // #240 / #245: the acts as a flow chart, worked out here, not while drawing
     // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
     pages: pagesOf(d.pages) };
 }
@@ -263,7 +264,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   const d = shown.data ?? { acts: x.acts ?? [], meets: x.meets ?? [], thread: [], part: true, stuck: x.stuck ?? null, stuckYou: x.stuckYou === true, steps: x.steps };
-  const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now);
+  const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now), flow = d.flow ?? flowOf(d.acts, steps);
   // #240 輪到你: the question the stuck act waits on (else the card's first) answered on the band, not again under 等你
   const youStep = d.stuckYou ? steps.find((s) => s.tone === "you") : null;
   const bandAsk = d.stuckYou && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
@@ -280,7 +281,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     else if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
       .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
       .child(div().flex_1().min_w(0).text_color(t.foreground).child(`${d.stuck} · 不用你處理`)));
-    if (steps.length) v.child(h_flex().flex_wrap().gap(2).items_start().children(steps.map((s) => stepEl(t, S, s, now))));
+    if (steps.length) v.child(flowEl(t, S, x, flow, now));
     if ((x.tabs ?? []).length || x.agents?.length) v.child(field("誰在做", whoRow(t, S, x, cells, now)));
     if (!d.part) {
       if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
@@ -299,9 +300,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : actLine(a, now);
       if (st?.said) { const q = `${st.said.at}|${st.said.text}`; if (quoted.has(q)) st.said = null; else quoted.add(q); }
-      list.child(h_flex().gap(6).items_start()
+      const lit = picked.get(x.key) === a.k;   // its node clicked in the chart: lit, with its proof
+      list.child(h_flex().gap(6).items_start().rounded(4).when(lit, (el) => el.bg(t.selected))
         .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
+          .when(lit && Boolean(a.proof), (el) => el.child(div().text_size(S.meta).text_color(t.done).child(`證明：${a.proof}`)))
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
           .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ idle: t.blocked, over: t.blocked, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
             .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.dim).truncate()
@@ -374,17 +377,38 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
 // #240: the four meanings' colors (jay's design): orange needs you (Herdr's blocked), yellow runs, grey waits, green
 // done; red only a failure
 const toneColor = (t, tone) => ({ you: t.blocked, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);
-// one act as a dot (stepsOf): ✓ done, ! on you, ✕ failed, a filled yellow one doing, CI turning while it runs (a still ◐
-// when the window is behind, as office.js liveMark), a grey ring waiting; #k and a few words under it
-function stepEl(t, S, s, now) {
-  const c = toneColor(t, s.tone), n = 18, mark = { done: "✓", you: "!", bad: "✕" }[s.tone], text = stepText(s, now);
-  const dot = s.tone === "ci" ? (window()?.active !== false ? spin(n, c) : div().size(n).flex_none().text_color(c).child("◐"))
-    : ["done", "you", "bad", "doing"].includes(s.tone) ? div().size(n).flex_none().rounded(n / 2).bg(c).flex().items_center().justify_center()
-      .text_size(S.meta - 2).font_bold().text_color(t.background).when(Boolean(mark), (el) => el.child(mark))
-    : div().size(n).flex_none().rounded(n / 2).border_2().border_color(c);
-  return v_flex().w(60).flex_none().items_center().gap(2)
-    .child(dot).child(div().text_size(S.meta).font_semibold().text_color(t.foreground).child(`#${s.k}`))
-    .when(Boolean(text), (el) => el.child(div().max_w(60).truncate().text_size(S.meta - 1).text_color(s.tone === "wait" || s.tone === "idle" ? t.muted : c).child(text)));
+// kit mod 1.99 (#245 jay: 版面多一點流程圖): the acts as a flow chart (flowOf), left to right by what each waits on, a
+// column per level, → between columns; the done ones one green node 「✓ N 個做完」 first (a click shows them as their
+// own columns, and in the list below); a node: #k, a few words, whose, its state in the 1.97 colors. Hover: the whole
+// text; a click lights its row below (its proof there)
+const picked = new Map();   // card key -> the act whose node was clicked (this screen only)
+const FLOW_W = 136, ARROW_W = 24;
+function flowEl(t, S, x, flow, now) {
+  const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.flat().length;
+  const node = (s) => {
+    const c = toneColor(t, s.tone), you = s.tone === "you", mark = { done: "✓", you: "!", bad: "✕" }[s.tone], text = stepText(s, now);
+    return v_flex().id(`kit-task-node-${x.key}-${s.k}`).w(FLOW_W).h(NH).flex_none().px(8).py(6).gap(2).rounded(8).overflow_hidden().cursor_pointer()
+      .border_1().border_color(s.tone === "wait" || s.tone === "idle" ? t.border : c).bg(you ? c : s.tone === "done" ? tint(c, 0.12) : t.background)
+      .tooltip([`#${s.k} ${s.text}`, s.proof ? `證明：${s.proof}` : text, s.after.length ? `等 ${s.after.map((n) => `#${n}`).join("、")}` : null].filter(Boolean).join("\n"))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { if (picked.get(x.key) === s.k) picked.delete(x.key); else picked.set(x.key, s.k); cx.notify(); })
+      .child(h_flex().h(24).gap(4).items_center()
+        .when(Boolean(mark), (el) => el.child(div().flex_none().font_bold().text_color(you ? t.background : c).child(mark)))
+        // CI running turns (a still ◐ when the window is behind, as office.js liveMark)
+        .when(s.tone === "ci", (el) => el.child(window()?.active !== false ? spin(14, c) : div().flex_none().text_color(c).child("◐")))
+        .child(div().flex_1().min_w(0).font_family(mono()).text_size(S.meta).font_semibold().text_color(you ? t.background : t.foreground).child(`#${s.k}`))
+        .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, s.agent, s.tone === "doing"))))
+      .child(div().truncate().text_size(S.small).text_color(you ? t.background : s.tone === "done" ? t.muted : t.foreground).child(s.label))
+      .when(Boolean(text), (el) => el.child(div().truncate().text_size(S.meta).text_color(you ? t.background : s.tone === "wait" || s.tone === "idle" ? t.muted : c).child(text)));
+  };
+  const lead = nDone ? [[v_flex().id(`kit-task-flow-done-${x.key}`).w(FLOW_W).h(NH).flex_none().px(8).justify_center().rounded(8).cursor_pointer()
+    .bg(tint(t.done, 0.12)).border_1().border_color(t.done).hover((st) => st.bg(tint(t.done, 0.2)))
+    .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
+    .child(div().text_size(S.small).font_semibold().text_color(t.done).child(`✓ ${nDone} 個做完 ${open ? "‹" : "›"}`))]] : [];
+  const cols = [...lead, ...(open ? flow.done : []).map((c) => c.map(node)), ...flow.todo.map((c) => c.map(node))];
+  const tall = Math.max(1, ...cols.map((c) => c.length)), row = h_flex().w(cols.length * FLOW_W + (cols.length - 1) * ARROW_W).items_center();
+  cols.forEach((c, i) => row.when(i > 0, (el) => el.child(div().w(ARROW_W).flex_none().flex().justify_center().text_color(t.dim).child("→")))
+    .child(v_flex().w(FLOW_W).flex_none().gap(6).children(c)));
+  return div().id(`kit-task-flow-${x.key}`).w_full().h(tall * (NH + 6) + 8).overflow_x_scrollbar().child(row);
 }
 // a card's tab as Herdr's agents() names it: "t2" on the card's machine, or "home/t2" as kit wrote it
 const cellAddr = (x, tab) => (tab.includes("/") || !x.host ? tab : `${x.host}/${tab}`);

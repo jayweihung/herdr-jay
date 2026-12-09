@@ -1768,7 +1768,7 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   out = render(v);
   // the card (the office plan's 畫面 4-1): labelled rows, acts with ✓ and who they wait for, then the talk folded to its last 6 lines
   assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.doesNotMatch(out, /怎麼證明/, "no verify yet: left out (jay 12/7 太擠)");
-  assert.match(out, /✓\n1 寫測試\ndev\n/); assert.match(out, /○\n2 改 parser\n○\n3 上線/, "no agent, no wait: nothing"); assert.match(out, /3 上線\nops\n等 2\n/, "waits only on the undone");
+  assert.match(out, /✓\n#1 寫測試\ndev\n/); assert.match(out, /○\n#2 改 parser\n○\n#3 上線/, "no agent, no wait: nothing"); assert.match(out, /#3 上線\nops\n等 2\n/, "waits only on the undone");
   assert.match(out, /行動 1\/3\n/, "the acts' row says done/total");
   assert.match(out, /#1\nparser 怎麼拆\n進行中\n1\/2\n問 dev、ops/, "a meeting: #, topic, state, answered of asked, whom"); assert.match(out, /#2\n要不要先上線\n已結論\n1\/1\n問 ops/);
   assert.ok(out.indexOf("1 寫測試") < out.indexOf("parser 怎麼拆\n進行中") && out.indexOf("parser 怎麼拆\n進行中") < out.indexOf("討論串"), "acts, then meetings, then the talk");
@@ -1863,15 +1863,18 @@ test("任務卡 (kit api 1.58): each act's now (在做／在等／還沒動, who
     { k: 2, text: "做成機制", agent: "srv/a2", after: [], done: false, now: { state: "idle", who: "srv/a2", since: now - 5 * HOUR } },
     { k: 3, text: "截圖", agent: "a1", after: [2], done: false, now: { state: "waiting", who: "a1", since: now, wait: "after:#2" } },
     { k: 4, text: "修偵測", agent: "a3", after: [], done: false, now: { state: "doing", who: "a3", since: now - HOUR, last: { at: now - 12 * MIN, who: "a3", text: "CI 跑中" } } }]) });
-  assert.match(out, /卡在\n行動 #2 還沒動（srv\/a2，5 小時）/, "the card's 卡在 line, kit's sentence");
-  assert.ok(out.indexOf("卡在") < out.indexOf("目標"), "卡在 above the goal");
+  assert.match(out, /在等\n行動 #2 還沒動（srv\/a2，5 小時） · 不用你處理/, "#240: not on you (no stuck_you): 在等, kit's sentence, 不用你處理");
+  assert.ok(out.indexOf("在等") < out.indexOf("目標"), "above the goal");
+  assert.match(out, /#2 做成機制/, "#240: each act with its #k, as the sentence names it");
+  assert.match(card({ stuck: "行動 #2 還沒動（你，5 小時）", stuckYou: true, acts: [] }), /要你處理\n行動 #2 還沒動（你，5 小時）/, "#240: on you (kit api 1.61 stuck_you): 要你處理");
+  assert.match(M.tasks.cardView ? (H.strings = [], M.tasks.cardView(t, 14, { key: "h#3", id: 3, agents: ["mac-main"], tabs: ["t16q"] }, { data: { stuck: "x", meets: [], thread: [], acts: [] } }, {}, () => {}, now), H.strings.join("\n")) : "", /誰在做\nmac-main/, "#240: 誰在做, the card's agents");
   assert.match(out, /srv\/a2 · 還沒動 · 5 小時前派的/);
   assert.match(out, /a1 · 等 #2 先做完/);
   assert.match(out, /a3 · 在做 · 12 分鐘前回報\n「CI 跑中」/, "the last word under who is doing it");
   assert.doesNotMatch(out, /^等 2$/m, "with now, no 等 2 on the right too");
   // an older kit: no 卡在, who on the right as before
   const old = card({ acts: actsOf([{ k: 2, text: "做成機制", agent: "srv/a2", after: [], done: false }]) });
-  assert.doesNotMatch(old, /卡在|還沒動/);
+  assert.doesNotMatch(old, /卡在|在等|還沒動/);
   assert.match(old, /^srv\/a2$/m);
 });
 test("任務卡 (kit mod 1.81, #171 盤點 #10): a waiting act is one line, who and what it waits for; a wait's key kit wrote as its last word is not shown; after: as before", async (M) => {
@@ -2362,7 +2365,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   out = render(wk);
   assert.equal(wk.part.taskOpen, "m:srv#5"); assert.deepEqual(H.store["kit.office.open"], { host: "srv", id: 5 });
   assert.ok(H.clicks["kit-office-card-close"], "×"); assert.match(out, /等你 1 題\n · #herdr · ci · srv/);
-  assert.match(out, /目標\nCI 綠/); assert.match(out, /怎麼證明\n重跑三次都綠/); assert.match(out, /✓\n1 找出哪步紅/); assert.match(out, /○\n2 修好\nci/);
+  assert.match(out, /目標\nCI 綠/); assert.match(out, /怎麼證明\n重跑三次都綠/); assert.match(out, /✓\n#1 找出哪步紅/); assert.match(out, /○\n#2 修好\nci/);
   assert.match(out, /行動 1\/2/); assert.match(out, /看全部（9）/); assert.doesNotMatch(out, /第 3 句/, "the talk folded to its last 6"); assert.match(out, /第 9 句/);
   assert.equal(out.match(/(^|\n)t7\n/g).length, 1, "the talk as messages: the same one again shows no name");
   assert.ok(H.clicks["kit-task-cell-srv/t7"], "格子: its terminal, a click goes there");

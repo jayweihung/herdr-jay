@@ -51,6 +51,7 @@ export async function showTask(task) {
     shas: shasOf(d.shas),
     // kit api 1.58: where the card is stuck now, a sentence (its first act not done nor moving); null: moving, done, an older kit
     stuck: typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null,
+    stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
     // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
     pages: pagesOf(d.pages) };
 }
@@ -264,9 +265,12 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   {
     // jay 12/8 #93: 有目標有行動但是沒有狀態、不知道卡在哪: kit's one sentence first, the 等你 color, no frame
+    // jay 12/9 #240 「不知道誰在處理、要去哪動作」: 要你處理 (the 等你 color, its buttons below) only when kit says it is on
+    // you (stuck_you, api 1.61), else 在等 in grey and 不用你處理; then who has the card
     if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
-      .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(t.blocked).child("卡在"))
-      .child(div().flex_1().min_w(0).text_color(t.foreground).child(d.stuck)));
+      .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(d.stuckYou ? t.blocked : t.muted).child(d.stuckYou ? "要你處理" : "在等"))
+      .child(div().flex_1().min_w(0).text_color(t.foreground).child(d.stuckYou ? `${d.stuck}${asks.length ? "：按下面的鈕" : ""}` : `${d.stuck} · 不用你處理`)));
+    if (!d.part && x.agents?.length) v.child(field("誰在做", x.agents.join("、")));   // (its cells: the 格子 row below)
     if (!d.part) {
       if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
       if (d.why) v.child(field("為什麼", d.why));
@@ -283,7 +287,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : actLine(a, now);
       list.child(h_flex().gap(6).items_start()
         .child(div().flex_none().text_color(a.done ? t.done : t.dim).child(a.done ? "✓" : "○"))
-        .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`${a.k} ${a.text}`))
+        .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.dim : t.foreground).child(`#${a.k} ${a.text}`))
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
           .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ idle: t.blocked, over: t.blocked, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
             .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.dim).truncate()

@@ -443,6 +443,9 @@ export function shasOf(x) {
 //   { id, title, channel, state, agents, tabs, since, at, last, private, asks }   since, at: Unix ms; private: title
 //   「（私人）」, no last; asks (kit api 1.29, not required): how many of its questions wait for you; acts (kit api 1.30):
 //   actsOf, private: []; meets (kit api 1.32): meetsOf, private: []
+// kit api 1.65 (#259, 站長: 「這卡我是？」): the card's tie to you, kit's word and its sentence; an older kit: nulls
+const FOR_YOU = ["ask", "accept", "opened", "none"];
+export const forYouOf = (x) => (FOR_YOU.includes(x?.for_you) ? { forYou: x.for_you, forYouWhy: str(x.for_you_why, 60) } : { forYou: null, forYouWhy: null });
 export function tasksOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
@@ -453,7 +456,7 @@ export function tasksOf(list) {
     const y = { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
       agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
       asks: Array.isArray(x.asks) ? x.asks.length : 0, acts, meets: own ? [] : meetsOf(x.meets),
-      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length };
+      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length, ...forYouOf(x) };
     return { ...y, pill: pillOf(y) };
   });
 }

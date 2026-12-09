@@ -6281,6 +6281,55 @@ test("space menu (app patch 0035): any header offers 「Kit：<folder>」 per sp
   assert.deepEqual(kitCalls("list").map((c) => c.argv.slice(1)), [["list", "--json"]], "this computer's home: the account too");
 });
 
+test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that are yours by default, 只看跟你有關的｜全部 remembered; each card says 跟你的關係; --by-owner on kit api 1.65 only; an older kit as before", async (M) => {
+  fresh(); fakeKit({ api: "1.65" }); localStorage.removeItem("kit.office.cards"); M.office.setShowAll(false); localStorage.removeItem("kit.office.cards");
+  const now = Date.now();
+  const card = (x) => ({ title: "", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false, ...x });
+  const mine = [card({ id: 1, title: "要你答的", for_you: "ask", for_you_why: "有 1 題要你答" }), card({ id: 2, title: "要你驗收的", for_you: "accept", for_you_why: "要你驗收" }),
+    card({ id: 3, title: "你開的那張", for_you: "opened", for_you_why: "你開的" }), card({ id: 4, title: "內部修東西", for_you: "none", for_you_why: "不用你做事" })];
+  const parsed = M.machines.tasksOf(mine);
+  assert.deepEqual(parsed.map((x) => [x.forYou, x.forYouWhy]), [["ask", "有 1 題要你答"], ["accept", "要你驗收"], ["opened", "你開的"], ["none", "不用你做事"]]);
+  assert.deepEqual(M.machines.tasksOf([card({ id: 9, for_you: "boss" })]).map((x) => [x.forYou, x.forYouWhy]), [[null, null]], "a word kit doesn't say: nothing");
+  const store = (tasks, api = "1.65") => ({ done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api, hasStatus: true, pending: [], tasks }] });
+  H.store["kit.machines.v1"] = store(parsed);
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.65", at: Date.now() } };
+  const wk = view(M, { role: "office", page: "tasks" }); await settle();
+  let out = render(wk);
+  assert.match(out, /跟你有關 3 張\n只看跟你有關的\n全部/, "the count and the toggle on the head");
+  assert.match(out, /3 張，照狀態分組/); assert.doesNotMatch(out, /內部修東西/, "a card that isn't yours: not listed by default");
+  assert.match(out, /跟你的關係：有 1 題要你答\n要你答的/, "the relation first on a row"); assert.match(out, /跟你的關係：你開的\n你開的那張/);
+  // the toggle: 全部 shows every card, and is remembered
+  H.clicks["kit-office-rel-all"]({}, cx); out = render(wk);
+  assert.match(out, /內部修東西/); assert.match(out, /跟你的關係：不用你做事\n內部修東西/); assert.match(out, /4 張，照狀態分組/); assert.match(out, /跟你有關 3 張/);
+  assert.equal(localStorage.getItem("kit.office.cards"), "all");
+  H.clicks["kit-office-rel-mine"]({}, cx); assert.doesNotMatch(render(wk), /內部修東西/); assert.equal(localStorage.getItem("kit.office.cards"), "mine");
+  // 首頁's channel bars and a channel page count the ones that are yours
+  const wh = view(M, { role: "office" }); await settle(); out = render(wh);
+  assert.match(out, /跟你有關 3 張/); assert.match(out, /# herdr\n[^]*?在做 3/, "首頁's channel bar: 3, not 4");
+  H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
+  const wc = view(M, { role: "office", page: "channel" }); await settle(); out = render(wc);
+  assert.match(out, /任務 3/); assert.doesNotMatch(out, /內部修東西/);
+  // the open card: its relation first, the accent when it waits on you
+  render(wk); H.clicks["kit-task-here#1"]({}, cx); await settle(); render(wk);
+  assert.ok(H.ids.includes("kit-task-rel-here#1"), "the open card says it too");
+  // --by-owner: kit api 1.65 on this computer; the box at the bottom and 開成任務's kit task new
+  wk.part.closeCard(cx);
+  H.calls = []; await M.tasks.sayOffice("看一下");
+  assert.deepEqual(kitCalls("office").map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["office", "say", "--json", "--by-owner", "--", "看一下"]]);
+  H.calls = []; await M.tasks.newTask(null, "修登入");
+  assert.deepEqual(kitCalls("task").map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["task", "new", "--json", "--by-owner", "--", "修登入"]]);
+  H.calls = []; await M.tasks.newTask("srv", "別台");
+  assert.ok(!kitCalls("task")[0].argv.includes("--by-owner"), "another machine whose kit api isn't known: no flag");
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.64", at: Date.now() } };
+  H.calls = []; await M.tasks.sayOffice("舊的");
+  assert.deepEqual(kitCalls("office").map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["office", "say", "--json", "--", "舊的"]], "kit api 1.64: no flag");
+  // an older kit (no for_you): every card, no toggle, no relation line
+  H.store["kit.machines.v1"] = store(M.machines.tasksOf(mine.map(({ for_you, for_you_why, ...x }) => x)), "1.64");
+  out = render(wk);
+  assert.match(out, /內部修東西/); assert.match(out, /4 張，照狀態分組/);
+  assert.doesNotMatch(out, /跟你有關|跟你的關係|只看跟你有關的/); assert.ok(!H.ids.includes("kit-office-rel"));
+});
+
 // ---------- run ----------
 const M = await loadMod();
 let fail = 0;

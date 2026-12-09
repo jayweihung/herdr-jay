@@ -8,8 +8,8 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents, terminals } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast } from "./common.js";
+import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
@@ -57,7 +57,12 @@ export async function showTask(task) {
     stuck, stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
     steps, flow: flowOf(acts, steps),   // #240 / #245: the acts as a flow chart, worked out here, not while drawing
     // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
-    pages: pagesOf(d.pages) };
+    pages: pagesOf(d.pages), ...forYouOf(d) };
+}
+// kit mod 1.107 (#259): 跟你的關係：<kit's sentence>, first on a card and its row; the accent when it waits on you
+export function relLine(t, size, x, id) {
+  if (!x?.forYouWhy) return null;
+  return div().id(id).min_w(0).truncate().text_size(size).text_color(x.forYou === "ask" || x.forYou === "accept" ? t.accent : t.muted).child(`跟你的關係：${x.forYouWhy}`);
 }
 // kit mod 1.101 (#250): who said what last on the card, by tab and by agent -> { [who]: text }: the thread's lines (in
 // words), and an act's now.last when newer (not a wait's key as kit records it, time:1796731247)
@@ -172,10 +177,12 @@ async function sayKit(task, text) {
   return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${to.length ? `（送給 ${to.join("、")}）` : ""}` };
 }
 
+// kit api 1.65 (#259): a card you open from here is marked yours (你開的); an older kit doesn't know the flag
+const owner = (host) => (apiAtLeast(host, 65) ? ["--by-owner"] : []);
 // kit office say "<text>" --json on this computer -> { ok, kept, text } (kept: a task was made), like sayTask's; channel:
 // the task goes in that channel (--channel)
 export async function sayOffice(text, channel = null) {
-  const j = kitJson(await kit(["office", "say", "--json", ...(channel ? ["--channel", channel] : []), "--", text], SAY_TTL), "kit office say");
+  const j = kitJson(await kit(["office", "say", "--json", ...(channel ? ["--channel", channel] : []), ...owner(null), "--", text], SAY_TTL), "kit office say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const d = j.data, id = Number.isInteger(d.id) ? d.id : "?", boss = typeof d.boss === "string" ? d.boss : "", tab = typeof d.tab === "string" ? d.tab : null;
   const made = Number.isInteger(d.id) ? d.id : null;   // the card made: 辦公室 opens it on the right (kit mod 1.48)
@@ -250,7 +257,8 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
           .child(div().w(24).h(4).flex_none().rounded(2).bg(tint(t.foreground, 0.10)).child(div().h_full().rounded(2).w(`${Math.round(((x.doneActs ?? 0) / n) * 100)}%`).bg(t.done)))
           .child(div().font_family(mono()).text_size(z - 2.5).text_color(t.muted).child(`${x.doneActs ?? 0}/${n}`))))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(`#${x.id}`))
-        .child(div().flex_1().min_w(0).truncate().text_size(z - 1).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）"))
+        .child(v_flex().flex_1().min_w(0).when(Boolean(x.forYouWhy), (el) => el.child(relLine(t, z - 2.5, x, `kit-task-rel-row-${x.key}`)))
+          .child(div().min_w(0).truncate().text_size(z - 1).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）")))
         .when(x.asks > 0 && !x.stuckYou, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.blocked)))
         .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child(splitText(x) ?? "開會中")))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
@@ -291,6 +299,8 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // its question just answered here (kit mod 1.100): the band goes now, not after the card's next read
   const youOn = d.stuckYou && !(youStep?.ask && answeredNow(now).has(`${x.host ?? ""}|${youStep.ask}`));
   const bandAsk = youOn && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
+  const rel = relLine(t, S.small, shown.data?.forYouWhy ? shown.data : x, `kit-task-rel-${x.key}`);
+  if (rel) v.child(rel);
   if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
   else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   {
@@ -636,7 +646,7 @@ export function gridName() {
 export const openNewTask = (target) => openOverlay({ kind: "dialog", modal: true, mod: "kit", props: { role: "newtask", ...target }, width: 420, height: 170 });
 // kit task new --json -- <text> on that machine -> { id } or { error }
 export async function newTask(host, text) {
-  const j = kitJson(await kit(["task", "new", "--json", "--", text], SAY_TTL, host), "kit task new");
+  const j = kitJson(await kit(["task", "new", "--json", ...owner(host), "--", text], SAY_TTL, host), "kit task new");
   if (j.error) return { error: j.error.message };
   return Number.isInteger(j.data.id) ? { id: j.data.id } : { error: "kit task new 沒說編號" };
 }

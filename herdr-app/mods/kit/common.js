@@ -319,19 +319,20 @@ export function kitAction(owner, cx, { label, args, msg, ttl = 120000, machine =
 // kit mod 1.100 (#247): a question answered here goes from every list at once (machines.js pendingRows), not after the
 // next kit pending read (1.6–1.8 s); 辦公室 says 已回 for it a moment. Taken back (收回): there again.
 // shortcut: hidden for ANSWER_HIDE whatever kit's reads say, so one re-asked with the same id in that time waits that long
-export const ANSWERED = "kit.answered";   // "<host>|<id>" -> { at, text, p }
+export const ANSWERED = "kit.answered";   // "<host>|<id>" -> { at, text, p, until } (until: kit's undo time, 收回 till then)
 export const ANSWER_HIDE = 30000;
+const answeredLive = (v, now) => now - (v?.at ?? 0) < ANSWER_HIDE || now < (v?.until ?? 0);
 export const askKey = (p) => `${p.host ?? ""}|${p.id}`;
-export function markAnswered(p, text) {
+export function markAnswered(p, text, until = null) {
   const now = Date.now(), all = {};
-  for (const [k, v] of Object.entries(shared(ANSWERED) ?? {})) if (now - (v?.at ?? 0) < ANSWER_HIDE) all[k] = v;
-  all[askKey(p)] = { at: now, text: /decide-yourself/.test(text) ? "你自己決定" : text, p };
+  for (const [k, v] of Object.entries(shared(ANSWERED) ?? {})) if (answeredLive(v, now)) all[k] = v;
+  all[askKey(p)] = { at: now, text: /decide-yourself/.test(text) ? "你自己決定" : text, p, until };
   setShared(ANSWERED, all);
 }
 export function unmarkAnswered(key) { const all = { ...(shared(ANSWERED) ?? {}) }; if (key in all) { delete all[key]; setShared(ANSWERED, all); } }
 export function answeredNow(now = Date.now()) {
   const all = shared(ANSWERED) ?? {}, out = new Map();
-  for (const [k, v] of Object.entries(all)) if (now - (v?.at ?? 0) < ANSWER_HIDE) out.set(k, v);
+  for (const [k, v] of Object.entries(all)) if (answeredLive(v, now)) out.set(k, v);
   return out;
 }
 

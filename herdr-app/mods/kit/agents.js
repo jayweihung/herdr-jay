@@ -151,7 +151,7 @@ function publishWaiting() {
 // Once kit took it the question goes from every list (markAnswered, kit mod 1.100), before the read after it; not taken:
 // it stays, its buttons back, kit's words in red. One kit checks (#198, kit 64fb953) stays where it is either way
 // (not passed: kit says why and the row shows ✗)
-const gotIt = (p, text) => { if (!p.check) markAnswered(p, text); };
+const gotIt = (p, text, until = null) => { if (!p.check) markAnswered(p, text, until); };
 export function answerPending(owner, p, text, cx) {
   if (p.sign) {   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
     const mine = takeBusy("回答", 2 * 60000 + SIGN_WAIT);
@@ -168,7 +168,7 @@ export function answerPending(owner, p, text, cx) {
   kitAction(owner, cx, { label: "回答", args: ["pending", "answer", p.id, "--json", "--", text], msg: AGENTS_MSG, machine: p.host ?? null,
     okText: `已回答：${text}`, after: (cx, ok) => { if (ok) gotIt(p, text); refreshPending(cx); } });
 }
-// kit api 1.46: said as the desktop's answer, and taken back (收回) until kit's undo time: the message keeps that time
+// kit api 1.46: said as the desktop's answer, and taken back (收回) until kit's undo time: ANSWERED keeps that time
 function answerFrom(owner, p, text, cx) {
   const mine = takeBusy("回答", 120000);
   if (!mine) return;
@@ -178,10 +178,10 @@ function answerFrom(owner, p, text, cx) {
     try {
       const j = kitJson(await kit(["pending", "answer", p.id, "--from", "desktop", "--json", "--", text], 120000, p.host ?? null), "kit pending answer");
       const until = Number.isFinite(j.data?.undo) && j.data.undo > Date.now() ? j.data.undo : null;
-      if (!j.error) gotIt(p, text);
+      if (!j.error) gotIt(p, text, until);   // 收回 kept with the answer (ANSWERED), not the message: a second answer doesn't take it
       // not_found: kit's words tell you to type kit pending; jay only needs to know the question is gone
       setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.code === "not_found" ? "那一題已經不在了（可能已經答過或收掉）" : j.error.message, at: Date.now() }
-        : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now(), undo: until ? { id: p.id, host: p.host ?? null, until, text } : null });
+        : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now() });
     } finally { giveBusy(mine); if (owner.mine === mine) owner.mine = null; refreshPending(cx); cx.notify(); }
   });
 }

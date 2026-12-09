@@ -2394,6 +2394,12 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   out = render(wm);
   assert.ok(!out.includes("up 要上嗎") && out.includes("這台的 #5"), "filtered to 卡住");
   H.clicks["kit-mine-f-all"]({}, cx); out = render(wm);
+  // kit mod 1.102 (as the phone app): 等你答 opens the questions with choices, 輪到你 the 要你做 (a signature, words to type)
+  render(w); H.clicks["kit-office-tile-ask"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "q" });
+  H.clicks["kit-office-tile-turn"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "you" });
+  { const o = render(wm); assert.ok(o.includes("lib 有 1 個新 commit") && !o.includes("up 要上嗎"), "輪到你: the 要你做 only");
+    H.clicks["kit-mine-f-q"]({}, cx); const o2 = render(wm); assert.ok(o2.includes("up 要上嗎") && !o2.includes("lib 有 1 個新 commit"), "等你答: the questions only"); }
+  H.clicks["kit-mine-f-all"]({}, cx); out = render(wm);
   assert.ok(at("up 要上嗎") < at("lib 有 1 個新 commit") && at("lib 有 1 個新 commit") < at("other 要上嗎"), "newest first");
   assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-office-sign-lib"], "buttons on their rows: answer, 到 Kit 簽");
   assert.match(out, /up 要上嗎\n5 分鐘前\n#5 修 CI · srv\n/, "a question, since when; its task and where under it");
@@ -2463,7 +2469,8 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   const wt = view(M, { role: "office", page: "tasks" }); await settle();
   out = render(wt);
   assert.match(out, /全部\n5/); assert.match(out, /#herdr\n1/); assert.match(out, /#qt-app\n3/); assert.match(out, /還沒分\n1/);
-  assert.ok(at("還在討論\n1") < at("已派出\n1") && at("已派出\n1") < at("等審查\n1") && at("等審查\n1") < at("卡住\n1") && at("卡住\n1") < at("新的沒人接\n1"), "by state");
+  assert.ok(at("等你\n1") < at("卡住\n1") && at("卡住\n1") < at("還在討論\n1") && at("還在討論\n1") < at("等審查\n1") && at("等審查\n1") < at("新的沒人接\n1"), "kit mod 1.102: 等你 first, 卡住 second, then by state");
+  assert.doesNotMatch(out, /已派出/, "kit mod 1.102: one set of words (在做, as the channel bars)");
   assert.match(out, /#7\n成交量對不齊\n還沒分\n開會中/); assert.match(out, /#6\nK 線頁手勢\n#qt-app/);
   H.clicks["kit-office-chip-qt-app"]({}, cx);
   assert.deepEqual(H.store["kit.office.view"].tasks, { v: "tasks", ch: "qt-app" });
@@ -2581,6 +2588,10 @@ test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop an
   out = render(wm); assert.match(out, /已回：好 · [^\n]*\n\d+s\n收回/, "收回 with the seconds left");
   H.clicks["kit-office-undo-srv|up"]({}, cx); await settle();
   assert.deepEqual(ran.at(-1), ["srv", ["pending", "undo", "up", "--from", "desktop", "--json"]]); assert.match(H.store["kit.agents.msg"].text, /收回了「好」/);
+  assert.ok(ids(wm).includes("kit-office-msg"), "kit mod 1.102: 收回's words show in 辦公室 too");
+  { const until = Date.now() + 10000, q = (id) => ({ kind: "owner", id, host: "srv", what: `要你同意：${id}`, choices: ["好"] });   // two answers: each keeps its 收回
+    M.common.markAnswered(q("a1"), "好", until); M.common.markAnswered(q("a2"), "不要", until);
+    const o = render(wm); assert.equal(o.match(/\n收回\n/g)?.length, 2, "a second answer leaves the first's 收回 (kit mod 1.102)"); H.store["kit.answered"] = {}; }
   // 等你 by keyboard (kit mod 1.49): only with the keyboard on the office; ↓ picks, a digit arms, Enter sends, Esc lets go
   { const key = (k, mods = {}) => H.keyDowns["kit-office-root"]({ key: k, keystroke: k, modifiers: mods }, cx);
     render(wm); H.focus = "box"; key("down"); assert.doesNotMatch(render(wm), /按 1–/, "the keyboard in a box (an IME there): nothing");
@@ -2595,6 +2606,8 @@ test("kit api 1.46 in 辦公室 (kit mod 1.49): an answer says --from desktop an
   { H.store["kit.answered"] = {}; render(wm); wm.part.tick(cx); out = render(wm);
     const box = wm.part.typed?.get("srv|up");
     assert.ok(box, "a box for the question"); assert.equal(box.state.placeholder, "或打你自己的回答，Enter 送出");
+    assert.match(out, /\n自己打…\n/, "kit mod 1.102: folded behind 自己打…"); assert.doesNotMatch(out, /或打你自己的回答/, "no box open yet");
+    H.clicks["kit-office-type-open-srv|up"]({}, cx); out = render(wm); assert.doesNotMatch(out, /\n自己打…\n/, "a click opens it");
     assert.ok(!("kit-office-type-send-srv|up" in H.clicks), "no 送出 while empty");
     const n0 = ran.length; box.state.hs.submit({}, cx); await settle(); assert.equal(ran.length, n0, "empty Enter sends nothing");
     box.state.set_value("  先上 staging 看一天  "); box.state.hs.change({}, cx); render(wm);
@@ -2643,7 +2656,13 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   await w.close(cx);
   const wm = view(M, { role: "office", page: "mine" }); await settle();
   let om = render(wm);
-  assert.match(om, /回你\n收到，<先做>首頁\n#4 手機三分頁 · mac-main · ＋1 則 · 1 分鐘前\n清掉\n/, "回你: the words; its card, who, how many more, when");
+  assert.match(om, /回你\n收到，<先做>首頁\n#4 手機三分頁 · mac-main · ＋1 則 · 1 分鐘前\n去那格\n清掉\n/, "回你: the words; its card, who, how many more, when; 去那格");
+  // kit mod 1.102: 去那格 goes to the cell that replied (‹ 回到 #4 back); a CI 紅 with no card opens the Kit panel's 各機器
+  { const ags = H.agents; H.agents = [{ address: "mac-main", tab: "tab1", status: "idle", title: "mac" }]; H.runs = [];
+    H.clicks["kit-mine-go-reply:4:1"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "mac-main" }]);
+    assert.equal(H.store["kit.task.jump"]?.id, 4, "jumpTo: back to #4");
+    H.agents = ags; H.store["kit.task.jump"] = null;
+    H.clicks["kit-mine-ci:ab"]({}, cx); assert.equal(H.store["kit.tab"], "machines", "CI 紅 with no card: 各機器"); H.store["kit.tab"] = null; }
   assert.match(om, /CI 紅\nkit 測試紅\nagentkit · home\/jay · 2 分鐘前\n清掉\n/); assert.match(om, /卡住\n很久沒有動靜：手機三分頁\n#4 · 2 小時前\n清掉/);
   assert.doesNotMatch(om, /patrol's/, "卡住 is kit office mine's, not patrol's");
   assert.match(om, /打：sudo sh -c 'echo k > \/etc\/x'\n複製\n/, "what to type, a 複製 beside it (#171 行動 16)");
@@ -2714,7 +2733,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   const w = view(M, { role: "office" }); await settle();
   const out = render(w);
   assert.doesNotMatch(out, /(^|\n)早報\n/, "no words this morning: no 早報 head");
-  assert.match(out, /commit 對到任務卡\n昨天 21\/23（91%）\nherdr-jay\n9\/9\nqt-app\n12\/14\n/, "all, then each repo; a bad count dropped");
+  assert.match(out, /程式改動有寫是哪張卡\n昨天 21\/23（91%）\nherdr-jay\n9\/9\nqt-app\n12\/14\n/, "all, then each repo; a bad count dropped");
   assert.match(out, /開工先講分工\n昨天 3 張卡問了分工，2 張有人回\n/, "kit api 1.51: yesterday's 分工 meetings");
   // 停下來就重開 is on 找我的 (#171)
   const wm = view(M, { role: "office", page: "mine" }); await settle(); const om = render(wm);
@@ -5416,7 +5435,7 @@ machinesTest("各機器 (kit mod 1.50): read again, a machine keeps what was rea
   H.layout = { id: "root", children: [NAV_BLOCK] };
   const w = view(M, { role: "office" }); await settle();
   const out = render(w);
-  assert.match(out, /這台 這次沒讀到（kit 太慢），顯示 剛剛讀到的/); assert.match(out, /(等你答|輪到你)\n1\n/, "its asks still counted");
+  assert.match(out, /這台 這次沒讀到（那台回得太慢），顯示 剛剛讀到的/); assert.match(out, /(等你答|輪到你)\n1\n/, "its asks still counted");
   await w.close(cx);
   fleet({ "": { status: STATUS({ api: "1.47", kit: "0.32.1", tasks: [], pending: [] }) } });
   M.machines.loadMachines(cx); await settle();

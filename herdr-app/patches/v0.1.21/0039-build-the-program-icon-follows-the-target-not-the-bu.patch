@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 16:10:07 +0800
+Subject: [PATCH 39/57] build: the program icon follows the target, not the
+ building machine
+
+#[cfg(windows)] in build.rs asks about the machine compiling it, so a Windows exe built on Linux (cargo xwin) had no icon. CARGO_CFG_TARGET_OS alone decides, and winresource is an ordinary build-dependency (ci/t12).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ Cargo.toml | 3 ++-
+ build.rs   | 4 ++--
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/Cargo.toml b/Cargo.toml
+index e1011ee..6f3ecb7 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -85,7 +85,8 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gd
+ raw-window-handle = "0.6"
+ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia"] }
+ 
+-[target.'cfg(windows)'.build-dependencies]
++# not [target.'cfg(windows)'.build-dependencies]: that is the machine building it, and build.rs asks the target
++[build-dependencies]
+ winresource = "0.1"
+ 
+ # herdr-shell's LLRT modules must share its quickjs-jit VM.
+diff --git a/build.rs b/build.rs
+index bb389a1..fc88279 100644
+--- a/build.rs
++++ b/build.rs
+@@ -39,8 +39,8 @@ fn main() {
+     embed(&base, "defaults/icons", "DEFAULT_ICONS", "default_icons.rs");
+     embed(&base, "defaults/frame", "FRAME_MODS", "frame_mods.rs");
+ 
+-    // Windows takes the window, taskbar and Start menu icon from the program file.
+-    #[cfg(windows)]
++    // Windows takes the window, taskbar and Start menu icon from the program file. Asked of the target, not of the
++    // machine building it: a Windows exe built on Linux (cargo xwin) needs the icon too.
+     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+         println!("cargo:rerun-if-changed=assets/icons/herdr-app.ico");
+         winresource::WindowsResource::new().set_icon("assets/icons/herdr-app.ico").compile().expect("cannot embed the icon");

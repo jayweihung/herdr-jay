@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 02:00:29 +0800
+Subject: [PATCH 53/57] style: leave out gpui's debug-build-only debug and
+ debug_below, so release and debug offer the same methods
+
+Windows CI tests a release build: gpui reflected 3146 methods there and 3148 in the
+debug build Linux tests, so api_baseline_matches_generated failed on Windows only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 88
+---
+ api/gpui-kit.d.ts               | 6 +-----
+ crates/herdr-shell/src/style.rs | 7 +++++++
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/api/gpui-kit.d.ts b/api/gpui-kit.d.ts
+index 3314cb8..3dea2f1 100644
+--- a/api/gpui-kit.d.ts
++++ b/api/gpui-kit.d.ts
+@@ -1504,7 +1504,7 @@ declare module "gpui-kit" {
+     /** Sets the width. */
+     w<Self extends Element>(this: Self, value: Length): Self;
+ 
+-    // The 3148 no-argument style methods, generated from GPUI's reflection
++    // The 3146 no-argument style methods, generated from GPUI's reflection
+     // table. A name here is a name the runtime dispatches, and the
+     // documentation is GPUI's own.
+     /**
+@@ -2985,10 +2985,6 @@ declare module "gpui-kit" {
+      * [Docs](https://tailwindcss.com/docs/cursor)
+      */
+     cursor_w_resize<Self extends Element>(this: Self): Self;
+-    /** Draws a debug border around this element. */
+-    debug<Self extends Element>(this: Self): Self;
+-    /** Draws a debug border on all conforming elements below this element. */
+-    debug_below<Self extends Element>(this: Self): Self;
+     debug_blue<Self extends Element>(this: Self): Self;
+     debug_green<Self extends Element>(this: Self): Self;
+     debug_pink<Self extends Element>(this: Self): Self;
+diff --git a/crates/herdr-shell/src/style.rs b/crates/herdr-shell/src/style.rs
+index 8817b6f..0a7b890 100644
+--- a/crates/herdr-shell/src/style.rs
++++ b/crates/herdr-shell/src/style.rs
+@@ -233,6 +233,10 @@ const EXTRA_NULLARY: &[(&str, NullaryFn)] = &[
+     ("font_black", |style| style.font_black()),
+ ];
+ 
++/// gpui style methods that exist only in a debug build: left out so a debug and a
++/// release build offer scripts the same methods.
++const DEBUG_BUILD_ONLY: &[&str] = &["debug", "debug_below"];
++
+ struct StyleTable {
+     /// Indexed by the `u16` stored in `SpecOp::NullaryStyle`.
+     nullary: Vec<FunctionReflection<StyleRefinement>>,
+@@ -248,6 +252,9 @@ fn table() -> &'static StyleTable {
+         ]
+         .into_iter()
+         .flatten()
++        // HERDR: gpui has `debug` and `debug_below` under debug_assertions only, so a
++        // release build (Windows CI) reflected two fewer and api/gpui-kit.d.ts differed
++        .filter(|method| !DEBUG_BUILD_ONLY.contains(&method.name))
+         .collect();
+ 
+         // Both traits are in scope on `StyleRefinement`, so a name can appear

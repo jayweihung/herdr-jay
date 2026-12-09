@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 16 Nov 2026 02:49:49 +0800
+Subject: [PATCH 18/57] feat: layout() marks the node layout.zoom shows alone
+ with zoomed: true
+
+---
+ defaults/herdr.d.ts  |  3 ++-
+ src/mods.rs          | 19 +++++++++++++++++--
+ src/window.rs        |  4 ++--
+ src/window/floats.rs |  2 +-
+ 4 files changed, 22 insertions(+), 6 deletions(-)
+
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index ddaa275..f441463 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -310,7 +310,8 @@ export function focused(): ({ space: string; tab: string; pane: string | null; t
+  *  Root `link_handlers?: string[]` selects terminal link mods in order.
+  *  Root `options` declares options for Settings > Look in file order.
+  *  A tab block's `content.pane.corners` takes `{ radii: [number, number, number, number], outside: string }`.
+- *  The outside color must match the tab block's opaque solid background. */
++ *  The outside color must match the tab block's opaque solid background.
++ *  The node layout.zoom shows alone has `zoomed: true` (not in the file). */
+ export function layout(): unknown;
+ 
+ /** The active layout's declared defaults with valid choices from settings.json
+diff --git a/src/mods.rs b/src/mods.rs
+index 797c93a..e4bf731 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -763,8 +763,23 @@ fn publish_changed(key: &'static str, set: impl FnOnce(&mut Snapshot) -> bool) -
+     changed
+ }
+ 
+-pub fn publish_layout(layout: &Node) -> bool {
+-    let v = serde_json::to_value(layout).unwrap_or(Value::Null);
++/// `zoomed`: the node layout.zoom shows alone, marked `"zoomed": true` (it isn't in the file).
++pub fn publish_layout(layout: &Node, zoomed: Option<&str>) -> bool {
++    fn mark(v: &mut Value, id: &str) -> bool {
++        match v {
++            Value::Object(o) if o.get("id").and_then(Value::as_str) == Some(id) => {
++                o.insert("zoomed".into(), Value::Bool(true));
++                true
++            }
++            Value::Object(o) => o.values_mut().any(|c| mark(c, id)),
++            Value::Array(a) => a.iter_mut().any(|c| mark(c, id)),
++            _ => false,
++        }
++    }
++    let mut v = serde_json::to_value(layout).unwrap_or(Value::Null);
++    if let Some(id) = zoomed {
++        mark(&mut v, id);
++    }
+     fn keys(layout: &Value) -> impl Iterator<Item = &String> {
+         layout.get("options").and_then(Value::as_object).into_iter().flat_map(|options| options.keys())
+     }
+diff --git a/src/window.rs b/src/window.rs
+index 317704a..0251cb9 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1747,7 +1747,7 @@ impl AppWindow {
+                 self.apply_look(window, cx);
+             }
+         }
+-        let changed = self.publish_layout_options() | mods::publish_layout(&self.chrome);
++        let changed = self.publish_layout_options() | mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _)| id.as_str()));
+         if changed {
+             self.refresh_snapshot_mods(cx);
+         }
+@@ -2156,7 +2156,7 @@ impl AppWindow {
+ 
+     /// Tells mods what changed (they re-render only if something did).
+     fn publish(&mut self, cx: &mut Context<Self>) {
+-        if mods::publish_layout(&self.chrome) {
++        if mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _)| id.as_str())) {
+             self.refresh_snapshot_mods(cx);
+         }
+         self.publish_model(cx);
+diff --git a/src/window/floats.rs b/src/window/floats.rs
+index b7aee39..2e9142b 100644
+--- a/src/window/floats.rs
++++ b/src/window/floats.rs
+@@ -302,7 +302,7 @@ impl AppWindow {
+             self.float_anims.insert(d.id, a);
+         }
+         self.save();
+-        if mods::publish_layout(&self.chrome) | mods::publish_floats(self.float_placements()) {
++        if mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _)| id.as_str())) | mods::publish_floats(self.float_placements()) {
+             self.refresh_mods(cx);
+         }
+         cx.notify();

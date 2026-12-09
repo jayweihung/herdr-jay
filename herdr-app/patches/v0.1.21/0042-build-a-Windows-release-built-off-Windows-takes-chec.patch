@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:26:21 +0800
+Subject: [PATCH 42/57] build: a Windows release built off Windows takes
+ checked prebuilt shaders; the ghostty cross-build patch
+
+gpui-pre-windows's build.rs asked about the machine building it, so cargo xwin on Linux made no shaders_bytes.rs. It now asks the target (Windows release); on Windows fxc compiles as before, elsewhere GPUI_PREBUILT_SHADERS must hold a Windows build's shaders_bytes.rs and hlsl.sha256, and the sources and that file must match it or the build fails (t10v, ci/t12). scripts/ghostty-xwin-libc.diff is herdr-core's, applied by the xwin build only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/ghostty-xwin-libc.diff   | 17 ++++++
+ vendor/gpui-pre-windows/build.rs | 99 +++++++++++++++++++++++++++++---
+ 2 files changed, 107 insertions(+), 9 deletions(-)
+ create mode 100644 scripts/ghostty-xwin-libc.diff
+
+diff --git a/scripts/ghostty-xwin-libc.diff b/scripts/ghostty-xwin-libc.diff
+new file mode 100644
+index 0000000..36c5fff
+--- /dev/null
++++ b/scripts/ghostty-xwin-libc.diff
+@@ -0,0 +1,17 @@
++Applied by the Windows cross-build (cargo xwin on Linux) only: git -C vendor/ghostty apply ../../scripts/ghostty-xwin-libc.diff (same file as herdr-core's)
++Passes ZIG_LIBC (or zig build --libc) to translate-c so it finds the MSVC headers; with neither set it is .detect_darwin as upstream.
++vendor/ghostty is upstream Ghostty unchanged, so this stays a patch file instead of a commit in the submodule.
++
++diff --git a/pkg/wuffs/build.zig b/pkg/wuffs/build.zig
++index 82cfec3..bb66c37 100644
++--- a/pkg/wuffs/build.zig
+++++ b/pkg/wuffs/build.zig
++@@ -87,6 +87,8 @@ pub fn build(b: *std.Build) !void {
++             .optimize = optimize,
++             .include_paths = include_paths,
++             .link_libc = windows,
+++            // cross-building for Windows (MSVC) elsewhere: the CRT/SDK headers come from a libc paths file
+++            .libc_file = if (b.libc_file orelse b.graph.environ_map.get("ZIG_LIBC")) |p| .{ .direct = .{ .cwd_relative = p } } else .detect_darwin,
++             .extra_args = macro_flags,
++         });
++ 
+diff --git a/vendor/gpui-pre-windows/build.rs b/vendor/gpui-pre-windows/build.rs
+index e8d2a79..404989c 100644
+--- a/vendor/gpui-pre-windows/build.rs
++++ b/vendor/gpui-pre-windows/build.rs
+@@ -1,17 +1,98 @@
+ #![allow(clippy::disallowed_methods, reason = "build scripts are exempt")]
+ 
+ fn main() {
+-    #[cfg(not(all(target_os = "windows", not(debug_assertions))))]
+-    println!("cargo:rerun-if-changed=build.rs");
+-    #[cfg(target_os = "windows")]
+-    {
+-        // Compile HLSL shaders
+-        #[cfg(not(debug_assertions))]
+-        compile_shaders();
++    // Asked of the target, not of this build script (herdr): a Windows release
++    // built on Linux (cargo xwin) needs the shaders too. Its own debug builds
++    // compile them at run time (directx_renderer.rs).
++    let windows = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
++    let release = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_none();
++    if !(windows && release) {
++        println!("cargo:rerun-if-changed=build.rs");
++        return;
+     }
++    // Compile HLSL shaders
++    #[cfg(windows)]
++    compile_shaders();
++    // Elsewhere there is no fxc: Windows' output, checked against these sources
++    #[cfg(not(windows))]
++    prebuilt::copy_shaders();
+ }
+ 
+-#[cfg(all(target_os = "windows", not(debug_assertions)))]
++/// herdr: a Windows release built elsewhere takes `shaders_bytes.rs` from a
++/// Windows build (fxc) in `GPUI_PREBUILT_SHADERS`, with `hlsl.sha256` naming
++/// the sources it was made from and itself (sha256sum's format). Any of them
++/// different: the build fails, never an old shader.
++#[cfg(not(windows))]
++mod prebuilt {
++    use std::{collections::HashMap, fs, path::Path, process};
++
++    const SOURCES: [&str; 2] = ["shaders.hlsl", "alpha_correction.hlsl"];
++    const MADE: &str = "shaders_bytes.rs";
++
++    fn fail(why: String) -> ! {
++        println!("cargo::error={why}");
++        process::exit(1);
++    }
++
++    fn sha256(file: &Path) -> String {
++        let out = process::Command::new("sha256sum")
++            .arg(file)
++            .output()
++            .unwrap_or_else(|e| fail(format!("a Windows release built off Windows checks its shaders with sha256sum, which cannot run: {e}")));
++        if !out.status.success() {
++            fail(format!("sha256sum {} failed", file.display()));
++        }
++        String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_owned()
++    }
++
++    /// `<hex>  <name>` lines; a name may carry a path (`src/shaders.hlsl`).
++    fn parse(sums: &str) -> HashMap<String, String> {
++        sums.lines()
++            .filter_map(|l| l.split_once(char::is_whitespace))
++            .map(|(hex, name)| {
++                let name = name.trim().trim_start_matches('*');
++                (name.rsplit(['/', '\\']).next().unwrap_or(name).to_owned(), hex.to_ascii_lowercase())
++            })
++            .collect()
++    }
++
++    pub fn copy_shaders() {
++        println!("cargo:rerun-if-env-changed=GPUI_PREBUILT_SHADERS");
++        let dir = std::env::var("GPUI_PREBUILT_SHADERS").unwrap_or_else(|_| {
++            fail("a Windows release built off Windows needs GPUI_PREBUILT_SHADERS: a folder with a Windows build's shaders_bytes.rs and hlsl.sha256".into())
++        });
++        let dir = Path::new(&dir);
++        if !dir.join(MADE).is_file() {
++            fail(format!("GPUI_PREBUILT_SHADERS={} has no {MADE}", dir.display()));
++        }
++        let src = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src");
++        for f in ["shaders_bytes.rs", "hlsl.sha256"] {
++            println!("cargo:rerun-if-changed={}", dir.join(f).display());
++        }
++        let sums = fs::read_to_string(dir.join("hlsl.sha256")).unwrap_or_else(|e| fail(format!("{}: {e}", dir.join("hlsl.sha256").display())));
++        let sums = parse(&sums);
++        for name in SOURCES {
++            let path = src.join(name);
++            println!("cargo:rerun-if-changed={}", path.display());
++            let here = sha256(&path);
++            match sums.get(name) {
++                Some(made) if *made == here => {}
++                Some(made) => fail(format!("{name} changed since the shaders in {} were made ({made}, now {here}): build them again on Windows", dir.display())),
++                None => fail(format!("{} names no {name}", dir.join("hlsl.sha256").display())),
++            }
++        }
++        let made = dir.join(MADE);
++        match sums.get(MADE) {
++            Some(want) if *want == sha256(&made) => {}
++            Some(_) => fail(format!("{} is not the one {} names", made.display(), dir.join("hlsl.sha256").display())),
++            None => fail(format!("{} names no {MADE}", dir.join("hlsl.sha256").display())),
++        }
++        let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join(MADE);
++        fs::copy(&made, &out).unwrap_or_else(|e| fail(format!("{}: {e}", made.display())));
++    }
++}
++
++#[cfg(windows)]
+ mod shader_compilation {
+     use std::{
+         fs,
+@@ -230,5 +311,5 @@ mod shader_compilation {
+     }
+ }
+ 
+-#[cfg(all(target_os = "windows", not(debug_assertions)))]
++#[cfg(windows)]
+ use shader_compilation::compile_shaders;

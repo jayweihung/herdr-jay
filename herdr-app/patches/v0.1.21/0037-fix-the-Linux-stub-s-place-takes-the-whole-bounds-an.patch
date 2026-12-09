@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 02:53:57 +0800
+Subject: [PATCH 37/57] fix: the Linux stub's place takes the whole bounds and
+ the visible part too
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/web.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/web.rs b/src/web.rs
+index 4bf2231..45da1bf 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -58,7 +58,7 @@ mod imp {
+             Err("web pages need macOS or Windows for now".into())
+         }
+         pub fn load(&self, _: &url::Url) {}
+-        pub fn place(&mut self, _: Option<Bounds<Pixels>>) {}
++        pub fn place(&mut self, _: Option<(Bounds<Pixels>, Bounds<Pixels>)>) {}
+         pub fn zoom(&mut self, _: f64) {}
+         pub fn act(&self, _: Action) {}
+         pub fn has_keys(&self) -> bool {

@@ -1,0 +1,326 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:20:06 +0800
+Subject: [PATCH 41/57] feat: web clickToUse: the wheel scrolls past a page
+ until it is clicked
+
+A live screen in a long list (a mod's emulator panel) took the wheel the moment the pointer crossed it, so the list stopped scrolling there (jay 11/29). With clickToUse: true the page gets the wheel only once clicked (it holds the keys) and until a click elsewhere. macOS: a wheel monitor hands the event to GPUI's view; Windows: the page's window is disabled until then, so the wheel and that first click reach GPUI's window, and the click gives the page the keys.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md  |  6 ++++--
+ defaults/herdr.d.ts |  3 +++
+ src/web.rs          | 34 +++++++++++++++++++++++++++++-----
+ src/web/macos.rs    | 39 +++++++++++++++++++++++++++++++++++----
+ src/web/win.rs      | 38 +++++++++++++++++++++++++++++++++++---
+ src/window.rs       |  7 ++++---
+ 6 files changed, 110 insertions(+), 17 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index a8fd6ad..667e13e 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -1548,7 +1548,7 @@ All of it is in `herdr.d.ts`. In short:
+ - This copy: `props()`, `shared(key)` / `setShared(key, value)` (every mod
+   sees it; setting re-renders all), `nextCommand()` (key commands for this
+   mod: `cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); …; cx.notify(); } })`).
+-- Web pages (macOS and Windows; not Linux yet): `web.new(id, { src, persist, zoom })` is an
++- Web pages (macOS and Windows; not Linux yet): `web.new(id, { src, persist, zoom, clickToUse })` is an
+   element showing a real web page (the system's WebKit on macOS, WebView2 on
+   Windows). It fills its parent,
+   so size the parent: `div().flex_1().child(web.new("main", { src }))`; its
+@@ -1562,7 +1562,9 @@ All of it is in `herdr.d.ts`. In short:
+   allowed sites only (the system asks once for Herdr itself). `persist: true` keeps its sign-in
+   across restarts (per mod and id; macOS 14+; on Windows in
+   `~/.config/herdr-app/web/<mod>/<id>/`); otherwise it lasts as long as
+-  the page. `zoom` multiplies Herdr's. The page shows only while drawn and
++  the page. `zoom` multiplies Herdr's. `clickToUse: true` (for a page inside a long list):
++  the wheel over it scrolls the list until the page is clicked, then the page's until
++  a click elsewhere. The page shows only while drawn and
+   steps aside while a dialog, popup, menu or drag is over it. A click in the
+   page gives it the keyboard (Herdr's shortcuts still work; Cmd+C/V/X/A/Z, on
+   Windows Ctrl+C/V/X/A/Z/Y, are the page's); a click elsewhere gives it back. `webCall(id, "back" | "forward"
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index 71fad36..dde4a9b 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -605,6 +605,9 @@ export interface WebProps {
+   persist?: boolean;
+   /** The page's own zoom, times Herdr's (0.25 to 5; default 1). */
+   zoom?: number;
++  /** true: the mouse wheel over the page scrolls what it sits in until the page is clicked
++   *  (it then holds the keys); for a page inside a long list, like a live screen. Default false. */
++  clickToUse?: boolean;
+ }
+ 
+ /**
+diff --git a/src/web.rs b/src/web.rs
+index 45da1bf..3fc6f3a 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -60,6 +60,7 @@ mod imp {
+         pub fn load(&self, _: &url::Url) {}
+         pub fn place(&mut self, _: Option<(Bounds<Pixels>, Bounds<Pixels>)>) {}
+         pub fn zoom(&mut self, _: f64) {}
++        pub fn pass_wheel(&mut self, _: bool) {}
+         pub fn act(&self, _: Action) {}
+         pub fn has_keys(&self) -> bool {
+             false
+@@ -173,6 +174,9 @@ pub struct Spec {
+     pub url: url::Url,
+     pub persist: bool,
+     pub zoom: f64,
++    /// The page takes the mouse wheel only once clicked (it holds the keys);
++    /// until then the wheel scrolls what it sits in (a panel in a long list).
++    pub click_to_use: bool,
+ }
+ 
+ impl Spec {
+@@ -196,7 +200,12 @@ impl Spec {
+             None | Some(Value::Null) => 1.0,
+             Some(z) => z.as_f64().filter(|z| (0.25..=5.0).contains(z)).ok_or("zoom is a number from 0.25 to 5")?,
+         };
+-        Ok(Spec { src: src.to_owned(), url, persist, zoom })
++        let click_to_use = match props.get("clickToUse") {
++            None | Some(Value::Null) => false,
++            Some(Value::Bool(b)) => *b,
++            Some(_) => return Err("clickToUse is true or false".into()),
++        };
++        Ok(Spec { src: src.to_owned(), url, persist, zoom, click_to_use })
+     }
+ }
+ 
+@@ -550,6 +559,7 @@ fn apply(frame: Frame, window: &mut Window, cx: &mut App) {
+                     })
+             };
+             view.page.place(rect.filter(|(_, r)| !covered(r)));
++            view.page.pass_wheel(view.spec.click_to_use && !view.page.has_keys());
+             if view.zoom != view.spec.zoom * zoom {
+                 view.zoom = view.spec.zoom * zoom;
+                 view.page.zoom(view.zoom);
+@@ -569,11 +579,22 @@ pub(crate) fn page_clicked() {
+     crate::mods::request(crate::mods::Request::WebFocus);
+ }
+ 
+-/// A click GPUI saw (Windows: never one in a page, whose clicks go to its own
+-/// window): a page holding the keys gives them back.
++/// A click GPUI saw (Windows: a page's clicks go to its own window, except a
++/// `clickToUse` page's first, while its window is disabled): that page takes
++/// the keys; any other page holding them gives them back.
+ #[cfg(windows)]
+-pub fn clicked_outside() {
+-    with_views(|v| v.values().filter(|view| view.page.has_keys()).for_each(|view| view.page.give_back_keys()));
++pub fn clicked(at: gpui::Point<Pixels>, window: &Window) {
++    let here = imp::window_of(window);
++    with_views_mut(|v| {
++        for view in v.values_mut() {
++            let starts = view.page.window() == here && view.page.wheel_out() && view.rect.is_some_and(|(_, r)| r.contains(&at));
++            if starts {
++                view.page.take_keys();
++            } else if view.page.has_keys() {
++                view.page.give_back_keys();
++            }
++        }
++    });
+ }
+ 
+ /// The window did (`Request::WebFocus`): where GPUI's focus now is.
+@@ -678,6 +699,8 @@ mod tests {
+         assert_eq!((s.persist, s.zoom), (false, 1.0));
+         let s = Spec::parse(&json!({ "src": "https://www.example.org/", "persist": true, "zoom": 1.25 }), &r).unwrap();
+         assert_eq!((s.persist, s.zoom), (true, 1.25));
++        assert!(!s.click_to_use);
++        assert!(Spec::parse(&json!({ "src": "https://www.example.org/", "clickToUse": true }), &r).unwrap().click_to_use);
+         for bad in [
+             json!({}),
+             json!({ "src": "https://example.com/" }),
+@@ -686,6 +709,7 @@ mod tests {
+             json!({ "src": "https://www.example.org/", "persist": "yes" }),
+             json!({ "src": "https://www.example.org/", "zoom": 0 }),
+             json!({ "src": "https://www.example.org/", "zoom": 9 }),
++            json!({ "src": "https://www.example.org/", "clickToUse": "yes" }),
+         ] {
+             assert!(Spec::parse(&bad, &r).is_err(), "{bad}");
+         }
+diff --git a/src/web/macos.rs b/src/web/macos.rs
+index 1046b26..0999c3b 100644
+--- a/src/web/macos.rs
++++ b/src/web/macos.rs
+@@ -11,7 +11,8 @@
+ //! - URL changes inside a page (`history.pushState`), watched with KVO;
+ //! - the keyboard: a click outside every page gives it back to GPUI, and the
+ //!   editing keys reach a page that types (wry gives child web views no key
+-//!   equivalents, and Herdr has no Edit menu to send copy: and paste:).
++//!   equivalents, and Herdr has no Edit menu to send copy: and paste:);
++//! - `clickToUse`: the wheel over a page not clicked yet goes to GPUI's view.
+ //!
+ //! Main thread only, like everything AppKit; the registry lives in `super`.
+ 
+@@ -88,6 +89,8 @@ pub struct Page {
+     window: usize,
+     /// The cut and the page's frame in it last applied (None: hidden).
+     placed: Option<Option<(NSRect, NSRect)>>,
++    /// `clickToUse` and not clicked yet: the wheel over it goes to GPUI.
++    wheel_out: bool,
+ }
+ 
+ impl Page {
+@@ -148,7 +151,7 @@ impl Page {
+         clip.setHidden(true);
+         gpui.addSubview(&clip);
+         clip.addSubview(&view);
+-        Ok(Page { web, view, clip, rules, _nav: nav, _ui: ui, _url: url, gpui: Weak::from_retained(&gpui), window: here, placed: None })
++        Ok(Page { web, view, clip, rules, _nav: nav, _ui: ui, _url: url, gpui: Weak::from_retained(&gpui), window: here, placed: None, wheel_out: false })
+     }
+ 
+     pub fn load(&self, url: &url::Url) {
+@@ -199,6 +202,10 @@ impl Page {
+         let _ = self.web.zoom(zoom);
+     }
+ 
++    pub fn pass_wheel(&mut self, out: bool) {
++        self.wheel_out = out;
++    }
++
+     pub fn act(&self, action: Action) {
+         let _ = match action {
+             Action::Back => self.web.go_back(),
+@@ -299,7 +306,7 @@ fn load_into(view: &WKWebView, url: &str, rules: &Rules) {
+ }
+ 
+ thread_local! {
+-    /// The two event monitors, installed with the first page, kept for good.
++    /// The event monitors (clicks, keys, wheel), installed with the first page, kept for good.
+     static MONITORS: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
+ }
+ 
+@@ -343,8 +350,32 @@ fn install_monitors(mtm: MainThreadMarker) {
+         }
+         ev.as_ptr()
+     });
++    // Before the wheel reaches a page that isn't in use yet (`clickToUse`):
++    // GPUI's view takes it, so the list the page sits in scrolls on.
++    let wheel = RcBlock::new(move |ev: NonNull<NSEvent>| -> *mut NSEvent {
++        let event = unsafe { ev.as_ref() };
++        if let Some(window) = event.window(mtm) {
++            let p = event.locationInWindow();
++            let mut gpui = None;
++            super::any_page(|page| {
++                gpui = (page.wheel_out && page.under(&window, p)).then(|| page.gpui.load()).flatten();
++                gpui.is_some()
++            });
++            if let Some(g) = gpui {
++                unsafe { g.scrollWheel(event) };
++                return std::ptr::null_mut();
++            }
++        }
++        ev.as_ptr()
++    });
+     let mouse = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+-    let installed = unsafe { [NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &clicks), NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &keys)] };
++    let installed = unsafe {
++        [
++            NSEvent::addLocalMonitorForEventsMatchingMask_handler(mouse, &clicks),
++            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &keys),
++            NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &wheel),
++        ]
++    };
+     MONITORS.with_borrow_mut(|m| m.extend(installed.into_iter().flatten()));
+ }
+ 
+diff --git a/src/web/win.rs b/src/web/win.rs
+index 05305e4..36c8896 100644
+--- a/src/web/win.rs
++++ b/src/web/win.rs
+@@ -11,7 +11,9 @@
+ //! - the keyboard: a page that takes the keys moves GPUI's focus aside, and
+ //!   Herdr's shortcuts (Ctrl or Alt with a letter, digit, sign or Tab, and the
+ //!   F keys) still reach Herdr while a page types; the editing keys stay with
+-//!   the page; a click GPUI sees (never one in a page) takes the keys back;
++//!   the page; a click GPUI sees takes the keys back;
++//! - `clickToUse`: until clicked the page's window is disabled, so the wheel
++//!   and the click that starts it reach GPUI's window (`super::clicked`);
+ //! - the user agent: WebView2's own plus "Herdr/<version>".
+ //!
+ //! alert / confirm / prompt and `<input type=file>` are WebView2's own dialogs.
+@@ -37,7 +39,7 @@ use webview2_com::{
+ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+ use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+ use windows::Win32::UI::HiDpi::GetDpiForWindow;
+-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_F24, VK_MENU, VK_SHIFT, VK_TAB};
++use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_F1, VK_F24, VK_MENU, VK_SHIFT, VK_TAB};
+ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN, WM_SYSKEYDOWN};
+ use windows::core::{BOOL, HSTRING, Interface, PWSTR};
+ use wry::dpi::{LogicalPosition, LogicalSize};
+@@ -87,6 +89,8 @@ pub struct Page {
+     /// The bounds last applied (None: hidden), in window px, and the window's
+     /// DPI then (wry turns them into device px with it).
+     placed: Option<(Option<(Bounds<Pixels>, Bounds<Pixels>)>, u32)>,
++    /// `clickToUse` and not clicked yet: its window is disabled.
++    wheel_out: bool,
+ }
+ 
+ impl Page {
+@@ -143,7 +147,7 @@ impl Page {
+             .map_err(|e| format!("cannot open a web view: {e}"))?;
+         let core = web.webview();
+         *slot.borrow_mut() = Some(core.clone());
+-        let page = Page { web, core, status, _context: context, window: here, placed: None };
++        let page = Page { web, core, status, _context: context, window: here, placed: None, wheel_out: false };
+         page.watch(HWND(here as _)).map_err(|e| format!("cannot watch the web view: {e}"))?;
+         Ok(page)
+     }
+@@ -359,6 +363,34 @@ impl Page {
+         let _ = self.web.zoom(zoom);
+     }
+ 
++    /// A disabled window gets no mouse: the wheel, and the click that starts
++    /// the page, go to GPUI's window under it.
++    pub fn pass_wheel(&mut self, out: bool) {
++        if self.wheel_out == out {
++            return;
++        }
++        self.wheel_out = out;
++        let mut hwnd = HWND::default();
++        // wry's own container window (the page's parent), never GPUI's.
++        if unsafe { self.web.controller().ParentWindow(&mut hwnd) }.is_ok() {
++            let _ = unsafe { EnableWindow(hwnd, !out) };
++        }
++    }
++
++    pub fn wheel_out(&self) -> bool {
++        self.wheel_out
++    }
++
++    /// The click that starts a `clickToUse` page: enabled again, and the keys to it.
++    pub fn take_keys(&mut self) {
++        self.pass_wheel(false);
++        // Now, not at GotFocus (later): the next frame would disable it again.
++        if !self.status.keys.replace(true) {
++            super::page_clicked();
++        }
++        let _ = self.web.focus();
++    }
++
+     pub fn act(&self, action: Action) {
+         let _ = match action {
+             Action::Back => self.web.go_back(),
+diff --git a/src/window.rs b/src/window.rs
+index 443b254..07fc2ac 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6455,10 +6455,11 @@ impl Render for AppWindow {
+                     }
+                 }
+             }))
+-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
+-                // Windows has no click monitor: whatever GPUI sees is outside every page.
++            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _window, _| {
++                // Windows has no click monitor: GPUI sees every click outside a page (and a
++                // `clickToUse` page's first).
+                 #[cfg(windows)]
+-                crate::web::clicked_outside();
++                crate::web::clicked(ev.position, _window);
+                 this.pointer = ev.position;
+             }))
+             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {

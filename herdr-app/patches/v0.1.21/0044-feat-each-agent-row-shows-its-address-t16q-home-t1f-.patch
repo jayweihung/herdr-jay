@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 23:58:10 +0800
+Subject: [PATCH 44/57] feat: each agent row shows its address (t16q,
+ home/t1f), not only the machine, so a message naming an agent can be found in
+ the list
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/mods/agents/main.js | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
+index c9f40b4..236a111 100644
+--- a/defaults/mods/agents/main.js
++++ b/defaults/mods/agents/main.js
+@@ -527,8 +527,6 @@ export default class Agents extends View {
+     const row = (a, i, subs = []) => {
+       const pic = icon(a.program, 16, t.foreground);
+       const more = detail.get(a.address);
+-      // An agent on another machine (`vps/t7`) says which.
+-      const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+       if (collapsed) {
+         return h_flex()
+           .id(`ag-${a.address}`)
+@@ -605,7 +603,8 @@ export default class Agents extends View {
+         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+           .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
+           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+-        .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
++        // its address (`t16q`, `home/t1f`): what agents call each other in what they write to jay (jay 12/1: 「t1 我根本不知道」)
++        .child(div().flex_none().text_size(10).text_color(t.dim).child(a.address))
+         .when(subs.length > 0, el => el.child(fold(a, subs)))
+         .when(this.hovered === a.address, el => el.child(pin))
+         .when(compacting, el => el.child(div().flex_none().text_size(11).text_color(t.working).child(job.state === "sent" ? "壓縮中…" : "排隊壓縮")))

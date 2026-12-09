@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 14:07:49 +0800
+Subject: [PATCH 50/57] test: the kitchen-sink fixture uses herdr-jay's drag
+ methods and web element
+
+v0.1.20's api-lock.test.ts wants every baseline symbol exercised by the
+fixture: NativeElement on_drag, on_drag_drop, drop_key, drag_over and the
+herdr web element were not. One element now takes a drag and is a named
+drop target; a web element is a child.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 88
+---
+ tests/fixtures/kitchen-sink/main.js | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
+index 13a00fc..0acd332 100644
+--- a/tests/fixtures/kitchen-sink/main.js
++++ b/tests/fixtures/kitchen-sink/main.js
+@@ -147,6 +147,7 @@ import {
+   dropOnSpace,
+   webCall,
+   nextWebEvent,
++  web as herdrWeb,
+ } from "herdr";
+ 
+ class ChildCard extends View {
+@@ -694,12 +695,20 @@ export default class KitchenSink extends View {
+             this.events.push("drop");
+             cx.notify();
+           })
++          .on_drag("ks-payload", "Kitchen sink", "ks-refused", "Not here")
++          .drop_key("ks-target")
++          .drag_over((el) => el.bg("#1e293b"))
++          .on_drag_drop((ev, cx) => {
++            this.events.push(`drag-drop:${ev.payload}`);
++            cx.notify();
++          })
+           .on_pinch((ev, cx) => {
+             this.events.push(`pinch:${ev.delta}:${ev.touch_phase}`);
+             cx.notify();
+           })
+           .child("Action"),
+       )
++      .child(new herdrWeb("ks-web", { src: "https://example.org" }))
+       .child(
+         div()
+           .id("ks-key-box")

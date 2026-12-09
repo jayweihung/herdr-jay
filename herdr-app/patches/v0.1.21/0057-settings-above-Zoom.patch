@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 16:01:21 +0800
+Subject: [PATCH 57/57] =?UTF-8?q?settings:=20=E5=AD=97=E5=A4=A7=E5=B0=8F?=
+ =?UTF-8?q?=20=E5=B0=8F=EF=BC=8F=E4=B8=AD=EF=BC=8F=E5=A4=A7=20above=20Zoom?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A font size choice on the desktop as on the phone app. Three steps of the
+zoom the stepper below sets finely (0.9, 1, 1.2); none is picked when the
+zoom is in between.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 240
+---
+ defaults/frame/settings/main.js | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/defaults/frame/settings/main.js b/defaults/frame/settings/main.js
+index ebc9718..eed515a 100644
+--- a/defaults/frame/settings/main.js
++++ b/defaults/frame/settings/main.js
+@@ -628,7 +628,15 @@ export default class Settings extends View {
+           // The panels' text follows zoom: they size their rows to it.
+           .when(Boolean(sizeKey), (el) => el.child(this.stepper(t, `st-${sizeKey}`, `${Math.round(sizeNow)}`, (_e, cx) => size(sizeKey, sizeNow, -1, cx), (_e, cx) => size(sizeKey, sizeNow, 1, cx)))),
+       );
++    // 字大小 (as the phone app's settings): three steps of the same zoom the stepper below sets finely
++    const sizes = [[0.9, "小"], [1, "中"], [1.2, "大"]], z = Math.round(s.zoom * 10) / 10;
+     const typography = [
++      this.row(
++        t,
++        "字大小",
++        "整個 App 的字一起變：終端機、面板、文字（手機在 設定 › 外觀）",
++        this.segmented(t, "st-size", sizes, sizes.some(([v]) => v === z) ? z : null, (value, cx) => this.change((p) => { p.zoom = value; }, cx)),
++      ),
+       this.row(
+         t,
+         "Zoom",

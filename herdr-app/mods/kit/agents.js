@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, setFailed, clean } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, setFailed, clean } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -300,7 +300,7 @@ export class Agents {
     this.live = null;
   }
 
-  get data() { return shared(AGENTS_DATA) ?? null; }
+  get data() { return readShared(AGENTS_DATA) ?? null; }   // kit mod 1.115: copied out of Herdr only when it changed (its #rev), not every draw of the button
   get busy() { return busyNow(); }
   get loading() { return loadingNow(AGENTS_LOAD); }
 
@@ -408,7 +408,7 @@ export class Agents {
         else if (next !== text) {
           await writeTextFile(a.path, next, text);
           const d = this.data;
-          if (d?.agents) setShared(AGENTS_DATA, { ...d, agents: d.agents.map((x) => (x.name === a.name ? { ...x, bot: b } : x)) });
+          if (d?.agents) writeShared(AGENTS_DATA, { ...d, agents: d.agents.map((x) => (x.name === a.name ? { ...x, bot: b } : x)) });
           this.liveBot();
           this.changed(cx);
         }
@@ -484,7 +484,7 @@ export class Agents {
     const f = focused(), shownSpace = f?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null, now = Date.now();
     // waiting for the owner's OK: each pending's agent (its pid's terminal, whoTick), on the card and in the line
     const sign = readShared(DATA)?.sign;
-    const pending = pendingRows(machinesData()?.rows).map((p) => ({ ...p, who: whoOf(p), signed: signedHere(p, sign) }));
+    const known = shared(WHO), pending = pendingRows(machinesData()?.rows).map((p) => ({ ...p, who: whoOf(p, known), signed: signedHere(p, sign) }));   // (WHO once: kit mod 1.115)
     const owner = {};
     for (const p of pending) if (p.kind === "owner" && p.who) owner[p.who] = { since: p.since, what: p.what, here: Boolean(p.here) };
     pending.push(...pushStuck(readShared(DATA), shared(PUSH_CHECK)));

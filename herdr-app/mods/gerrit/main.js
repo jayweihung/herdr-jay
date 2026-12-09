@@ -58,7 +58,12 @@ async function kitTabIds(agent, machine, win) {
   }
   return null;
 }
-const DATA = "gerrit.data.v1", SAFE_CFG = "gerrit.cfg.v1", BUSY = "gerrit.busy", REFRESH = "gerrit.refresh";
+const DATA = "gerrit.data.v1", SAFE_CFG = "gerrit.cfg.v1", REFRESH = "gerrit.refresh";
+// gerrit 1.6: each shared write draws every mod again and each shared() read copies the whole value out of Herdr. The
+// polling copy keeps the lists it shared (this.mine) and writes them, the config's summary too, only when they changed;
+// whether a poll runs and when the last one ended stay here in the module (every copy of this version sees it)
+const POLL = { busy: false, rev: 0, at: 0 };
+const sameData = (a, b) => JSON.stringify({ ...(a ?? {}), at: 0 }) === JSON.stringify({ ...(b ?? {}), at: 0 });
 function find(node, id) {
   if (node?.id === id) return node;
   for (const c of node?.children ?? []) { const f = find(c, id); if (f) return f; }
@@ -342,8 +347,8 @@ export default class Gerrit extends View {
       if (this.pulseUntil && Date.now() > this.pulseUntil) { this.pulseUntil = 0; cx.notify(); } // the number stops pulsing
       this.reviewDraftedTick(cx); // nvim's comments saved as drafts: the open change shows them
       if (!this.polls()) {
-        // Redraw when the polling copy shares something new.
-        const sd = shared(DATA), k = `${sd?.at}|${sd?.err}|${this.busy}|${JSON.stringify(shared(SAFE_CFG))}`;
+        // Redraw when the polling copy shares something new (gerrit 1.6: its poll's count and busy, no shared read)
+        const k = `${POLL.rev}|${POLL.busy}`;
         if (k !== this.drawn) { this.drawn = k; cx.notify(); }
         return;
       }
@@ -352,7 +357,7 @@ export default class Gerrit extends View {
       if (Date.now() >= this.nextAt) this.poll(cx);
       this.reviewTick(cx); // 在 nvim 看 (review.js): downloads, nvim's new comments
     });
-    cx.timer.every(30000, (cx) => cx.notify()); // keep "幾分前" fresh
+    if (this.role !== "toggle") cx.timer.every(30000, (cx) => cx.notify()); // keep "幾分前" fresh (the button shows no time)
     // Jenkins builds of the open change: every 10 s while one runs or waits, else every minute
     if (this.role !== "toggle") cx.timer.every(1000, (cx) => {
       this.keepView();
@@ -374,11 +379,13 @@ export default class Gerrit extends View {
 
   // One copy asks Gerrit: the tab-bar button when the layout has one, else the panel itself.
   polls() { return this.role === "toggle" || !find(layout(), TOGGLE); }
-  get sections() { return shared(DATA)?.sections; }
-  get err() { return shared(DATA)?.err ?? null; }
-  get at() { return shared(DATA)?.at ?? null; }
-  get busy() { return Boolean(shared(BUSY)); }
-  get self() { return shared(DATA)?.self ?? null; }
+  // the lists: the polling copy's own, else read once per render (this.frame), else Herdr's copy
+  get data() { return this.mine !== undefined ? this.mine : this.frame !== undefined ? this.frame : shared(DATA) ?? null; }
+  get sections() { return this.data?.sections; }
+  get err() { return this.data?.err ?? null; }
+  get at() { return Math.max(this.data?.at ?? 0, POLL.at) || null; }   // a poll that found the same lists wrote nothing
+  get busy() { return POLL.busy; }
+  get self() { return this.data?.self ?? null; }
   // Your own change? The owner's buttons (▶ preflight, rebase, WIP/ready, abandon/restore, topic, submit) show only
   // there, even where Gerrit would let you (a project owner, an admin). Not known yet who you are or who owns it: yes
   // (Gerrit still decides what you may do).
@@ -1198,12 +1205,13 @@ export default class Gerrit extends View {
   async poll(cx) {
     if (this.polling) return;
     this.polling = true;
-    setShared(BUSY, true);
-    const data = { ...(shared(DATA) ?? {}) };
+    POLL.busy = true;
+    const before = this.data, data = { ...(before ?? {}) };
     try {
       this.cfg = await this.readConfig();
       const c = this.cfg;
-      setShared(SAFE_CFG, { missing: Boolean(c.missing), error: c.error ?? null, url: c.url ?? null, auth: Boolean(c.auth) });
+      const safe = { missing: Boolean(c.missing), error: c.error ?? null, url: c.url ?? null, auth: Boolean(c.auth) };
+      if (JSON.stringify(safe) !== JSON.stringify(shared(SAFE_CFG))) setShared(SAFE_CFG, safe);
       if (c.missing || c.error) { this.nextAt = Date.now() + 10000; return; }
       if (c.auth && !this.me) {
         const a = await this.get("/accounts/self").catch(() => null);
@@ -1238,11 +1246,13 @@ export default class Gerrit extends View {
     } catch (e) {
       data.err = String(e.message ?? e);
     } finally {
-      setShared(DATA, data);
-      setShared(BUSY, false);
+      const changed = !sameData(before, data);
+      if (changed) setShared(DATA, data);   // (the same lists: not written, nothing drawn again; the time stays here)
+      this.mine = data;
+      POLL.busy = false; POLL.rev++; if (data.at) POLL.at = data.at;
       this.polling = false;
       if (!(this.cfg?.missing || this.cfg?.error)) this.nextAt = Date.now() + Math.max(15, Number(this.cfg?.poll_seconds) || 60) * 1000;
-      cx.notify();
+      if (changed || this.role !== "toggle") cx.notify();   // the button: only its number or ! can change
     }
   }
 
@@ -1315,6 +1325,10 @@ export default class Gerrit extends View {
 
   render(cx) {
     if (this.role === "toggle") return this.renderToggle();
+    this.frame = shared(DATA) ?? null;   // gerrit 1.6: read once for this render
+    try { return this.renderPanel(cx); } finally { this.frame = undefined; }
+  }
+  renderPanel(cx) {
     const t = theme(), z = fs(), cfg = shared(SAFE_CFG);
     const root = v_flex().id("gerrit").size_full().bg(t.surface).text_size(z).text_color(t.foreground);
     if (!find(layout(), TOGGLE)) root.child(this.moveBanner(t, z));
@@ -1368,7 +1382,7 @@ export default class Gerrit extends View {
     const btn = (id, label, fn) => div().id(id).h(28).px(10).flex().items_center().rounded(6).cursor_pointer().bg(t.raised).text_color(t.foreground)
       .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(fn).child(withSpin(label, z - 2, t.muted));
     const inBar = Boolean(find(layout(), TOGGLE)) && !this.inTab;
-    const status = this.err ? `讀不到：${this.err}` : this.busy && !this.at ? "讀取中…" : this.at ? `更新於 ${ago(new Date(this.at).toISOString().replace("T", " ").replace("Z", ""))}${((v) => (v ? ` · Gerrit ${v}` : ""))(shared(DATA)?.version)}` : "";
+    const status = this.err ? `讀不到：${this.err}` : this.busy && !this.at ? "讀取中…" : this.at ? `更新於 ${ago(new Date(this.at).toISOString().replace("T", " ").replace("Z", ""))}${((v) => (v ? ` · Gerrit ${v}` : ""))(this.data?.version)}` : "";
     return v_flex().flex_none().border_b(1).border_color(t.border)
       .child(h_flex().px(10).py(6).gap(6).items_center()
         .when(back, (el) => el.child(btn("back", "← 返回", (_e, cx) => this.goBack(cx))))

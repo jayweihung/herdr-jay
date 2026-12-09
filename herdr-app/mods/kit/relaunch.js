@@ -13,8 +13,10 @@
 // is resumed through kit open (context.js tabResume), so it keeps its own copy.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, focused, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
-import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit } from "./common.js";
+import { agents as hostAgents, terminals as hostTerminals, focused, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
+import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit, once } from "./common.js";
+// kit mod 1.115: read once per tick (the header's, common.js held)
+const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 import { claudeInFront } from "./names.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
   resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";

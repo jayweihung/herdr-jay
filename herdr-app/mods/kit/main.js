@@ -31,7 +31,7 @@ import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
 import { OfficeSay, Office, OfficeNav, OfficeToggle, Guide, officeKeys, oneScreen } from "./office.js";
-import { fs } from "./common.js";
+import { fs, held } from "./common.js";
 import { TaskPart, ShotPart } from "./tasks.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
@@ -67,7 +67,7 @@ export default class Kit extends View {
     return this.part.init(p, cx);
   }
 
-  render(cx) { return this.part.render(cx); }
+  render(cx) { return held(() => this.part.render(cx)); }   // kit mod 1.115: Herdr's lists and settings asked once per draw
 
   async close(cx) { await this.part?.close?.(cx); }
 }

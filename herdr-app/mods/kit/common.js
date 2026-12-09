@@ -24,8 +24,17 @@ export function writeShared(k, v) {
   setShared(k, v);
   const r = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   setShared(REV(k), r);
-  MEMO.delete(k);   // read back once: the store's copy, not the caller's object
+  // kit mod 1.115: what was written kept here, not read back out of Herdr (the event log, 750 KB, was copied back after
+  // every write): writers, like readers, don't change an object once it is written
+  MEMO.set(k, { rev: r, val: v });
 }
+// kit mod 1.115: while one render or tick runs, each of Herdr's lists (or a shared key) is asked once: every call copies the
+// whole answer into the script (mod_costs counts each). held(fn) runs fn with that memo (only its part that runs at once:
+// what an await continues reads Herdr again); once(key, get) reads through it; forget(key) after a write to it
+let HELD = null;
+export function held(fn) { if (HELD) return fn(); HELD = new Map(); try { return fn(); } finally { HELD = null; } }
+export const once = (k, get) => { if (!HELD) return get(); if (!HELD.has(k)) HELD.set(k, get()); return HELD.get(k); };
+export const forget = (k) => { HELD?.delete(k); };
 export const DATA = "kit.data.v2";             // the repository's data ({ at: 0 } = out of date: the panel loads it again)
 export const LOAD = "kit.load";                // { seq, at, done } the repository's load in progress; only the newest is kept
 export const BUSY = "kit.busy";                // { label, at, ttl, id, build } one kit action at a time; older than its ttl or another build's = finished
@@ -93,7 +102,7 @@ export function checkLine(source, bad) {
   const b = bad ?? [], first = b.slice(0, 2).map((x) => `${x.name}：${x.why}`).join("；");
   return `${source} 有改動送不出去${first ? `（${first}${b.length > 2 ? ` 等 ${b.length} 樣` : ""}）` : ""}`;
 }
-export const fs = () => Number(settings().ui_font_size) || 13;
+export const fs = () => Number(once("settings", settings).ui_font_size) || 13;   // (once: a list draws it per row; kit mod 1.115)
 // 辦公室's sizes, all from here (kit mod 1.46's spec, from the UI size z = 13): meta 12 for times, numbers and ids, small 13
 // for Chinese labels and buttons, name 14 for a list row's name (kit mod 1.112), body 15 for what is read (jay finds
 // smaller hard to read), title 17, num 22; rows 32, table lines 36, all on a 4px grid
@@ -160,8 +169,8 @@ export function tint(c, a) {
   const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(c ?? ""));
   return m ? `#${m[1]}${Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0")}` : c;
 }
-export const isWindows = () => window()?.platform === "windows";
-export const mono = () => settings().font_family || (isWindows() ? "Consolas" : "Menlo");
+export const isWindows = () => once("window", window)?.platform === "windows";
+export const mono = () => once("settings", settings).font_family || (isWindows() ? "Consolas" : "Menlo");
 export const stop = (_e, cx) => cx.stop_propagation();
 export const slash = (p) => String(p ?? "").replace(/\\/g, "/");
 // a folder with ~ for this computer's home (other machines' paths stay as they are)
@@ -224,6 +233,11 @@ export const kShort = (n) => {
 // ---------- this copy's own settings (localStorage: each copy, each window has its own) ----------
 export function localGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
 export function localSet(key, value) { try { localStorage.setItem(key, value); } catch {} }
+// kit mod 1.115 (站長: 終端機上方那條「很礙眼」): the pane header shows the folder, its pages, the Kit badge and the context;
+// the task it took, 開成任務, the question it asks you and 等你選 only with this on (the Kit popup's switch; shared, so
+// every header draws again at the press)
+export const MORE = "kit.header.more";
+export const headerMore = (read = shared) => read(MORE) === true;
 
 // ---------- kit's own version and 改動紀錄: CHANGES.md beside main.js, newest first ("## 1.2（2026-11-18）", then "- " lines) ----------
 // [{ v, date, items }]; the version is the first one's
@@ -728,7 +742,7 @@ export function partsLine(p) {
   const bits = [many("技能", p.skills), many("指令", p.commands), many("agent", p.agents), many("MCP", p.mcp), p.hooks ? "hook" : ""].filter(Boolean);
   return bits.length ? `裡面有：${bits.join("、")}` : "";
 }
-export function apiState(machine = null) { return (shared(API) ?? {})[machine ?? ""] ?? null; }
+export function apiState(machine = null) { return (once(`s:${API}`, () => shared(API)) ?? {})[machine ?? ""] ?? null; }   // (once: kit mod 1.115)
 // the repository's send button as it is called on this computer: kit api 1.62 sends at once (現在送, kit mod 1.105), an
 // older kit lists first (送出 → 確定送出); for the help texts that name it
 export const sendWord = () => (apiAtLeast(null, 62) ? "現在送" : "送出");
@@ -750,14 +764,14 @@ export function checkApi(machine, cx, force = false) {
   if (a?.busy && Date.now() - (a.started ?? 0) < API_BUSY) return;
   if (!force && apiKnown(machine)) return;
   const started = Date.now(), first = !a?.kind || (a.at ?? 0) < BOOT;
-  setShared(API, { ...(shared(API) ?? {}), [m]: { ...(a ?? {}), busy: true, started } });
+  forget(`s:${API}`); setShared(API, { ...(shared(API) ?? {}), [m]: { ...(a ?? {}), busy: true, started } });
   cx.spawn(async (cx) => { await askApi(machine, first, started); cx.notify(); });
 }
 // kit api asked there now and kept as checkApi keeps it (for work that needs the answer before it goes on)
 export async function askApi(machine, first = true, started = Date.now()) {
   let r;
   try { r = await kit(["api"], first ? API_FIRST : API_AGAIN, machine); } catch (e) { r = { code: -1, out: "", err: String(e?.message ?? e), missing: true }; }
-  setShared(API, { ...(shared(API) ?? {}), [machine ?? ""]: { ...readApi(r, machine), busy: false, started, at: Date.now() } });
+  forget(`s:${API}`); setShared(API, { ...(shared(API) ?? {}), [machine ?? ""]: { ...readApi(r, machine), busy: false, started, at: Date.now() } });
 }
 // the card shown in place of a part's content while kit isn't usable there
 export function apiCard(t, z, a, machine, id) {

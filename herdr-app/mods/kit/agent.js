@@ -12,7 +12,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, closeOverlay, props, agents } from "herdr";
-import { AGENT_CACHE, AGENT_LISTS, AGENT_WANT, MSG, fs, mono, stop, shortDir, spin, waiting, icon, textBlock, copyOnRight, btn,
+import { AGENT_CACHE, AGENT_LISTS, AGENT_WANT, MSG, MORE, headerMore, fs, mono, stop, shortDir, spin, waiting, icon, textBlock, copyOnRight, btn,
   busyNow, dropStaleBusy, giveBusy, apiState, checkApi, apiCard, messageBox, problemCard, versionCard, localGet, localSet,
   kitAction, markChanged, squeeze, groupRows, kit, apiAtLeast, apiKnown, changesOn, partsLine, RELAUNCH_AUTO, RELAUNCH_ASK, reloadOne, sendWord } from "./common.js";
 import { POPUP_H, agentPid, loadAgent, spaceHome, spaceLabel } from "./header.js";
@@ -260,6 +260,10 @@ export class AgentPopup {
     // a popup is as tall as its content, and the list (flex_1) has none of its own: give the popup a height
     const root = v_flex().id("kit-agent-root").size_full().h(POPUP_H).rounded(8).bg(t.surface).text_size(z).text_color(t.foreground)
       .child(this.paneHeader(t, z));
+    // kit mod 1.115: what the pane headers show beyond the folder, the Kit badge and the context (default off)
+    if (!this.solo) { const on = headerMore(); root.child(h_flex().flex_none().px(14).py(4).gap(6).items_center().border_b(1).border_color(t.border).text_size(z - 2)
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`終端機標題列顯示任務和題目：${on ? "開" : "關"}`))
+      .child(btn(t, z, "kit-header-more", on ? "關掉" : "打開", { tiny: true, on: (cx) => { setShared(MORE, !on); cx.notify(); } }))); }
     // kit there can't be used (none, too old, newer than this mod, no answer): what to do, in place of everything else
     const machine = this.target?.machine ?? null, api = apiState(machine);
     if (api?.kind && !api.ok) return root.child(apiCard(t, z, api, machine, this.where));

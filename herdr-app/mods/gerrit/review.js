@@ -376,7 +376,8 @@ export function reviewMethods(h) {
   // the nvim pane showing this review, if nvim still runs there (its argv names the review.json). The tab keeps a shell
   // after nvim quits (tab.new runs the command in one): then what runs in front is that shell, and it doesn't count.
   const names = (argv, e) => Array.isArray(argv) && argv.some((a) => String(a).includes(reviewFile(e).replace(/'/g, "''")));
-  const paneOf = (e) => (terminals() ?? []).find((t) => names(t?.argv, e) && t.state !== "finished"
+  // (terms: Herdr's terminals read once by the caller, gerrit 1.6: each terminals() copies every machine's list)
+  const paneOf = (e, terms = terminals() ?? []) => terms.find((t) => names(t?.argv, e) && t.state !== "finished"
     && (!Array.isArray(t.foreground?.argv) || !t.foreground.argv.length || names(t.foreground.argv, e)));
   // a space on this computer for nvim (the files are here): the one you're in, else the first
   const localSpace = () => {
@@ -468,9 +469,11 @@ export function reviewMethods(h) {
     async reviewTick(cx) {
       if (this.reviewTicking) return;
       this.reviewTicking = true;
+      let moved = false;   // gerrit 1.6: drawn again only after a download moved or nvim's lines were taken (every second it drew the whole window)
       try {
         for (const j of Object.values(shared(REVIEW_JOBS) ?? {})) {
           if (j.state !== "running") continue;
+          moved = true;
           const st = parseStatus(await read(`${j.dir}/status`));
           const pr = parseProgress(await read(`${j.dir}/progress`));
           const now = this.reviewJob(j.n);
@@ -495,10 +498,12 @@ export function reviewMethods(h) {
             if (this.reviewEntry(j.n)) await this.reviewWrite(j.n); // nvim shows the download too
           }
         }
-        await this.reviewLatest();
-        await this.reviewFromNvim(cx);
+        // no review kept: no need for Herdr's terminals (which nvim shows one)
+        const list = shared(REVIEW_LIST) ?? [], terms = list.length ? terminals() ?? [] : [];
+        await this.reviewLatest(list, terms);
+        if (await this.reviewFromNvim(cx, list, terms)) moved = true;
       } finally { this.reviewTicking = false; }
-      cx.notify();
+      if (moved) cx.notify();
     },
 
     // review.json for nvim: the files, this patch set's comments and your drafts, the base and head, a jump.
@@ -551,10 +556,10 @@ export function reviewMethods(h) {
       if (e && paneOf(e)) this.reviewWrite(e.n).catch(() => {});
     },
     // Once a minute for a review nvim has open: comments and drafts made elsewhere, and a newer patch set (nvim offers to show what it changed).
-    async reviewLatest() {
+    async reviewLatest(list = shared(REVIEW_LIST) ?? [], terms = terminals() ?? []) {
       this.reviewLatestAt ??= {};
-      for (const e of shared(REVIEW_LIST) ?? []) {
-        if (!paneOf(e) || Date.now() - (this.reviewLatestAt[e.n] ?? 0) < LATEST_EVERY) continue;
+      for (const e of list) {
+        if (!paneOf(e, terms) || Date.now() - (this.reviewLatestAt[e.n] ?? 0) < LATEST_EVERY) continue;
         this.reviewLatestAt[e.n] = Date.now();
         const c = await this.get(`/changes/${e.n}?o=CURRENT_REVISION`).catch(() => null);
         const last = latestPs(c), now = this.reviewEntry(e.n);
@@ -573,12 +578,15 @@ export function reviewMethods(h) {
     },
     // What nvim did (from-nvim.jsonl, see the top of this file) -> your Gerrit drafts, another patch set, a question to
     // the agent. The file is emptied once done; a line that failed stays for the next round (and says why).
-    async reviewFromNvim(cx) {
-      for (const e of shared(REVIEW_LIST) ?? []) {
-        if (!paneOf(e)) continue; // only reviews nvim has open write there
+    // -> whether there was anything to take
+    async reviewFromNvim(cx, list = shared(REVIEW_LIST) ?? [], terms = terminals() ?? []) {
+      let took = false;
+      for (const e of list) {
+        if (!paneOf(e, terms)) continue; // only reviews nvim has open write there
         const f = `${e.data}/from-nvim.jsonl`;
         const text = await read(f);
         if (!text || !text.trim()) continue;
+        took = true;
         if (!this.cfg?.auth) this.cfg = await this.readConfig();
         if (!this.cfg.auth) {
           if (!this.reviewNoAuth) notify({ title: "nvim 的留言還沒存", body: "要先在 gerrit.json 填帳號和 HTTP 密碼，才能存成 Gerrit 草稿", level: "warning" });
@@ -664,6 +672,7 @@ export function reviewMethods(h) {
         try { await writeTextFile(f, keep.length ? `${keep.join("\n")}\n` : "", text); } catch { /* nvim added one meanwhile: next round */ }
         if (saved) { await this.reviewWrite(e.n); setShared(h.REFRESH, Date.now()); setShared(REVIEW_DRAFTED, { n: e.n, at: Date.now() }); }
       }
+      return took;
     },
     // Every copy, every second: one showing that change reloads it, so the drafts nvim just saved show
     // (the 📝 notice, inside their threads), or a newer patch set, without leaving the page.

@@ -20,6 +20,7 @@ const H = (globalThis.__H = {
   colors: [], right: [], texts: [], execs: [], overlays: [],
 });
 const COLOR_METHODS = /(^bg$|color|^border_color$|^text_color$)/;
+const count = (k) => { if (H.counts) H.counts[k] = (H.counts[k] ?? 0) + 1; };
 const el = new Proxy(function () {}, {
   get(_t, k) {
     if (k === "then") return undefined;
@@ -66,9 +67,10 @@ globalThis.__stubs = {
   openOverlay: (spec) => { H.overlays.push(spec); return "ov1"; },
   run: (name, args) => { H.runs.push([name, args]); return H.runAnswer?.(name, args); }, layout: () => H.layout,
   process: { run: async (cmd, args) => { H.opened.push([cmd, ...args]); return { code: 0, stdout: "", stderr: "" }; } },
-  agents: () => H.agents ?? [], terminals: () => H.terminals ?? [], spaces: () => H.spaces ?? [], focused: () => H.focused ?? null,
+  // H.counts = {} to count Herdr's calls (each copies its answer into the script: Herdr's mod_costs): terminals, shared:<key>, set:<key>
+  agents: () => H.agents ?? [], terminals: () => (count("terminals"), H.terminals ?? []), spaces: () => H.spaces ?? [], focused: () => H.focused ?? null,
   hc: async (args) => { H.opened.push(["hc", ...args]); return { code: 0, stdout: "", stderr: "" }; },
-  shared: (k) => H.store[k], setShared: (k, v) => { H.store[k] = v; }, props: () => H.props,
+  shared: (k) => (count(`shared:${k}`), H.store[k]), setShared: (k, v) => { count(`set:${k}`); H.store[k] = v; }, props: () => H.props,
 };
 
 // Load the mod with its imports swapped for the stubs.
@@ -1153,6 +1155,38 @@ test("the panel comes back where it was (search, change, compared patch sets, fi
   const k = new G(); const none = [];
   k.init({}, { timer: { every() {} }, spawn: (f) => none.push(f) });
   assert.equal(none.length, 1, "nothing kept: the list (the one task reads CHANGES.md)");
+});
+
+// gerrit 1.6 (#273 站長: 按下去、切過去畫面都頓很久): the tab-bar button drew the whole window again every second (its
+// review tick) and copied the lists out of Herdr twice a draw; each poll wrote three shared keys, the same lists too
+test("gerrit 1.6: the button polls, writes the lists only when they changed (no busy key), draws them without reading them back; the review tick asks Herdr's terminals only with a review kept and draws again only when something moved", async (G) => {
+  setConfig({ ...LOGIN, poll_seconds: 15 }); H.store = {}; H.props = { role: "toggle" };
+  H.layout = { id: "root", children: [{ id: "gerrit-toggle", content: { mod: "gerrit", props: { role: "toggle" } } }, { id: "gerrit-panel", size: { px: 460 }, hidden: true }] };
+  let items = [change(6)];
+  gerrit([["GET", /^\/a\/accounts\/self$/, [200, ME]], ["GET", /^\/a\/config\/server\/version$/, [200, "3.14.2"]],
+    ["GET", /^\/a\/changes\/\?q=/, (r) => [200, r.query.getAll("q").map((_q, i) => (i === 0 ? items : []))]], ["GET", /\/messages$/, [200, []]]]);
+  let drawn = 0; const c2 = { ...cx, notify() { drawn++; } };
+  const t = new G(); t.init({}, { timer: { every() {} }, spawn: () => {} });
+  H.counts = {}; await t.poll(c2); await t.poll(c2);
+  assert.equal(H.counts["set:gerrit.data.v1"], 1, "the same lists again: written once"); assert.equal(H.counts["set:gerrit.busy"] ?? 0, 0, "busy stays in the module");
+  assert.equal(H.counts["set:gerrit.cfg.v1"], 1, "the config's summary: once");
+  assert.equal(drawn, 1, "the button drawn again only for the lists that changed");
+  H.counts = {}; let out = (H.strs = [], render(t), H.strs.join("\n")); H.strs = null;
+  assert.equal(H.counts["shared:gerrit.data.v1"] ?? 0, 0, "drawn from its own copy"); assert.match(out, /^1\nGerrit$/, "its number");
+  items = [change(6), change(8)]; H.counts = {}; drawn = 0; await t.poll(c2);
+  assert.equal(H.counts["set:gerrit.data.v1"], 1, "changed: written"); assert.equal(drawn, 1);
+  H.strs = []; render(t); assert.match(H.strs.join("\n"), /^2\nGerrit$/); H.strs = null;
+  // a panel beside it (not polling): one read of the lists per draw; it says when the last poll ran
+  H.props = {}; const p = new G(); p.init({}, { timer: { every() {} }, spawn: () => {} });
+  H.counts = {}; H.strs = []; render(p); assert.equal(H.counts["shared:gerrit.data.v1"], 1, "the panel: once per draw"); H.strs = null;
+  // the review tick: nothing kept, nothing running -> no terminals, no draw
+  H.terminals = [{ address: "t1", argv: ["zsh"] }]; H.counts = {}; drawn = 0;
+  await t.reviewTick(c2);
+  assert.equal(H.counts.terminals ?? 0, 0, "no review kept: Herdr's terminals not asked"); assert.equal(drawn, 0, "nothing moved: not drawn");
+  H.store["gerrit.review.list"] = [{ n: 6, data: "/tmp/none", wt: "/tmp/none" }, { n: 8, data: "/tmp/none8", wt: "/tmp/none8" }];
+  H.counts = {}; await t.reviewTick(c2);
+  assert.equal(H.counts.terminals, 1, "two reviews kept: the terminals once a tick"); assert.equal(drawn, 0);
+  H.counts = null; H.terminals = null; H.props = {};
 });
 
 // ---------- run ----------

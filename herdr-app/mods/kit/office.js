@@ -6,15 +6,17 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, skeleton, ANSWER_FAIL } from "./common.js";
-import { relLine, sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
+import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, skeleton, ANSWER_FAIL, once } from "./common.js";
+import { relLine, sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText, doneRows, loadMachines } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
+// kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
+const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
 
 // the open dialog's overlay id (module code is shared by copies), so ⌘K shows or hides it
 const open = { say: null };
@@ -254,7 +256,7 @@ const faceOf = (x, D) => { const a = D.ags.find((g) => x.tabs.some((tb) => tabAd
 // who is at work (kit mod 1.48). Only a turn that runs spins (Herdr's working; an agent watching in the background is
 // not one); a window not in front draws a still dot instead, as win-trade shares its CPU with trading
 const agentOfTask = (x, D) => D.ags.find((g) => x.tabs.some((tb) => tabAddr(x, tb) === g.address)) ?? null;
-const moving = () => window()?.active !== false;
+const moving = () => once("window", window)?.active !== false;
 // shortcut: Herdr gives no "reduce motion" setting yet, so only a window behind stops the spinner; use it once Herdr has one
 export function liveMark(t, status, size = 10) {
   if (status === "working") return moving() ? spin(size, t.working) : dotEl(t.working, 8);
@@ -1031,7 +1033,7 @@ export class Office extends Agents {
   }
   // #198 the steps of a 要你做: a number each, its words; a long command is a 複製指令 button and one grey line, a page an
   // 打開 button (pagesRow)
-  stepsBox(t, S, p, key, pl = 16) {
+  stepsBox(t, S, p, key, pl = 16) {   // (STEP_OPENED: the steps whose 打開 was pressed, "<key>-<i>")
     const box = v_flex().id(`kit-office-steps-${key}`).pl(pl).pt(4).gap(8).on_mouse_down("left", stop);
     p.steps.forEach((s, i) => box.child(h_flex().gap(10).items_start()
       .child(div().size(20).flex_none().rounded(10).border_1().border_color(t.border).flex().items_center().justify_center()
@@ -1041,7 +1043,13 @@ export class Office extends Agents {
         .when(Boolean(s.copy), (el) => el.child(h_flex().gap(8).items_center()
           .child(btn(t, S.small, `kit-office-step-copy-${key}-${i}`, "複製指令", { small: true, kind: "outline", on: (cx) => copyOn(s.copy)({}, cx) }))
           .when(Boolean(s.note), (r) => r.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(s.note)))))
-        .when(Boolean(s.open), (el) => el.child(pagesRow(t, S.small, `kit-office-step-open-${key}-${i}`, [s.open], p.host ?? null))))));
+        // kit mod 1.115: a web address is this step's own button, 打開 (the browser, outside Herdr: the dialog stays); kit's
+        // check finds it done by itself. A page (a path) is 看說明頁 as everywhere (pressed in a window, the window goes)
+        .when(Boolean(s.open?.url), (el) => el.child(h_flex().gap(8).items_center()
+          .child(btn(t, S.small, `kit-office-step-open-${key}-${i}`, "打開", { small: true, kind: "primary", on: (cx) => { openPageTab(s.open, p.host ?? null); STEP_OPENED.add(`${key}-${i}`); cx.notify(); } }))
+          .child(div().text_size(S.small).text_color(t.muted).child("在瀏覽器開"))))
+        .when(Boolean(s.open?.url) && Boolean(p.check) && STEP_OPENED.has(`${key}-${i}`), (el) => el.child(div().text_size(S.small).text_color(t.muted).child("做好了 kit 會自己發現")))
+        .when(Boolean(s.open) && !s.open?.url, (el) => el.child(pagesRow(t, S.small, `kit-office-step-open-${key}-${i}`, [s.open], p.host ?? null))))));
     return box;
   }
   // kit's check after 做好了: 檢查中…（what it checks）; ✓ the check (when), green; ✗ why, red, and 再檢查一次 (做好了 again)
@@ -1690,6 +1698,8 @@ export class Office extends Agents {
 // buttons (answerPending, each question's own 送出中…; a --sign one asks the fingerprint as before). Answered: gone from
 // the list at once (common.js ANSWERED), so the next one shows by itself; 都做完了 and it closes itself 2 s later.
 // Order: 卡住上線 (blocking) first, then the oldest. Opened from 找我的's 帶我走（N）, 首頁's 等你答 / 輪到你, and the toast.
+const STEP_OPENED = new Set();   // kit mod 1.115: a step's web address opened here (its 做好了 kit 會自己發現)
+export const GUIDE_AT = "kit.guide.at";   // { key }: the question 帶我走 showed last: opened again, it goes on there (kit mod 1.115)
 export const GUIDE = "kit.guide.go";   // { key, f, at }: the question to show (askKey; null: the first), f: the list 看清單 opens
 const guided = { id: null, live: 0 };   // the open dialog's overlay id (module code is shared by copies): one at a time; live: its last step (one closed without close() doesn't block the next)
 export const askWords = (p) => (p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p));
@@ -1720,7 +1730,7 @@ export function openGuide(key = null, f = null) {
 export class Guide extends Office {
   init(_p, cx) {
     this.overlay = props()?.overlay ?? null; guided.id = this.overlay;
-    this.g = { cur: null, prev: [], seen: [] }; this.goAt = 0; this.now = null; this.f = null; this.bornAt = Date.now();
+    this.g = { cur: shared(GUIDE_AT)?.key ?? null, prev: [], seen: [] }; this.goAt = 0; this.savedCur = this.g.cur; this.now = null; this.f = null; this.bornAt = Date.now();
     this.step(cx);
     cx.timer.every(400, (cx) => this.step(cx));
   }
@@ -1732,6 +1742,7 @@ export class Guide extends Office {
     if (go?.at && go.at !== this.goAt) { this.goAt = go.at; this.f = go.f ?? null; if (go.key) this.g.cur = go.key; }
     if (!D.d?.at) { if (!this.lateShown && late(this.bornAt)) { this.lateShown = true; cx.notify(); } return; }   // kit mod 1.114: its spinner after a second
     this.now = guideStep(this.g, D.asks, D.now);
+    if (this.g.cur !== this.savedCur) { this.savedCur = this.g.cur; setShared(GUIDE_AT, { key: this.g.cur }); }
     // kit mod 1.113: drawn again only when what it shows changed (or the minute turned: 「N 分鐘前」), not every 400 ms
     // kit mod 1.114: or the snackbar came or went; 都答完了 stays (its 回首頁), no closing by itself
     const k = JSON.stringify([this.now, Math.floor(D.now / 60000), this.snackKey()]);

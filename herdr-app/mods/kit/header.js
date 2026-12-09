@@ -25,10 +25,10 @@
 // What it computes (the bar, the numbers, the tips) is in context.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { panes, spaces, agents, terminals, props, run, theme, hc, shared, setShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window, home } from "herdr";
+import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, theme, hc, shared as hostShared, setShared as hostSetShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window, home } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
-  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK } from "./common.js";
+  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
@@ -38,9 +38,14 @@ import { tabTick } from "./place.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
-import { whoOf, answerPending } from "./agents.js";
+import { whoOf, answerPending, WHO } from "./agents.js";
 import { openSay, asksTick } from "./office.js";
 
+// kit mod 1.115: Herdr's lists and shared keys read once per render or tick (common.js held): each call copies the whole
+// answer into the script. A write forgets what was read of that key
+const panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces), agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
+const shared = (k) => once(`s:${k}`, () => hostShared(k));
+const setShared = (k, v) => { forget(`s:${k}`); return hostSetShared(k, v); };
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
 const STALE = 300000, LOAD_TTL = 90000;   // look again after 5 minutes (a kit change or ⟳ asks at once); a load longer than this is taken as lost
 const AT_ONCE = 2;   // kit lists running at once over every header: 12 side by side held a busy Mac at load 170
@@ -208,11 +213,18 @@ function unseenPages(dir) {
   const e = pageSigs.get(dir), seen = seenOf(dir) ?? {};
   return e?.sigs ? [...e.sigs].filter(([n, sig]) => seen[n] !== sig).map(([n]) => n).sort() : [];
 }
+// agent-page's unseen list, written only when it changed (kit mod 1.115: every 15 s per agent it was written the same)
+function sendUnseen(dir) {
+  const e = pageSigs.get(dir), now = unseenPages(dir), k = JSON.stringify(now);
+  if (e && e.sent === k) return;
+  if (e) e.sent = k;
+  setShared(`agent-page/${dir}/unseen`, now);
+}
 function markShown(p) {
   const dir = pageDir(p.terminal), tab = shared(`agent-page/${dir}/tab`), sig = pageSigs.get(dir)?.sigs?.get(tab);
   if (!pageOpen(p) || !sig) return;
   const seen = seenOf(dir) ?? {};
-  if (seen[tab] !== sig) { seen[tab] = sig; setSeen(dir, seen); setShared(`agent-page/${dir}/unseen`, unseenPages(dir)); }
+  if (seen[tab] !== sig) { seen[tab] = sig; setSeen(dir, seen); sendUnseen(dir); }
 }
 function checkPages(p, cx) {
   const dir = pageDir(p.terminal), e = pageSigs.get(dir) ?? { at: 0 };
@@ -235,9 +247,8 @@ function checkPages(p, cx) {
       }
       e.sigs = sigs;
       if (seenOf(dir) === null) setSeen(dir, Object.fromEntries(sigs));
-      markShown(p);
-      setShared(`agent-page/${dir}/unseen`, unseenPages(dir));
-    } catch {} finally { e.at = Date.now(); e.busy = false; cx.notify(); }
+      held(() => { markShown(p); sendUnseen(dir); });
+    } catch {} finally { e.at = Date.now(); e.busy = false; }
   });
 }
 function togglePage(p) {
@@ -254,14 +265,16 @@ function togglePage(p) {
 }
 function offerMenu(cx) {
   const m = shared("agents.menu") ?? {};
-  if (Date.now() - (m.kit?.at ?? 0) < MENU_AGAIN || offerMenu.busy) return;
+  const has = (m.kit?.items ?? []).some((i) => i?.id === "task");   // said by an older version: again now
+  if ((has && Date.now() - (m.kit?.at ?? 0) < MENU_AGAIN) || offerMenu.busy) return;
   offerMenu.busy = true;
   cx.spawn(async () => {
     try {
       const files = await hasMod("agent-files");
       pageMod = await hasMod("agent-page");
       const items = [{ id: "context", label: "context 細項" }, ...(files ? [{ id: "files", label: "讀過、改過的檔案" }] : []),
-        ...(pageMod ? [{ id: "page", label: "說明頁：進度和它寫的頁面" }] : []), { id: "kit", label: "Kit：它用的規則、技能、MCP" }];
+        ...(pageMod ? [{ id: "page", label: "說明頁：進度和它寫的頁面" }] : []), { id: "kit", label: "Kit：它用的規則、技能、MCP" },
+        { id: "task", label: "開成任務（交給主管）" }];   // kit mod 1.115: the header shows its 開成任務 only with 任務和題目 on
       setShared("agents.menu", { ...(shared("agents.menu") ?? {}), kit: { at: Date.now(), items } });
     } finally { offerMenu.busy = false; }
   });
@@ -335,144 +348,173 @@ export function leads(pane, now) {
   lead.pane = pane; lead.at = now;
   return true;
 }
+// kit mod 1.115 (#273 mod_costs: one header asked Herdr 30–106 times a second, hidden ones too): the lead also does each
+// header's own pane (its compact, context, limit, 自動壓縮, kit list, pages), with Herdr's lists and the shared keys read
+// once for all of them (held). A pane in a tab not shown is done every 4th round (6 s; its context once a minute).
+export const HEADERS = new Set();   // the header copies alive (this version's): their panes
+const ROUND = { n: 0 };
+const CONTINUING = new Set();       // keys whose 繼續 is being typed
+// when each pane's context was asked last, with what status (key -> { at, status }): kept here, not in kit.ctx.v1, which
+// is written only when the numbers changed (kit mod 1.115: a busy mark and the answer were written every ask, 15 s per
+// working agent, and each write drew every mod again)
+const CTX_ASKED = new Map();
+const ctxNumbers = (c) => { const { at, started, busy, status, ...x } = c ?? {}; return x; };
+export function headerTick(id, cx) {
+  if (!leads(id, Date.now())) return;
+  held(() => {
+    const round = ++ROUND.n;
+    reloadTick();
+    relaunchTick();
+    tabTick(cx);   // kit 0.17: a closed tab's own copy goes (place.js)
+    offerSpaceMenu();
+    const ids = new Set([...HEADERS].map((h) => h.paneId)), list = agentPanes().filter((p) => ids.has(p.pane));
+    if (!list.length) return;
+    checkPage(cx);
+    offerMenu(cx);
+    const shown = new Set(spaces().filter((s) => s.active !== false).flatMap((s) => (s.tabs ?? []).filter((t) => t.active !== false).map((t) => t.id)));
+    for (const p of list) {
+      const seen = shown.has(p.tab);
+      if (seen || round % 4 === 1) paneTick(p, cx, seen);
+    }
+  });
+}
+
+// ask kit when there is no answer, it is a minute old, or someone asked for a fresh one; one ask at a time per agent.
+// First whether kit there is new enough (kit api): until it is, nothing else is asked.
+function paneTick(p, cx, shown) {
+  if (pageFor(p)) checkPages(p, cx);
+  tickCompact(p);
+  const w = placeOf(p), api = apiKnown(w.machine);
+  if (!api) { checkApi(w.machine, cx); return; }
+  if (!api.ok) return;
+  tickContext(p, cx, shown);
+  tickLimit(p, cx);
+  tickAutoCompact(p);
+  const cache = shared(AGENT_CACHE) ?? {}, c = cache[w.key], want = (shared(AGENT_WANT) ?? {})[w.key] ?? 0;
+  // a load under way that started before a change (the popup's own add / rm, ⟳, the popup opened again) is out of date:
+  // a new one starts at once and only the newest is kept (else a slow or lost one held the popup's list and spinner)
+  if (underWay(`list|${w.key}`, c) && (c.started ?? 0) > want) return;
+  if (c && !c.busy && Date.now() - c.at < STALE && (c.started ?? 0) > want && AGENT_LISTS.has(w.key)) return;   // none here (a restart, a new version): ask again
+  const started = Date.now();
+  if (Object.values(cache).filter((x) => x?.busy && started - (x.started ?? 0) < LOAD_TTL).length >= AT_ONCE) return;   // the next tick tries again
+  setShared(AGENT_CACHE, { ...pruned(cache), [w.key]: { ...summary(null), ...(c ?? {}), busy: true, started } });
+  cx.spawn(async (cx) => {
+    let d;
+    try { d = await running(`list|${w.key}`, started, loadAgent(w.machine, p.cwd, p.terminal, toolOf(p.app, p.program?.key))); }
+    catch (e) { d = { error: String(e?.message ?? e), machine: w.machine, at: Date.now() }; }
+    held(() => {
+      if ((shared(AGENT_CACHE) ?? {})[w.key]?.started !== started) return;   // a newer load took over
+      AGENT_LISTS.set(w.key, d);
+      const was = shared(AGENT_DATA) ?? {}, mine = { machine: d.machine ?? null, user: d.here?.user ?? null, claude_mcp: d.claude_mcp ?? null };
+      const all = { ...pruned(was), [w.key]: mine };
+      for (const k of AGENT_LISTS.keys()) if (!(k in all)) AGENT_LISTS.delete(k);
+      if (JSON.stringify(all) !== JSON.stringify(was)) setShared(AGENT_DATA, all);   // kit mod 1.115: the same: not written
+      setShared(AGENT_CACHE, { ...pruned(shared(AGENT_CACHE)), [w.key]: { ...summary(d), started, at: Date.now(), busy: false } });
+    });
+    cx.notify();
+  });
+}
+
+// its compact (shared with Herdr's Agents list): a queued one typed in once it waits, a sent one ended (compactStep);
+// kit not needed (kit context's "compacted" ends one sooner: tickContext)
+function tickCompact(p) {
+  const a = agentOf(p), e = a && shared(compactKey(a.address));
+  if (!e) return;
+  const turn = turnOf(a.address), step = compactStep(e, statusOf(a), turn);
+  if (step) compactNext(a.address, e, step, nameOf(a), turn);
+}
+
+// 自動壓縮 (autoCompactDue): queued and typed in as 壓縮 is (compactNext), once per conversation (AUTO_COMPACTED)
+function tickAutoCompact(p) {
+  const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], marks = shared(AUTO_COMPACTED) ?? {}, mark = marks[w.key];
+  if (autoCompactReset(c, mark)) { const m = { ...marks }; delete m[w.key]; setShared(AUTO_COMPACTED, m); return; }
+  const a = agentOf(p), tool = toolOf(p.app, p.program?.key), text = autoCompactText(tool, c?.commands), key = a && compactKey(a.address);
+  if (!key || !text || !autoCompactDue(c, statusOf(a), shared(key), mark)) return;
+  const job = { state: "queued", at: Date.now(), text, quiet: tool === "omp", auto: true };
+  setShared(AUTO_COMPACTED, { ...pruned(marks), [w.key]: job.at });
+  setShared(key, job);
+  notify({ title: `自動壓縮：${nameOf(a)}（用到 ${chipNumbers(c).pct}%）`, level: "info", timeout: 5000 });
+  compactNext(a.address, job, "send", nameOf(a), turnOf(a.address));
+}
+
+// ask how full the context is: every 15 s while the agent works in a tab shown (and once when it stops), else every minute
+function tickContext(p, cx, shown = true) {
+  const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], m = CTX_ASKED.get(w.key) ?? { at: c?.at ?? 0, status: c?.status };
+  const asking = RUNNING.get(`ctx|${w.key}`);
+  if (asking != null && Date.now() - asking < HUNG) return;
+  const age = Date.now() - (m.at ?? 0), moved = c && m.status !== p.status;
+  if (c && !moved && age < (shown && p.status === "working" ? CTX_STALE : CTX_IDLE)) return;
+  const started = Date.now();
+  CTX_ASKED.set(w.key, { at: m.at ?? 0, status: p.status });
+  cx.spawn(async () => {
+    let d = null, note;
+    try { ({ ctx: d, note } = await running(`ctx|${w.key}`, started, loadContext(w.machine, p.cwd, p.terminal, toolOf(p.app, p.program?.key), apiAtLeast(w.machine, 4), c))); } catch {}
+    CTX_ASKED.set(w.key, { at: Date.now(), status: p.status });
+    held(() => {
+      const notes = shared(NOTE) ?? {};
+      if (note !== undefined && JSON.stringify(notes[w.key] ?? null) !== JSON.stringify(note)) setShared(NOTE, { ...pruned(notes), [w.key]: note });
+      // a failed ask (no answer, kit busy, the machine away) keeps the numbers it had; the same numbers: nothing written
+      const before = (shared(CTX) ?? {})[w.key] ?? c ?? {}, now = d ? ctxNumbers(d) : ctxNumbers(before);
+      if (before.busy || JSON.stringify(ctxNumbers(before)) !== JSON.stringify(now)) setShared(CTX, { ...pruned(shared(CTX)), [w.key]: { ...now, at: Date.now(), status: p.status } });
+      const a = agentOf(p), e = a && shared(compactKey(a.address));
+      if (compactedAfter(e, d, started)) compactNext(a.address, e, "done", nameOf(a));
+    });
+  });
+}
+
+// a Claude or Codex stopped at its plan's usage limit (kit context's limit): once the limit has reset, type 繼續 for it, once
+// per stop and only while it waits (idle, done). Marked before it is sent, so a second window's header of the same
+// pane doesn't type it too; a send that fails is unmarked (tried again next tick). The context is asked again after.
+function tickLimit(p, cx) {
+  const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], sent = (shared(LIMIT_SENT) ?? {})[w.key];
+  const a = agentOf(p), status = a?.status ?? p.status;
+  if (CONTINUING.has(w.key) || !continueDue(c, status, sent, Date.now(), autoContinue())) return;
+  const args = sendArgs(a?.address ?? p.terminal, status, CONTINUE_TEXT);
+  if (!args) return;
+  const until = c.limit.until;
+  CONTINUING.add(w.key);
+  setShared(LIMIT_SENT, { ...pruned(shared(LIMIT_SENT)), [w.key]: until });
+  cx.spawn(async (cx) => {
+    let ok = false;
+    try { const r = await hc(args); ok = r?.code === 0; } catch {}
+    const all = { ...(hostShared(LIMIT_SENT) ?? {}) };
+    if (!ok && all[w.key] === until) { delete all[w.key]; setShared(LIMIT_SENT, all); }
+    if (ok) {
+      CTX_ASKED.set(w.key, { ...(CTX_ASKED.get(w.key) ?? {}), at: 0 });   // ask again soon: the limit is gone
+      notify?.({ title: "Kit", description: `額度恢復了，已替 ${a?.title || p.title || "agent"} 打「${CONTINUE_TEXT}」`, level: "info" });
+    }
+    CONTINUING.delete(w.key);
+    cx.notify();
+  });
+}
+
 export class Header {
   constructor(role) { this.role = role; }
 
   init(_p, cx) {
     if (this.role === "context") return this.initContext(cx);
     this.hovered = false;
+    this.paneId = props()?.pane ?? null;
+    HEADERS.add(this);
     // leftovers of older versions
     for (const k of ["kit.data.v1", "kit.target", "kit.agent.data.v1", "kit.header.lead"]) if (shared(k) != null) setShared(k, null);
     cx.timer.every(1500, (cx) => this.tick(cx));
     this.tick(cx);
-    cx.timer.every(60000, (cx) => unsentTick(cx));   // 有改動還沒送出 (repo.js): asks kit at most every 5 minutes
-    cx.timer.every(3000, (cx) => asksTick(cx));   // 有一件要你做 and the Dock's number (office.js, kit mod 1.106): one header a turn
+    // 有改動還沒送出 (repo.js, kit at most every 5 minutes) and 有一件要你做 with the Dock's number (office.js): the lead's
+    cx.timer.every(60000, (cx) => { if (lead.pane === this.paneId) unsentTick(cx); });
+    cx.timer.every(3000, (cx) => { if (lead.pane === this.paneId) asksTick(cx); });
   }
 
   async close(_cx) {
-    if (this.role !== "context") return;
+    if (this.role !== "context") { HEADERS.delete(this); return; }
     giveBusy(this.mine);
     this.mine = null;
     this.keep?.release();
     this.keep = null;
   }
 
-  me() { return panes().find((p) => p.pane === props()?.pane); }
-
-  // ask kit when there is no answer, it is a minute old, or someone asked for a fresh one; one ask at a time per agent.
-  // First whether kit there is new enough (kit api): until it is, nothing else is asked.
-  tick(cx) {
-    if (leads(props()?.pane, Date.now())) {   // the work for every pane: one header does it, not each (mod_costs, 12/7)
-      reloadTick();
-      relaunchTick();
-      tabTick(cx);   // kit 0.17: a closed tab's own copy goes (place.js)
-      offerSpaceMenu();
-    }
-    const p = this.me();
-    if (!p?.terminal || !p.program?.agent) return;
-    checkPage(cx);
-    if (pageFor(p)) checkPages(p, cx);
-    offerMenu(cx);
-    this.tickCompact(p);
-    const w = placeOf(p), api = apiKnown(w.machine);
-    if (!api) { checkApi(w.machine, cx); return; }
-    if (!api.ok) return;
-    this.tickContext(p, cx);
-    this.tickLimit(p, cx);
-    this.tickAutoCompact(p);
-    const cache = shared(AGENT_CACHE) ?? {}, c = cache[w.key], want = (shared(AGENT_WANT) ?? {})[w.key] ?? 0;
-    // a load under way that started before a change (the popup's own add / rm, ⟳, the popup opened again) is out of date:
-    // a new one starts at once and only the newest is kept (else a slow or lost one held the popup's list and spinner)
-    if (underWay(`list|${w.key}`, c) && (c.started ?? 0) > want) return;
-    if (c && !c.busy && Date.now() - c.at < STALE && (c.started ?? 0) > want && AGENT_LISTS.has(w.key)) return;   // none here (a restart, a new version): ask again
-    const started = Date.now();
-    if (Object.values(cache).filter((x) => x?.busy && started - (x.started ?? 0) < LOAD_TTL).length >= AT_ONCE) return;   // the next tick tries again
-    setShared(AGENT_CACHE, { ...pruned(cache), [w.key]: { ...summary(null), ...(c ?? {}), busy: true, started } });
-    cx.spawn(async (cx) => {
-      let d;
-      try { d = await running(`list|${w.key}`, started, loadAgent(w.machine, p.cwd, p.terminal, toolOf(p.app, p.program?.key))); }
-      catch (e) { d = { error: String(e?.message ?? e), machine: w.machine, at: Date.now() }; }
-      if ((shared(AGENT_CACHE) ?? {})[w.key]?.started !== started) return;   // a newer load took over
-      AGENT_LISTS.set(w.key, d);
-      const all = { ...pruned(shared(AGENT_DATA)), [w.key]: { machine: d.machine ?? null, user: d.here?.user ?? null, claude_mcp: d.claude_mcp ?? null } };
-      for (const k of AGENT_LISTS.keys()) if (!(k in all)) AGENT_LISTS.delete(k);
-      setShared(AGENT_DATA, all);
-      setShared(AGENT_CACHE, { ...pruned(shared(AGENT_CACHE)), [w.key]: { ...summary(d), started, at: Date.now(), busy: false } });
-      cx.notify();
-    });
-  }
-
-  // its compact (shared with Herdr's Agents list): a queued one typed in once it waits, a sent one ended (compactStep);
-  // kit not needed (kit context's "compacted" ends one sooner: tickContext)
-  tickCompact(p) {
-    const a = agentOf(p), e = a && shared(compactKey(a.address));
-    if (!e) return;
-    const turn = turnOf(a.address), step = compactStep(e, statusOf(a), turn);
-    if (step) compactNext(a.address, e, step, nameOf(a), turn);
-  }
-
-  // 自動壓縮 (autoCompactDue): queued and typed in as 壓縮 is (compactNext), once per conversation (AUTO_COMPACTED)
-  tickAutoCompact(p) {
-    const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], marks = shared(AUTO_COMPACTED) ?? {}, mark = marks[w.key];
-    if (autoCompactReset(c, mark)) { const m = { ...marks }; delete m[w.key]; setShared(AUTO_COMPACTED, m); return; }
-    const a = agentOf(p), tool = toolOf(p.app, p.program?.key), text = autoCompactText(tool, c?.commands), key = a && compactKey(a.address);
-    if (!key || !text || !autoCompactDue(c, statusOf(a), shared(key), mark)) return;
-    const job = { state: "queued", at: Date.now(), text, quiet: tool === "omp", auto: true };
-    setShared(AUTO_COMPACTED, { ...pruned(marks), [w.key]: job.at });
-    setShared(key, job);
-    notify({ title: `自動壓縮：${nameOf(a)}（用到 ${chipNumbers(c).pct}%）`, level: "info", timeout: 5000 });
-    compactNext(a.address, job, "send", nameOf(a), turnOf(a.address));
-  }
-
-  // ask how full the context is: every 15 s while the agent works (and once when it stops), else every minute
-  tickContext(p, cx) {
-    const w = placeOf(p), all = shared(CTX) ?? {}, c = all[w.key];
-    if (underWay(`ctx|${w.key}`, c)) return;
-    const age = Date.now() - (c?.at ?? 0), moved = c && c.status !== p.status;
-    if (c && !moved && age < (p.status === "working" ? CTX_STALE : CTX_IDLE)) return;
-    const started = Date.now();
-    setShared(CTX, { ...pruned(all), [w.key]: { ...(c ?? {}), busy: true, started, status: p.status } });
-    cx.spawn(async (cx) => {
-      let d = null, note;
-      try { ({ ctx: d, note } = await running(`ctx|${w.key}`, started, loadContext(w.machine, p.cwd, p.terminal, toolOf(p.app, p.program?.key), apiAtLeast(w.machine, 4), c))); } catch {}
-      if (note !== undefined) setShared(NOTE, { ...pruned(shared(NOTE)), [w.key]: note });
-      // a failed ask (no answer, kit busy, the machine away) keeps the numbers it had: only when it asked changes
-      const before = (shared(CTX) ?? {})[w.key] ?? c ?? {};
-      const now = d ? { ...d } : { ...before };
-      setShared(CTX, { ...pruned(shared(CTX)), [w.key]: { ...now, busy: false, started, at: Date.now(), status: p.status } });
-      const a = agentOf(p), e = a && shared(compactKey(a.address));
-      if (compactedAfter(e, d, started)) compactNext(a.address, e, "done", nameOf(a));
-      cx.notify();
-    });
-  }
-
-  // a Claude or Codex stopped at its plan's usage limit (kit context's limit): once the limit has reset, type 繼續 for it, once
-  // per stop and only while it waits (idle, done). Marked before it is sent, so a second window's header of the same
-  // pane doesn't type it too; a send that fails is unmarked (tried again next tick). The context is asked again after.
-  tickLimit(p, cx) {
-    const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], sent = (shared(LIMIT_SENT) ?? {})[w.key];
-    let a = null; try { a = (agents() ?? []).find((x) => x.pane === p.pane) ?? null; } catch {}
-    const status = a?.status ?? p.status;
-    if (this.continuing || !continueDue(c, status, sent, Date.now(), autoContinue())) return;
-    const args = sendArgs(a?.address ?? p.terminal, status, CONTINUE_TEXT);
-    if (!args) return;
-    const until = c.limit.until;
-    this.continuing = true;
-    setShared(LIMIT_SENT, { ...pruned(shared(LIMIT_SENT)), [w.key]: until });
-    cx.spawn(async (cx) => {
-      let ok = false;
-      try { const r = await hc(args); ok = r?.code === 0; } catch {}
-      const all = { ...(shared(LIMIT_SENT) ?? {}) };
-      if (!ok && all[w.key] === until) { delete all[w.key]; setShared(LIMIT_SENT, all); }
-      if (ok) {
-        const cc = (shared(CTX) ?? {})[w.key];
-        if (cc) setShared(CTX, { ...(shared(CTX) ?? {}), [w.key]: { ...cc, at: 0 } });   // ask again soon: the limit is gone
-        notify?.({ title: "Kit", description: `額度恢復了，已替 ${a?.title || p.title || "agent"} 打「${CONTINUE_TEXT}」`, level: "info" });
-      }
-      this.continuing = false;
-      cx.notify();
-    });
-  }
+  me() { return panes().find((p) => p.pane === (props()?.pane ?? this.paneId)); }
+  tick(cx) { headerTick(this.paneId, cx); }
 
   // [context 35% 139k/400k]: like the Kit chip, one width whatever it says (the header never moves); yellow from
   // 70 %, red from 90 %; a click opens where the tokens go, a right-click copies the numbers
@@ -578,6 +620,7 @@ export class Header {
     else if (k.id === "kit") this.openAgent(p);
     else if (k.id === "files") run("mod.open", { name: "agent-files" });
     else if (k.id === "page" && pageFor(p) && !pageOpen(p)) togglePage(p);
+    else if (k.id === "task") openSay({ name: ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || "agent", address: agentOf(p)?.address ?? p.terminal });   // kit mod 1.115
   }
 
   // 自動重開接回's words (context.js relaunchWords): waiting, at it, 已接回 for a moment; 接不回 in red: a click types the
@@ -648,20 +691,26 @@ export class Header {
 
   render(cx) {
     if (this.role === "context") return this.renderContext(cx);
-    const t = theme(), p = this.me();
+    return held(() => this.renderHeader());   // kit mod 1.115: Herdr's lists and each shared key read once for this draw
+  }
+  renderHeader() {
+    const t = theme(), p = this.me(), more = headerMore(shared);
     if (!p) return div();
     if (p.terminal && p.program?.agent) this.menuPick(p);
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
-    const pt = p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
+    // the task it took and what it asks you: only with 任務和題目 on (kit mod 1.115: off, neither is looked up)
+    const pt = more && p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
     const addr = agent ? agentOf(p)?.address ?? p.terminal : null;
     // kit mod 1.101 (#250): came here from a card's 誰在做 (tasks.js jumpTo): the way back, for half an hour
     const jb = shared(JUMP), back = p.terminal && jb && Date.now() - jb.at < 30 * 60000 && (jb.to === p.terminal || jb.to === agentOf(p)?.address) ? jb : null;
-    const asks = addr ? pendingRows(machinesData()?.rows).filter((q) => answerable(q) && whoOf(q) === addr) : [];
-    const m = shared(AGENTS_MSG), said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
+    // (who asked: the WHO table read once, not once per question: 13 KB each, ~23 a draw)
+    const mine = more && addr ? pendingRows(machinesData()?.rows).filter(answerable) : [], who = mine.length ? shared(WHO) : null;
+    const asks = mine.filter((q) => whoOf(q, who) === addr);
+    const m = more ? shared(AGENTS_MSG) : null, said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
     const asking = asks.length > 0 || Boolean(said);
-    const ctxOn = agent && apiState(placeOf(p).machine)?.ok !== false, rl = p.terminal
-      ? relaunchWords((shared(RELAUNCH) ?? {})[p.terminal], { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
+    const rw = p.terminal ? relaunchWords((shared(RELAUNCH) ?? {})[p.terminal], { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
+    const ctxOn = agent && apiState(placeOf(p).machine)?.ok !== false, rl = rw && (more || rw.level === "bad") ? rw : null;   // off: only 接不回
     // the status in a small box of one width (a red "!" for Needs you, a dot when done, else nothing): the header never moves
     const status = div().flex_none().w(16).h(22).flex().items_center().justify_center()
       .when(st === "blocked", (el) => el.child(div().flex_none().size(14).flex().items_center().justify_center().rounded(7).bg(t.blocked)
@@ -685,12 +734,12 @@ export class Header {
         .text_size(11).font_semibold().text_color(t.background).cursor_pointer().on_mouse_down("left", stop).tooltip("回到剛才開著的那張卡")
         .on_click((_e, cx) => { cx.stop_propagation(); backToCard(); cx.notify(); }).child(`‹ 回到 #${back.id}`)))
       .when(Boolean(pt?.task), (el) => el.child(this.taskChip(t, p, pt)))
-      .when(agent, (el) => el.child(this.newTaskButton(t, p, name)))
+      .when(agent && more, (el) => el.child(this.newTaskButton(t, p, name)))
       .when(agent && !rl && Boolean(shared(reloadKey(p.terminal))), (el) => el.child(div().flex_none().text_color(t.dim)
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again
       .when(Boolean(rl && p.terminal), (el) => el.child(this.relaunchLabel(t, p, rl)))
-      .when(agent && !asking, (el) => el.child(this.kitButton(t, p))).when(agent && ctxOn, (el) => el.child(this.contextChip(t, p)))
+      .when(agent, (el) => el.child(this.kitButton(t, p))).when(agent && ctxOn, (el) => el.child(this.contextChip(t, p)))   // the Kit badge also while it asks
       .child(status)
       .child(buttons);
   }

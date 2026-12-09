@@ -167,7 +167,9 @@ export function openPageTab(pg, host = null) {
 // a 看說明頁 button per page (its title, cut), quiet outlines that wrap
 export function pagesRow(t, z, id, pages, host = null) {
   const label = (pg) => { const s = pg.title ?? (pg.url ? pg.url.replace(/^https?:\/\//, "") : pg.path.split("/").pop()).replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
-  return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { small: true, kind: "outline", on: () => openPageTab(pg, host) })));
+  // kit mod 1.115: pressed in a window (帶我走, a card's window): it goes, else it covers the page (Herdr draws no web page under one)
+  const open = (pg) => { openPageTab(pg, host); const o = props()?.overlay; if (o) closeOverlay(o); };
+  return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { small: true, kind: "outline", on: () => open(pg) })));
 }
 // a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the
 // one now on a faint accent), one line each asked (a filled dot: handed in its way, a ring: not yet), then the ways with

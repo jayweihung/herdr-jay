@@ -156,7 +156,7 @@ function logoPath(M, name) {
 // the agents' whole kit lists (common.js AGENT_LISTS: module state, not shared), as a header keeps them
 const lists = (M, o) => { M.common.AGENT_LISTS.clear(); for (const [k, d] of Object.entries(o)) M.common.AGENT_LISTS.set(k, d); };
 function fresh() {
-  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.header.lead.pane = null; M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear();   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
+  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.header.lead.pane = null; M.header.HEADERS.clear(); M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear();   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
   H.store = {}; H.revFor = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
@@ -723,6 +723,8 @@ test("自動重開接回 (relaunch.js): a question after it came back (Claude's 
   H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }] }];
   H.panes = [{ pane: "p3", terminal: "t3", tab: "tab1", cwd: "/p", status: "idle", focused: true, program: { agent: true, name: "Claude Code" }, app: "claude-code" }];
   const head = view(M, { role: "header", pane: "p3", terminal: "t3" });
+  assert.doesNotMatch(render(head), /接回了/, "kit mod 1.115: 任務和題目 off: only 接不回 shows");
+  H.store["kit.header.more"] = true;
   assert.match(render(head), /接回了，在等你回答它的問題/);
   // waiting while you are in that pane (focused, Herdr in front): the real reason; another program in front: as before
   H.store[RL].t3 = { state: "queued", at: Date.now(), tool: "claude", what: "MCP" };
@@ -2142,6 +2144,8 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
   H.calls = [];
   let out = render(head);
+  assert.doesNotMatch(out, /#3|開成任務/, "kit mod 1.115: 任務和題目 off (the default): no task, no 開成任務"); assert.match(out, /\/x\n…\nKit/, "the folder and the Kit badge");
+  H.store["kit.header.more"] = true; out = render(head);
   assert.match(out, /#3 修 parser 的 bug\n在做\n開成任務/, "開成任務 beside the task too");
   assert.equal(H.calls.length, 0, "render asks nothing");
   H.clicks["kit-task-chip-p1"]({}, cx);
@@ -2211,8 +2215,12 @@ test("header: what this pane's agent asks you (kit pending add, its agent found 
     { pane: "p2", terminal: "t2", tab: "tab1", cwd: "/x/other", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" }];
   H.agents = [{ pane: "p1", address: "t1", status: "blocked" }, { pane: "p2", address: "t2", status: "idle" }];
   const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
-  let out = render(head);
-  assert.match(out, /問你\n升級 core\n升\n先不要\n你自己決定/); assert.doesNotMatch(out, /proj/, "the question in place of the folder");
+  H.counts = {}; let out = render(head);
+  assert.match(out, /\/x\/proj\n…\nKit/, "kit mod 1.115: off (the default): the folder and the Kit badge, no question");
+  assert.equal(H.counts["shared:kit.who.v1"] ?? 0, 0, "off: who asked is not looked up");
+  H.store["kit.header.more"] = true; H.counts = {}; out = render(head);
+  assert.equal(H.counts["shared:kit.who.v1"], 1, "on: the WHO table read once per draw (it was once per question)"); H.counts = null;
+  assert.match(out, /問你\n升級 core\n升\n先不要\n你自己決定/); assert.match(out, /\nKit\n/, "the Kit badge stays while it asks"); assert.doesNotMatch(out, /proj/, "the question in place of the folder");
   H.calls = [];
   H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending").map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [[null, ["pending", "answer", "up", "--json", "--", "升"]]]);
@@ -5120,6 +5128,41 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
   await tick(); assert.match(render(g2), /第 \d 題／共 \d 題\n看清單\n本機\n3 分鐘前\n/);
   await g2.close(cx);
 });
+test("kit mod 1.115 (站長 02:27): 看說明頁 pressed in 帶我走 closes the dialog (Herdr draws no web page under it); opened again it goes on at the same question", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const page = { path: "/Users/amy/.config/herdr-app/mods/agent-page/.pages/t9/20261210-0220-tradetest-link.html", title: "tradetest-link" };
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 50), gq("q2", 5, { pages: [page] })]);
+  const g = view(M, { role: "guide", overlay: "o1" }); await settle();
+  assert.match(render(g), /題q1/); H.clicks["kit-guide-skip"]({}, cx);
+  const out = render(g); assert.match(out, /題q2/); assert.match(out, /看說明頁：tradetest-link/);
+  const id = H.ids.find((x) => /^kit-office-page-.*-0$/.test(x)); assert.ok(id, "its page's button");
+  H.props = { role: "guide", overlay: "o1" }; H.runs = []; H.closed = [];
+  H.clicks[id]({}, cx);
+  assert.deepEqual(H.runs.map(([n, a]) => [n, a.mod]), [["tab.new", "agent-page"]], "the page's tab"); assert.deepEqual(H.closed, ["o1"], "the dialog goes");
+  await settle(); await g.close(cx);
+  const g2 = view(M, { role: "guide", overlay: "o2" }); await settle();
+  assert.match(render(g2), /題q2/, "opened again: the question it was on, not the first");
+  await g2.close(cx);
+  // a web address: the browser, the dialog goes too
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q3", 5, { pages: [{ url: "https://example.test/x", title: "網頁" }] })]);
+  const g3 = view(M, { role: "guide", overlay: "o3" }); await settle(); render(g3);
+  H.props = { role: "guide", overlay: "o3" }; H.closed = []; H.calls = [];
+  H.clicks[H.ids.find((x) => /^kit-office-page-.*-0$/.test(x))]({}, cx);
+  assert.ok(H.calls.some((c) => c.argv.includes("https://example.test/x")), "opened in the browser"); assert.deepEqual(H.closed, ["o3"]);
+  await g3.close(cx);
+  // a step's web address (kit pending add --open <url>): 打開, the step's own button, in the browser; the dialog stays
+  const url = "https://home.example.test:8765/tradetest/start";
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q4", 5, { steps: [{ text: "打開確認頁，按同意", open: { url, title: "start", path: null } }], check: "確認頁按了同意" })]);
+  const g4 = view(M, { role: "guide", overlay: "o4" }); await settle(); let o4 = render(g4);
+  assert.match(o4, /打開確認頁，按同意\n打開\n在瀏覽器開/); assert.doesNotMatch(o4, /看說明頁：start/, "not 看說明頁：<the address's last part>");
+  assert.doesNotMatch(o4, /kit 會自己發現/);
+  const bid = H.ids.find((x) => /^kit-office-step-open-.*-0$/.test(x));
+  H.props = { role: "guide", overlay: "o4" }; H.closed = []; H.calls = [];
+  H.clicks[bid]({}, cx);
+  assert.ok(H.calls.some((c) => c.argv.includes(url)), "the browser"); assert.deepEqual(H.closed, [], "the dialog stays (the browser is outside Herdr)");
+  assert.match(render(g4), /在瀏覽器開\n做好了 kit 會自己發現/, "its check: kit finds it done");
+  await g4.close(cx);
+});
 test("有一件要你做 and the Dock (kit mod 1.106, #256): first load records (no toast for the backlog); a new question one toast that opens 帶我走 on it; several in a turn one 「有 N 件」; a machine first read records; the Dock's number set only when it changes", async (M) => {
   fresh(); fakeKit({ api: "1.46" }); H.badges = [];
   const O = M.office, at0 = Date.now(), t = (n) => at0 + n * 10000;
@@ -6805,6 +6848,39 @@ test("kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): the 
   H.answer = base; H.counts = null; await w.close(cx);
 });
 // ---------- kit mod 1.114 (#234 screenshots on a card; ui-feel's ten points) ----------
+// ---------- kit mod 1.115 (#273 round 2): pane headers share one tick; a draw asks Herdr once per list ----------
+test("kit mod 1.115 (#273): one header ticks every header's pane with Herdr's lists read once; a pane in a hidden tab every 4th round; the same context numbers are not written; a draw reads each list once; the Agents button reads kit agents' list only when it changed", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "tab1", active: true }, { id: "tab2", active: false }] }];
+  H.panes = [1, 2, 3].map((n) => ({ pane: `p${n}`, terminal: `t${n}`, tab: n === 3 ? "tab2" : "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code", key: "claude" }, app: "claude-code" }));
+  H.agents = H.panes.map((p) => ({ address: p.terminal, pane: p.pane, status: "idle", app: "claude-code" })); H.terminals = H.agents.map((a) => ({ address: a.address, turn: 1 }));
+  const heads = H.panes.map((p) => { const hp = { role: "header", pane: p.pane, terminal: p.terminal }; H.props = hp; return view(M, hp); });
+  await settle(); for (let i = 0; i < 3; i++) { skew += 1600; for (const h of heads) h.part.tick(cx); await settle(); }   // kit api, kit list, context: asked
+  // a round: the lead does all three panes; each of Herdr's lists once
+  H.counts = {}; skew += 1600; for (const h of heads) h.part.tick(cx);
+  for (const k of ["panes", "spaces", "agents", "terminals"]) assert.ok((H.counts[k] ?? 0) <= 1, `${k} asked ${H.counts[k]} times in a round (once at most)`);
+  assert.ok((H.counts["shared:kit.ctx.v1"] ?? 0) <= 1, "kit.ctx.v1 read once for every pane");
+  // the context asked again with the same numbers: nothing written
+  await settle(); H.calls = []; H.counts = {}; skew += 66000;
+  for (let i = 0; i < 4; i++) { for (const h of heads) h.part.tick(cx); await settle(); skew += 1600; }
+  const asked = kitCalls("context").length;
+  assert.ok(asked >= 2, `the contexts asked again a minute on (${asked})`); assert.equal(H.counts["set:kit.ctx.v1"] ?? 0, 0, "the same numbers: kit.ctx.v1 not written");
+  // a hidden tab's pane: every 4th round only
+  H.store["compact/t3"] = { state: "queued", at: Date.now(), text: "/compact" }; H.store["compact/t1"] = { state: "queued", at: Date.now(), text: "/compact" };
+  H.calls = []; for (let i = 0; i < 3; i++) { skew += 1600; heads[0].part.tick(cx); await settle(); }
+  const sent = () => H.calls.filter((c) => c.argv[0] === "hc" && c.argv[1] === "send").map((c) => c.argv[2]);
+  assert.ok(sent().includes("t1"), "the shown pane's queued compact typed in");
+  for (let i = 0; i < 4; i++) { skew += 1600; heads[0].part.tick(cx); await settle(); }
+  assert.ok(sent().includes("t3"), "the hidden one within 4 rounds");
+  // a draw: each list once, whatever the header shows
+  H.counts = {}; H.props = { role: "header", pane: "p1", terminal: "t1" }; render(heads[0]);
+  for (const k of ["panes", "spaces", "agents"]) assert.ok((H.counts[k] ?? 0) <= 1, `a header's draw: ${k} ${H.counts[k]}`);
+  // the Agents button: kit agents' list read only when it changed (its #rev)
+  M.common.writeShared("kit.agents.data.v1", { agents: [{ name: "a", git: "new" }] });
+  const tg = view(M, { role: "agents-toggle" }); render(tg); H.counts = {}; render(tg); render(tg);
+  assert.equal(H.counts["shared:kit.agents.data.v1"] ?? 0, 0, "drawn twice: the list not copied again");
+  H.counts = null; for (const h of heads) await h.close(cx); await tg.close(cx);
+});
 test("kit mod 1.114 (#234): a card's screenshots: small pictures under their act and under the line said with them, fetched once into Herdr's folder (this computer: kit's --path read; another machine's: --base64), a click opens it big (Esc closes); read again: not fetched again; a card without any: no kit task shot", async (M) => {
   fresh(); fakeKit({ api: "1.60" });
   const now = Date.now(), base = H.answer, PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 250, 255]), b64 = Buffer.from(PNG).toString("base64");

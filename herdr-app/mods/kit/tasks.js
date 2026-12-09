@@ -7,10 +7,10 @@
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window } from "herdr";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint } from "./common.js";
-import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText } from "./machines.js";
-import { answerable, answerBox } from "./graph.js";
+import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents } from "herdr";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin } from "./common.js";
+import { agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText } from "./machines.js";
+import { answerable, answerBox, answerRow } from "./graph.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
@@ -41,17 +41,17 @@ export function groupTasks(list) {
 export async function showTask(task) {
   const j = kitJson(await kit(["task", "show", String(task.id), "--json"], SHOW_TTL, task.host), "kit task show");
   if (j.error) return { error: j.error.message };
-  const d = j.data;
+  const d = j.data, acts = actsOf(d.acts), stuck = typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null;
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
     goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
-    why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts: actsOf(d.acts), meets: meetsOf(d.meets),
+    why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
     thread: Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [],
     // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
     asking: d.asking && typeof d.asking === "object" && typeof d.asking.to === "string" ? { at: Number(d.asking.at) || null, to: d.asking.to.slice(0, 64) } : null,
     shas: shasOf(d.shas),
     // kit api 1.58: where the card is stuck now, a sentence (its first act not done nor moving); null: moving, done, an older kit
-    stuck: typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null,
-    stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
+    stuck, stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
+    steps: actStepsOf(acts, stuck, d.stuck_you === true),   // #240: the acts as dots, worked out here, not while drawing
     // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
     pages: pagesOf(d.pages) };
 }
@@ -211,7 +211,6 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
   }
   if (!list) return box.child(loading ? waiting(t, z - 1, "讀取中…") : div().text_size(z - 1.5).text_color(t.dim).child("這台的 kit 還沒有任務卡（要 0.23.0）"));
   if (!list.length) return box.child(div().text_size(z - 1.5).text_color(t.dim).child("現在沒有還沒做完的任務（agent 用 kit task new 開一張）"));
-  const color = { new: t.muted, doing: t.working, review: t.blocked, verify: t.accent, done: t.done };
   const label = (text, bg) => div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(bg).child(text);
   const many = new Set(list.map((x) => x.where)).size > 1;   // say the machine only when there is more than one
   const qs = new Map();   // "<host>#<task>" -> its questions you can answer here
@@ -221,18 +220,21 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
     for (const x of tasks) {
       const who = x.agents.length ? x.agents.join("、") : x.tabs.length ? x.tabs.join("、") : "沒人接";
       const isOpen = open === x.key;
+      const n = x.acts?.length ?? 0;
       box.child(h_flex().id(`kit-task-${x.key}`).px(6).py(3).gap(6).items_center().rounded(6).cursor_pointer()
         .bg(isOpen ? t.raised : t.surface).hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click((_e, cx) => onToggle?.(x, cx))
+        // #240: how many acts are done, a bar at the very left (green: done), the numbers beside it
+        .child(h_flex().w(52).flex_none().gap(4).items_center().when(n > 0, (el) => el
+          .child(div().w(24).h(4).flex_none().rounded(2).bg(tint(t.foreground, 0.10)).child(div().h_full().rounded(2).w(`${Math.round(((x.doneActs ?? 0) / n) * 100)}%`).bg(t.done)))
+          .child(div().font_family(mono()).text_size(z - 2.5).text_color(t.muted).child(`${x.doneActs ?? 0}/${n}`))))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(`#${x.id}`))
         .child(div().flex_1().min_w(0).truncate().text_size(z - 1).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）"))
-        .child(label(STATES[x.state] ?? x.state, color[x.state] ?? t.muted))
-        .when(x.asks > 0, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.ansi1)))
-        .when(Boolean(x.acts?.some((a) => !a.done)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted)
-          .child(`行動 ${x.acts.filter((a) => a.done).length}/${x.acts.length}`)))
+        .when(x.asks > 0 && !x.stuckYou, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.blocked)))
         .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child(splitText(x) ?? "開會中")))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
-        .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now))));
+        .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now)))
+        .child(pillEl(t, z, x)));
       for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])
         box.child(h_flex().ml(14).mb(2).px(8).py(4).rounded(6).border_1().border_color(t.blocked).text_size(z - 1.5)
           .child(answerBox(t, z, p, askText(p), onAnswer)));
@@ -260,17 +262,26 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // not read yet, or kit didn't answer (a busy machine): what the list already has (acts, meetings, asks), a grey line
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
-  const d = shown.data ?? { acts: x.acts ?? [], meets: x.meets ?? [], thread: [], part: true };
+  const d = shown.data ?? { acts: x.acts ?? [], meets: x.meets ?? [], thread: [], part: true, stuck: x.stuck ?? null, stuckYou: x.stuckYou === true, steps: x.steps };
+  const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now);
+  // #240 輪到你: the question the stuck act waits on (else the card's first) answered on the band, not again under 等你
+  const youStep = d.stuckYou ? steps.find((s) => s.tone === "you") : null;
+  const bandAsk = d.stuckYou && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
   if (shown.loading) v.child(waiting(t, S.small, "讀取中…"));
   else if (shown.error) v.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   {
     // jay 12/8 #93: 有目標有行動但是沒有狀態、不知道卡在哪: kit's one sentence first, the 等你 color, no frame
     // jay 12/9 #240 「不知道誰在處理、要去哪動作」: 要你處理 (the 等你 color, its buttons below) only when kit says it is on
     // you (stuck_you, api 1.61), else 在等 in grey and 不用你處理; then who has the card
-    if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
-      .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(d.stuckYou ? t.blocked : t.muted).child(d.stuckYou ? "要你處理" : "在等"))
-      .child(div().flex_1().min_w(0).text_color(t.foreground).child(d.stuckYou ? `${d.stuck}${asks.length ? "：按下面的鈕" : ""}` : `${d.stuck} · 不用你處理`)));
-    if (!d.part && x.agents?.length) v.child(field("誰在做", x.agents.join("、")));   // (its cells: the 格子 row below)
+    // jay 12/9 #240 design (1209-1630): on you, an orange band on top with the question's buttons on it
+    if (d.stuckYou) v.child(v_flex().id(`kit-task-you-${x.key}`).px(12).py(8).gap(6).rounded(8).bg(t.blocked)
+      .child(div().text_size(S.body).font_semibold().text_color(t.background).child(`輪到你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
+      .when(Boolean(bandAsk), (el) => el.child(h_flex().px(6).py(4).rounded(6).bg(t.background).child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap()))));
+    else if (!d.part && d.stuck) v.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+      .child(div().flex_none().w(64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
+      .child(div().flex_1().min_w(0).text_color(t.foreground).child(`${d.stuck} · 不用你處理`)));
+    if (steps.length) v.child(h_flex().flex_wrap().gap(2).items_start().children(steps.map((s) => stepEl(t, S, s, now))));
+    if ((x.tabs ?? []).length || x.agents?.length) v.child(field("誰在做", whoRow(t, S, x, cells, now)));
     if (!d.part) {
       if (d.goal) v.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
       if (d.why) v.child(field("為什麼", d.why));
@@ -301,9 +312,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     }
     if (done.length > 3) list.child(foldRow());
     if (acts.length) v.child(field(`行動 ${acts.filter((a) => a.done).length}/${acts.length}`, list));
-    if (asks.length && onAnswer) {
+    const rest = asks.filter((p) => p !== bandAsk);
+    if (rest.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);
-      for (const p of asks) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.blocked))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
+      for (const p of rest) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.blocked))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
       v.child(field("等你", qs));
     }
     // a meeting (kit mod 1.46): its own faint block, the open one first in look: #m and its topic, 進行中 / 已結論 as a dot
@@ -355,6 +367,43 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   function sayBox() { return v.child(h_flex().pt(4).gap(8).items_center().when(plain, (el) => el.h(44).px(12).rounded(8).border_1().border_color(tint(t.foreground, 0.16)).bg(t.background))
     .child(Input.new(input).flex_1().when(!plain, (el) => el.h(S.row).px(12).rounded(8).border_1().border_color(t.border).bg(t.background)).text_size(S.body).text_color(t.foreground))
     .child(btn(t, z, `kit-task-say-${x.key}`, "說", { ...(plain ? { roomy: true } : { small: true }), kind: "primary", on: (cx) => onSay?.(x, cx) }))); }
+}
+// #240: the four meanings' colors (jay's design): orange needs you (Herdr's blocked), yellow runs, grey waits, green
+// done; red only a failure
+const toneColor = (t, tone) => ({ you: t.blocked, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);
+// one act as a dot (stepsOf): ✓ done, ! on you, ✕ failed, a filled yellow one doing, CI turning while it runs (a still ◐
+// when the window is behind, as office.js liveMark), a grey ring waiting; #k and a few words under it
+function stepEl(t, S, s, now) {
+  const c = toneColor(t, s.tone), n = 18, mark = { done: "✓", you: "!", bad: "✕" }[s.tone], text = stepText(s, now);
+  const dot = s.tone === "ci" ? (window()?.active !== false ? spin(n, c) : div().size(n).flex_none().text_color(c).child("◐"))
+    : ["done", "you", "bad", "doing"].includes(s.tone) ? div().size(n).flex_none().rounded(n / 2).bg(c).flex().items_center().justify_center()
+      .text_size(S.meta - 2).font_bold().text_color(t.background).when(Boolean(mark), (el) => el.child(mark))
+    : div().size(n).flex_none().rounded(n / 2).border_2().border_color(c);
+  return v_flex().w(60).flex_none().items_center().gap(2)
+    .child(dot).child(div().text_size(S.meta).font_semibold().text_color(t.foreground).child(`#${s.k}`))
+    .when(Boolean(text), (el) => el.child(div().max_w(60).truncate().text_size(S.meta - 1).text_color(s.tone === "wait" || s.tone === "idle" ? t.muted : c).child(text)));
+}
+// a card's tab as Herdr's agents() names it: "t2" on the card's machine, or "home/t2" as kit wrote it
+const cellAddr = (x, tab) => (tab.includes("/") || !x.host ? tab : `${x.host}/${tab}`);
+// 誰在做 (#240): a face per tab (its name), a yellow ring on one whose Herdr status is working now (unknown: none, never
+// made up); 「X 正在做」 or the agents, and when the card last moved
+function whoRow(t, S, x, cells, now) {
+  const ags = agents() ?? [], names = new Map((cells ?? []).map((c) => [c.address, c.name]));
+  const faces = (x.tabs ?? []).map((tb) => { const a = cellAddr(x, tb); return { name: names.get(a) ?? tb, on: ags.find((g) => g.address === a)?.status === "working" }; });
+  const on = faces.filter((f) => f.on).map((f) => f.name);
+  const words = [on.length ? `${on.join("、")} 正在做` : (x.agents ?? []).join("、"), x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ");
+  return h_flex().flex_1().min_w(0).gap(6).items_center().flex_wrap()
+    .children(faces.map((f) => div().h(24).min_w(24).px(5).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
+      .text_size(S.meta - 1).font_semibold().text_color(f.on ? t.foreground : t.muted).when(f.on, (el) => el.border_2().border_color(t.working)).child(f.name.slice(0, 8))))
+    .when(Boolean(words), (el) => el.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words)));
+}
+// a list row's pill (pillOf): 等你 solid orange, the rest a colored outline or words
+export function pillEl(t, z, x) {
+  const p = x.pill ?? { text: null, tone: "wait" }, c = p.tone === "wait" ? t.muted : toneColor(t, p.tone === "run" ? "ci" : p.tone);
+  const text = p.tone === "you" && x.asks > 0 ? `等你 ${x.asks} 題` : p.text ?? STATES[x.state] ?? x.state;
+  return div().flex_none().px(6).rounded(8).text_size(z - 2.5).when(p.tone === "you", (el) => el.bg(t.blocked).font_semibold().text_color(t.background))
+    .when(p.tone !== "you" && p.tone !== "done", (el) => el.border_1().border_color(p.tone === "wait" ? t.border : c).text_color(c))
+    .when(p.tone === "done", (el) => el.text_color(c)).child(text);
 }
 // a face: an agent's program icon (program: as agents() gives it) on a rounded square, else the name's first letter
 export function avatar(t, size, { program = null, name = "" } = {}) {

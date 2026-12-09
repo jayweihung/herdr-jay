@@ -263,7 +263,7 @@ const DAY = 86400000;
 const COLS = { id: 52, state: 116, acts: 96, who: 140, where: 96, at: 76 };
 // a task's state in the table: [words, color]; one asking you first, 等你 amber, 卡住 red
 function stateLook(t, x, D) {
-  if (x.asks > 0) return [`等你 ${x.asks} 題`, t.blocked];
+  if (x.asks > 0 || x.stuckYou) return [x.asks > 0 ? `等你 ${x.asks} 題` : "等你", t.blocked];   // stuckYou: kit api 1.61 (#240)
   const k = stateOf(x, D.stuckKeys);
   if (k === "meet") return [splitText(x) ? "分工中" : "開會中", t.working];
   if (k === "new") return ["沒人接", t.dim];
@@ -550,9 +550,12 @@ export class Office extends Agents {
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
         .child(div().min_w(0).truncate().text_size(S.body).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）"))
         .when(channel, (el) => el.child(div().flex_none().text_size(S.small).text_color(t.dim).child(x.channel ? `#${x.channel}` : NONE))))
-      .child(h_flex().w(COLS.state).flex_none().gap(6).items_center().child(dotEl(color)).child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words)))
+      // #240: on you (stuck_you) the one solid orange pill; the rest a dot and words
+      .child(h_flex().w(COLS.state).flex_none().gap(6).items_center().when(x.stuckYou, (el) => el.child(div().min_w(0).truncate().px(8).rounded(8).bg(t.blocked)
+        .text_size(S.small).font_semibold().text_color(t.background).child(words)))
+        .when(!x.stuckYou, (el) => el.child(dotEl(color)).child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words))))
       .child(h_flex().w(COLS.acts).flex_none().gap(8).items_center()
-        .when(n > 0, (el) => el.child(div().w(40).h(4).flex_none().rounded(2).bg(T(t, 0.10)).child(div().h_full().rounded(2).w(`${Math.round((done / n) * 100)}%`).bg(t.working)))
+        .when(n > 0, (el) => el.child(div().w(40).h(4).flex_none().rounded(2).bg(T(t, 0.10)).child(div().h_full().rounded(2).w(`${Math.round((done / n) * 100)}%`).bg(t.done)))
           .child(div().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${n}`)))
         .when(n === 0, (el) => el.child(div().text_size(S.small).text_color(t.dim).child("—"))))
       .child(this.whoCell(t, S, D, x, who))

@@ -285,6 +285,40 @@ export function actLine(a, now = Date.now()) {
   const w = waitText(a.wait, now);
   return { text: `${a.now.who ? `${a.now.who} · ` : ""}${w.text}`, tone: w.over ? "over" : w.met ? "met" : "waiting", said };
 }
+// #240 (jay's 1209-1630 design: progress as pictures): a card's acts as dots, worked out when read (tasksOf, showTask), so
+// drawing only reads them -> [{ k, tone, since, queued, what, ask }] in k order. tone: done | you (the act kit's stuck
+// sentence names, when stuck_you) | bad (its wait came back failed) | ci (its CI runs or queues; since: from when) | doing |
+// idle | wait (what: what it waits on, "" when kit doesn't say: an older kit); ask: you's question id (its wait's key)
+const WAIT_SHORT = { ci: "等 CI", pr: "等 PR", review: "等審查", ask: "等回覆", on: "等事件" };
+export function actStepsOf(acts, stuck = null, stuckYou = false, now = Date.now()) {
+  acts = acts ?? [];
+  const named = stuckYou ? Number(/^行動 #(\d+)/.exec(stuck ?? "")?.[1]) || null : null;
+  const you = named ?? (stuckYou ? acts.find((a) => !a.done && a.wait?.kind === "ask" && !a.wait.met)?.k ?? null : null);
+  return [...acts].sort((a, b) => a.k - b.k).map((a) => {
+    const w = a.wait, n = a.now, after = /^after:(.+)$/.exec(n?.wait ?? ""), run = w?.kind === "ci" && !w.met && ["running", "queued"].includes(w.progress?.result);
+    const tone = a.done ? "done" : a.k === you ? "you" : w?.met && /^(fail|failed|error)$/.test(w.met.result) ? "bad" : run ? "ci"
+      : n?.state === "doing" ? "doing" : n?.state === "idle" ? "idle" : "wait";
+    const what = tone !== "wait" ? "" : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? `等 ${w.kind}`) : n ? "在等" : "";
+    return { k: a.k, tone, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
+  });
+}
+// a step's few words under its dot: 做完, 跑 12 分 (CI), 等你, 沒過, 在做, 還沒動, what it waits on
+export function stepText(s, now = Date.now()) {
+  if (s.tone === "ci") return `${s.queued ? "排隊" : "跑"} ${s.since ? Math.max(0, Math.floor((now - s.since) / 60000)) : 0} 分`;
+  return { done: "做完", you: "等你", bad: "沒過", doing: "在做", idle: "還沒動" }[s.tone] ?? s.what;
+}
+// a card row's pill (#240): { text, tone: you | bad | run | wait | done }; text null: its state's words (tasks.js STATES).
+// Only you (stuck_you) is drawn solid
+export function pillOf(x) {
+  const steps = x.steps ?? [];
+  if (x.stuckYou) return { text: "等你", tone: "you" };
+  if (x.state === "done") return { text: "✓ 做完", tone: "done" };
+  if (steps.some((s) => s.tone === "bad")) return { text: "沒過", tone: "bad" };
+  if (steps.some((s) => s.tone === "ci")) return { text: "● 等 CI", tone: "run" };
+  if (steps.some((s) => s.tone === "doing")) return { text: "在做", tone: "run" };
+  const w = steps.find((s) => s.tone === "idle" || (s.tone === "wait" && s.what));   // an older kit (no now, no wait): its state's words
+  return w ? { text: w.tone === "idle" ? "還沒動" : w.what || "在等", tone: "wait" } : { text: null, tone: x.state === "doing" ? "run" : "wait" };
+}
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []
 export function meetsOf(list) {
@@ -332,10 +366,14 @@ export function tasksOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
   return list.slice(0, 30).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0).map((x) => {
-    const own = x.private === true;
-    return { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
+    const own = x.private === true, acts = own ? [] : actsOf(x.acts);
+    // kit api 1.58 / 1.61 (#240): where it is stuck, and whether that is on you; steps, doneActs, pill: for drawing
+    const stuck = !own && typeof x.stuck === "string" && x.stuck.trim() ? x.stuck.trim().slice(0, 300) : null, stuckYou = x.stuck_you === true;
+    const y = { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
       agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
-      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts: own ? [] : actsOf(x.acts), meets: own ? [] : meetsOf(x.meets) };
+      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts, meets: own ? [] : meetsOf(x.meets),
+      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length };
+    return { ...y, pill: pillOf(y) };
   });
 }
 // the task cards of every machine whose kit has them (not a report file's: its task commands are another account's

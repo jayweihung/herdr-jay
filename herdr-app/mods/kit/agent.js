@@ -14,7 +14,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, closeOverlay, props, agents } from "herdr";
 import { AGENT_CACHE, AGENT_LISTS, AGENT_WANT, MSG, fs, mono, stop, shortDir, spin, waiting, icon, textBlock, copyOnRight, btn,
   busyNow, dropStaleBusy, giveBusy, apiState, checkApi, apiCard, messageBox, problemCard, versionCard, localGet, localSet,
-  kitAction, markChanged, squeeze, groupRows, kit, apiAtLeast, apiKnown, changesOn, partsLine, RELAUNCH_AUTO, RELAUNCH_ASK, reloadOne } from "./common.js";
+  kitAction, markChanged, squeeze, groupRows, kit, apiAtLeast, apiKnown, changesOn, partsLine, RELAUNCH_AUTO, RELAUNCH_ASK, reloadOne, sendWord } from "./common.js";
 import { POPUP_H, agentPid, loadAgent, spaceHome, spaceLabel } from "./header.js";
 import { toolOf, usedArgs, usedOf, usedLine, KIND_NAME, RELOAD_TEXT, reloadPlan, reloadLine } from "./context.js";
 import { offerRelaunch, agentName } from "./relaunch.js";
@@ -501,7 +501,7 @@ export class AgentPopup {
     const pk = `blocked:${b.kind}:${b.name}`, machine = this.target?.machine ?? null, msg = MSG(this.where);
     const first = url ? ["collect", url, "--to", source, "--allow"] : ["new", "skill", b.name, "--from", b.path, "--to", source];
     const started = kitAction(this, cx, { label: `收進 kit ${b.name}`, args: first, ttl: LONG, machine, msg,
-      okText: `已收進 ${source}：${b.name}。還沒有 agent 會用：要用，在下面「還沒用的」按加到…；要給別台用，到倉庫按「送出」。`,
+      okText: `已收進 ${source}：${b.name}。還沒有 agent 會用：要用，在下面「還沒用的」按加到…；要給別台用，到倉庫按「${sendWord()}」。`,
       after: () => { this.pend = { ...(this.pend ?? {}), [pk]: shared(msg)?.ok === true ? { done: true, at: Date.now() } : null }; markChanged(machine); } });
     if (started) this.pend = { ...(this.pend ?? {}), [pk]: { doing: true } };
   }

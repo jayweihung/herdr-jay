@@ -648,6 +648,9 @@ export function partsLine(p) {
   return bits.length ? `裡面有：${bits.join("、")}` : "";
 }
 export function apiState(machine = null) { return (shared(API) ?? {})[machine ?? ""] ?? null; }
+// the repository's send button as it is called on this computer: kit api 1.62 sends at once (現在送, kit mod 1.105), an
+// older kit lists first (送出 → 確定送出); for the help texts that name it
+export const sendWord = () => (apiAtLeast(null, 62) ? "現在送" : "送出");
 // kit api there is known to be at least 1.<minor> (kit 0.5.0 is 1.3: kit new mcp --config); false when it is
 // older, or not known yet
 export function apiAtLeast(machine, minor) {

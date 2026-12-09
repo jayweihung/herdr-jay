@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, clean } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, clean } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -711,7 +711,7 @@ export class Agents {
         .bg(x.name === m.source ? t.selected : t.surface).text_color(x.name === m.source ? t.foreground : t.muted).border_1().border_color(x.name === m.source ? t.accent : t.border)
         .on_mouse_down("left", stop).on_click((_e, cx) => { m.source = x.name; cx.notify(); }).child(x.name)))));
     box.child(note(src?.dir ? `會建立 ${shortDir(src.dir)}/agents/${name}.md，然後在這裡打開讓你寫說明、規則、技能和 prompt。` : `會建立 agents/${name}.md，然後在這裡打開讓你寫。`, t.foreground))
-      .child(note("寫完存檔 → 倉庫的「送出」送上去，別台同步後就有。"));
+      .child(note(`寫完存檔 → 倉庫的「${sendWord()}」送上去，別台同步後就有。`));
     return box.child(h_flex().gap(6)
       .child(btn(t, z, "make-agent", "建立並打開", { small: true, kind: "primary", off: Boolean(this.busy), on: (cx) => this.make(cx) }))
       .child(btn(t, z, "make-agent-cancel", "取消", { small: true, on: (cx) => { this.making = null; cx.notify(); } })));
@@ -774,7 +774,7 @@ export class Agents {
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(a.description ? textBlock(`kit-agents-desc-${a.name}`, a.description) : div().child("（還沒寫說明）"))
         .when(Boolean(GIT[a.git]), (el) => el.child(div().text_size(z - 1.5).text_color(a.git === "new" ? t.done : t.working)
-          .child(`${GIT[a.git]}：改好按倉庫的「送出」，或在終端機打  kit push`)))
+          .child(`${GIT[a.git]}：改好按倉庫的「${sendWord()}」，或在終端機打  kit push`)))
         .child(h_flex().id("bot-pick").gap(6).items_center().cursor_pointer().text_size(z - 1.5).text_color(t.muted)
           .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
           .on_click((_e, cx) => { this.picking = !this.picking; cx.notify(); })
@@ -796,7 +796,7 @@ export class Agents {
     if (this.deleting === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.ansi1)
       .child(div().font_semibold().child(`刪掉 agent ${a.name}？`))
       .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-delete-${a.name}`,
-        `會從 ${a.source} 拿掉它的檔案（${shortDir(a.path)}）。按倉庫的「送出」後，別台同步時也會拿掉；送出前還拿得回來。開著的格子不受影響。`)))
+        `會從 ${a.source} 拿掉它的檔案（${shortDir(a.path)}）。按倉庫的「${sendWord()}」後，別台同步時也會拿掉；送出前還拿得回來。開著的格子不受影響。`)))
       .child(h_flex().gap(6)
         .child(btn(t, z, "delete-yes", "確定刪除", { small: true, kind: "danger", off: busy, on: (cx) => this.remove(a, cx) }))
         .child(btn(t, z, "delete-no", "取消", { small: true, on: (cx) => { this.deleting = null; cx.notify(); } }))));

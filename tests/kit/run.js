@@ -4844,11 +4844,38 @@ test("kit push --status (kit mod 1.105, #252): a push under way (--auto's) shows
   assert.match(render(v2), /\n送出了/);
   skew += 11000; await tick(); assert.doesNotMatch(render(v2), /\n送出了/, "gone after 10 s");
 });
+test("kit push --status how often (kit mod 1.105): every 2 s only while a push goes (a 現在送 from here, or kit's last answer has one not done); just unsent changes: every 30 s; one panel asks", async (M) => {
+  const { pushEvery } = M.repo, now = 1e12, B = M.common.BUILD;
+  assert.equal(pushEvery([], {}, now), 30000, "nothing going");
+  assert.equal(pushEvery([pushEntry({ beat: now, started: now })], {}, now), 2000, "kit says one is going (--auto's)");
+  assert.equal(pushEvery([pushEntry({ stalled: true, beat: now - 50000 })], {}, now), 2000, "stalled: still not done");
+  assert.equal(pushEvery([pushEntry({ done: true, beat: now })], {}, now), 30000, "done");
+  assert.equal(pushEvery([pushEntry({ dry_run: true, beat: now })], {}, now), 30000, "a dry run (the 送不出去 check) doesn't count");
+  assert.equal(pushEvery([], { mine: { at: now - 1000, build: B, done: null } }, now), 2000, "a 現在送 from here");
+  assert.equal(pushEvery([], { mine: { at: now - 1000, build: B, done: { ok: true, text: "送出了", at: now } } }, now), 30000);
+  fresh(); let e = null;
+  const pushes = autoKit({ st: () => e }), status = () => pushes.filter((a) => a.includes("--status")).length;
+  const v = view(M, { role: "repo" }), v2 = view(M, { role: "repo" }); await settle(); await tick(); await tick();
+  const k = status();
+  assert.equal(k, 1, "asked once, by one of the two panels");
+  for (let i = 0; i < 13; i++) { skew += 2000; await tick(); }
+  assert.equal(status(), k, "26 s with only unsent changes: not again");
+  e = pushEntry({ started: Date.now(), beat: Date.now() });   // --auto starts sending
+  skew += 4000; await tick(); assert.equal(status(), k + 1, "30 s: asked, a push is going");
+  skew += 2000; await tick(); assert.equal(status(), k + 2, "now every 2 s");
+  assert.match(render(v), /2\/5 跑 kit check/);
+  e = pushEntry({ done: true, beat: Date.now(), result: { sent: true } });
+  skew += 2000; await tick(); assert.equal(status(), k + 3);
+  skew += 2000; await tick(); assert.equal(status(), k + 3, "done: back to every 30 s");
+  void v2;
+});
 test("現在送 (kit mod 1.105, #252): one press is kit push --to <source> --json at once (no dry run, no 確定送出, no kit.busy); a double click sends once; 送出了 for 10 s; kit check stopping it: why in plain words, its lines red", async (M) => {
   fresh(); let busyAt = "unset";
   const pushes = autoKit({ send: () => { busyAt = H.store["kit.busy"] ?? null; return SENT; } });
   const v = view(M, { role: "repo" }); await settle(); await tick(); await settle();
   render(v); const press = H.clicks["push-now-mine"];
+  assert.equal(M.common.sendWord(), "現在送", "the help texts (collected, new, 30-minute reminder) name 現在送");
+  for (const f of ["repo.js", "agents.js", "agent.js"]) assert.doesNotMatch(readFileSync(join(MOD, f), "utf8"), /黃色那條(的)?按?「送出」|倉庫(的|按)「送出」/, f);
   press({}, cx);
   let out = render(v);
   assert.match(out, /開始送出 · 已 0 秒/, "at once, before kit says anything"); assert.match(out, /送出中…/); assert.ok(!H.clicks["push-now-mine"]);
@@ -4871,6 +4898,7 @@ test("現在送 (kit mod 1.105): a kit older than 0.32.33 (kit api 1.61, no --st
   const out = render(v);
   assert.ok("push" in H.clicks && !("push-now-mine" in H.clicks)); assert.match(out, /按了會先列出要上傳的檔案/); assert.doesNotMatch(out, /沒問題的會自動送出/);
   assert.equal(pushes.filter((a) => a.includes("--status")).length, 0);
+  assert.equal(M.common.sendWord(), "送出", "the help texts name 送出");
   H.clicks.push({}, cx); await settle(); assert.match(render(v), /送出前看一下/);
 });
 test("放行並送出 (kit mod 1.105, kit api 1.62): one press approves as before (that content in allow.txt, kit pending done) and sends in the same go, 現在送's way (no kit.busy while it sends, its line)", async (M) => {

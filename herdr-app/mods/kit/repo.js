@@ -11,7 +11,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Editor, TextareaState, Textarea } from "gpui-base";
 import { theme, exec, run, layout, shared, setShared, window, readTextFile, writeTextFile, closeOverlay, openOverlay, appHome, notify, props as blockProps } from "herdr";
-import { DATA, LOAD, EDITORS, NODES, MSG, KIT_TAB, fs, mono, stop, slash, shortDir, clean, spin, waiting, find, textBlock, copyOnRight, btn, loadChanges, versionLabel, changesOpen, changesBox, busyNow, dropStaleBusy, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, messageBox, problemCard, versionCard, squeeze, newEditor, liveEditors, BUILD, PUSH_CHECK, checkProblems, checkLine, localGet, localSet, kitAction, loadNewest, loadingNow, isWindows, lockFrom, urlId, groupRows, collectedFrom, reloadAfter, OUTDATED, OUTDATED_TTL, outdatedFrom, outdatedOf, outdatedDone, outdatedLater, outdatedRemind, ALLOW_ASK, devFile, asksFrom, allowAdd, askDrop, partsLine, readShared } from "./common.js";
+import { DATA, LOAD, EDITORS, NODES, MSG, KIT_TAB, fs, mono, stop, slash, shortDir, clean, spin, waiting, find, textBlock, copyOnRight, btn, loadChanges, versionLabel, changesOpen, changesBox, busyNow, dropStaleBusy, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, messageBox, problemCard, versionCard, squeeze, newEditor, liveEditors, BUILD, PUSH_CHECK, checkProblems, checkLine, localGet, localSet, kitAction, loadNewest, loadingNow, isWindows, lockFrom, urlId, groupRows, collectedFrom, reloadAfter, OUTDATED, OUTDATED_TTL, outdatedFrom, outdatedOf, outdatedDone, outdatedLater, outdatedRemind, ALLOW_ASK, devFile, asksFrom, allowAdd, askDrop, partsLine, readShared, sendWord } from "./common.js";
 export { lockFrom, urlId, groupRows };
 import { layoutNeeds, moveIntoBar } from "./layout.js";
 import { machinesTab, loadMachines, machinesDue, machinesLoading, agoText } from "./machines.js";
@@ -53,7 +53,9 @@ export function stageText(st, now = Date.now()) {
 // old 送出 → 確定送出, as it was.
 const PUSH_STATUS = "kit.pushStatus.v1";   // { at, asking, list: kit push --status's pushes }
 const PUSH_NOW = "kit.pushNow.v1";         // source -> { at, build, done: { ok, text, at } | null }: a 現在送 started here
-const PUSH_EVERY = 2000, PUSH_SHOWN = 10000, PUSH_OLD = 3600000;
+// asked every 2 s only while a push is known to go (a 現在送 from here, or kit's last answer has one not done); else every
+// 30 s, enough to notice an --auto push starting (a kit every 2 s on a busy Mac just for unsent changes is too much)
+const PUSH_EVERY = 2000, PUSH_IDLE = 30000, PUSH_SHOWN = 10000, PUSH_OLD = 3600000;
 const pushAuto = () => apiAtLeast(null, 62);
 // a push's end in plain words: kit push --status's result, or kit push --json's answer (pushJson)
 export function pushDoneText(r, text = "") {
@@ -78,6 +80,12 @@ export function pushView(st, mine, now = Date.now()) {
   return null;
 }
 // the sources whose push (not a dry run) ended since the last read: the list is read again
+// how long until kit push --status is asked again: PUSH_EVERY while a push goes (mine: PUSH_NOW), else PUSH_IDLE
+export function pushEvery(list, mine, now = Date.now()) {
+  const going = Object.values(mine ?? {}).some((m) => !m.done && m.build === BUILD && now - m.at < LONG)
+    || (list ?? []).some((e) => !e.dry_run && !e.done && now - (e.beat ?? 0) <= PUSH_OLD);
+  return going ? PUSH_EVERY : PUSH_IDLE;
+}
 export function pushFinished(prev, next, now = Date.now()) {
   return (next ?? []).filter((e) => !e.dry_run && e.done && now - (e.beat ?? 0) < 60000
     && !(prev ?? []).some((p) => p.source === e.source && p.done && p.started === e.started)).map((e) => e.source);
@@ -133,7 +141,7 @@ function unsentTell(d) {
   if (!d || d.error) return;
   const { state, tell } = unsentStep(shared(UNSENT), d.dirty);
   setShared(UNSENT, state);
-  for (const name of tell) notify({ title: `${name} 有改動 30 分鐘還沒送出：其他機器拿不到`, body: `點這裡打開 Kit 面板，按黃色那條的「${pushAuto() ? "現在送" : "送出"}」（沒送的話 2 小時後再提醒）`,
+  for (const name of tell) notify({ title: `${name} 有改動 30 分鐘還沒送出：其他機器拿不到`, body: `點這裡打開 Kit 面板，按黃色那條的「${sendWord()}」（沒送的話 2 小時後再提醒）`,
     level: "warning", timeout: 20000, action: { name: "layout.show", args: { id: NODES.repo } } });
 }
 export function unsentTick(cx, now = Date.now()) {
@@ -183,7 +191,7 @@ function pasteError(e) {
 // after 建立: the file is only in this computer's source until it is sent; then each place that wants it adds it
 function pasteNext(x) {
   return ["接下來：",
-    `1. 檢查上面的檔案，在「待送出」按「送出」：送進來源（${x.source}），其他電腦 kit sync 後才有。`,
+    `1. 檢查上面的檔案，在黃色那條按「${sendWord()}」：送進來源（${x.source}），其他電腦 kit sync 後才有。`,
     "2. 要用它的地方按「加進來」（整個帳號，或在某個資料夾的 Kit 清單按「加到這個資料夾」）。",
     ...((x.packages ?? []).some((p) => p.version && !p.bad) ? [`3. 每台電腦在 MCP 清單按「裝套件」（kit install-deps mcp ${x.name}）：裝好之後不用每次啟動時下載。`] : []),
     ...((x.vars ?? []).length ? [`${(x.packages ?? []).some((p) => p.version && !p.bad) ? 4 : 3}. 每台電腦設好環境變數 ${x.vars.join("、")}（值不會進來源）。`] : [])];
@@ -425,11 +433,11 @@ export class Repo {
     });
   }
 
-  // kit push --status (kit api 1.62), one copy asking every 2 s while there is something to show: changes not sent yet
-  // (an --auto push may start any time), a 現在送 from here, a push under way or just done
+  // kit push --status (kit api 1.62), one copy asking (pushEvery: 2 s while a push goes, else 30 s) while there is
+  // something to show: changes not sent yet (an --auto push may start any time), a 現在送 from here, a push going or just done
   pollPush(cx) {
     const now = Date.now(), ps = shared(PUSH_STATUS);
-    if ((ps?.asking && now - ps.asking < 15000) || now - (ps?.at ?? 0) < PUSH_EVERY - 300) return;
+    if ((ps?.asking && now - ps.asking < 15000) || now - (ps?.at ?? 0) < pushEvery(ps?.list, shared(PUSH_NOW), now) - 300) return;
     if (find(layout(), NODES.repo)?.hidden && !Object.keys(shared(PUSH_NOW) ?? {}).length) return;   // nobody looks (a 現在送 going: still)
     if (!(this.data?.dirty ?? []).length && !Object.keys(shared(PUSH_NOW) ?? {}).length && !(ps?.list ?? []).some((e) => pushView(e, null, now))) return;
     setShared(PUSH_STATUS, { ...(ps ?? {}), asking: now });
@@ -775,7 +783,7 @@ export class Repo {
       const name = this.newName.value().trim() || "名字";
       const rel = { rule: `rules/${name}.md`, skill: `skills/${name}/SKILL.md`, mcp: `mcp/${name}.yaml` }[kind];
       if (src?.dir) box.child(note(`會建立 ${shortDir(src.dir)}/${rel}，然後在這裡打開讓你寫。`, t.foreground));
-      box.child(note(`寫完存檔 → 清單上面黃色那條按「送出」送上去 → 要用它就在 agent 視窗上的 Kit 清單按「加到這個資料夾」（在家目錄開的 agent 是「加到整個帳號」）。`));
+      box.child(note(`寫完存檔 → 清單上面黃色那條按「${sendWord()}」送上去 → 要用它就在 agent 視窗上的 Kit 清單按「加到這個資料夾」（在家目錄開的 agent 是「加到整個帳號」）。`));
       return box.child(h_flex().gap(6)
         .child(btn(t, z, "make", "建立並打開", { small: true, kind: "primary", off: Boolean(this.busy), on: (cx) => this.make(cx) }))
         .child(btn(t, z, "make-cancel", "取消", { small: true, on: (cx) => { this.making = null; cx.notify(); } })));
@@ -994,11 +1002,11 @@ export class Repo {
   // source goes through 送出 (a PR). Never added anywhere: that is the agent's Kit list
   afterNotes(t, z, lk) {
     const note = (s, c = t.muted) => div().text_size(z - 1.5).text_color(c).child(s);
-    if (lk.push !== "direct") return [note("收進來後：用 git diff 看收了哪些檔案 → 清單上面黃色那條按「送出」開 PR → 合併、kit sync 後，在 agent 視窗上的 Kit 清單加到要用的地方。")];
+    if (lk.push !== "direct") return [note(`收進來後：用 git diff 看收了哪些檔案 → 清單上面黃色那條按「${sendWord()}」開 PR → 合併、kit sync 後，在 agent 視窗上的 Kit 清單加到要用的地方。`)];
     const other = (this.data?.dirty ?? []).some((y) => y.name === lk.source);
     // collecting only puts it in the source; using it is a separate step, in an agent's Kit list (jay, 2026-11-22)
     return [
-      note(other ? `${lk.source} 還有別的改動沒送：收好不會自動送出，請按清單上面黃色那條的「送出」一起看。`
+      note(other ? `${lk.source} 還有別的改動沒送：收好不會自動送出，請按清單上面黃色那條的「${sendWord()}」一起送。`
         : `收好就直接送出（${lk.source} 是你自己的倉，剛才「下載看看」已經看過要收什麼）。`, other ? t.working : t.muted),
       note("只是收進來，還沒有 agent 會用：要用，到 agent 視窗上的 Kit 清單加到要用的地方。"),
     ];
@@ -1139,9 +1147,9 @@ export class Repo {
       step(`送出 ${j.source}（kit check、commit、推上去）`);
       const r = await pushJson(j.source, false, LONG).catch((e) => ({ sent: false, text: String(e?.message ?? e) }));
       sent = r.sent;
-      lines.push(sent ? `${j.source} 已推上去` : `送出 ${j.source} 沒成功（收的檔案還在）：\n${r.text}\n改好再按清單上面黃色那條的「送出」。`);
-    } else if (j.other) lines.push(`沒有自動送出：${j.source} 還有別的改動沒送。按清單上面黃色那條的「送出」，一起看過再送。`);
-    else lines.push("下一步：用 git diff 看收了哪些檔案 → 清單上面黃色那條按「送出」送上去（團隊的倉會開 PR，合併、kit sync 後才回到這裡）。");
+      lines.push(sent ? `${j.source} 已推上去` : `送出 ${j.source} 沒成功（收的檔案還在）：\n${r.text}\n改好再按清單上面黃色那條的「${sendWord()}」。`);
+    } else if (j.other) lines.push(`沒有自動送出：${j.source} 還有別的改動沒送。按清單上面黃色那條的「${sendWord()}」一起送。`);
+    else lines.push(`下一步：用 git diff 看收了哪些檔案 → 清單上面黃色那條按「${sendWord()}」送上去（團隊的倉會開 PR，合併、kit sync 後才回到這裡）。`);
     lines.push("還沒有 agent 會用：要用，到 agent 視窗上的 Kit 清單加到要用的地方。");
     if (sent) {
       const d = await loadNewest(LOAD, DATA, loadRepo).catch(() => null), cmd = signHint(d ?? this.data, j.source);

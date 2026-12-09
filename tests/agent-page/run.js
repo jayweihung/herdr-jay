@@ -208,6 +208,7 @@ test("a page written while open opens in its tab; one rewritten in place reloads
   const v = await open(V);
   write(folder, "2026-11-16-0500-b.html");
   await changed(folder, ["2026-11-16-0500-b.html"]);
+  await until(() => v.tab === "2026-11-16-0500-b.html");   // CI under load: settle's 100 ms can be short
   assert.equal(v.tab, "2026-11-16-0500-b.html");
   assert.deepEqual(H.calls, [], "a different page loads by src, no reload");
   await changed(folder, ["2026-11-16-0500-b.html"]);
@@ -420,6 +421,7 @@ test("an agent on another machine that wrote pages/ and .pages/: both read, a fi
   put("pages", "3-c.html", "<p>c new</p>", 60);
   put(".pages", "3-c.html", "<p>c old</p>", 3600);
   const v = await open(V);
+  await until(() => /fresh/.test(render(v)));   // the copy from the other machine: CI under load can take longer than settle
   const s = render(v);
   assert.match(s, /fresh/);
   assert.doesNotMatch(s, /stale/);

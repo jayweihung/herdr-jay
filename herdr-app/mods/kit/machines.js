@@ -15,6 +15,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify, agents } from "herdr";
 import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey } from "./common.js";
 import { relaunchFromKit, noteHold } from "./relaunch.js";
+import { nameOf } from "./names.js";
 
 export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, settingsError }
 export const SETTINGS_FILE = "kit-machines.json";
@@ -116,7 +117,11 @@ export function talkOf(d) {
       // kit api 1.46: for, the tab an agent relayed it for (from null and for null: the owner); delivered: where it went
       for: str(m.for, 128) ?? null, delivered: deliveredOf(m.delivered),
       // kit mod 1.98, worked out here, not while drawing: kit's 開工 line (startOf), the cards it names (#205), long (4+ lines)
-      start: startOf(m.text), cards: [...new Set([...m.text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1])))], long: m.text.length > 160 || m.text.split("\n").length > 4 }));
+      start: startOf(m.text), cards: [...new Set([...m.text.matchAll(/#(\d+)\b/g)].map((x) => Number(x[1])))], long: m.text.length > 160 || m.text.split("\n").length > 4,
+      // kit mod 1.110: the tab it was said from (a newer kit; from is then its agent), the card it is posted on ([#ch #N] …),
+      // a notice (kit's own: a kind notice / system, its 開工 line, a 分工 answer): one grey line in the channel
+      tab: str(m.tab, 128) ?? null, card: Number(/^\[#[^\] ]+ #(\d+)\]/.exec(m.text)?.[1]) || null,
+      notice: ["notice", "system"].includes(m.kind) || Boolean(startOf(m.text)) || (m.reply_to != null && /^分工[：:]/.test(m.text)) }));
 }
 // kit's own 開工 line on a channel ([#ch #N] 開工：title。分工：… or 。請回自己接哪塊：…) -> { n, title, split }; else null
 const START = /^\[#[^\] ]+ #(\d+)\] 開工：([\s\S]*?)。((?:分工|請回)[\s\S]*)$/;
@@ -305,7 +310,7 @@ export function waitText(w, now = Date.now()) {
 // 還沒動 · 5 小時前派的 / 在等 · 14:30 叫醒 / 等 #1 先做完 / 在做 · 12 分鐘前回報 (the wait itself is waitText's line)
 export function nowText(n, now = Date.now()) {
   if (!n || n.state === "done") return null;
-  const who = n.who ? `${n.who} · ` : "", hm = (t) => { const d = new Date(t), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+  const who = n.who ? `${nameOf(n.who)} · ` : "", hm = (t) => { const d = new Date(t), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
   if (n.state === "idle") return { text: `${who}還沒動${n.since ? ` · ${agoText(n.since, now)}派的` : ""}`, tone: "idle" };
   const q = quietOf(n, now);
   if (q) return { text: `${who}${q} 小時沒動靜`, tone: "stale" };
@@ -339,13 +344,13 @@ export function moveOf(a, live, now = Date.now()) {
 export function actLine(a, now = Date.now()) {
   const st = nowText(a?.now, now), mv = st?.tone === "doing" ? a.move : null;
   // kit mod 1.104 (#250): not moving is grey: 已接 and its last report, or what its cell is busy with instead
-  if (mv?.k === "else") return { text: `${mv.c} 正在忙別的${mv.msg ? `：${mv.msg.length > 50 ? `${mv.msg.slice(0, 49)}…` : mv.msg}` : ""}`, tone: "stale", said: null };
-  if (mv?.k === "quiet") return { text: `${mv.c ?? ""} 已接${mv.at ? `，上次 ${agoText(mv.at, now)}回報` : ""}`.trim(), tone: "stale", said: null };
+  if (mv?.k === "else") return { text: `${nameOf(mv.c)} 正在忙別的${mv.msg ? `：${mv.msg.length > 50 ? `${mv.msg.slice(0, 49)}…` : mv.msg}` : ""}`, tone: "stale", said: null };
+  if (mv?.k === "quiet") return { text: `${nameOf(mv.c) ?? ""} 已接${mv.at ? `，上次 ${agoText(mv.at, now)}回報` : ""}`.trim(), tone: "stale", said: null };
   if (!st) return null;
   const said = a.now.last && !/^[a-z]+:\S+$/.test(a.now.last.text) ? a.now.last : null;
   if (st.tone !== "waiting" || !a.wait || /^after:/.test(a.now.wait ?? "")) return { ...st, said };
   const w = waitText(a.wait, now);
-  return { text: `${a.now.who ? `${a.now.who} · ` : ""}${w.text}`, tone: w.over ? "over" : w.met ? "met" : "waiting", said };
+  return { text: `${a.now.who ? `${nameOf(a.now.who)} · ` : ""}${w.text}`, tone: w.over ? "over" : w.met ? "met" : "waiting", said };
 }
 // #240 (jay's 1209-1630 design: progress as pictures): a card's acts as dots, worked out when read (tasksOf, showTask), so
 // drawing only reads them -> [{ k, tone, since, queued, what, ask }] in k order. tone: done | you (the act kit's stuck
@@ -395,7 +400,7 @@ export function nextOf(acts, now = Date.now()) {
   if (!left.length) return acts.length ? { text: "都做完了，等收卡", wait: false } : null;
   const go = left.find((a) => !open(a).length && (a.now ? ["doing", "idle"].includes(a.now.state) : !a.wait || a.wait.met));
   if (go) { const who = go.now?.who ?? go.agent, cs = [...go.text];
-    return { text: `接著：#${go.k}${who ? ` ${who}` : ""} ${cs.length > 30 ? `${cs.slice(0, 30).join("")}…` : go.text}`, wait: false }; }
+    return { text: `接著：#${go.k}${who ? ` ${nameOf(who)}` : ""} ${cs.length > 30 ? `${cs.slice(0, 30).join("")}…` : go.text}`, wait: false }; }
   const w = left.find((a) => a.wait && !a.wait.met) ?? left[0];
   const what = w.wait && !w.wait.met ? waitText(w.wait, now).text.split(" · ")[0].replace(/^等\s*/, "") : open(w).length ? `#${open(w).join("、#")} 先做完` : `#${w.k}`;
   return { text: `在等：${what}`, wait: true };

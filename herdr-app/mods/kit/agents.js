@@ -36,7 +36,7 @@ import { SAID, SUBS, BG, STEPS, saidTick, saidNow, asks } from "./said.js";
 import { timelineView, timelineHeight, SPANS } from "./timeline.js";
 import { sidebarNames } from "./names.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows, officeRow } from "./machines.js";
-import { tasksView, showTask, sayTask, sayOffice } from "./tasks.js";
+import { tasksView, showTask, sayTask, sayOffice, refreshWho } from "./tasks.js";
 
 const PANEL = NODES.agents;
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
@@ -257,6 +257,7 @@ export class Agents {
     const stale = () => !this.data || Date.now() - (this.data.at ?? 0) > STALE;
     const tick = (cx) => {
       try { logTick(); } catch {}
+      refreshWho();   // kit mod 1.110: who is who by Herdr's names now (a tab renamed: the next tick)
       if (this.tab === "rel") cx.notify();   // its "3 分前" move on
       // 等你簽 / 等站長同意: kit status on every machine and root's report (the 各機器 load), every 10 minutes
       if (this.tab === "rel" && machinesDue()) { try { loadMachines(cx); } catch {} }

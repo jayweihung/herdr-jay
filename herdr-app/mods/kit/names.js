@@ -69,3 +69,32 @@ export function shortSpan(ms) {
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
+
+// Herdr's own title says the program after the name (boss（Claude Code））; the face already does: the office shows the name
+const PROGRAM = /\s*[（(](Claude Code|Codex|omp|OMP|Gemini( CLI)?|Cursor)[)）]\s*$/;
+export const shortNames = (names) => Object.fromEntries(Object.entries(names).map(([k, n]) => [k, String(n).replace(PROGRAM, "") || n]));
+
+// kit mod 1.110 (#264 站長: 頻道寫 kit 的名字，不知道是誰；左欄同一格叫別的名字): who said, asked or works on something, by the
+// name Herdr shows for its terminal now (角色's), its address grey beside it; kit's agent name (dev, boss) only when
+// no terminal matches. The table is made on the timers (tasks.js refreshWho), drawing only reads it: a tab renamed reads
+// anew at the next tick
+const CELL_RE = /^([\w.-]+\/)?t\w{1,12}$/;
+let WHO = { names: {}, agents: {} };
+export const setWho = (w) => { WHO = w; };
+// names: address -> Herdr's name; pairs: [kit agent, address] seen together (a card one agent took in one tab, a
+// channel's lead and its tab): an agent goes to the address it was seen with most
+export function whoTable(names, pairs) {
+  const n = new Map();
+  for (const [a, addr] of pairs) if (a && addr) { const m = n.get(a) ?? new Map(); m.set(addr, (m.get(addr) ?? 0) + 1); n.set(a, m); }
+  return { names: { ...names }, agents: Object.fromEntries([...n].map(([a, m]) => [a, [...m].sort((x, y) => y[1] - x[1])[0][0]])) };
+}
+// agent (kit's name, or a tab when that is all kit wrote), tab (its terminal: t3, home/t2), host (the machine it was
+// said on, null: this one) -> { name, cell }: cell, the address, when Herdr's name is shown; none known: 你
+export function whoName(agent, tab = null, host = null) {
+  if (!tab && CELL_RE.test(agent ?? "")) { tab = agent; agent = null; }
+  const addr = tab ? (host && !tab.includes("/") ? `${host}/${tab}` : tab) : agent ? WHO.agents[agent] ?? null : null;
+  const n = addr ? WHO.names[addr] : null;
+  if (n) return { name: n, cell: tab ?? addr };
+  return { name: agent ?? tab ?? "你", cell: agent && tab ? tab : null };
+}
+export const nameOf = (s, host = null) => (s ? whoName(s, null, host).name : s);

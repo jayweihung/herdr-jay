@@ -11,6 +11,7 @@ import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, la
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
 import { answerable, answerBox, answerRow } from "./graph.js";
+import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf } from "./names.js";
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
@@ -24,6 +25,16 @@ const QUIET = new Set(["new", "take", "act", "actdone", "wait"]);
 export const lineText = (x) => (SAYS[x.kind] ?? ((y) => y.text))(x);
 // who said it: its agent, else its tab, else you
 export const whoOf = (x) => x.agent ?? x.tab ?? "你";
+// kit mod 1.110: names.js's table of who is who, made again on each timer (Herdr's names now, kit's agents seen with a tab)
+export function refreshWho() {
+  try {
+    const a0 = agents() ?? [], ags = [...a0, ...silentClaudes(a0, terminals(), panes(), spaces())], rows = machinesData()?.rows, pairs = [];
+    for (const x of taskRows(rows) ?? []) if (x.agents.length === 1 && x.tabs.length === 1) pairs.push([x.agents[0], x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0]]);
+    const r = (rows ?? []).find((y) => Array.isArray(y.channels) && y.channels.length);
+    for (const c of r?.channels ?? []) if (c.lead && c.leadTab) pairs.push([c.lead, r.machine && !c.leadTab.includes("/") ? `${r.machine}/${c.leadTab}` : c.leadTab]);
+    setWho(whoTable(shortNames(sidebarNames(ags, panes(), spaces())), pairs));
+  } catch {}
+}
 
 // tasks (machines.js taskRows) -> [[channel label, tasks]], the channel with the newest move first, 還沒分 for none
 export function groupTasks(list) {
@@ -112,7 +123,7 @@ function meetBox(t, S, x, m) {
   const shown = m.members.slice(0, 6);
   for (const p of shown) box.child(h_flex().gap(8).items_start().text_size(S.small)
     .child(div().flex_none().pt(5).child(p.replied ? div().size(8).rounded(4).bg(t.done) : div().size(8).rounded(4).border_1().border_color(t.dim)))
-    .child(div().flex_none().w(96).truncate().child(p.agent))
+    .child(div().flex_none().w(96).truncate().child(nameOf(p.agent, x.host ?? null)))
     .child(div().flex_none().text_color(p.replied ? t.done : t.dim).child(p.replied ? "交了" : "還沒交"))   // words, not only the dot's color
     .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(p.replied ? p.text ?? "" : ""))
     .when(Boolean(p.at), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(clock(p.at)))));
@@ -345,7 +356,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
           .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ idle: t.blocked, over: t.blocked, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
             .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.dim).truncate()
-              .child(`「${st.said.text}」${st.said.who && st.said.who !== a.now.who ? ` — ${st.said.who}` : ""}`))))
+              .child(`「${st.said.text}」${st.said.who && st.said.who !== a.now.who ? ` — ${nameOf(st.said.who, x.host ?? null)}` : ""}`))))
           // an older kit (no now): the wait on its own line, as before
           .when(!st && Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
             return el.child(div().text_size(S.meta).text_color(w.over ? t.blocked : w.met ? t.done : t.muted).child(w.text)); }))
@@ -377,7 +388,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
           .when(n > 0, (el) => el.child(h_flex().gap(8).items_center()
             .child(h_flex().gap(2).flex_none().children(m.with.map((_, i) => div().w(16).h(4).rounded(1).bg(i < got ? t.working : tint(t.foreground, 0.10)))))
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${got}/${n}`))
-            .child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(`問 ${m.with.join("、")}`)))));
+            .child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(`問 ${m.with.map((a) => nameOf(a, x.host ?? null)).join("、")}`)))));
       }
       v.child(field("會議", ms));
     }
@@ -412,7 +423,8 @@ function talkInto(t, z, x, d, now, v) {
   // the talk as messages: a face, the name and when, the line under it; the same one again: the line only. A line of
   // yours not answered yet (kit api 1.45) says whom it went to and that it waits; the answer is the agent's line after it
   // an agent's line in the last minute stands out a moment (the answer you waited for, kit mod 1.48)
-  lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: whoOf(l), at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
+  const who = (l) => (whoOf(l) === "你" ? { name: "你", cell: null } : whoName(l.agent, l.tab, x.host ?? null));   // kit mod 1.110: Herdr's name
+  lines.forEach((l, i) => v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: who(l).name, cell: who(l).cell, at: l.at, now, px: 0, same: i > 0 && whoOf(lines[i - 1]) === whoOf(l),
     on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
     body: lineText(l), bodyColor: ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted,
     sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked })));
@@ -515,7 +527,8 @@ export function avatar(t, size, { program = null, name = "" } = {}) {
 // one message-like row (a task, a line of talk, a patrol finding), as a chat app draws one: the face, the name bold and
 // when (grey) on one line, the text under it; right after one by the same name (same): the text only. click: what a
 // press opens (the row lights up on hover); on: the open one; right: something at the end of the name's line
-export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), body, sub = null, subColor = null, same = false, on = false, click = null, right = null, bodyColor = null, px = null }) {
+// cell: the terminal's address, grey before when (kit mod 1.110: the name is Herdr's); when: the time as words, else agoText
+export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), body, sub = null, subColor = null, same = false, on = false, click = null, right = null, bodyColor = null, px = null, cell = null, when = null }) {
   const S = sizes();
   return h_flex().id(id).px(px ?? S.pad).pt(same ? 0 : 8).pb(4).gap(8).items_start().rounded(px === 0 ? 0 : 8)
     .when(on, (el) => el.bg(t.selected))
@@ -524,7 +537,7 @@ export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), 
     .child(v_flex().flex_1().min_w(0)
       .when(!same, (el) => el.child(h_flex().gap(8).items_center()
         .child(div().flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(name === "你" ? t.accent : t.foreground).child(String(name ?? "")))
-        .child(div().flex_none().text_size(S.small).text_color(t.dim).child(at ? agoText(at, now) : ""))
+        .child(div().flex_none().text_size(S.small).text_color(t.dim).child([cell, when ?? (at ? agoText(at, now) : "")].filter(Boolean).join(" · ")))
         .child(div().flex_1())
         .when(Boolean(right), (r) => r.child(right))))
       .child(typeof body === "string" ? div().text_size(S.body).line_height(1.45).text_color(bodyColor ?? t.foreground).child(body) : body)
@@ -666,9 +679,10 @@ export class TaskPart {
     this.input.on("submit", (_e, cx) => (newOne ? this.make(cx) : this.say(cx)));
     if (newOne) { try { this.input.focus(); } catch {} return; }
     this.id = Number.isInteger(p.id) ? p.id : 0;
-    this.load(cx);
-    // kit mod 1.105 (#253): read again every 5 s, as the panel's open card (agents.js loadTask)
+    this.load(cx); refreshWho();
+    // kit mod 1.105 (#253): read again every 5 s, as the panel's open card (agents.js loadTask); 1.110: names every 2 s
     cx.timer.every(5000, (cx) => { if (!this.reading) this.load(cx); });
+    cx.timer.every(2000, (cx) => { refreshWho(); cx.notify(); });
   }
   // as the list has it (title, state), else enough to ask its machine
   task() {

@@ -55,6 +55,9 @@ globalThis.__stubs = {
   View: class {}, div: () => el, svg: () => el, image: () => el, v_flex: () => el, h_flex: () => el,
   InputState: { new: inputState }, Input: { new: () => el }, Editor: { new: () => el }, EditorState: { new: inputState },
   TextareaState: { new: inputState }, Textarea: { new: () => el },
+  // a scroll area's place (H.scroll: offset y, content and viewport heights a test sets); scroll_to_item recorded in H.scrolledTo
+  ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: H.scroll?.y ?? 0 }), content_size: () => ({ width: 0, height: H.scroll?.content ?? 0 }),
+    viewport_size: () => ({ width: 0, height: H.scroll?.view ?? 0 }), scroll_to_item: (i) => (H.scrolledTo ??= []).push(i), release: () => true }) },
   TextView: { markdown: (id, md) => { H.texts.push(unescape(md)); return { selectable: () => el }; } },
   theme: () => new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
   settings: () => ({}), window: () => H.window, home: () => H.home,
@@ -2444,7 +2447,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.ok(H.clicks["kit-office-card-close"], "×"); assert.match(out, /等你 1 題\n · #herdr · ci · srv/);
   assert.match(out, /目標\nCI 綠/); assert.match(out, /怎麼證明\n重跑三次都綠/); assert.match(out, /✓\n#1 找出哪步紅/); assert.match(out, /○\n#2 修好\nci/);
   assert.match(out, /行動 1\/2/); assert.match(out, /看全部（9）/); assert.doesNotMatch(out, /第 3 句/, "the talk folded to its last 6"); assert.match(out, /第 9 句/);
-  assert.equal(out.match(/(^|\n)t7\n/g).length, 1, "the talk as messages: the same one again shows no name");
+  assert.equal(out.match(/\nci\nt7 · /g).length, 1, "the talk as messages: the same one again shows no name (kit mod 1.110: Herdr's name, its tab grey)");
   assert.ok(H.clicks["kit-task-cell-srv/t7"], "格子: its terminal, a click goes there");
   H.runs = []; H.clicks["kit-task-cell-srv/t7"]({}, cx);
   assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "srv/t7" }]);
@@ -2493,8 +2496,10 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   const wc = view(M, { role: "office", page: "channel" }); await settle();
   out = render(wc);
   assert.match(out, /# herdr\n成員 1 · 任務 1/); assert.match(out, /成員\n1/); assert.ok(H.clicks["kit-office-member-srv/t7"]);
-  // its members as faces in the head (kit mod 1.48): a click goes to that agent
-  assert.ok(H.clicks["kit-office-member-face-srv/t7"], "a face per member in the head");
+  // its members as faces (kit mod 1.48; 1.110: under the head once 成員 N is pressed): a click goes to that agent
+  assert.ok(!H.clicks["kit-office-member-face-srv/t7"], "kit mod 1.110: not always taking room");
+  H.clicks["kit-office-members-btn"]({}, cx); out = render(wc);
+  assert.ok(H.clicks["kit-office-member-face-srv/t7"], "a face per member under the head");
   H.runs = []; H.clicks["kit-office-member-face-srv/t7"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "srv/t7" }]);
   H.agents[0].status = "working"; H.agents.find((g) => g.address === "srv/t7").status = "working";
   out = render(wc); assert.match(out, /# herdr\n成員 1 · 1 在跑 · 任務 1/, "how many of them are at work");
@@ -2909,7 +2914,7 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   assert.deepEqual(shows(), [["srv", ["channel", "show", "herdr", "--json", "--limit", "50"]]], "read on the machine with the channels");
   assert.equal(w.part.sayPh, "在 #herdr 問一句，ci 會回…");
   let out = render(w);
-  assert.match(out, /負責 ci\n/); assert.match(out, /對話\n4\n問了，ci 會回/);
+  assert.match(out, /負責 ci\n成員 1\n任務 1\n/, "kit mod 1.110: the lead, 成員 N and 任務 N in the head; no 對話 head over the talk"); assert.doesNotMatch(out, /對話\n4/);
   assert.doesNotMatch(out, /正在做…/, "nobody at work: no line");
   H.agents[0].status = "working"; assert.match(render(w), /ci 正在做…/, "under the talk, as 正在輸入: who is at work now (kit mod 1.48)"); H.agents[0].status = "idle";
   assert.ok(out.indexOf("CI 為什麼紅？") < out.indexOf("flaky test") && out.indexOf("flaky test") < out.indexOf("那 Windows 呢？"), "each answer under its question");
@@ -2971,14 +2976,13 @@ test("頻道好讀 (kit mod 1.98, #245): kit's 開工 line on one line with 分�
   H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
   const w = view(M, { role: "office", page: "channel" }); await settle();
   let out = render(w);
-  // 1. 開工 on one line, 分工 › opens the rest; the old run folded; a long line with 展開
-  assert.match(out, /#5 開工：修 CI 的那個很長很長的標題\n分工 ›/, "kit's 開工 line: one line and 分工 ›");
+  // 1. (kit mod 1.110) kit's 開工 lines: one grey line a run, a click opens them with their 分工; older lines not folded
+  assert.match(out, /2 則通知：#3 開工：舊的一張、#4 開工：又一張\n›/, "a run of kit's lines: one line");
+  assert.match(out, /#5 開工：修 CI 的那個很長很長的標題\n›/, "kit's 開工 line: one line");
   assert.doesNotMatch(out, /t9 看 Windows 那台為什麼紅/, "the 分工 text folded");
-  H.clicks["kit-office-split-4"]({}, cx); out = render(w);
-  assert.match(out, /分工 ‹\nt7 查 flaky test，t9 看 Windows 那台為什麼紅/, "opened on click");
-  assert.match(out, /ci 早先 3 則 ›/, "3 lines by one, all older than 12 hours: one row"); assert.doesNotMatch(out, /舊的一張|#3 做完了/);
-  H.clicks["kit-office-talk-old-1"]({}, cx); out = render(w);
-  assert.match(out, /ci 早先 3 則 ‹/); assert.match(out, /#3 開工：舊的一張/); assert.match(out, /#3 做完了/, "opened: all three");
+  H.clicks["kit-office-notes-4"]({}, cx); out = render(w);
+  assert.match(out, /#5 開工：修 CI 的那個很長很長的標題\n分工：t7 查 flaky test，t9 看 Windows 那台為什麼紅/, "opened on click");
+  assert.match(out, /#3 做完了/, "a day's line instead of 早先 N 則");
   assert.ok(out.includes(long) && /展開/.test(out), "a long line: clamped, 展開 under it");
   assert.doesNotMatch(out, /的對話|看整個頻道/, "no card open: the whole channel, no head");
   // 5. a card open: only the lines naming it, under its head; 看整個頻道 shows all; another card not named: said so
@@ -2986,7 +2990,7 @@ test("頻道好讀 (kit mod 1.98, #245): kit's 開工 line on one line with 分�
   out = render(w);
   assert.match(out, /#5 的對話\n看整個頻道 ›/);
   assert.match(out, /#5 開工：修 CI/); assert.match(out, /#5 好了嗎？/); assert.match(out, /快了/, "its answer with it");
-  assert.doesNotMatch(out, /早先 3 則|很長的一段話/, "lines not naming #5 left out");
+  assert.doesNotMatch(out, /#3 做完了|很長的一段話/, "lines not naming #5 left out");
   // 6 and 3: the card's head: the title cut (…) with the whole one on click; the done bar
   assert.ok(out.includes("2/3 做完"), "done acts / all");
   const cut = M.office.clip(title, 34), n = (o, x) => o.split("\n").filter((l) => l === x).length;
@@ -6475,6 +6479,91 @@ test("kit mod 1.109 (#253): an answer says 答好了 (and 按了之後) where it
   await wk.close(cx); await w.close(cx);
 });
 
+test("kit mod 1.110 (#264): the channel reads like a chat app: the newest at the bottom and kept there (↓ N 則新訊息 when reading higher up), kit's notices one grey line, 成員 N in the head, day lines and 以下是新訊息, a sender's lines in 5 minutes one group, a card's lines one row 「#N 標題 · N 則回覆」, times as 23:41 / N 分鐘前; who by Herdr's name, renamed: the next tick", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const { talkItems, dayText, talkTime } = M.office, MIN = 60000, HOUR = 60 * MIN, now = Date.now(), sec = (ms) => Math.floor(ms / 1000);
+  // the days and times, on fixed clocks
+  const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  assert.equal(dayText(at(9, 1), at(9, 23)), "今天"); assert.equal(dayText(at(8, 23), at(9, 0, 5)), "昨天");
+  assert.equal(dayText(at(8, 10), at(10, 10)), "12/8"); assert.equal(dayText(new Date(2025, 11, 8).getTime(), at(10, 10)), "2025/12/8");
+  assert.equal(talkTime(at(9, 23, 41), at(9, 23, 43)), "2 分鐘前"); assert.equal(talkTime(at(9, 23, 41), at(10, 1)), "23:41", "older than an hour: the clock");
+  const mid = new Date(now); mid.setHours(0, 0, 0, 0);
+  const T0 = mid.getTime(), today = (ms) => Math.max(T0 + 60000, now - ms);
+  const talk = [
+    { id: 1, from: "lead-agent", at: sec(T0 - 50 * HOUR), text: "[#herdr #5] 開工：修 CI。分工：t7 查 flaky test", reply_to: null },
+    { id: 2, from: "lead-agent", at: sec(T0 - 2 * HOUR), text: "早，CI 我在看", reply_to: null },
+    { id: 3, from: "lead-agent", at: sec(T0 - 2 * HOUR + 2 * MIN), text: "應該是 flaky", reply_to: null },
+    { id: 4, from: "lead-agent", at: sec(T0 - 2 * HOUR + 20 * MIN), text: "再看一下", reply_to: null },
+    { id: 5, from: "t9", at: sec(today(10 * MIN)), text: "[#herdr #5] 測試修好了", reply_to: null },
+    { id: 6, from: null, at: sec(today(9 * MIN)), text: "好，謝謝", reply_to: 5 },
+    { id: 7, from: "t7", at: sec(today(8 * MIN)), text: "不客氣", reply_to: 5 },
+    { id: 8, from: "boss", at: sec(today(3 * MIN)), text: "CI 綠了：a3f91c2", reply_to: null, kind: "notice" },
+    { id: 9, from: null, at: sec(today(MIN)), text: "大家好", reply_to: null }];
+  const base = H.answer;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    return a[0] === "channel" && a[1] === "show" ? { code: 0, stdout: JSON.stringify(talk), stderr: "" } : base(argv, on); };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending: [],
+    tasks: M.machines.tasksOf([{ id: 5, title: "修 CI", channel: "herdr", state: "doing", agents: ["lead-agent"], tabs: ["t7"], since: now, at: now, private: false }]),
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["srv/t7"], configured: true, lead: "lead-agent", lead_tab: "t7" }]) }] };
+  H.spaces = [{ id: "s2", name: "srv", machine: "srv", tabs: [{ id: "tab2", name: "ci 設計", named: true }] }];
+  H.agents = [{ address: "srv/t7", tab: "tab2", space_name: "srv", status: "idle", title: "ci" }];
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
+  localStorage.setItem("kit.office.seen", JSON.stringify({ herdr: 4 }));   // the last line seen here before
+  H.scrolledTo = []; H.scroll = { y: 0, content: 400, view: 500 };
+  const w = view(M, { role: "office", page: "channel" }); await settle();
+  // the layout as items: worked out from the talk once, not while drawing
+  const items = talkItems(M.machines.talkOf(talk), { seen: 4 });
+  assert.deepEqual(items.map((it) => it.k), ["day", "notes", "day", "msg", "msg", "msg", "day", "new", "thread", "notes", "msg"]);
+  assert.deepEqual(items.filter((it) => it.k === "msg").map((it) => it.same), [false, true, false, false], "5. one sender within 5 minutes: one group; 18 minutes later: its name again");
+  assert.deepEqual(talkItems(M.machines.talkOf(talk), { seen: 9 }).filter((it) => it.k === "new"), [], "nothing after the last seen: no line");
+  let out = render(w);
+  // 1. oldest first, the newest at the bottom
+  const pos = (s) => out.indexOf(s);
+  assert.ok(pos("修 CI") < pos("早，CI 我在看") && pos("早，CI 我在看") < pos("以下是新訊息") && pos("以下是新訊息") < pos("2 則回覆") && pos("2 則回覆") < pos("CI 綠了") && pos("CI 綠了") < pos("大家好"), "the newest at the bottom");
+  // 4. day lines and 以下是新訊息
+  assert.match(out, /\n昨天\n/); assert.match(out, /\n今天\n/); assert.match(out, /\n以下是新訊息\n/);
+  // 2. kit's lines: one grey line, a click opens them
+  assert.match(out, /#5 開工：修 CI\n›/); assert.match(out, /CI 綠了：a3f91c2\n›/); assert.doesNotMatch(out, /分工：t7 查 flaky test/);
+  H.clicks["kit-office-notes-1"]({}, cx); out = render(w); assert.match(out, /#5 開工：修 CI\n分工：t7 查 flaky test/, "opened: in full");
+  // 7. names: Herdr's, the tab grey beside (no kit agent name); times as clocks or minutes
+  assert.doesNotMatch(out, /lead-agent/, "kit's agent name: not shown when a terminal matches");
+  assert.equal(out.match(/\nci 設計\nsrv\/t7 · \d\d:\d\d\n/g)?.length, 2, "5. a group shows the name once: two groups");
+  assert.match(out, /\n你\n\d+ 分鐘前\n大家好/); assert.doesNotMatch(out, /早，CI 我在看\n等 /, "the lead's own line waits for no one");
+  assert.match(out, /負責 ci 設計\n/);
+  // 6. a card's lines: one row, its replies not opened; a click opens the card
+  assert.match(out, /#5\n修 CI\n2 則回覆\n\d+ 分鐘前\nci 設計：不客氣/); assert.doesNotMatch(out, /好，謝謝/);
+  // 3. 成員 N: a button; its faces only once pressed
+  assert.match(out, /成員 1\n任務 1/); assert.ok(!H.ids.includes("kit-office-member-list"));
+  H.clicks["kit-office-members-btn"]({}, cx); render(w); assert.ok(H.ids.includes("kit-office-member-list") && H.clicks["kit-office-member-face-srv/t7"]);
+  H.clicks["kit-office-members-btn"]({}, cx); render(w); assert.ok(!H.ids.includes("kit-office-member-list"), "pressed again: closed");
+  // 1. kept at the newest: opened, scrolled to the last row; the last line seen kept for 以下是新訊息
+  await tick(); assert.equal(H.scrolledTo.at(-1), w.part.talkLast); assert.ok(w.part.talkLast > 5);
+  assert.equal(JSON.parse(localStorage.getItem("kit.office.seen")).herdr, 9);
+  // reading higher up: a new line counts in ↓ 1 則新訊息, pressed: to the bottom
+  H.scroll = { y: 0, content: 2000, view: 500 }; await tick();
+  talk.push({ id: 10, from: "t7", at: sec(now), text: "又紅了", reply_to: null });
+  w.part.loadTalk(cx, true); await settle(); render(w); const n = H.scrolledTo.length; await tick();
+  assert.equal(H.scrolledTo.length, n, "not moved while you read"); out = render(w);
+  assert.match(out, /↓ 1 則新訊息/); H.clicks["kit-office-talk-new"]({}, cx);
+  assert.equal(H.scrolledTo.at(-1), w.part.talkLast); assert.doesNotMatch(render(w), /則新訊息/, "pressed: at once, gone");
+  // at the bottom: a new line scrolls there by itself
+  H.scroll = { y: 1500, content: 2000, view: 500 }; await tick();
+  talk.push({ id: 11, from: "t7", at: sec(now), text: "好了", reply_to: null });
+  w.part.loadTalk(cx, true); await settle(); render(w); const m = H.scrolledTo.length; await tick();
+  assert.equal(H.scrolledTo.length, m + 1); assert.doesNotMatch(render(w), /則新訊息/);
+  // who is who follows Herdr: the tab renamed, the next tick shows the new name (the card's talk alike)
+  assert.equal(M.names.whoName("lead-agent").name, "ci 設計");
+  H.spaces[0].tabs[0].name = "CI 守門"; await tick(); out = render(w);
+  assert.equal(out.match(/\nCI 守門\nsrv\/t7 · \d\d:\d\d\n/g)?.length, 2); assert.doesNotMatch(out, /ci 設計/);
+  assert.deepEqual(M.names.whoName("lead-agent"), { name: "CI 守門", cell: "srv/t7" });
+  assert.deepEqual(M.names.whoName("nobody"), { name: "nobody", cell: null }, "no terminal matches: kit's name");
+  // 6. the card's row opens the card
+  H.clicks["kit-office-thread-5"]({}, cx); await settle();
+  assert.equal(w.part.taskOpen, "m:srv#5");
+  H.scroll = null; H.scrolledTo = null; localStorage.removeItem("kit.office.seen");
+  await w.close(cx);
+});
 // ---------- run ----------
 const M = await loadMod();
 let fail = 0;

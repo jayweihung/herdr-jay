@@ -1420,7 +1420,8 @@ export class Guide extends Office {
       .child(div().text_size(S.small).text_color(t.muted).child("沒有要你做的了，這個視窗會自己關掉")));
     const p = s.p, key = p.id ?? p.name, who = askerOf(p);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
-    const from = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    // the card, the machine (not this one), how long it waits; not who asked (站長: he needn't know who)
+    const from = [task ? `#${task.id} ${task.title}` : null, p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const card = v_flex().id(`kit-guide-card-${key}`).gap(8).p(16).rounded(10).bg(T(t, 0.05)).border_1().border_color(p.blocking ? t.ansi1 : T(t, 0.12))
       .when(p.blocking, (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child("卡住上線：先做這件")))
       .child(div().text_size(S.title).font_semibold().line_height(1.4).child(askWords(p)))
@@ -1435,12 +1436,12 @@ export class Guide extends Office {
 // 有一件要你做 and the Dock's number (kit mod 1.106, #256), from any pane header's timer, one copy a turn (ASKS.at):
 // the number of questions waiting for you on the Dock (set only when it changes); a toast once per new question, whose
 // click opens 帶我走 on it. kit 0.32.34 writes Herdr core's notice.kit-ask on its machine when a question is added (the
-// phone pushes from the same doc): read every 10 s, a new id there is the toast. A machine whose doc never had one (an
+// phone pushes from the same doc): read every 30 s, a new id there is the toast. A machine whose doc never had one (an
 // older kit) falls back to the questions' ids: one not seen before. A machine's first read only records (no toast for
 // what already waited); several new in one turn: one toast 「有 N 件要你做」.
 export const ASKS = "kit.asks.v1";   // { at, hosts, seen, told, badge, docs: { host: last id }, docAt, asking }
 export const ASK_DOC = "notice.kit-ask";
-const ASK_EVERY = 3000, DOC_EVERY = 10000, KEEP = 500;
+const ASK_EVERY = 3000, DOC_EVERY = 30000, KEEP = 500;   // the doc every 30 s: the Mac is often busy
 const short80 = (x) => { const s = String(x ?? "").replace(/\s+/g, " ").trim(); return s.length > 80 ? `${s.slice(0, 79)}…` : s; };
 const upTo = (l) => l.slice(-KEEP);
 // -> { state, tell: [{ key, body }] } from the questions (and the rows' hosts) now, without kit's doc

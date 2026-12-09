@@ -5071,6 +5071,9 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
   assert.match(render(g2), /第 2 題／共 2 題\n看清單\n題q9/, "on q9, not the oldest");
   H.commands = ["guide"]; view(M, { role: "agents-toggle" }); await settle(); await tick();
   assert.equal(H.overlays.filter((o) => o.props.role === "guide").length, 1, "open: not twice"); assert.match(render(g2), /題q9/, "no question named: stays");
+  // this computer's question: the grey line has no machine (nor who asked)
+  H.store["kit.machines.v1"] = guideRows(M, []); H.store["kit.machines.v1"].rows[1].pending = [{ kind: "owner", id: "h1", what: "要你同意：本機", since: Date.now() - 3 * 60000, choices: ["好"], task: null, pid: 9 }];
+  await tick(); assert.match(render(g2), /第 \d 題／共 \d 題\n看清單\n本機\n3 分鐘前\n/);
   await g2.close(cx);
 });
 test("有一件要你做 and the Dock (kit mod 1.106, #256): first load records (no toast for the backlog); a new question one toast that opens 帶我走 on it; several in a turn one 「有 N 件」; a machine first read records; the Dock's number set only when it changes", async (M) => {
@@ -5099,9 +5102,9 @@ test("有一件要你做 and the Dock (kit mod 1.106, #256): first load records 
   // not read yet (a fresh start): neither a 0 nor anything told
   fresh(); H.badges = []; O.asksTick(cx, t(8)); assert.deepEqual([H.badges, H.notes], [[], []]);
 });
-test("有一件要你做 from kit's notice.kit-ask (kit 0.32.34, kit mod 1.106): Herdr core's doc read on each machine every 10 s; a new id the toast (its body, 帶我走 on its ask); a machine with the doc no longer by ids; told once whichever saw it first", async (M) => {
+test("有一件要你做 from kit's notice.kit-ask (kit 0.32.34, kit mod 1.106): Herdr core's doc read on each machine every 30 s; a new id the toast (its body, 帶我走 on its ask); a machine with the doc no longer by ids; told once whichever saw it first", async (M) => {
   fresh(); fakeKit({ api: "1.46" }); H.badges = [];
-  const O = M.office, at0 = Date.now(), t = (n) => at0 + n * 10000, doc = { srv: null, "": null };
+  const O = M.office, at0 = Date.now(), t = (n) => at0 + n * 30000, doc = { srv: null, "": null };
   H.hcAnswer = (a) => (a[0] === "doc" && a[1] === "get" && a[2] === "notice.kit-ask" ? { code: 0, stdout: JSON.stringify({ value: doc[a.includes("--on") ? a[a.indexOf("--on") + 1] : ""], version: 1 }), stderr: "" } : null);
   doc.srv = { id: "n1", title: "有一件要你做", body: "舊的", task: 7, ask: "q1" };
   H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5)]);
@@ -5109,7 +5112,7 @@ test("有一件要你做 from kit's notice.kit-ask (kit 0.32.34, kit mod 1.106):
   assert.deepEqual(H.calls.filter((c) => c.argv[0] === "hc").map((c) => c.argv.slice(1)).sort(), [["doc", "get", "notice.kit-ask", "--json"], ["doc", "get", "notice.kit-ask", "--json", "--on", "srv"]]);
   assert.deepEqual(H.notes, [], "first read: recorded");
   doc.srv = { id: "n2", title: "有一件要你做", body: "要上線 web：按同意就上", task: 7, ask: "q2" };
-  H.calls = []; O.asksTick(cx, t(0) + 5000); await settle(); assert.equal(H.calls.filter((c) => c.argv[0] === "hc").length, 0, "not again within 10 s");
+  H.calls = []; O.asksTick(cx, t(0) + 20000); await settle(); assert.equal(H.calls.filter((c) => c.argv[0] === "hc").length, 0, "not again within 30 s");
   O.asksTick(cx, t(1)); await settle();
   assert.deepEqual(H.notes.map((n) => [n.title, n.body, n.action.name]), [["有一件要你做", "要上線 web：按同意就上", "kit.guide:srv|q2"]]);
   // srv now speaks through the doc: its new question in the list is not told again, nor one told by the doc

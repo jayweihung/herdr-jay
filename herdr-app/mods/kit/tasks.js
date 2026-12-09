@@ -399,7 +399,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     // jay 12/9 #240 design (1209-1630): on you, an orange band on top with the question's buttons on it
     // kit mod 1.112: not a solid orange block, the CI panel's to-do line: 輪到你 in its color, the buttons under it
     if (youOn) cur.child(v_flex().id(`kit-task-you-${x.key}`).pb(8).gap(6).border_b(1).border_color(t.border)
-      .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.blocked).child(`輪到你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
+      .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.blocked).child(`等你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
     else if (!plain && !d.part && d.stuck) cur.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
       .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))

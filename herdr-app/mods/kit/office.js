@@ -143,10 +143,11 @@ const IDLE = 10 * 60000;   // kit mod 1.108: 首頁 back to the overview after t
 const lastOn = new Map();
 const SAID = 4000, NEXT = 20000;   // 按了之後 shows 4 s; 還有 N 件等你 › 帶我走 stays till 20 s
 const SNACK = 6000;   // kit mod 1.114: 已答：…　撤銷 at the bottom, 6 s (Material's snackbar, Gmail's undo)
-const MINE_F = [[null, "全部"], ["q", "等你答"], ["you", "輪到你"], ["reply", "回你"], ["ci", "CI"], ["stuck", "卡住"]];   // 找我的's filter
-// 等你答 (a question with choices to press) vs 輪到你 (要你做: words to type, steps, 做好了, a signature), as the phone app
-// splits them (0.0.187); each its own filter on 找我的 (kit mod 1.102)
-const isQ = (p) => p.kind === "owner" && p.choices.length > 0 && !p.say && !p.in && !p.sign && !p.steps?.length;
+// kit mod 1.116 (jay 12/10: 等你答 and 輪到你 side by side, "what's the difference?"): one 等你, each question saying what
+// it wants of him (askKind); "you" is an old saved filter, read as "q"
+const MINE_F = [[null, "全部"], ["q", "等你"], ["reply", "回你"], ["ci", "CI"], ["stuck", "卡住"]];   // 找我的's filter
+// what a question wants of him, on its row: a signature, something to do (steps, words to type, 做好了), or a pick
+export const askKind = (p) => (p.sign ? "要簽章" : p.steps?.length || p.say || p.in || !(p.choices?.length) ? "要你做" : "選一個");
 // the task list's groups (畫面 2-2), in this order (kit mod 1.102): 等你 (kit's stuck_you, or a question), 卡住 (the
 // supervisor's patrol found it), 還在討論 (a meeting open), 在做, 等審查, 在驗證, 新的沒人接
 const GROUPS = [["you", "等你"], ["stuck", "卡住"], ["meet", "還在討論"], ["doing", "在做"], ["review", "等審查"], ["verify", "在驗證"], ["new", "新的沒人接"]];
@@ -990,7 +991,7 @@ export class Office extends Agents {
     const hk = `${p.host ?? ""}|${key}`, picked = this.pick?.key === hk, cs = picked ? this.askChoices(p) : [], armed = picked ? this.pick.armed : null;
     const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
-    const sub = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where].filter(Boolean).join(" · ");
+    const sub = [askKind(p), task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where].filter(Boolean).join(" · ");
     const typed = this.typeRow(t, S, hk);
     const row = v_flex().id(`kit-office-ask-${p.kind}-${key}`).px(14).py(10).gap(4).flex_none().border_b(1).border_color(t.border)
       .when(picked, (el) => el.bg(t.selected).border_l(2).border_color(t.accent))
@@ -1199,10 +1200,10 @@ export class Office extends Agents {
   // kit mod 1.103 (#251): 首頁 answers without leaving it: the 3 oldest 等你答 (卡住上線 first, as 找我的 groups them),
   // their buttons as 找我的's (askRow), 還有 N 題 › to 找我的's 等你答
   oldAsks(t, S, D, box) {
-    const q = guideOrder(D.asks.filter(isQ), D.now);
+    const q = guideOrder(D.asks, D.now);
     if (!q.length) return;
-    box.child(this.section(t, S, "最久的題目", null, q.length > 3 ? h_flex().id("kit-office-home-asks-more").text_size(S.small).text_color(t.accent).cursor_pointer()
-      .on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f: "q" })).child(`還有 ${q.length - 3} 題 ›`) : null));
+    box.child(this.section(t, S, "等你最久的", null, q.length > 3 ? h_flex().id("kit-office-home-asks-more").text_size(S.small).text_color(t.accent).cursor_pointer()
+      .on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f: "q" })).child(`還有 ${q.length - 3} 件 ›`) : null));
     for (const p of q.slice(0, 3)) box.child(this.askRow(t, S, D, p));
   }
   // 首頁's 卡住 and CI 紅 (kit mod 1.114): 3 of kit office mine's (an older kit's 卡住: patrol's), 還有 N › to 找我的's
@@ -1217,7 +1218,7 @@ export class Office extends Agents {
   // 找我的 (#171): one list of what is yours: the questions (their buttons, a box to type your own, the keyboard), 看就好,
   // the agents kit restarts, then kit office mine's 回你, CI 紅, 卡住 (one a card; 清掉 kept by kit); a filter on top
   minePage(t, S, D, v) {
-    const box = v_flex().pb(16), f = MINE_F.some(([k]) => k === v.f) ? v.f : null, show = (k) => f == null || f === k;
+    const vf = v.f === "you" ? "q" : v.f, box = v_flex().pb(16), f = MINE_F.some(([k]) => k === vf) ? vf : null, show = (k) => f == null || f === k;
     if (this.waitPage(t, S, D, box)) return box;
     // kit mod 1.106 (#256): one at a time, the most urgent first
     // kit mod 1.109: just answered here: 答好了 and its next step in its place (one 帶我走, not two)
@@ -1228,8 +1229,8 @@ export class Office extends Agents {
       .children(MINE_F.map(([k, label]) => chip(t, S, `kit-mine-f-${k ?? "all"}`, label, { on: f === k, click: () => goView({ v: "mine", f: k }) }))));
     let any = false;
     this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
-    if (show("q") || show("you")) {
-      const mine = D.asks.filter((p) => f == null || (f === "q") === isQ(p)).sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
+    if (show("q")) {
+      const mine = D.asks.slice().sort((a, b) => (b.since ?? D.now) - (a.since ?? D.now));
       const age = (p) => D.now - (p.since ?? D.now);
       const calm = mine.filter((p) => !p.blocking);   // 卡住上線 (kit pending add --blocking) first, the rest by age
       const groups = [["卡住上線", mine.filter((p) => p.blocking)], ["24 小時內", calm.filter((p) => age(p) <= DAY)], ["3 天內", calm.filter((p) => age(p) > DAY && age(p) <= 3 * DAY)], ["更早", calm.filter((p) => age(p) > 3 * DAY)]];
@@ -1258,7 +1259,7 @@ export class Office extends Agents {
       for (const i of l) box.child(this.mineRow(t, S, D, i, color));
     }
     if (!any) box.child(this.quiet(t, S, f == null ? "沒有找你的" : "這類沒有"));
-    if (show("q") || show("you")) this.doneBox(t, S, D, box);
+    if (show("q")) this.doneBox(t, S, D, box);
     return box;
   }
   // a row of kit office mine: its words, its card · who · how many more · when; a click opens its card (kept here: this
@@ -1290,16 +1291,15 @@ export class Office extends Agents {
   // office mine's red; none without it); a dot on the ones that want you, the detail on hover; a click goes to them on
   // 找我的, each its own filter (kit mod 1.102) (ids kit-office-tile-*: what presses them)
   tiles(t, S, D) {
-    const q = D.asks.filter(isQ), u = D.asks.filter((p) => !isQ(p));
-    const oldest = (l) => Math.min(...l.map((p) => p.since ?? Infinity)), c = D.mine?.counts, over = u.filter((p) => p.since && D.now - p.since > DAY).length;
+    const q = D.asks;
+    const oldest = (l) => Math.min(...l.map((p) => p.since ?? Infinity)), c = D.mine?.counts, over = q.filter((p) => p.since && D.now - p.since > DAY).length;
     const sN = c ? c.stuck.n : D.stuck.length, sCard = c ? c.stuck.card : D.stuck[0]?.id ?? null, sAt = c ? c.stuck.oldest : D.stuck[0]?.since ?? null;
     // kit mod 1.106 (#256): 等你答 / 輪到你 with some open 帶我走 on the first of them (看清單 there goes to this list)
-    const first = (l) => guideOrder(l, D.now)[0], lead = { q: q.length ? first(q) : null, you: u.length ? first(u) : null };
+    const first = (l) => guideOrder(l, D.now)[0], lead = { q: q.length ? first(q) : null };
     const pill = (id, name, n, dot, sub, f) => chip(t, S, id, name, { n, dot, click: () => (lead[f] ? openGuide(askKey(lead[f]), f) : goView({ v: "mine", f })) }).tooltip(sub || name);
     const qAt = oldest(q);
     const row = h_flex().id("kit-office-tiles").flex_none().flex_wrap().px(10).py(6).gap(6).items_center().border_b(1).border_color(t.border)
-      .child(pill("kit-office-tile-ask", "等你答", q.length, q.length ? t.blocked : null, Number.isFinite(qAt) ? `最久 ${agoText(qAt, D.now)}` : "", "q"))
-      .child(pill("kit-office-tile-turn", "輪到你", u.length, u.length ? t.working : null, u.length ? (over ? `逾期 ${over}` : "沒有逾期") : "", "you"))
+      .child(pill("kit-office-tile-ask", "等你", q.length, q.length ? t.blocked : null, [Number.isFinite(qAt) ? `最久 ${agoText(qAt, D.now)}` : "", over ? `超過一天 ${over}` : ""].filter(Boolean).join(" · "), "q"))
       .child(pill("kit-office-tile-stuck", "卡住", sN, sN ? t.ansi5 : null, sCard ? `最久 #${sCard}${sAt ? ` · ${agoText(sAt, D.now)}` : ""}` : "", "stuck"));
     if (c) row.child(pill("kit-office-tile-ci", c.red.n ? `CI 紅 ${c.red.n}` : "CI 全綠", null, c.red.n ? t.ansi1 : t.done, c.red.n ? c.red.step ?? "" : "一天內沒有紅的", "ci"));
     return row;

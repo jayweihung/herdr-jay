@@ -16,6 +16,7 @@
 //   office-say       ⌘K's dialog: one line handed to the supervisor (kit office say)                        office.js
 //   office           a page of 辦公室 in its own tab (props.page: home, tasks, channel, role); the task card on the right  office.js
 //   office-nav       辦公室's left column (in place of the sidebar's lists): 首頁, 任務, 頻道, 角色           office.js
+//   guide            帶我走: the questions waiting for you, one at a time as a big card, in a dialog            office.js
 //   office-toggle    an older kit's 格子｜辦公室 switch: draws nothing (the layout drops it when the mod loads)  office.js
 // Older names still work: panel = repo, toggle = repo-toggle, pane = agent. A copy without a role but with a pane
 // (Herdr gives a pane header { pane, terminal }) is a header; without either, the repository. Any other role: a card
@@ -28,13 +29,14 @@ import { AgentPopup } from "./agent.js";
 import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
-import { OfficeSay, Office, OfficeNav, OfficeToggle, officeKeys, oneScreen } from "./office.js";
+import { OfficeSay, Office, OfficeNav, OfficeToggle, Guide, officeKeys, oneScreen } from "./office.js";
 import { fs } from "./common.js";
 import { TaskPart } from "./tasks.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
 Object.assign(PARTS, { task: TaskPart, newtask: TaskPart });   // a task card in a window; 開成任務's dialog (tasks.js, from header.js)
 Object.assign(PARTS, { "office-say": OfficeSay, office: Office, "office-nav": OfficeNav, "office-toggle": OfficeToggle });   // ⌘K's dialog, 辦公室's pages, its left column, the old switch (office.js)
+PARTS.guide = Guide;   // 帶我走: the questions for you one at a time (office.js, kit mod 1.106)
 const OLD_NAMES = { panel: "repo", toggle: "repo-toggle", pane: "agent" };
 const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k);
 // the part a copy is: its role (or what an older name means now), "unknown" for a role this mod doesn't have

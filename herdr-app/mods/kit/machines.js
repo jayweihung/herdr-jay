@@ -181,6 +181,7 @@ export function pendingOf(list) {
     sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
     say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true, pages: pagesOf(p.pages),
     steps: stepsOf(p.steps), check: str(p.check, 200), check_result: checkOf(p.check_result),   // #198
+    then: str(p.then, 300),   // kit 0.32.34 (kit mod 1.106, #256): what happens once answered (帶我走 says 按了之後：…); older: none
   })).filter((p) => p.what || p.name);
 }
 // the pages a question or a card points to (kit e410398, #180: kit pending add --page, a card's pages, or 說明頁 <name> in

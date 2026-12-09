@@ -39,7 +39,7 @@ import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
 import { whoOf, answerPending } from "./agents.js";
-import { openSay } from "./office.js";
+import { openSay, asksTick } from "./office.js";
 
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
 const STALE = 300000, LOAD_TTL = 90000;   // look again after 5 minutes (a kit change or ⟳ asks at once); a load longer than this is taken as lost
@@ -346,6 +346,7 @@ export class Header {
     cx.timer.every(1500, (cx) => this.tick(cx));
     this.tick(cx);
     cx.timer.every(60000, (cx) => unsentTick(cx));   // 有改動還沒送出 (repo.js): asks kit at most every 5 minutes
+    cx.timer.every(3000, (cx) => asksTick(cx));   // 有一件要你做 and the Dock's number (office.js, kit mod 1.106): one header a turn
   }
 
   async close(_cx) {

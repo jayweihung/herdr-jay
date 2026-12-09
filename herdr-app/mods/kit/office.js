@@ -5,8 +5,8 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings } from "herdr";
-import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow, answeringNow } from "./common.js";
+import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
+import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow, answeringNow, askKey } from "./common.js";
 import { sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
@@ -29,6 +29,7 @@ export function officeKeys(cx) {
       try { c = await nextCommand(); } catch { return; }   // this copy closed
       try {
         if (c === "office") openSay();   // (an older keys.json's kit.office-window, ⌘⇧O: nothing now)
+        else if (c === "guide" || c.startsWith("guide:")) openGuide(c.slice(6) || null);   // 帶我走, from the toast (kit mod 1.106)
       } catch { /* one that failed must not end the keys for good */ }
       cx.notify();
     }
@@ -730,42 +731,49 @@ export class Office extends Agents {
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const sub = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where].filter(Boolean).join(" · ");
     const typed = this.typeRow(t, S, hk);
-    const go = (label, id, on) => btn(t, S.small, id, label, { roomy: true, kind: "outline", on });
-    // #198 steps and kit's check: running, ok (one green line, the steps folded) or fail (red, why, 再檢查一次)
-    const steps = p.steps?.length ? p.steps : null, ck = p.check_result, done = ck?.state === "ok";
-    const again = (p.choices ?? []).find((c) => c === "做好了") ?? p.choices?.[0] ?? null;
-    const acts = answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
-      : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
-      : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
-      : who ? go("打開那格", `kit-office-cell-${key}`, () => focusCell(who)) : null;
-    return v_flex().id(`kit-office-ask-${p.kind}-${key}`).px(S.pad).py(10).gap(4).flex_none().border_b(1).border_color(T(t, 0.06))
+    const row = v_flex().id(`kit-office-ask-${p.kind}-${key}`).px(S.pad).py(10).gap(4).flex_none().border_b(1).border_color(T(t, 0.06))
       .when(picked, (el) => el.bg(T(t, 0.05)).border_l(2).border_color(t.accent))
       // a click on the row (not its buttons, which keep their click) puts the keyboard here, on this question
       .on_mouse_down("left", (_e, cx) => { this.pick = { key: hk, armed: null }; try { this.keys?.focus(); } catch {} cx.notify(); })
       .child(h_flex().gap(8).items_start()
         .child(div().pt(7).flex_none().child(dotEl(p.blocking ? t.ansi1 : fresh ? t.blocked : t.dim)))
-        .child(div().flex_1().min_w(0).text_size(S.body).line_height(1.45).child(p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p)))
+        .child(div().flex_1().min_w(0).text_size(S.body).line_height(1.45).child(askWords(p)))
         .child(div().flex_none().text_size(S.small).text_color(t.dim).child(p.since ? agoText(p.since, D.now) : "")))
       .when(Boolean(sub), (el) => el.child(h_flex().id(`kit-office-ask-sub-${key}`).pl(16).text_size(S.small).text_color(t.muted)
         .when(Boolean(task), (r) => r.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(task, cx)))
-        .child(div().truncate().child(sub))))
+        .child(div().truncate().child(sub))));
+    return this.askParts(t, S, p, key, who, row, 16)
+      .when(Boolean(typed) && !p.steps?.length, (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
+      .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));
+  }
+  // what goes under a question's words, 找我的's row and 帶我走's card alike (kit mod 1.106): #198 its steps and kit's
+  // check (running, ok: one green line, the steps folded; fail: red, why, 再檢查一次), the words to type, its pages,
+  // 按了之後 (kit 0.32.34's then), and its buttons; pl: how far in. away(): a button that goes elsewhere (帶我走 closes)
+  askParts(t, S, p, key, who, el, pl) {
+    const steps = p.steps?.length ? p.steps : null, ck = p.check_result, done = ck?.state === "ok";
+    const again = (p.choices ?? []).find((c) => c === "做好了") ?? p.choices?.[0] ?? null;
+    const go = (label, id, on) => btn(t, S.small, id, label, { roomy: true, kind: "outline", on: (cx) => { on(cx); this.away?.(); } });
+    const acts = answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
+      : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
+      : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
+      : who ? go("打開那格", `kit-office-cell-${key}`, () => focusCell(who)) : null;
+    return el
       // kit api 1.55: the words to type, and where (a permission only you can give)
       // #171 行動 16: a 複製 beside it (jay couldn't copy a long sudo line to paste in a terminal)
-      .when(Boolean(steps) && !done, (el) => el.child(this.stepsBox(t, S, p, key)))
-      .when(Boolean(ck), (el) => el.child(this.checkLine(t, S, p, key, again)))
-      .when(Boolean(p.say) && !steps, (el) => el.child(h_flex().pl(16).gap(8).items_start()
+      .when(Boolean(steps) && !done, (e) => e.child(this.stepsBox(t, S, p, key, pl)))
+      .when(Boolean(ck), (e) => e.child(this.checkLine(t, S, p, key, again, pl)))
+      .when(Boolean(p.say) && !steps, (e) => e.child(h_flex().pl(pl).gap(8).items_start()
         .child(div().flex_1().min_w(0).text_size(S.small).text_color(t.accent).child(`${p.in ? `到 ${p.in} ` : ""}打：${p.say}`))
         .child(btn(t, S.small, `kit-office-say-copy-${key}`, "複製", { tiny: true, kind: "outline", on: (cx) => copyOn(p.say)({}, cx) }))))
       // #180: the page it points to (a design draft, a 說明頁), one press away
-      .when(p.pages?.length > 0, (el) => el.child(div().pl(16).pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null))))
-      .when(Boolean(acts) && !ck, (el) => el.child(div().pl(16).pt(4).child(acts)))
-      .when(Boolean(typed) && !steps, (el) => el.child(div().pl(16).pt(4).on_mouse_down("left", stop).child(typed)))
-      .when(Boolean(hint), (el) => el.child(div().pl(16).pt(2).text_size(S.small).text_color(armed ? t.accent : t.dim).child(hint)));
+      .when(p.pages?.length > 0, (e) => e.child(div().pl(pl).pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null))))
+      .when(Boolean(p.then), (e) => e.child(div().id(`kit-office-then-${key}`).pl(pl).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`)))
+      .when(Boolean(acts) && !ck, (e) => e.child(div().pl(pl).pt(4).child(acts)));
   }
   // #198 the steps of a 要你做: a number each, its words; a long command is a 複製指令 button and one grey line, a page an
   // 打開 button (pagesRow)
-  stepsBox(t, S, p, key) {
-    const box = v_flex().id(`kit-office-steps-${key}`).pl(16).pt(4).gap(8).on_mouse_down("left", stop);
+  stepsBox(t, S, p, key, pl = 16) {
+    const box = v_flex().id(`kit-office-steps-${key}`).pl(pl).pt(4).gap(8).on_mouse_down("left", stop);
     p.steps.forEach((s, i) => box.child(h_flex().gap(10).items_start()
       .child(div().size(20).flex_none().rounded(10).border_1().border_color(T(t, 0.24)).flex().items_center().justify_center()
         .font_family(mono()).text_size(S.meta).text_color(t.muted).child(String(i + 1)))
@@ -778,9 +786,9 @@ export class Office extends Agents {
     return box;
   }
   // kit's check after 做好了: 檢查中…（what it checks）; ✓ the check (when), green; ✗ why, red, and 再檢查一次 (做好了 again)
-  checkLine(t, S, p, key, again) {
+  checkLine(t, S, p, key, again, pl = 16) {
     const ck = p.check_result, at = ck.at ? new Date(ck.at) : null, hm = at ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : null;
-    const line = h_flex().id(`kit-office-check-${key}`).pl(16).pt(4).gap(8).items_center().text_size(S.small);
+    const line = h_flex().id(`kit-office-check-${key}`).pl(pl).pt(4).gap(8).items_center().text_size(S.small);
     if (ck.state === "running") return line.child(moving() ? spin(10, t.working) : dotEl(t.working)).child(div().text_color(t.muted).child(`檢查中…${p.check ? `（${p.check}）` : ""}`));
     if (ck.state === "ok") return line.child(div().text_color(t.done).child(`✓ ${p.check ?? "檢查過了"}${hm ? `（${hm}）` : ""}`));
     return line.child(div().flex_1().min_w(0).text_color(t.ansi1).child(`✗ ${ck.why ?? "檢查沒過"}`))
@@ -918,7 +926,7 @@ export class Office extends Agents {
   // kit mod 1.103 (#251): 首頁 answers without leaving it: the 3 oldest 等你答 (卡住上線 first, as 找我的 groups them),
   // their buttons as 找我的's (askRow), 還有 N 題 › to 找我的's 等你答
   oldAsks(t, S, D, box) {
-    const q = D.asks.filter(isQ).sort((a, b) => Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (a.since ?? D.now) - (b.since ?? D.now));
+    const q = guideOrder(D.asks.filter(isQ), D.now);
     if (!q.length) return;
     box.child(this.section(t, S, "最久的題目", null, q.length > 3 ? h_flex().id("kit-office-home-asks-more").text_size(S.small).text_color(t.accent).cursor_pointer()
       .on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f: "q" })).child(`還有 ${q.length - 3} 題 ›`) : null));
@@ -929,6 +937,8 @@ export class Office extends Agents {
   minePage(t, S, D, v) {
     const box = v_flex().pb(16), f = MINE_F.some(([k]) => k === v.f) ? v.f : null, show = (k) => f == null || f === k;
     if (!D.d?.at) return box.child(div().px(S.pad).py(24).child(waiting(t, S.body, "讀取各台的任務和等你的題目…")));
+    // kit mod 1.106 (#256): one at a time, the most urgent first
+    if (D.asks.length) box.child(h_flex().px(S.pad).pt(12).child(btn(t, S.body, "kit-office-guide", `帶我走（${D.asks.length}）`, { roomy: true, kind: "primary", on: () => openGuide() })));
     box.child(h_flex().px(S.pad).pt(12).gap(8).flex_wrap().items_center().children(MINE_F.map(([k, label]) => {
       const on = f === k;
       return h_flex().id(`kit-mine-f-${k ?? "all"}`).h(28).px(12).flex_none().items_center().rounded(8).border_1().border_color(on ? T(t, 0.32) : T(t, 0.16))
@@ -1007,8 +1017,10 @@ export class Office extends Agents {
     const q = D.asks.filter(isQ), u = D.asks.filter((p) => !isQ(p));
     const oldest = (l) => Math.min(...l.map((p) => p.since ?? Infinity)), c = D.mine?.counts, over = u.filter((p) => p.since && D.now - p.since > DAY).length;
     const sN = c ? c.stuck.n : D.stuck.length, sCard = c ? c.stuck.card : D.stuck[0]?.id ?? null, sAt = c ? c.stuck.oldest : D.stuck[0]?.since ?? null;
+    // kit mod 1.106 (#256): 等你答 / 輪到你 with some open 帶我走 on the first of them (看清單 there goes to this list)
+    const first = (l) => guideOrder(l, D.now)[0], lead = { q: q.length ? first(q) : null, you: u.length ? first(u) : null };
     const tile = (id, name, n, hot, sub, f) => v_flex().id(id).flex_1().min_w(0).px(12).py(10).gap(4).cursor_pointer().hover((s) => s.bg(T(t, 0.04)))
-      .on_mouse_down("left", stop).on_click(() => goView({ v: "mine", f }))
+      .on_mouse_down("left", stop).on_click(() => (lead[f] ? openGuide(askKey(lead[f]), f) : goView({ v: "mine", f })))
       .child(div().text_size(S.small).text_color(t.muted).child(name))
       .child(div().font_family(mono()).text_size(S.num).font_semibold().text_color(hot ?? t.foreground).child(String(n)))
       .child(div().truncate().text_size(S.small).text_color(t.dim).child(sub));
@@ -1337,4 +1349,144 @@ export class Office extends Agents {
     }
     return box.child(div().flex_1()).child(div().text_size(S.small).text_color(t.dim).child("只整理，不能替你按同意"));
   }
+}
+
+// ---------- 帶我走 (kit mod 1.106, #256 站長: agents ended on a bare 「還在等你：1. … 2. …」, he didn't know what each was,
+// where to press, what happened after): one question at a time as a big card in a dialog (role "guide"): its words, its
+// card and where it came from, the steps / copy / page buttons 找我的 has, 按了之後 (kit 0.32.34's then), the answer
+// buttons (answerPending, each question's own 送出中…; a --sign one asks the fingerprint as before). Answered: gone from
+// the list at once (common.js ANSWERED), so the next one shows by itself; 都做完了 and it closes itself 2 s later.
+// Order: 卡住上線 (blocking) first, then the oldest. Opened from 找我的's 帶我走（N）, 首頁's 等你答 / 輪到你, and the toast.
+export const GUIDE = "kit.guide.go";   // { key, f, at }: the question to show (askKey; null: the first), f: the list 看清單 opens
+const guided = { id: null, live: 0 };   // the open dialog's overlay id (module code is shared by copies): one at a time; live: its last step (one closed without close() doesn't block the next)
+export const askWords = (p) => (p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p));
+export const guideOrder = (asks, now = Date.now()) => [...asks].sort((a, b) => Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (a.since ?? now) - (b.since ?? now));
+// g: { cur, prev, seen } kept by the dialog. -> { p: the question shown (null: none left), n, total }. The one shown
+// stays while it waits; gone (answered here or anywhere): the one after it in the order before; n counts the gone ones
+// as done, so 第 2 題／共 5 題 goes on after an answer and a question that comes meanwhile adds to the total
+export function guideStep(g, asks, now = Date.now()) {
+  const list = guideOrder(asks, now), keys = list.map(askKey);
+  for (const k of keys) if (!g.seen.includes(k)) g.seen.push(k);
+  let i = keys.indexOf(g.cur);
+  if (i < 0 && g.cur != null) { const k = g.prev.slice(g.prev.indexOf(g.cur) + 1).find((x) => keys.includes(x)); i = k ? keys.indexOf(k) : 0; }
+  i = Math.max(0, i);
+  g.cur = keys[i] ?? null; g.prev = keys;
+  const done = g.seen.filter((k) => !keys.includes(k)).length;
+  return { p: list[i] ?? null, n: done + i + 1, total: done + list.length, left: list.length };
+}
+// 跳過，下一題: the next in the order, after the last the first again
+export function guideSkip(g) { const i = g.prev.indexOf(g.cur); g.cur = g.prev.length ? g.prev[(i + 1) % g.prev.length] : null; }
+export function openGuide(key = null, f = null) {
+  setShared(GUIDE, { key, f, at: Date.now() });
+  if (guided.id && Date.now() - guided.live < 3000) return;   // open: it jumps there (its step reads GUIDE)
+  guided.live = Date.now();
+  guided.id = openOverlay({ kind: "dialog", mod: "kit", props: { role: "guide" }, width: 560, height: 520 });
+}
+export class Guide extends Office {
+  init(_p, cx) {
+    this.overlay = props()?.overlay ?? null; guided.id = this.overlay;
+    this.g = { cur: null, prev: [], seen: [] }; this.goAt = 0; this.now = null; this.doneAt = null; this.f = null;
+    this.step(cx);
+    cx.timer.every(400, (cx) => this.step(cx));
+  }
+  async close() { if (guided.id === this.overlay) guided.id = null; }
+  // read on the timer (and after a press), not while drawing: the question shown, its place, a jump a toast asked for
+  step(cx) {
+    const D = officeData(), go = shared(GUIDE);
+    if (guided.id === this.overlay) guided.live = Date.now();
+    if (go?.at && go.at !== this.goAt) { this.goAt = go.at; this.f = go.f ?? null; if (go.key) this.g.cur = go.key; }
+    if (!D.d?.at) return;
+    this.now = guideStep(this.g, D.asks, D.now);
+    if (this.now.p) this.doneAt = null;
+    else if (!this.doneAt) { this.doneAt = Date.now(); cx.timer.after(2000, () => { if (this.doneAt && !this.now?.p) this.shut(); }); }
+    cx.notify();
+  }
+  shut() { if (this.overlay) closeOverlay(this.overlay); }
+  away() { this.shut(); }   // 到 Kit 簽, 打開那格: you go there, the dialog goes
+  skip(cx) { guideSkip(this.g); this.step(cx); }
+  list() { goView({ v: "mine", ...(this.f ? { f: this.f } : {}) }); this.shut(); }
+  render() {
+    const t = theme(), z = fs(), S = sizes(z), D = officeData(), s = this.now, msg = shared(AGENTS_MSG);
+    const root = v_flex().id("kit-guide").size_full().p(20).gap(12).bg(t.popover).text_size(S.body).text_color(t.foreground)
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.shut(); cx.stop_propagation(); } });
+    const link = (id, label, on) => div().id(id).flex_none().text_size(S.small).text_color(t.accent).cursor_pointer().hover((x) => x.text_color(t.foreground))
+      .on_mouse_down("left", stop).on_click((_e, cx) => on(cx)).child(label);
+    root.child(h_flex().gap(12).items_center()
+      .child(div().flex_1().text_size(S.small).text_color(t.muted).child(s?.p ? `第 ${s.n} 題／共 ${s.total} 題` : "帶我走"))
+      .child(link("kit-guide-list", "看清單", () => this.list())));
+    if (!s) return root.child(waiting(t, S.body, "讀取等你的題目…"));
+    if (!s.p) return root.child(v_flex().flex_1().items_center().justify_center().gap(6)
+      .child(div().text_size(S.num).font_semibold().text_color(t.done).child("都做完了"))
+      .child(div().text_size(S.small).text_color(t.muted).child("沒有要你做的了，這個視窗會自己關掉")));
+    const p = s.p, key = p.id ?? p.name, who = askerOf(p);
+    const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
+    const from = [task ? `#${task.id} ${task.title}` : null, who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    const card = v_flex().id(`kit-guide-card-${key}`).gap(8).p(16).rounded(10).bg(T(t, 0.05)).border_1().border_color(p.blocking ? t.ansi1 : T(t, 0.12))
+      .when(p.blocking, (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child("卡住上線：先做這件")))
+      .child(div().text_size(S.title).font_semibold().line_height(1.4).child(askWords(p)))
+      .when(Boolean(from), (el) => el.child(div().text_size(S.small).text_color(t.muted).child(from)));
+    root.child(v_flex().id("kit-guide-body").flex_1().min_h(0).overflow_y_scrollbar().child(this.askParts(t, S, p, key, who, card, 0)));
+    if (["回答", "收回"].includes(msg?.label) && msg.ok === false) root.child(this.message(t, z, msg));
+    return root.when(s.left > 1, (el) => el.child(h_flex().justify_end()
+      .child(btn(t, S.small, "kit-guide-skip", "跳過，下一題", { small: true, kind: "text", on: (cx) => this.skip(cx) }))));
+  }
+}
+
+// 有一件要你做 and the Dock's number (kit mod 1.106, #256), from any pane header's timer, one copy a turn (ASKS.at):
+// the number of questions waiting for you on the Dock (set only when it changes); a toast once per new question, whose
+// click opens 帶我走 on it. kit 0.32.34 writes Herdr core's notice.kit-ask on its machine when a question is added (the
+// phone pushes from the same doc): read every 10 s, a new id there is the toast. A machine whose doc never had one (an
+// older kit) falls back to the questions' ids: one not seen before. A machine's first read only records (no toast for
+// what already waited); several new in one turn: one toast 「有 N 件要你做」.
+export const ASKS = "kit.asks.v1";   // { at, hosts, seen, told, badge, docs: { host: last id }, docAt, asking }
+export const ASK_DOC = "notice.kit-ask";
+const ASK_EVERY = 3000, DOC_EVERY = 10000, KEEP = 500;
+const short80 = (x) => { const s = String(x ?? "").replace(/\s+/g, " ").trim(); return s.length > 80 ? `${s.slice(0, 79)}…` : s; };
+const upTo = (l) => l.slice(-KEEP);
+// -> { state, tell: [{ key, body }] } from the questions (and the rows' hosts) now, without kit's doc
+export function asksStep(old, rows, asks) {
+  const hosts = (rows ?? []).filter((r) => r.state === "ok").map((r) => (r.here ? "" : r.machine ?? "")), had = new Set(old?.hosts ?? []);
+  const viaDoc = new Set(Object.entries(old?.docs ?? {}).filter(([, id]) => id).map(([h]) => h)), seen = new Set(old?.seen ?? []), told = new Set(old?.told ?? []);
+  const tell = asks.filter((p) => had.has(p.host ?? "") && !viaDoc.has(p.host ?? "") && !seen.has(askKey(p)) && !told.has(askKey(p)))
+    .map((p) => ({ key: askKey(p), body: askWords(p) }));
+  return { state: { ...(old ?? {}), hosts: [...new Set([...had, ...hosts])], seen: upTo([...new Set([...seen, ...asks.map(askKey)])]), told: upTo([...told, ...tell.map((x) => x.key)]) }, tell };
+}
+// -> { state, tell } from kit's docs read now ({ host: value; undefined: not read }): a new id on a machine read before
+export function docStep(old, got) {
+  const docs = { ...(old?.docs ?? {}) }, told = new Set(old?.told ?? []), tell = [];
+  for (const [h, v] of Object.entries(got)) {
+    if (v === undefined) continue;
+    const id = v && typeof v.id === "string" ? v.id : null, key = v && typeof v.ask === "string" ? `${h}|${v.ask}` : null;
+    if (h in docs && id && id !== docs[h] && !(key && told.has(key))) tell.push({ key, body: v.body ?? v.title ?? "" });
+    docs[h] = id ?? (h in docs ? docs[h] : null);
+  }
+  return { state: { ...(old ?? {}), docs, told: upTo([...told, ...tell.map((x) => x.key).filter(Boolean)]) }, tell };
+}
+function tellAsks(tell) {
+  if (!tell.length) return;
+  const one = tell.length === 1;
+  // shortcut: the question rides in the command's name (Herdr hands mods only the name); a Herdr that refuses it opens 帶我走 on the first
+  notify({ title: one ? "有一件要你做" : `有 ${tell.length} 件要你做`, body: short80(one ? tell[0].body : `最急的：${tell[0].body}`), level: "warning", timeout: 20000,
+    action: { name: one && tell[0].key ? `kit.guide:${tell[0].key}` : "kit.guide" } });
+}
+export function asksTick(cx, now = Date.now()) {
+  const old = shared(ASKS) ?? {}, d = machinesData();
+  if (now - (old.at ?? 0) < ASK_EVERY - 300 || !d?.at) return;   // not read yet: no 0 on the Dock, no backlog as new
+  const asks = pendingRows(d.rows).filter((p) => !p.fyi), { state, tell } = asksStep(old, d.rows, asks);
+  const badge = asks.length ? String(asks.length) : "";
+  if (badge !== old.badge) setBadge(badge || null);
+  setShared(ASKS, { ...state, at: now, badge });
+  tellAsks(tell);
+  if (now - (old.docAt ?? 0) < DOC_EVERY || (old.asking && now - old.asking < 15000)) return;
+  const hosts = state.hosts;
+  setShared(ASKS, { ...shared(ASKS), docAt: now, asking: now });
+  cx.spawn(async () => {
+    const got = {};
+    await Promise.all(hosts.map(async (h) => {
+      try { const r = await hc(["doc", "get", ASK_DOC, "--json", ...(h ? ["--on", h] : [])]); got[h] = r.code === 0 ? JSON.parse(r.stdout).value ?? null : undefined; } catch { got[h] = undefined; }
+    }));
+    const r = docStep(shared(ASKS), got);
+    setShared(ASKS, { ...r.state, asking: 0 });
+    tellAsks(r.tell);
+  });
 }

@@ -89,6 +89,7 @@ globalThis.__stubs = {
   },
   appHome: () => H.appHome ?? "/Users/amy/.config/herdr-app",
   openOverlay: (o) => { H.overlays.push(o); return "o1"; }, closeOverlay: (id) => { H.closed.push(id); }, notify: (n) => H.notes.push(n),
+  setBadge: (b) => { (H.badges ??= []).push(b); return null; },   // the Dock's number, each call (kit mod 1.106)
   // the keys (keys.json kit.<command>) a test gives in H.commands; none left: the loop ends, as when its copy closes
   nextCommand: async () => { if (H.commands?.length) return H.commands.shift(); throw new Error("no command"); },
   panes: () => H.panes, spaces: () => H.spaces, machines: () => H.machines, agents: () => H.agents ?? [], terminals: () => H.terminals ?? [], focused: () => H.focused ?? null,
@@ -2396,8 +2397,12 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.ok(!out.includes("up 要上嗎") && out.includes("這台的 #5"), "filtered to 卡住");
   H.clicks["kit-mine-f-all"]({}, cx); out = render(wm);
   // kit mod 1.102 (as the phone app): 等你答 opens the questions with choices, 輪到你 the 要你做 (a signature, words to type)
-  render(w); H.clicks["kit-office-tile-ask"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "q" });
-  H.clicks["kit-office-tile-turn"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "you" });
+  // kit mod 1.106 (#256): with some waiting, the tile opens 帶我走 on the first of its kind; 看清單 there goes to that list
+  render(w); H.overlays = []; H.clicks["kit-office-tile-ask"]({}, cx);
+  assert.deepEqual(H.overlays.map((o) => [o.props.role, o.kind]), [["guide", "dialog"]]); assert.equal(H.store["kit.guide.go"].f, "q");
+  { const g = view(M, { role: "guide", overlay: "o1" }); render(g); H.clicks["kit-guide-list"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "q" }); await g.close(cx); }
+  render(w); H.overlays = []; H.clicks["kit-office-tile-turn"]({}, cx); assert.equal(H.overlays.length, 1); assert.equal(H.store["kit.guide.go"].f, "you");
+  { const g = view(M, { role: "guide", overlay: "o1" }); render(g); H.clicks["kit-guide-list"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "you" }); await g.close(cx); }
   { const o = render(wm); assert.ok(o.includes("lib 有 1 個新 commit") && !o.includes("up 要上嗎"), "輪到你: the 要你做 only");
     H.clicks["kit-mine-f-q"]({}, cx); const o2 = render(wm); assert.ok(o2.includes("up 要上嗎") && !o2.includes("lib 有 1 個新 commit"), "等你答: the questions only"); }
   H.clicks["kit-mine-f-all"]({}, cx); out = render(wm);
@@ -5010,6 +5015,116 @@ test("卡片視窗 (kit mod 1.105, #253): the card's own window (from a pane hea
   assert.match(render(w), /第二版/, "a failed read again keeps it");
 });
 
+// ---------- kit mod 1.106 (#256): 帶我走, 有一件要你做, the Dock's number ----------
+const guideRows = (M, pending, more = []) => ({ done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [
+  { key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending, tasks: M.machines.tasksOf([{ id: 7, title: "上線 web", channel: "herdr", state: "doing", agents: [], tabs: [], since: 1, at: 1, private: false, acts: [{ k: 1, text: "a" }] }]) },
+  { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }, ...more] });
+const gq = (id, mins, extra = {}) => ({ kind: "owner", id, what: `要你同意：題${id}`, since: Date.now() - mins * 60000, machine: "srv", choices: ["好", "不要"], ...extra });
+test("帶我走 order (kit mod 1.106): 卡住上線 first, then the oldest; an answered one gone: the one after it, 第 n 題 goes on; 跳過 goes round", ({ office: O }) => {
+  const now = Date.now(), at = (m) => now - m * 60000;
+  const a = { host: "srv", id: "a", since: at(5) }, b = { host: "srv", id: "b", since: at(50) }, c = { host: "srv", id: "c", since: at(1), blocking: true }, d = { host: null, id: "d", since: at(500) };
+  assert.deepEqual(O.guideOrder([a, b, c, d], now).map((p) => p.id), ["c", "d", "b", "a"]);
+  const g = { cur: null, prev: [], seen: [] };
+  let s = O.guideStep(g, [a, b, c, d], now); assert.deepEqual([s.p.id, s.n, s.total, s.left], ["c", 1, 4, 4]);
+  O.guideSkip(g); s = O.guideStep(g, [a, b, c, d], now); assert.deepEqual([s.p.id, s.n, s.total], ["d", 2, 4], "跳過: the next");
+  s = O.guideStep(g, [a, b, c], now); assert.deepEqual([s.p.id, s.n, s.total], ["b", 3, 4], "d answered: the one after it, counted done (c skipped stays ahead)");
+  s = O.guideStep(g, [a, c], now); assert.deepEqual([s.p.id, s.n, s.total], ["a", 4, 4]);
+  O.guideSkip(g); s = O.guideStep(g, [a, c], now); assert.deepEqual([s.p.id, s.n], ["c", 3], "after the last: the first again");
+  s = O.guideStep(g, [a], now); assert.deepEqual([s.p.id, s.n, s.total, s.left], ["a", 4, 4, 1], "the last one, wherever it was");
+  s = O.guideStep(g, [], now); assert.deepEqual([s.p, s.total, s.left], [null, 4, 0]);
+});
+test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and where; 按了之後 only with kit's then; an answer goes on to the next by itself; 都做完了, closed 2 s later; 找我的 has 帶我走（N）", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const base = H.answer, ran = [];
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "pending" && a[1] === "answer") { ran.push([a[2], a.at(-1)]); return { code: 0, stdout: JSON.stringify({ id: a[2], answer: a.at(-1), sent: true }), stderr: "" }; }
+    return base(argv, on);
+  };
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5, { then: "web 上線，網址寄給你", task: 7 }), gq("q2", 50), gq("q3", 1, { blocking: true, steps: [{ text: "打開設定頁" }], choices: ["做好了"] })]);
+  // 找我的: 帶我走（3） on top opens it on the first
+  const wm = view(M, { role: "office", page: "mine" }); await settle();
+  assert.match(render(wm), /帶我走（3）/); H.overlays = []; H.clicks["kit-office-guide"]({}, cx);
+  assert.deepEqual(H.overlays.map((o) => [o.props.role, o.kind, o.width, o.height]), [["guide", "dialog", 560, 520]]);
+  H.clicks["kit-office-guide"]({}, cx); assert.equal(H.overlays.length, 1, "one at a time");
+  const g = view(M, { role: "guide", overlay: "o1" }); await settle();
+  let out = render(g);
+  assert.match(out, /第 1 題／共 3 題/); assert.match(out, /卡住上線：先做這件\n題q3/); assert.match(out, /打開設定頁/);
+  assert.doesNotMatch(out, /按了之後/, "no then: no line"); assert.ok(H.clicks["kit-guide-skip"], "跳過，下一題");
+  H.clicks["kit-graph-answer-q3-0"]({}, cx); await settle(); await tick();
+  out = render(g);
+  assert.deepEqual(ran, [["q3", "做好了"]]); assert.match(out, /第 2 題／共 3 題/); assert.match(out, /題q2/);
+  H.clicks["kit-guide-skip"]({}, cx); out = render(g);
+  assert.match(out, /第 3 題／共 3 題\n看清單\n題q1\n#7 上線 web · srv/); assert.match(out, /按了之後：web 上線，網址寄給你/, "kit 0.32.34's then");
+  H.clicks["kit-graph-answer-q1-1"]({}, cx); await settle(); await tick();
+  assert.match(render(g), /題q2/, "round to the skipped one");
+  H.clicks["kit-graph-answer-q2-0"]({}, cx); await settle(); await tick();
+  out = render(g); assert.match(out, /都做完了/); assert.ok(!H.clicks["kit-guide-skip"]);
+  assert.deepEqual(H.closed, []); for (const f of H.afters.splice(0)) f(cx);
+  assert.deepEqual(H.closed, ["o1"], "closed 2 s later");
+  await g.close(cx);
+  // the toast's command opens it on that question; the open one jumps there
+  H.overlays = []; H.commands = ["guide:srv|q9"]; view(M, { role: "agents-toggle" }); await settle();
+  assert.equal(H.overlays.at(-1)?.props.role, "guide"); assert.equal(H.store["kit.guide.go"].key, "srv|q9");
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q8", 50), gq("q9", 5)]);
+  const g2 = view(M, { role: "guide", overlay: "o1" }); await settle();
+  assert.match(render(g2), /第 2 題／共 2 題\n看清單\n題q9/, "on q9, not the oldest");
+  H.commands = ["guide"]; view(M, { role: "agents-toggle" }); await settle(); await tick();
+  assert.equal(H.overlays.filter((o) => o.props.role === "guide").length, 1, "open: not twice"); assert.match(render(g2), /題q9/, "no question named: stays");
+  await g2.close(cx);
+});
+test("有一件要你做 and the Dock (kit mod 1.106, #256): first load records (no toast for the backlog); a new question one toast that opens 帶我走 on it; several in a turn one 「有 N 件」; a machine first read records; the Dock's number set only when it changes", async (M) => {
+  fresh(); fakeKit({ api: "1.46" }); H.badges = [];
+  const O = M.office, at0 = Date.now(), t = (n) => at0 + n * 10000;
+  H.hcAnswer = (a) => (a[0] === "doc" ? { code: 0, stdout: JSON.stringify({ value: null, version: 0 }), stderr: "" } : null);
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5), gq("q2", 50)]);
+  O.asksTick(cx, t(0)); await settle();
+  assert.deepEqual(H.notes, [], "the backlog: no toast"); assert.deepEqual(H.badges, ["2"]);
+  O.asksTick(cx, t(0) + 1000); assert.deepEqual(H.badges, ["2"], "too soon: nothing");
+  O.asksTick(cx, t(1)); await settle(); assert.deepEqual(H.notes, []); assert.deepEqual(H.badges, ["2"], "same number: not set again");
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5), gq("q2", 50), gq("q3", 0, { what: `要你同意：${"很長的一句".repeat(30)}` })]);
+  O.asksTick(cx, t(2)); await settle();
+  assert.equal(H.notes.length, 1); assert.equal(H.notes[0].title, "有一件要你做"); assert.ok(H.notes[0].body.length <= 80 && H.notes[0].body.startsWith("很長的一句"));
+  assert.deepEqual(H.notes[0].action, { name: "kit.guide:srv|q3" }); assert.deepEqual(H.badges, ["2", "3"]);
+  O.asksTick(cx, t(3)); await settle(); assert.equal(H.notes.length, 1, "once per question");
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5), gq("q4", 0), gq("q5", 0)]);
+  O.asksTick(cx, t(4)); await settle();
+  assert.equal(H.notes.length, 2); assert.equal(H.notes[1].title, "有 2 件要你做"); assert.deepEqual(H.notes[1].action, { name: "kit.guide" });
+  // a machine read for the first time: what waits there is recorded, not told
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5), gq("q4", 0), gq("q5", 0)], [{ key: "m:box", machine: "box", state: "ok", api: "1.46", hasStatus: true, pending: [gq("b1", 9, { machine: "box" })], tasks: [] }]);
+  O.asksTick(cx, t(5)); await settle(); assert.equal(H.notes.length, 2); assert.deepEqual(H.badges.at(-1), "4");
+  // none left: the Dock cleared once
+  H.store["kit.machines.v1"] = guideRows(M, []); O.asksTick(cx, t(6)); O.asksTick(cx, t(7)); await settle();
+  assert.deepEqual(H.badges.slice(-2), ["4", null]);
+  // not read yet (a fresh start): neither a 0 nor anything told
+  fresh(); H.badges = []; O.asksTick(cx, t(8)); assert.deepEqual([H.badges, H.notes], [[], []]);
+});
+test("有一件要你做 from kit's notice.kit-ask (kit 0.32.34, kit mod 1.106): Herdr core's doc read on each machine every 10 s; a new id the toast (its body, 帶我走 on its ask); a machine with the doc no longer by ids; told once whichever saw it first", async (M) => {
+  fresh(); fakeKit({ api: "1.46" }); H.badges = [];
+  const O = M.office, at0 = Date.now(), t = (n) => at0 + n * 10000, doc = { srv: null, "": null };
+  H.hcAnswer = (a) => (a[0] === "doc" && a[1] === "get" && a[2] === "notice.kit-ask" ? { code: 0, stdout: JSON.stringify({ value: doc[a.includes("--on") ? a[a.indexOf("--on") + 1] : ""], version: 1 }), stderr: "" } : null);
+  doc.srv = { id: "n1", title: "有一件要你做", body: "舊的", task: 7, ask: "q1" };
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5)]);
+  O.asksTick(cx, t(0)); await settle();
+  assert.deepEqual(H.calls.filter((c) => c.argv[0] === "hc").map((c) => c.argv.slice(1)).sort(), [["doc", "get", "notice.kit-ask", "--json"], ["doc", "get", "notice.kit-ask", "--json", "--on", "srv"]]);
+  assert.deepEqual(H.notes, [], "first read: recorded");
+  doc.srv = { id: "n2", title: "有一件要你做", body: "要上線 web：按同意就上", task: 7, ask: "q2" };
+  H.calls = []; O.asksTick(cx, t(0) + 5000); await settle(); assert.equal(H.calls.filter((c) => c.argv[0] === "hc").length, 0, "not again within 10 s");
+  O.asksTick(cx, t(1)); await settle();
+  assert.deepEqual(H.notes.map((n) => [n.title, n.body, n.action.name]), [["有一件要你做", "要上線 web：按同意就上", "kit.guide:srv|q2"]]);
+  // srv now speaks through the doc: its new question in the list is not told again, nor one told by the doc
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5), gq("q2", 0), gq("q3", 0)]);
+  O.asksTick(cx, t(2)); await settle(); assert.equal(H.notes.length, 1);
+  // this computer (no doc yet: an older kit): by ids; then its doc names the same question: not twice
+  H.store["kit.machines.v1"].rows[1].pending = [{ kind: "owner", id: "h1", what: "要你同意：本機", since: Date.now(), choices: ["好"] }];
+  O.asksTick(cx, t(3)); await settle(); assert.equal(H.notes.length, 2); assert.deepEqual(H.notes[1].action, { name: "kit.guide:|h1" });
+  doc[""] = { id: "n9", title: "有一件要你做", body: "本機", ask: "h1" };
+  O.asksTick(cx, t(4)); await settle(); assert.equal(H.notes.length, 2, "told once");
+  // a machine whose hc can't read docs (an older core): ids, as before
+  H.hcAnswer = () => ({ code: 1, stdout: "", stderr: "unknown command doc" });
+  O.asksTick(cx, t(5)); await settle(); assert.equal(H.notes.length, 2);
+});
+
 // ---------- an agent in a space (place.js, agents.js): kit open in a new tab there (kit 0.17.0 there) ----------
 const AGENTS = { kit: "0.5.0", tools: ["claude", "codex"], available: {}, agents: [{ name: "reviewer", description: "看 PR", rules: [], skills: [], mcp: [], source: "team", path: "/s/agents/reviewer.md" }] };
 const OPEN_ARGV = (agent = "reviewer", tool = "claude") => ["kit", "open", tool, "--agent", agent, "--tab-env", "HC_TERMINAL_ID", ...(tool === "codex" ? ["--", "--no-daemon"] : [])];
@@ -5616,10 +5731,10 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
-    { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3] }, { kind: "sign" }, "x"] }).pending;
+    { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你" }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

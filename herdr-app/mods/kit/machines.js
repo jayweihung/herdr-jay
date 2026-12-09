@@ -306,9 +306,18 @@ export function nowText(n, now = Date.now()) {
   if (!n || n.state === "done") return null;
   const who = n.who ? `${n.who} · ` : "", hm = (t) => { const d = new Date(t), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
   if (n.state === "idle") return { text: `${who}還沒動${n.since ? ` · ${agoText(n.since, now)}派的` : ""}`, tone: "idle" };
+  const q = quietOf(n, now);
+  if (q) return { text: `${who}${q} 小時沒動靜`, tone: "stale" };
   if (n.state === "doing") return { text: `${who}在做${(n.last?.at ?? n.since) ? ` · ${agoText(n.last?.at ?? n.since, now)}${n.last ? "回報" : "開始"}` : ""}`, tone: "doing" };
   const after = /^after:(.+)$/.exec(n.wait ?? "");
   return { text: `${who}${after ? `等 ${after[1].replace(/,/g, "、")} 先做完` : "在等"}${n.next ? ` · ${hm(n.next)} 叫醒` : ""}`, tone: "waiting" };
+}
+// kit mod 1.101 (#250 jay: 正在做，然後呢？): an act kit says is in the doing, its last move (its last word, else when
+// it started) more than 2 hours ago: how many hours it has been quiet; else 0
+const QUIET = 2 * 3600000;
+export function quietOf(n, now = Date.now()) {
+  const at = n?.state === "doing" ? n.last?.at ?? n.since : null;
+  return at && now - at > QUIET ? Math.floor((now - at) / 3600000) : 0;
 }
 // an act's line on its card (#171 盤點 #10): nowText with its wait folded in (t16q · 等時間 20:00, not 在等 · 20:00 叫醒 and 等時間
 // 20:00 on two lines), and said: the last word only when someone said it (kit records a wait set as its key, time:1796731247)
@@ -332,13 +341,14 @@ export function actStepsOf(acts, stuck = null, stuckYou = false, now = Date.now(
   return [...acts].sort((a, b) => a.k - b.k).map((a) => {
     const w = a.wait, n = a.now, after = /^after:(.+)$/.exec(n?.wait ?? ""), run = w?.kind === "ci" && !w.met && ["running", "queued"].includes(w.progress?.result);
     const tone = a.done ? "done" : a.k === you ? "you" : w?.met && /^(fail|failed|error)$/.test(w.met.result) ? "bad" : run ? "ci"
-      : n?.state === "doing" ? "doing" : n?.state === "idle" ? "idle" : "wait";
+      : quietOf(n, now) ? "stale" : n?.state === "doing" ? "doing" : n?.state === "idle" ? "idle" : "wait";
     const what = tone !== "wait" ? "" : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? `等 ${w.kind}`) : n ? "在等" : "";
-    return { k: a.k, tone, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
+    return { k: a.k, tone, quiet: tone === "stale" ? quietOf(n, now) : 0, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
   });
 }
 // a step's few words under its dot: 做完, 跑 12 分 (CI), 等你, 沒過, 在做, 還沒動, what it waits on
 export function stepText(s, now = Date.now()) {
+  if (s.tone === "stale") return `${s.quiet} 小時沒動靜`;
   if (s.tone === "ci") return `${s.queued ? "排隊" : "跑"} ${s.since ? Math.max(0, Math.floor((now - s.since) / 60000)) : 0} 分`;
   return { done: "做完", you: "等你", bad: "沒過", doing: "在做", idle: "還沒動" }[s.tone] ?? s.what;
 }
@@ -351,8 +361,22 @@ export function pillOf(x) {
   if (steps.some((s) => s.tone === "bad")) return { text: "沒過", tone: "bad" };
   if (steps.some((s) => s.tone === "ci")) return { text: "● 等 CI", tone: "run" };
   if (steps.some((s) => s.tone === "doing")) return { text: "在做", tone: "run" };
-  const w = steps.find((s) => s.tone === "idle" || (s.tone === "wait" && s.what));   // an older kit (no now, no wait): its state's words
-  return w ? { text: w.tone === "idle" ? "還沒動" : w.what || "在等", tone: "wait" } : { text: null, tone: x.state === "doing" ? "run" : "wait" };
+  const w = steps.find((s) => s.tone === "idle" || s.tone === "stale" || (s.tone === "wait" && s.what));   // an older kit (no now, no wait): its state's words
+  return w ? { text: w.tone === "idle" ? "還沒動" : w.tone === "stale" ? stepText(w) : w.what || "在等", tone: "wait" } : { text: null, tone: x.state === "doing" ? "run" : "wait" };
+}
+// kit mod 1.101 (#250 然後呢): the card's next move in one line: the first act not done whose after are done and that
+// isn't waiting (now doing or idle; an older kit: no wait, or met) -> 接著：#k who words; all left wait: 在等：what the
+// first one with a wait waits for; all done: 都做完了，等收卡; no acts: null
+export function nextOf(acts, now = Date.now()) {
+  acts = [...(acts ?? [])].sort((a, b) => a.k - b.k);
+  const left = acts.filter((a) => !a.done), open = (a) => a.after.filter((n) => acts.some((b) => b.k === n && !b.done));
+  if (!left.length) return acts.length ? { text: "都做完了，等收卡", wait: false } : null;
+  const go = left.find((a) => !open(a).length && (a.now ? ["doing", "idle"].includes(a.now.state) : !a.wait || a.wait.met));
+  if (go) { const who = go.now?.who ?? go.agent, cs = [...go.text];
+    return { text: `接著：#${go.k}${who ? ` ${who}` : ""} ${cs.length > 30 ? `${cs.slice(0, 30).join("")}…` : go.text}`, wait: false }; }
+  const w = left.find((a) => a.wait && !a.wait.met) ?? left[0];
+  const what = w.wait && !w.wait.met ? waitText(w.wait, now).text.split(" · ")[0].replace(/^等\s*/, "") : open(w).length ? `#${open(w).join("、#")} 先做完` : `#${w.k}`;
+  return { text: `在等：${what}`, wait: true };
 }
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []

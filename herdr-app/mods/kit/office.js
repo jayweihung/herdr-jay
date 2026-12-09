@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, tint, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow } from "./common.js";
-import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, gridName, nameOfficePanes } from "./tasks.js";
+import { sayOffice, channelShow, channelSay, cardView, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, openPage, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -1206,6 +1206,8 @@ export class Office extends Agents {
     const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
     const acts = shown.data?.acts ?? x.acts ?? [], done = acts.filter((a) => a.done).length;
     const live = acts.length ? cellsOf(x, D).filter((c) => D.ags.find((g) => g.address === c.address)?.status === "working") : [];
+    const back = pageTab(this.kind);   // kit mod 1.101 (#250): a cell shown from here comes back to this page, the card open
+
     return v_flex().id("kit-office-card-col").h_full().bg(t.surface)
       .when(main, (el) => el.flex_1().min_w(0)).when(!main, (el) => el.w(440).flex_none().border_l(1).border_color(T(t, 0.08)))
       .child(h_flex().flex_none().min_h(56).px(S.pad).py(10).gap(8).items_start().border_b(1).border_color(T(t, 0.08))
@@ -1221,13 +1223,13 @@ export class Office extends Agents {
           .when(acts.length > 0, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
             .child(div().flex_1().h(4).rounded(2).overflow_hidden().bg(T(t, 0.08)).child(div().h_full().rounded(2).bg(t.done).w(`${Math.round((done / acts.length) * 100)}%`)))
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${acts.length} 做完`))
-            .children(live.map((c) => div().id(`kit-office-card-live-${c.address}`).flex_none().tooltip(`${c.name} 正在做`).child(faceEl(t, S, c.name, true)))))))
+            .children(live.map((c) => div().id(`kit-office-card-live-${c.address}`).flex_none().tooltip(`${c.name} 正在做`).cursor_pointer().on_mouse_down("left", stop).on_click(() => jumpTo(c.address, x, back)).child(faceEl(t, S, c.name, true)))))))
         .child(h_flex().id("kit-office-card-close").size(32).flex_none().items_center().justify_center().rounded(8).cursor_pointer()
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(T(t, 0.06)).text_color(t.foreground)).tooltip("關掉（Esc）")
           .on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("×")))
       .child(div().id("kit-office-card").flex_1().min_h(0).overflow_y_scrollbar()
         .child(cardView(t, z, x, shown, this.taskInput(), (y, cx) => this.sayTask(y, cx), D.now,
-          { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => focusCell(addr), plain: true })));
+          { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back })));
   }
 
   // 主管早報 (畫面 1-1's right): kit keeps no report the supervisor wrote yet, so this says what the counts above don't:

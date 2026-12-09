@@ -36,7 +36,7 @@ import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry } from "./relaunch.js";
 import { tabTick } from "./place.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
-import { paneTask, openTask, askText, STATES, toOffice } from "./tasks.js";
+import { paneTask, openTask, askText, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
 import { whoOf, answerPending } from "./agents.js";
 import { openSay } from "./office.js";
@@ -654,6 +654,8 @@ export class Header {
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
     const pt = p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
     const addr = agent ? agentOf(p)?.address ?? p.terminal : null;
+    // kit mod 1.101 (#250): came here from a card's 誰在做 (tasks.js jumpTo): the way back, for half an hour
+    const jb = shared(JUMP), back = p.terminal && jb && Date.now() - jb.at < 30 * 60000 && (jb.to === p.terminal || jb.to === agentOf(p)?.address) ? jb : null;
     const asks = addr ? pendingRows(machinesData()?.rows).filter((q) => answerable(q) && whoOf(q) === addr) : [];
     const m = shared(AGENTS_MSG), said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
     const asking = asks.length > 0 || Boolean(said);
@@ -678,6 +680,9 @@ export class Header {
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name))
       .child(asking ? this.askBar(t, p, asks, said) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
+      .when(Boolean(back), (el) => el.child(h_flex().id(`kit-back-${pane}`).flex_none().h(22).px(6).items_center().rounded(6).bg(t.accent)
+        .text_size(11).font_semibold().text_color(t.background).cursor_pointer().on_mouse_down("left", stop).tooltip("回到剛才開著的那張卡")
+        .on_click((_e, cx) => { cx.stop_propagation(); backToCard(); cx.notify(); }).child(`‹ 回到 #${back.id}`)))
       .when(Boolean(pt?.task), (el) => el.child(this.taskChip(t, p, pt)))
       .when(agent, (el) => el.child(this.newTaskButton(t, p, name)))
       .when(agent && !rl && Boolean(shared(reloadKey(p.terminal))), (el) => el.child(div().flex_none().text_color(t.dim)

@@ -2979,6 +2979,65 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   H.widths = null;
   await w.close(cx);
 });
+test("正在做，然後呢 (kit mod 1.101, #250): a working cell says what it does and a click shows its terminal, 回到 #N brings the card back; an act quiet for 2 hours greys out; 接著 on top", async (M) => {
+  const { actsOf, nowOf, nowText, actStepsOf, stepText, nextOf, tasksOf, flowOf } = M.machines;
+  const MIN = 60000, HOUR = 60 * MIN, now = Date.now();
+  // 3. 在做 with no move for more than 2 hours: grey 「N 小時沒動靜」 (the node, the act's line, the list's pill)
+  assert.deepEqual(nowText(nowOf({ state: "doing", who: "t2", since: now - 5 * HOUR, last: { at: now - 3 * HOUR, who: "t2", text: "x" } }), now), { text: "t2 · 3 小時沒動靜", tone: "stale" });
+  assert.equal(nowText(nowOf({ state: "doing", who: "t2", since: now - 5 * HOUR, last: { at: now - HOUR, who: "t2", text: "x" } }), now).tone, "doing", "a word an hour ago: still 在做");
+  const acts = actsOf([
+    { k: 1, text: "做完的", done: true },
+    { k: 2, text: "改字大小", agent: "t2", now: { state: "doing", who: "t2", since: now - 4 * HOUR } },
+    { k: 3, text: "等 CI", after: [2], wait: { kind: "ci", key: "abc1234", since: now }, now: { state: "waiting", who: "t2", wait: "ci:abc1234" } }]);
+  const steps = actStepsOf(acts, null, false, now);
+  assert.deepEqual([steps[1].tone, stepText(steps[1], now)], ["stale", "4 小時沒動靜"]);
+  assert.deepEqual(tasksOf([{ id: 9, state: "doing", agents: [], tabs: [], acts: [{ k: 1, done: false, now: { state: "doing", since: Math.floor((now - 3 * HOUR) / 1000) } }] }])[0].pill.tone, "wait", "the pill grey, not 在做's yellow");
+  // 4. 接著 / 在等 / 都做完了
+  assert.deepEqual(nextOf(acts, now), { text: "接著：#2 t2 改字大小", wait: false }, "the first not done, its after done, not waiting");
+  const waits = actsOf([{ k: 1, text: "a", after: [], wait: { kind: "ci", key: "abc1234", since: now } }, { k: 2, text: "b", after: [1] }]);
+  assert.deepEqual(nextOf(waits, now), { text: "在等：CI abc1234", wait: true }, "all left wait: what for");
+  assert.equal(nextOf(actsOf([{ k: 1, text: "a", done: true }]), now).text, "都做完了，等收卡");
+  assert.equal(nextOf([], now), null);
+  // 1. the card: 接著 on top; a working cell's line (Herdr's status line, else its last word on the card)
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const thread = [M.machines.lineOf({ at: now - 30 * MIN, kind: "reply", tab: "t2", agent: "dev", text: "在改 sizes()，等一下推 ci" })];
+  const data = { meets: [], thread, acts, steps, flow: flowOf(acts, steps), next: nextOf(acts, now), said: M.tasks.saidBy(thread, acts) };
+  const x = { key: "h#9", id: 9, tabs: ["t2", "t7"], host: "home", agents: ["dev"], last: { at: now - 2 * MIN } };
+  const card = () => { H.strings = []; H.clicks = {}; H.colors = {}; H.ids = []; M.tasks.cardView(t, 14, x, { data }, {}, () => {}, now, { back: "tabC" }); return H.strings.join("\n"); };
+  H.agents = [{ address: "home/t2", status: "working" }]; H.terminals = [{ address: "home/t2", report: { msg: "跑 tests/kit/run.js" } }];
+  let out = card();
+  assert.match(out, /^接著：#2 t2 改字大小\n/, "接著 first");
+  assert.match(out, /t2 正在做 · 2 分鐘前\nt2：跑 tests\/kit\/run\.js/, "what it does now: Herdr's status line");
+  assert.equal(H.colors["kit-task-node-h#9-2"].border_color, "#dim", "quiet for 4 hours: grey, not yellow"); assert.match(out, /#2\nt2\n改字大小\n4 小時沒動靜/);
+  H.terminals = [];
+  assert.match(card(), /t2：在改 sizes\(\)，等一下推 ci/, "no status line: its last word on this card");
+  // 2. a click on its face or its line shows its terminal; the card stays open (kit.office.open untouched) and where it was kept
+  H.store["kit.office.open"] = { host: "home", id: 9 }; H.runs = [];
+  H.clicks["kit-task-doing-h#9-t2"]({}, cx);
+  assert.deepEqual(H.runs, [["pane.focus", { terminal: "home/t2" }]], "the line: that cell's terminal");
+  card(); H.clicks["kit-task-who-h#9-t2"]({}, cx);
+  assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "home/t2" }], "the face too");
+  assert.deepEqual(H.store["kit.office.open"], { host: "home", id: 9 }, "the open card kept");
+  assert.equal(H.store["kit.task.jump"].id, 9); assert.equal(H.store["kit.task.jump"].tab, "tabC"); assert.equal(H.store["kit.task.jump"].to, "home/t2");
+  H.runs = []; card(); H.clicks["kit-task-who-h#9-t7"]({}, cx);
+  assert.deepEqual([H.runs, H.clipboard.at(-1)], [[], "home/t7"], "not in Herdr's list (another machine not joined): its address copied");
+  // 回到 #9 on that terminal's header; a click: the page's tab again, the chip gone
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab1" }, { id: "tabC" }] }];
+  H.store["kit.task.jump"] = { to: "t2", host: "home", id: 9, tab: "tabC", at: Date.now() };
+  H.panes = [{ pane: "p2", terminal: "t2", tab: "tab1", cwd: "/p", status: "working", program: { agent: false, name: "zsh" } }];
+  const head = view(M, { role: "header", pane: "p2", terminal: "t2" });
+  assert.match(render(head), /‹ 回到 #9/);
+  H.runs = []; H.clicks["kit-back-p2"]({}, cx);
+  assert.deepEqual(H.runs, [["tab.select", { id: "tabC" }]], "back to the page the card is open on");
+  assert.equal(H.store["kit.task.jump"], null); assert.doesNotMatch(render(head), /回到 #/);
+  // that tab closed since: 首頁 with the card open
+  H.store["kit.task.jump"] = { to: "t2", host: "home", id: 9, tab: "gone", at: Date.now() }; H.store["kit.office.open"] = null;
+  H.layout = { id: "root", children: [{ id: "b", content: { tab: 0 } }] }; H.runs = [];
+  M.tasks.backToCard();
+  assert.deepEqual([H.store["kit.office.open"].host, H.store["kit.office.open"].id], ["home", 9], "the card asked for again");
+  assert.ok(H.runs.some(([n]) => n === "tab.new" || n === "tab.select"), "首頁 shown");
+  H.agents = null; H.terminals = null;
+});
 test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
   const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });

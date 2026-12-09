@@ -326,13 +326,13 @@ export function reloadTick(now = Date.now()) {
   }
 }
 
-// One header runs the ticks for every pane (reload, relaunch, tabs, space menu): the one that holds kit.header.lead, kept
-// fresh each tick; gone 5 s (its pane closed, Herdr asleep there): the next header to tick takes it
-const LEAD = "kit.header.lead";
+// One header runs the ticks for every pane (reload, relaunch, tabs, space menu): the one that holds the lead, kept fresh
+// each tick; gone 5 s (its pane closed, Herdr asleep there): the next header to tick takes it. kit mod 1.113: held in
+// the module (every header copy shares it), not shared state: writing kit.header.lead every 2 s made every mod draw again
+export const lead = { pane: null, at: 0 };
 export function leads(pane, now) {
-  const l = shared(LEAD);
-  if (l && l.pane !== pane && now - (l.at ?? 0) <= 5000) return false;
-  if (!l || l.pane !== pane || now - (l.at ?? 0) >= 2000) setShared(LEAD, { pane, at: now });
+  if (lead.pane && lead.pane !== pane && now - lead.at <= 5000 && now >= lead.at) return false;
+  lead.pane = pane; lead.at = now;
   return true;
 }
 export class Header {
@@ -342,7 +342,7 @@ export class Header {
     if (this.role === "context") return this.initContext(cx);
     this.hovered = false;
     // leftovers of older versions
-    for (const k of ["kit.data.v1", "kit.target", "kit.agent.data.v1"]) if (shared(k) != null) setShared(k, null);
+    for (const k of ["kit.data.v1", "kit.target", "kit.agent.data.v1", "kit.header.lead"]) if (shared(k) != null) setShared(k, null);
     cx.timer.every(1500, (cx) => this.tick(cx));
     this.tick(cx);
     cx.timer.every(60000, (cx) => unsentTick(cx));   // 有改動還沒送出 (repo.js): asks kit at most every 5 minutes

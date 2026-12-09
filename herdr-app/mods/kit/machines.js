@@ -13,7 +13,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, hc, appHome, readTextFile, shared, setShared, notify, agents } from "herdr";
-import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey } from "./common.js";
+import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey, apiAtLeast } from "./common.js";
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 import { nameOf } from "./names.js";
 
@@ -605,13 +605,16 @@ async function mineNow() {
 }
 // one machine (null: this computer), the way the mod always runs kit there
 export async function askKit(machine) {
+  // kit mod 1.113: this computer's patrol and 找我的 asked with kit status, not after it, once its kit is known to have them
+  const early = !machine && apiAtLeast(null, 31), patrol = () => kit(["office", "patrol", "--json"], ASK_TTL);
+  const ahead = early ? [patrol(), apiAtLeast(null, 60) ? mineNow() : null] : null;
   const r = await kit(["status", "--json"], ASK_TTL, machine);
   if (r.missing || r.timedOut) return { state: "down", why: clean(r.err) };
   const j = kitJson(r, "kit status --json"), s = j.data ? readStatus(j.data) : null;
   // this computer's kit api 1.31: what its office's patrol finds stuck (a read: kit office patrol without --nudge)
   const stuck = s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0
-    ? stuckOf(kitJson(await kit(["office", "patrol", "--json"], ASK_TTL), "kit office patrol").data?.stuck) : null;
-  const mine = s && !machine && apiCmp(apiOf(s.api), [1, 60]) >= 0 ? await mineNow() : null;
+    ? stuckOf(kitJson(await (ahead?.[0] ?? patrol()), "kit office patrol").data?.stuck) : null;
+  const mine = s && !machine && apiCmp(apiOf(s.api), [1, 60]) >= 0 ? await (ahead?.[1] ?? mineNow()) : null;
   if (s) noteHold(machine, j.data.hold);   // (offerRelaunch: none inside office.conf hold=)
   if (s && j.data.relaunch) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto)
   if (s) return { state: "ok", ...s, stuck, mine, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
@@ -636,21 +639,29 @@ async function askReport(row) {
 // line (kit note) is read every 15 s, so its card's color keeps up with its words. One at a time across every copy.
 export const PEND_HERE = 5000, PEND_EVERY = 15000;
 const SLACK = 500;   // the 5-second timer that asks may run a little early
-let pendBusy = false;
+let pendBusy = false, pendAgain = null;
+// kit mod 1.113: when pending was last asked, kept here for the MACHINES value it was asked on (writing the 500 KB value
+// only to note the time made every mod draw again and every reader copy it, every 5 s); a newer value carries its own
+let pendMark = { d: null, at: 0, hereAt: 0 }, pendSig = { d: null, sigs: {} };
+const pendTimes = (d) => (pendMark.d === d ? pendMark : { d, at: d.pendAt ?? 0, hereAt: d.pendHereAt ?? 0 });
 // -> "all", "here" (this computer only) or null (not yet)
 export function pendingDue() {
   const d = machinesData();
   if (!(d?.rows && d.done) || pendBusy || machinesLoading()) return null;
-  const now = Date.now(), all = Math.max(d.pendAt ?? 0, d.at ?? 0);
+  const m = pendTimes(d), now = Date.now(), all = Math.max(m.at, d.at ?? 0);
   if (now - all >= PEND_EVERY - SLACK) return "all";
-  return now - Math.max(d.pendHereAt ?? 0, all) >= PEND_HERE - SLACK ? "here" : null;
+  return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
+const PEND_KEYS = { pending: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [] };
+const pendPart = (s) => Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none]));
+// asked while a read runs (an answer, a line said): once more when it ends, not dropped
 export function refreshPending(cx, which = "all") {
   const d = machinesData();
-  if (!d?.rows || pendBusy) return;
+  if (!d?.rows) return;
+  if (pendBusy) { pendAgain = pendAgain === "all" || which === "all" ? "all" : "here"; return; }
   pendBusy = true;
-  const at = Date.now();
-  writeShared(MACHINES, { ...d, pendHereAt: at, ...(which === "all" ? { pendAt: at } : {}) });
+  const at = Date.now(), was = pendTimes(d);
+  pendMark = { d, at: which === "all" ? at : was.at, hereAt: at };
   const seq = d.seq;
   cx.spawn(async (cx) => {
     try {
@@ -658,13 +669,24 @@ export function refreshPending(cx, which = "all") {
       await Promise.all(d.rows.filter((r) => r.state === "ok" && r.hasStatus && (which === "all" || r.here)).map(async (row) => {
         try {
           const s = row.reported ? await askReport(row) : await askKit(row.machine);
-          if (s.state === "ok" && s.hasStatus) got[row.key] = { pending: s.pending ?? [], tasks: s.tasks ?? null, office: s.office ?? null, stuck: s.stuck ?? null, mine: s.mine ?? null, channels: s.channels ?? null, relaunch: s.relaunch ?? [], compact: s.compact ?? [] };
+          if (s.state === "ok" && s.hasStatus) got[row.key] = pendPart(s);
         } catch {}
       }));
       const now = machinesData();
       if (now?.seq !== seq || !Object.keys(got).length) return;   // a full load started meanwhile: it has newer
-      writeShared(MACHINES, { ...now, rows: (now.rows ?? []).map((r) => (r.key in got ? { ...r, ...got[r.key] } : r)) });
-    } finally { pendBusy = false; cx.notify(); }
+      // kit mod 1.113: the same as shown (quiet times): nothing written, nothing drawn again. What this wrote last is kept
+      // as text for the value it became (one JSON.stringify of the new read, not two)
+      const rows = now.rows ?? [], sigs = Object.fromEntries(Object.entries(got).map(([k, v]) => [k, JSON.stringify(v)]));
+      const was = (r) => (pendSig.d === now && r.key in pendSig.sigs ? pendSig.sigs[r.key] : JSON.stringify(pendPart(r)));
+      if (rows.every((r) => !(r.key in got) || was(r) === sigs[r.key])) { if (now !== pendMark.d) pendMark = { ...pendMark, d: now }; return; }
+      writeShared(MACHINES, { ...now, pendAt: pendMark.at, pendHereAt: pendMark.hereAt, rows: rows.map((r) => (r.key in got ? { ...r, ...got[r.key] } : r)) });
+      pendSig = { d: machinesData(), sigs: { ...(pendSig.d === now ? pendSig.sigs : {}), ...sigs } };
+      cx.notify();
+    } finally {
+      pendBusy = false;
+      const again = pendAgain; pendAgain = null;
+      if (again) refreshPending(cx, again);
+    }
   });
 }
 

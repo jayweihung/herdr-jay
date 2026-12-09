@@ -28,11 +28,11 @@ export const whoOf = (x) => x.agent ?? x.tab ?? "你";
 // kit mod 1.110: names.js's table of who is who, made again on each timer (Herdr's names now, kit's agents seen with a tab)
 export function refreshWho() {
   try {
-    const a0 = agents() ?? [], ags = [...a0, ...silentClaudes(a0, terminals(), panes(), spaces())], rows = machinesData()?.rows, pairs = [];
+    const a0 = agents() ?? [], pn = panes(), sp = spaces(), ags = [...a0, ...silentClaudes(a0, terminals(), pn, sp)], rows = machinesData()?.rows, pairs = [];
     for (const x of taskRows(rows) ?? []) if (x.agents.length === 1 && x.tabs.length === 1) pairs.push([x.agents[0], x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0]]);
     const r = (rows ?? []).find((y) => Array.isArray(y.channels) && y.channels.length);
     for (const c of r?.channels ?? []) if (c.lead && c.leadTab) pairs.push([c.lead, r.machine && !c.leadTab.includes("/") ? `${r.machine}/${c.leadTab}` : c.leadTab]);
-    setWho(whoTable(shortNames(sidebarNames(ags, panes(), spaces())), pairs));
+    setWho(whoTable(shortNames(sidebarNames(ags, pn, sp)), pairs));   // (kit mod 1.113: each of Herdr's lists once)
   } catch {}
 }
 
@@ -630,6 +630,11 @@ export const officeTab = () => officeTabs()[0]?.id ?? null;
 export function pageTab(kind) {
   const tb = officeTabs()[0];
   return tb && pageNow(pageName(tb.name)) === kind ? tb.id : null;
+}
+// the page the Kit tab shows while it is the tab shown; null: another tab is (kit mod 1.113: one look, not one a page)
+export function shownPage() {
+  const tb = officeTabs()[0];
+  return tb?.shown ? pageNow(pageName(tb.name)) : null;
 }
 // Herdr's bar over a mod's pane shows the pane's name, which is the mod's ("kit") until renamed: an office page's pane
 // (kit, no terminal, in a tab named for a page) is named 辦公室 once; one the user renamed is left as it is

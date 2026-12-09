@@ -438,15 +438,31 @@ async function readCache(addr, kind) {
   return r?.stdout ?? null;
 }
 
-// one ask per agent at a time; key: which entry in the shared state; parse: the file's reader
-function ask(key, a, stop, kind, parse, cx) {
-  const e = (shared(key) ?? {})[a.address];
-  setShared(key, { ...(shared(key) ?? {}), [a.address]: { ...(e?.for === stop ? e : {}), for: stop, asked: Date.now(), busy: true } });
+// kit mod 1.113: when each was asked, for which stop, and whether a read runs, are kept here ("<key>|<address>" -> { for,
+// asked, busy }; module state: every copy of the mod shares it), not in the shared state: each mark there (and each read
+// that found the same) was a write, and each write draws every mod in the window again: about 3 a second with 17 agents
+// STEPS: a big one (its #rev, common.js); its at is when it was read, not shown: the same words are the same
+const BOOK = new Map(), STEP_IO = { write: writeShared, read: readShared, same: (x, y) => x.text === y.text && (x.desc ?? "") === (y.desc ?? "") };
+export const bookOf = (key, addr, e) => ({ ...(e ?? {}), ...(BOOK.get(`${key}|${addr}`) ?? {}) });
+const mark = (key, addr, v) => BOOK.set(`${key}|${addr}`, { ...(BOOK.get(`${key}|${addr}`) ?? {}), ...v });
+export const clearBook = () => BOOK.clear();
+// what was read put in the shared state only when it differs from what is there (the marks aside); fresh: read for a
+// new stop, what an older stop left goes (as before)
+const bare = (e) => JSON.stringify({ ...(e ?? {}), asked: 0, busy: false, for: 0 });
+function put(key, addr, d, { fresh = false, write = setShared, read = shared, same = (a, b) => bare(a) === bare(b) } = {}) {
+  const cur = read(key) ?? {}, next = { ...(fresh ? {} : cur[addr] ?? {}), ...(d ?? {}) };
+  if ((!d && !(fresh && addr in cur)) || (addr in cur && same(next, cur[addr]))) return false;
+  write(key, { ...cur, [addr]: { ...next, busy: false } });
+  return true;
+}
+// one ask per agent at a time; key: which entry in the shared state; e: its entry and marks now; parse: the file's reader
+function ask(key, a, e, stop, kind, parse, cx) {
+  const fresh = e?.for !== stop;
+  mark(key, a.address, { for: stop, asked: Date.now(), busy: true });
   cx.spawn(async (cx) => {
     const d = parse(await readCache(a.address, kind).catch(() => null));
-    const cur = shared(key) ?? {};
-    setShared(key, { ...cur, [a.address]: { ...(cur[a.address] ?? {}), ...(d ?? {}), for: stop, asked: Date.now(), busy: false } });
-    cx.notify();
+    mark(key, a.address, { asked: Date.now(), busy: false });
+    if (put(key, a.address, d, { fresh })) cx.notify();
   });
 }
 // the agents still there only
@@ -461,57 +477,58 @@ function prune(key, live) {
 export function saidTick(ags, terms, cx) {
   const rec = new Map((terms ?? []).map((r) => [r?.address, r])), now = Date.now();
   const live = new Set((ags ?? []).map((a) => a.address));
-  const said = prune(SAID, live), subs = prune(SUBS, live);
-  prune(BG, live);
+  const said = prune(SAID, live), subs = prune(SUBS, live), bgs = prune(BG, live);
   for (const a of ags ?? []) {
     const stop = Number(rec.get(a.address)?.status_ms) || 0;
-    const e = said[a.address];
+    const e = bookOf(SAID, a.address, said[a.address]);
     // Read while you look at it too, and once idle (done and looked at): its words say whether it asks you (問你),
     // and that stays until it answers or works again.
     // Read again every RETRY anyway: Herdr's record of another machine's agent can keep an old status_ms, so a new
     // stop there isn't seen as one (its words then stayed those of the stop before, 問你 something already answered)
     if (!ownKind(a) && (a.status === "done" || a.status === "idle") && !e?.busy && !(e && e.for === stop && now - e.asked < RETRY))
-      ask(SAID, a, stop, "said", parseSaid, cx);
-    const b = (shared(BG) ?? {})[a.address], kind = ownKind(a);
+      ask(SAID, a, e, stop, "said", parseSaid, cx);
+    const b = bookOf(BG, a.address, bgs[a.address]), kind = ownKind(a);
     // omp's background jobs come with its sub-agents (below)
-    if (kind !== "omp" && a.status === "done" && !a.focused && !b?.busy && (!b || now - b.asked >= BG_MS)) {
-      setShared(BG, { ...(shared(BG) ?? {}), [a.address]: { ...(b ?? {}), asked: now, busy: true } });
+    if (kind !== "omp" && a.status === "done" && !a.focused && !b?.busy && (!b?.asked || now - b.asked >= BG_MS)) {
+      mark(BG, a.address, { asked: now, busy: true });
       cx.spawn(async (cx) => {
         const d = await readBg(a.address, kind).catch(() => null);
-        const bg = shared(BG) ?? {}; setShared(BG, { ...bg, [a.address]: { ...(bg[a.address] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
-        cx.notify();
+        mark(BG, a.address, { asked: Date.now(), busy: false });
+        // its at is when ps ran: the same jobs, still read after this stop, are the same (busyOf)
+        if (put(BG, a.address, d, { same: (x, y) => JSON.stringify(x.jobs) === JSON.stringify(y.jobs) && (!x.jobs?.length || (y.at ?? 0) >= stop) })) cx.notify();
       });
     }
-    const s = subs[a.address];
-    if (!s?.busy && (!s || s.for !== stop || ((a.status === "working" || a.status === "done") && now - s.asked >= SUBS_MS))) {
-      if (!kind) ask(SUBS, a, stop, "subs", parseSubs, cx);
+    const s = bookOf(SUBS, a.address, subs[a.address]);
+    if (!s?.busy && (!s?.asked || s.for !== stop || ((a.status === "working" || a.status === "done") && now - s.asked >= SUBS_MS))) {
+      if (!kind) ask(SUBS, a, s, stop, "subs", parseSubs, cx);
       else {
-        setShared(SUBS, { ...(shared(SUBS) ?? {}), [a.address]: { ...(s?.for === stop ? s : {}), for: stop, asked: now, busy: true } });
+        const fresh = s?.for !== stop;
+        mark(SUBS, a.address, { for: stop, asked: now, busy: true });
         cx.spawn(async (cx) => {
           const d = await readOwn(a.address, kind).catch(() => null);
-          const cur = shared(SUBS) ?? {};
-          setShared(SUBS, { ...cur, [a.address]: { ...(cur[a.address] ?? {}), ...(d ? { at: d.at, list: d.list } : {}), for: stop, asked: Date.now(), busy: false } });
+          mark(SUBS, a.address, { asked: Date.now(), busy: false });
+          let changed = put(SUBS, a.address, d ? { at: d.at, list: d.list } : null, { fresh });
           // what each running one does now comes in the same read (STEPS, as Claude Code's do)
           // done: what it said, from the same read (omp and Codex have no reply hook to write it)
-          if (d?.said && a.status === "done") setShared(SAID, { ...(shared(SAID) ?? {}), [a.address]: { at: d.at, text: d.said, for: stop, asked: d.at, busy: false } });
-          if (d) writeShared(STEPS, { ...(readShared(STEPS) ?? {}), ...Object.fromEntries(Object.entries(d.steps).map(([id, text]) => [`${a.address}|${id}`, { at: d.at, text, asked: d.at, busy: false }])) });
+          if (d?.said && a.status === "done") changed = put(SAID, a.address, { at: d.at, text: d.said }) || changed;
+          if (d) for (const [id, text] of Object.entries(d.steps)) changed = put(STEPS, `${a.address}|${id}`, { at: d.at, text }, STEP_IO) || changed;
           // omp: its background jobs, from the same read (as ps gives Claude Code's and Codex's)
-          if (d && kind === "omp") setShared(BG, { ...(shared(BG) ?? {}), [a.address]: { at: d.at, jobs: d.jobs, asked: d.at, busy: false } });
-          cx.notify();
+          if (d && kind === "omp") changed = put(BG, a.address, { at: d.at, jobs: d.jobs }) || changed;
+          if (changed) cx.notify();
         });
       }
     }
   }
   // the latest step of each running sub-agent (only while its agent is listed)
-  const steps = readShared(STEPS) ?? {};
-  for (const a of ags ?? []) for (const x of subsNow(shared(SUBS), a.address, now, a.status === "working")) {
-    const k = `${a.address}|${x.id}`, e = steps[k];
-    if (x.done || !x.path || e?.busy || (e && now - e.asked < SUBS_MS)) continue;
-    writeShared(STEPS, { ...(readShared(STEPS) ?? {}), [k]: { ...(e ?? {}), asked: now, busy: true } });
+  const steps = readShared(STEPS) ?? {}, subsAll = shared(SUBS);
+  for (const a of ags ?? []) for (const x of subsNow(subsAll, a.address, now, a.status === "working")) {
+    const k = `${a.address}|${x.id}`, e = bookOf(STEPS, k, steps[k]);
+    if (x.done || !x.path || e?.busy || (e?.asked && now - e.asked < SUBS_MS)) continue;
+    mark(STEPS, k, { asked: now, busy: true });
     cx.spawn(async (cx) => {
       const d = await readStep(a.address, x.path).catch(() => null);
-      const st = readShared(STEPS) ?? {}; writeShared(STEPS, { ...st, [k]: { ...(st[k] ?? {}), ...(d ?? {}), asked: Date.now(), busy: false } });
-      cx.notify();
+      mark(STEPS, k, { asked: Date.now(), busy: false });
+      if (put(STEPS, k, d, STEP_IO)) cx.notify();
     });
   }
   const keep = Object.fromEntries(Object.entries(readShared(STEPS) ?? {}).filter(([k]) => live.has(k.slice(0, k.lastIndexOf("|")))));

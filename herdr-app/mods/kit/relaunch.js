@@ -75,9 +75,17 @@ export async function relaunchFacts(addr, tool, g = null) {
 }
 
 // ---------- the entries (shared RELAUNCH: address -> context.js relaunchStep's entry) ----------
-const all = () => shared(RELAUNCH) ?? {};
+// kit mod 1.113: an entry's lock (while hc reads or types there) is kept here (every copy shares the module), not
+// written: the header's tick locked and freed each entry waiting on you (failed, 等你選) every 1.5 s, two writes, each
+// drawing every mod in the window again. The rest of an entry is written when it changes
+export const LOCKS = new Map();
+const all = () => { const a = { ...(shared(RELAUNCH) ?? {}) }; for (const [k, l] of LOCKS) if (a[k]) a[k] = { ...a[k], lock: l }; return a; };
+const bare = (e) => JSON.stringify({ ...e, lock: 0 });
 function put(addr, e) {
-  const next = { ...all() };
+  const was = (shared(RELAUNCH) ?? {})[addr];
+  if (e) LOCKS.set(addr, e.lock ?? 0); else LOCKS.delete(addr);
+  if (e && was && bare(e) === bare(was)) return;
+  const next = { ...(shared(RELAUNCH) ?? {}) };
   if (e) next[addr] = e; else delete next[addr];
   setShared(RELAUNCH, next);
 }

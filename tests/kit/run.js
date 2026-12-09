@@ -23,6 +23,9 @@ const H = (globalThis.__H = {
   texts: [], strings: [], panes: [], spaces: [], tasks: [], clicks: {}, lastId: null, files: null, writes: [],
   machines: [], hcAnswer: null, reads: [], clipboard: [], drags: [], afters: [], writeFail: null, colors: {},
 });
+// H.counts = {} to count Herdr's calls (each copies its answer into the script: Herdr's mod_costs): panes, spaces, agents,
+// terminals, shared:<key>, set:<key>
+const count = (k) => { if (H.counts) H.counts[k] = (H.counts[k] ?? 0) + 1; };
 const COLOR_METHODS = /(^bg$|color|^border_color$|^text_color$)/;
 const el = new Proxy(function () {}, {
   get(_t, k) {
@@ -76,8 +79,8 @@ globalThis.__stubs = {
     return r ?? { code: 0, stdout: JSON.stringify({ pid: 4242 }), stderr: "" };
   },
   run: (name, args) => { H.runs.push([name, args]); const e = H.runFail?.(name, args); if (e) throw e; return H.runAnswer?.(name, args); }, layout: () => H.layout,
-  shared: (k) => (k.endsWith("#rev") && H.revFor[k] !== H.store[k.slice(0, -4)] ? undefined : H.store[k]),   // a value a test puts in H.store itself: its "#rev" (common.js readShared) no longer counts
-  setShared: (k, v) => { H.store[k] = v; if (!k.endsWith("#rev")) H.revFor[`${k}#rev`] = v; return null; }, props: () => H.props,
+  shared: (k) => (count(`shared:${k}`), k.endsWith("#rev") && H.revFor[k] !== H.store[k.slice(0, -4)] ? undefined : H.store[k]),   // a value a test puts in H.store itself: its "#rev" (common.js readShared) no longer counts
+  setShared: (k, v) => { count(`set:${k}`); H.store[k] = v; if (!k.endsWith("#rev")) H.revFor[`${k}#rev`] = v; return null; }, props: () => H.props,
   // files: path -> text a test gives (others read as ""); writes: every [path, text, expected] written
   // (another machine's files are "<machine>:<path>" in H.files; with H.files, a file not in it is absent: null).
   // With H.files, as Herdr: a write whose expected isn't what is there is refused, and the text is stored as UTF-8
@@ -96,7 +99,7 @@ globalThis.__stubs = {
   setBadge: (b) => { (H.badges ??= []).push(b); return null; },   // the Dock's number, each call (kit mod 1.106)
   // the keys (keys.json kit.<command>) a test gives in H.commands; none left: the loop ends, as when its copy closes
   nextCommand: async () => { if (H.commands?.length) return H.commands.shift(); throw new Error("no command"); },
-  panes: () => H.panes, spaces: () => H.spaces, machines: () => H.machines, agents: () => H.agents ?? [], terminals: () => H.terminals ?? [], focused: () => H.focused ?? null,
+  panes: () => (count("panes"), H.panes), spaces: () => (count("spaces"), H.spaces), machines: () => H.machines, agents: () => (count("agents"), H.agents ?? []), terminals: () => (count("terminals"), H.terminals ?? []), focused: () => H.focused ?? null,
   layouts: () => H.layoutNames ?? ["main", "jay"],
 };
 
@@ -144,7 +147,7 @@ function logoPath(M, name) {
 // the agents' whole kit lists (common.js AGENT_LISTS: module state, not shared), as a header keeps them
 const lists = (M, o) => { M.common.AGENT_LISTS.clear(); for (const [k, d] of Object.entries(o)) M.common.AGENT_LISTS.set(k, d); };
 function fresh() {
-  M.common.AGENT_LISTS.clear();
+  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.header.lead.pane = null; M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear();   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
   H.store = {}; H.revFor = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
@@ -789,7 +792,7 @@ test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the p
   assert.deepEqual([t.sent, H.store[RL].t4, H.notes.at(-1).title], [[["send", "/status"]], undefined, "沒有重開接回"]);
 });
 test("header (mod_costs): one header runs the ticks for every pane; another takes over 5 s after it stops", async (M) => {
-  delete H.store["kit.header.lead"];
+  M.header.lead.pane = null;
   const t0 = 1e12, lead = M.header.leads;
   assert.deepEqual([lead("pA", t0), lead("pB", t0 + 100), lead("pA", t0 + 1500), lead("pB", t0 + 3000)], [true, false, true, false]);
   assert.equal(lead("pB", t0 + 1500 + 5001), true, "pA quiet 5 s: pB leads");
@@ -2402,10 +2405,13 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   H.clicks["kit-mine-f-all"]({}, cx); out = render(wm);
   // kit mod 1.102 (as the phone app): 等你答 opens the questions with choices, 輪到你 the 要你做 (a signature, words to type)
   // kit mod 1.106 (#256): with some waiting, the tile opens 帶我走 on the first of its kind; 看清單 there goes to that list
-  render(w); H.overlays = []; H.clicks["kit-office-tile-ask"]({}, cx);
+  // kit mod 1.113: a copy draws the page the left column picked at once (PAGE); here 首頁 and 找我的 are two copies, as an
+  // older kit mod's tabs: no page picked, each its own
+  const homeW = () => { H.store["kit.office.page"] = null; return render(w); };
+  homeW(); H.overlays = []; H.clicks["kit-office-tile-ask"]({}, cx);
   assert.deepEqual(H.overlays.map((o) => [o.props.role, o.kind]), [["guide", "dialog"]]); assert.equal(H.store["kit.guide.go"].f, "q");
   { const g = view(M, { role: "guide", overlay: "o1" }); render(g); H.clicks["kit-guide-list"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "q" }); await g.close(cx); }
-  render(w); H.overlays = []; H.clicks["kit-office-tile-turn"]({}, cx); assert.equal(H.overlays.length, 1); assert.equal(H.store["kit.guide.go"].f, "you");
+  homeW(); H.overlays = []; H.clicks["kit-office-tile-turn"]({}, cx); assert.equal(H.overlays.length, 1); assert.equal(H.store["kit.guide.go"].f, "you");
   { const g = view(M, { role: "guide", overlay: "o1" }); render(g); H.clicks["kit-guide-list"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "you" }); await g.close(cx); }
   { const o = render(wm); assert.ok(o.includes("lib 有 1 個新 commit") && !o.includes("up 要上嗎"), "輪到你: the 要你做 only");
     H.clicks["kit-mine-f-q"]({}, cx); const o2 = render(wm); assert.ok(o2.includes("up 要上嗎") && !o2.includes("lib 有 1 個新 commit"), "等你答: the questions only"); }
@@ -2459,7 +2465,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   // kit didn't answer the card's show (a busy machine): the list's acts still there, a grey line why, not an empty card
   const answer2 = H.answer;
   H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1); return a[0] === "task" && a[1] === "show" ? { code: 1, stdout: "", stderr: "kit: 忙" } : answer2(argv, on); };
-  wk.part.taskShown = null; render(wk); H.clicks["kit-task-m:srv#5"]({}, cx); await settle();
+  wk.part.taskShown = null; M.agents.CARDS_READ.clear(); render(wk); H.clicks["kit-task-m:srv#5"]({}, cx); await settle();
   out = render(wk);
   assert.match(out, /先顯示清單上的，等一下自己再讀/); assert.doesNotMatch(out, /目標\n/, "no goal it doesn't know");
   assert.ok(ids(wk).includes("kit-office-composer") && !H.ids.includes("kit-task-say-m:srv#5"), "the box still there: the bar at the bottom (kit mod 1.103), none inside the card");
@@ -2528,7 +2534,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   render(w2); assert.ok(H.clicks["kit-office-go-tasks"]);
   await w2.close(cx);
 });
-test("kit mod 1.100 (#247): a press shows at once (送出中…, the others grey, a double click sends once); the answered question goes before kit's next read; a failure puts it back with kit's words", async (M) => {
+test("kit mod 1.100 (#247), 1.113 (#273): a press shows at once (the question gone, 答好了, a double click sends once), before kit took it; a failure puts it back with kit's words", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   const now = Date.now(), base = H.answer, ran = [];
   let fail = null, hold = null;   // fail: kit's error for the answer; hold: the read after it (kit status) waits for this
@@ -2547,8 +2553,8 @@ test("kit mod 1.100 (#247): a press shows at once (送出中…, the others grey
   const press = H.clicks["kit-graph-answer-up-0"];
   press({}, cx); press({}, cx);   // a double click, before anything ran
   let out = render(wm);
-  assert.match(out, /送出中…/, "the pressed one says so in the same frame");
-  assert.ok(!H.clicks["kit-graph-answer-up-0"] && !H.clicks["kit-graph-answer-up-1"] && !H.clicks["kit-graph-answer-up-self"], "the row's buttons greyed: nothing to press again");
+  assert.ok(!H.clicks["kit-graph-answer-up-0"] && !H.clicks["kit-graph-answer-up-1"] && !H.clicks["kit-graph-answer-up-self"], "kit mod 1.113: gone from the list in the same frame, nothing to press again");
+  assert.match(out, /答好了：通過/, "kit mod 1.113: 答好了 in the same frame (no tick, kit not done)"); assert.match(out, /已回：通過 · /);
   await flush();
   assert.deepEqual(ran, ["通過"], "a double click sends once");
   assert.equal(H.store["kit.busy"] ?? null, null, "kit mod 1.103: an answer takes no kit.busy (a kit sync doesn't hold it up)");
@@ -2564,11 +2570,11 @@ test("kit mod 1.100 (#247): a press shows at once (送出中…, the others grey
   H.store["kit.answered"] = {}; H.store["kit.agents.msg"] = null; ran.length = 0;
   fail = kitError("busy", "kit 在忙，等一下再按");
   render(wm); H.clicks["kit-graph-answer-up-1"]({}, cx);
-  assert.match(render(wm), /送出中…/);
-  await settle(); out = render(wm);
+  render(wm); assert.ok(!H.clicks["kit-graph-answer-up-0"], "kit mod 1.113: gone at the press");
+  await settle(); for (const f of [...timers]) f(cx); out = render(wm);
   assert.deepEqual(ran, ["要改"]);
   assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-graph-answer-up-1"], "the question back, its buttons live");
-  assert.match(out, /沒做成：kit 在忙，等一下再按/); assert.doesNotMatch(out, /送出中…|已回：/);
+  assert.match(out, /沒做成：kit 在忙，等一下再按/); assert.doesNotMatch(out, /送出中…|已回：|答好了/);
   await wm.close(cx);
 });
 test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the card); the wide card on every page; answers not behind kit.busy, one in flight per question; 首頁 answers the 3 oldest", async (M) => {
@@ -2597,13 +2603,14 @@ test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the car
   assert.ok(!out.includes("題q4") && !out.includes("題q1") && !out.includes("打密碼"), "3 only; 要你做 is 輪到你's");
   assert.match(out, /還有 2 題 ›/); assert.ok(H.clicks["kit-graph-answer-q3-0"], "its buttons, answerRow's");
   H.clicks["kit-office-home-asks-more"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "q" });
+  H.store["kit.office.page"] = null;   // (kit mod 1.113: the copy follows the page picked at once; this one stays 首頁 here)
   // 3: a kit sync holds kit.busy: answers still go, each question on its own; the pressed one 送出中…, its row grey, a double click once
   H.store["kit.busy"] = { label: "同步", at: Date.now(), ttl: 600000, id: "sync", build: M.common.BUILD };
   let release; holds.q3 = new Promise((r) => { release = r; });
   render(w); assert.ok(H.clicks["kit-graph-answer-q3-0"] && H.clicks["kit-graph-answer-q2-0"], "not grey behind the sync");
   const press = H.clicks["kit-graph-answer-q3-0"]; press({}, cx); press({}, cx);
   out = render(w);
-  assert.match(out, /送出中…/); assert.ok(!H.clicks["kit-graph-answer-q3-1"] && !H.clicks["kit-graph-answer-q3-self"], "q3's row grey");
+  assert.doesNotMatch(out, /題q3/, "kit mod 1.113: q3 gone at the press"); assert.ok(!H.clicks["kit-graph-answer-q3-1"] && !H.clicks["kit-graph-answer-q3-self"], "nothing of q3 to press again");
   assert.ok(H.clicks["kit-graph-answer-q2-1"], "q2 still live while q3 goes");
   H.clicks["kit-graph-answer-q2-1"]({}, cx);
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
@@ -2613,7 +2620,7 @@ test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the car
   assert.doesNotMatch(out, /題q3|送出中…/, "answered: gone");
   H.store["kit.busy"] = null; H.store["kit.answered"] = {};
   // an answer pressed (it took no lock: q2 back in the list), then a sync starts: no button says 送出中…
-  render(w); H.clicks["kit-office-home-asks-more"]({}, cx);
+  render(w); H.clicks["kit-office-home-asks-more"]({}, cx); H.store["kit.office.page"] = null;
   { const b = M.common.takeBusy("同步", 60000); assert.doesNotMatch(render(w), /送出中…/); M.common.giveBusy(b); }
   // 1 + 2: a card opened on 首頁: the main area, its 討論串 the third beside it, the bar says on the card
   assert.match(w.part.sayPh, /跟主管說/);
@@ -2759,7 +2766,7 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   assert.ok(!om.includes("收到") && om.includes("kit 測試紅"), "the CI filter");
   H.clicks["kit-mine-f-reply"]({}, cx); om = render(wm);
   H.clicks["kit-mine-clear-reply:4:1"]({}, cx); await settle();
-  assert.deepEqual(ran, [["office", "mine", "--clear", "reply:4:1"]]);
+  assert.deepEqual(ran.filter((a) => a.includes("--clear")), [["office", "mine", "--clear", "reply:4:1"]], "(kit mod 1.113: read again with kit status, not after it)");
   assert.match(render(wm), /這類沒有/, "cleared: gone at once");
   await wm.close(cx);
   // 誰 (#198 行動 5): nobody took it: the agent of its act not done (not the done one's)
@@ -3356,8 +3363,8 @@ test("關係: an agent done and not looked at says what it said when it stopped 
   fresh();
   M.said.saidTick([ag("t3", "idle", { focused: true }), ag("t4", "done", { focused: true }), ag("t5", "working")],
     [{ address: "t3", status_ms: 7 }, { address: "t4", status_ms: 8 }, { address: "t5", status_ms: 9 }], cx);
-  assert.deepEqual(Object.keys(H.store["kit.said.v1"] ?? {}).sort(), ["t3", "t4"]);
-  await settle();
+  await settle();   // (kit mod 1.113: asked, marked in the module; nothing written until something was read)
+  assert.deepEqual(H.reads.map(([p]) => p.split("/").slice(-2).join("/")).filter((p) => p.startsWith("said/")).sort(), ["said/t3", "said/t4"]);
   // looked at, so Herdr calls it idle: its last words (the reply hook's, at its stop) still ask; idle long: not 可以關了
   const gi = graphData({ agents: [ag("t3", "idle"), ag("t4", "idle")], terms: [{ address: "t3", status_ms: now - 40 * MIN }, { address: "t4", status_ms: now - 40 * MIN }],
     said: { t3: { at: now - 45 * MIN, text: "要推的話跟我說。" }, t4: { at: now - 45 * MIN, text: "做好了。" } }, space: null, now });
@@ -6688,6 +6695,87 @@ test("kit mod 1.112 (#265): sections are grey bands (chrome, a line under); card
   assert.doesNotMatch(src, /kind: "(text|suggest)"|roomy: true, kind|tiny: true/, "no third kind, no other height");
   assert.doesNotMatch(src, /\bT\(t, 0\.\d+\)|tint\(t\.foreground/, "theme names, not the text color at a few %");
   H.answer = base; await w.close(cx);
+});
+// ---------- kit mod 1.113 (#273): a press draws at once; the timers share, skip what didn't change ----------
+test("kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): the page picked, a card read before, an answer show in the render after the press (no tick, no kit); the timers ask Herdr and kit once and draw again only when something changed", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  const now = Date.now(), base = H.answer;
+  let shows = 0, status = null, hold = null;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") { shows++; return { code: 0, stdout: JSON.stringify({ id: Number(a[2]), title: "卡", state: "doing", goal: "字 15", acts: [], meets: [], thread: [] }), stderr: "" }; }
+    if (a[0] === "pending" && a[1] === "answer") return hold.then(() => ({ code: 0, stdout: JSON.stringify({ id: a[2], sent: true }), stderr: "" }));
+    if (a[0] === "status" && status) return { code: 0, stdout: JSON.stringify(status), stderr: "" };
+    return base(argv, on); };
+  const q = { kind: "owner", id: "q1", what: "驗收：字大小", since: now - 60000, choices: ["通過", "要改"] };
+  const card = { id: 240, title: "卡", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false, acts: [] };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true,
+    pending: M.machines.pendingOf([q]), tasks: M.machines.tasksOf([card]), office: { boss: "boss", tab: "t3" }, stuck: [] }] };
+  H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] };
+  H.panes = [{ pane: "pk", mod: "kit", tab: "tk", terminal: null }];
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "tk", name: "首頁", active: true }, { id: "tz", name: "zsh" }] }];
+  const nav = view(M, { role: "office-nav" }), w = view(M, { role: "office" }); await settle();
+  assert.equal(w.part.kind, "home");
+  // 1. a page picked in the left column: the pane draws it in the next render, no tick between
+  render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
+  assert.match(render(w), /卡片\n1 張，照狀態分組/, "卡片 at once (it waited for the 400 ms tick)"); assert.equal(w.part.kind, "tasks");
+  render(nav); H.clicks["kit-office-nav-mine"]({}, cx); assert.match(render(w), /找我的\n/);
+  // 2. a card read before opens with what it said at once, read again behind it
+  render(nav); H.clicks["kit-office-nav-tasks"]({}, cx); render(w);
+  H.clicks["kit-task-here#240"]({}, cx); await settle(); assert.equal(shows, 1); assert.match(render(w), /字 15/);
+  w.part.closeCard(cx); render(w); H.clicks["kit-task-here#240"]({}, cx);
+  assert.match(render(w), /字 15/, "its goal in the same frame, before kit task show answers"); await settle(); assert.equal(shows, 2, "read again behind it");
+  // the 5-second read again said the same: not drawn again
+  let drawn = 0; const c2 = { ...cx, notify() { drawn++; }, spawn: (f) => { const p = Promise.resolve().then(() => f(c2)); H.tasks.push(p); return p; } };
+  w.part.loadTask(w.part.taskOpenTask, c2); drawn = 0; await settle(); assert.equal(drawn, 0, "the same card: no redraw");
+  w.part.closeCard(cx);
+  // 3. an answer: gone and 答好了 in the same frame, kit still at it; taken: stays gone
+  let release; hold = new Promise((r) => { release = r; });
+  render(nav); H.clicks["kit-office-nav-mine"]({}, cx); render(w); H.clicks["kit-graph-answer-q1-0"]({}, cx);
+  let out = render(w);
+  assert.ok(!H.clicks["kit-graph-answer-q1-0"], "the question gone at the press"); assert.match(out, /答好了：通過/);
+  release(); await settle(); render(w); assert.ok(!H.clicks["kit-graph-answer-q1-0"]);
+  // 4. the timers: a page of 辦公室 keeps none of 關係's (the log, what agents said, who waits, kit agents --json): the
+  // Agents button's do; Herdr's lists asked once each per draw of the left column
+  H.calls = []; H.counts = {};
+  for (const f of timers.filter((f) => f.ms === 2000)) f(cx); await settle();
+  assert.equal(kitCalls("agents").length, 0, "no kit agents --json for a page of 辦公室");
+  assert.equal(H.counts["shared:kit.events.v1"] ?? 0, 0, "no event log from a page"); assert.equal(H.counts["shared:kit.subs.v1"] ?? 0, 0, "no 做完等你看 from a page");
+  H.counts = {}; render(nav);
+  assert.ok(H.counts.spaces <= 2 && H.counts.panes <= 2, `the left column: Herdr's tabs looked at once or twice (${H.counts.spaces} spaces, ${H.counts.panes} panes)`);
+  H.counts = {}; for (const f of timers.filter((f) => f.ms === 400)) f(cx); await settle();
+  assert.equal(H.counts.spaces ?? 0, 0, "the 400 ms tick: no card open, Herdr's tabs not asked");
+  // 5. pending read again with the same answer: nothing written (no redraw for every mod), the time kept in the module
+  status = { kit: "0.32.40", api: "1.60", pending: [], tasks: [card], office: { boss: "boss", tab: "t3" } };
+  M.machines.refreshPending(cx, "here"); await settle();
+  H.counts = {}; H.calls = [];
+  M.machines.refreshPending(cx, "here"); await settle();
+  assert.equal(kitCalls("status").length, 1, "asked");
+  assert.equal(H.counts["set:kit.machines.v1"] ?? 0, 0, "the same: not written"); assert.equal(M.machines.pendingDue(), null, "asked just now: not due");
+  status = { ...status, pending: [{ ...q, id: "q2" }] }; M.machines.refreshPending(cx, "here"); await settle();
+  assert.equal(H.counts["set:kit.machines.v1"], 1, "changed: written once"); assert.deepEqual(M.machines.pendingRows(H.store["kit.machines.v1"].rows).map((p) => p.id), ["q2"]);
+  // asked while a read runs (an answer pressed then): once more after it, not dropped
+  H.calls = []; let go; const slow = new Promise((r) => { go = r; }), plain = H.answer;
+  H.answer = (argv, on) => ((argv[0] === "sh" ? argv[4] : argv[1]) === "status" ? slow.then(() => plain(argv, on)) : plain(argv, on));
+  M.machines.refreshPending(cx, "here"); M.machines.refreshPending(cx, "here"); go(); await settle();
+  assert.equal(kitCalls("status").length, 2, "the second ask ran after the first, not dropped");
+  // 6. what an agent said / its sub-agents, read again the same: nothing written (each write drew the whole window again)
+  M.said.clearBook(); H.files = { "/Users/amy/.cache/nvim-jay/said/t9": JSON.stringify({ at: now, text: "做好了。" }), "/Users/amy/.cache/nvim-jay/subs/t9": JSON.stringify({ at: now, list: [] }) };
+  const t9 = [ag("t9", "done")], r9 = [{ address: "t9", status_ms: now - 1000 }];
+  H.counts = {}; M.said.saidTick(t9, r9, cx); await settle();
+  assert.equal(H.counts["set:kit.said.v1"], 1, "read the first time: written"); assert.equal(H.store["kit.said.v1"].t9.text, "做好了。");
+  skew += 70000; H.counts = {}; H.reads = [];
+  M.said.saidTick(t9, r9, cx); await settle();
+  assert.ok(H.reads.some(([p]) => p.endsWith("said/t9")), "read again (a minute on)");
+  assert.equal((H.counts["set:kit.said.v1"] ?? 0) + (H.counts["set:kit.subs.v1"] ?? 0) + (H.counts["set:kit.bg.v1"] ?? 0), 0, "the same: nothing written");
+  skew = 0; H.files = null;
+  // 7. the header's lead, the Dock's turn, a relaunch that waits on you (looked at each tick): no shared write each tick
+  H.counts = {}; M.header.leads("pA", now); M.header.leads("pA", now + 2500);
+  assert.equal(H.counts["set:kit.header.lead"] ?? 0, 0);
+  H.agents = [ag("t7", "idle")]; H.store["kit.relaunch.v1"] = { t7: { state: "failed", at: now - 60000, tool: "claude", name: "t7", what: "規則", why: "停在選單", stop: "feedback", lock: 0 } };
+  H.counts = {}; for (let i = 0; i < 3; i++) { M.relaunch.relaunchTick(); await settle(); }
+  assert.ok((H.counts["set:kit.relaunch.v1"] ?? 0) === 0, `looked at, nothing changed: not written (${H.counts["set:kit.relaunch.v1"]})`);
+  assert.equal(H.store["kit.relaunch.v1"].t7.state, "failed");
+  H.answer = base; H.counts = null; await w.close(cx);
 });
 // ---------- run ----------
 const M = await loadMod();

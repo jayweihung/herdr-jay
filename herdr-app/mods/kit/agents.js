@@ -59,7 +59,7 @@ const botOf = (a) => a.bot ?? pickBot(a.name);
 // 等站長同意's agent: kit pending add keeps the agent's pid; the terminal on that machine whose program (Herdr's
 // foreground pid, else its own) is that pid. hc get on that machine's agents, the same folder first; each answer kept
 // WHO_TTL in shared WHO ("host|pid" -> { address, at }; none found too: asked again then)
-const WHO = "kit.who.v1";
+export const WHO = "kit.who.v1";
 export const AGENTS_SIG = "kit.agents.sig";
 // a change on this computer that 送出 can't send (kit check stopped it; the Kit panel asked by itself, repo.js): one
 // line in 關係 per source, as long as the changed files are the ones it asked about
@@ -70,7 +70,7 @@ export function pushStuck(data, checks) {
   }).map(([src, c]) => ({ kind: "kit", what: `Kit：${checkLine(src, c.bad)}，到 Kit 面板改好再送出`, where: "這台", since: c.at ?? null, panel: "repo" }));
 }   // every agent's status and focus, set when it changes (every mod re-renders)
 let whoBusy = false;
-export const whoOf = (p) => (p?.pid || p?.up?.length ? (shared(WHO) ?? {})[`${p.host ?? ""}|${p.pid ?? p.up[0]}`]?.address || null : null);
+export const whoOf = (p, known = shared(WHO)) => (p?.pid || p?.up?.length ? (known ?? {})[`${p.host ?? ""}|${p.pid ?? p.up[0]}`]?.address || null : null);
 // a sign line this computer already signed (kit list --json's sign, kit api 1.8: its approved commit for that name is
 // the one waiting): the serial, else null. The account there just hasn't synced yet.
 export function signedHere(p, sign) {
@@ -139,7 +139,8 @@ export function waitingNow(pending, terms, now = Date.now(), said = {}, bg = {})
   return out;
 }
 function publishWaiting() {
-  const pending = pendingRows(machinesData()?.rows).map((p) => ({ ...p, who: whoOf(p) }));
+  const known = shared(WHO);   // once, not once a question (kit mod 1.113: 21 copies of it every 5 s)
+  const pending = pendingRows(machinesData()?.rows).map((p) => ({ ...p, who: whoOf(p, known) }));
   const next = waitingNow(pending, terminals(), Date.now(), shared(SAID) ?? {}, shared(BG) ?? {});
   const was = shared("agents.waiting") ?? {};
   const key = (m) => JSON.stringify(Object.keys(m).sort().map((k) => [k, Boolean(m[k].hot), m[k].why ?? ""]));
@@ -153,15 +154,21 @@ function publishWaiting() {
 // (markAnswered, kit mod 1.100), before the read after it; not taken: it stays, its buttons back, kit's words in red.
 // One kit checks (#198, kit 64fb953) stays where it is either way (not passed: kit says why and the row shows ✗)
 const gotIt = (p, text, until = null) => { if (!p.check) markAnswered(p, text, until); };
+// kit mod 1.113 (站長: 按下去畫面頓很久): a plain answer leaves the lists at the press, not once kit is done (0.2 s here,
+// seconds on another machine); kit didn't take it: back in the lists, kit's words in red. A fingerprint's or a kit
+// check's waits for kit as before
+const early = (p) => !p.check && !p.sign;
 // start: the message shown at once (請按指紋…), else the last one cleared
 function answering(p, text, ttl, cx, work, start = null) {
   const mine = takeAnswer(p, text, ttl);
   if (!mine) return;
+  if (early(p)) markAnswered(p, text);
   setShared(AGENTS_MSG, start); cx.notify();
   cx.spawn(async (cx) => {
-    try { await work(); }
+    let ok = false;
+    try { ok = (await work()) !== false; }
     catch (e) { setShared(AGENTS_MSG, { ok: false, label: "回答", text: `沒送出：${e?.message ?? e}`, at: Date.now() }); }
-    finally { giveAnswer(p, mine); refreshPending(cx); cx.notify(); }
+    finally { if (!ok && early(p)) unmarkAnswered(askKey(p)); giveAnswer(p, mine); refreshPending(cx); cx.notify(); }
   });
 }
 export function answerPending(_owner, p, text, cx) {
@@ -177,6 +184,7 @@ export function answerPending(_owner, p, text, cx) {
     if (r.code === 0) gotIt(p, text);
     setShared(AGENTS_MSG, r.code === 0 ? { ok: true, plain: true, label: "回答", text: [`已回答：${text}`, clean(r.err ?? "")].filter(Boolean).join("\n"), at: Date.now() }
       : { ok: false, label: "回答", text: clean([r.out, r.err].filter(Boolean).join("\n")) || `失敗（${r.code}）`, at: Date.now() });
+    return r.code === 0;
   });
 }
 // kit api 1.46: said as the desktop's answer, and taken back (收回) until kit's undo time: ANSWERED keeps that time
@@ -188,6 +196,7 @@ function answerFrom(p, text, cx) {
     // not_found: kit's words tell you to type kit pending; jay only needs to know the question is gone
     setShared(AGENTS_MSG, j.error ? { ok: false, label: "回答", text: j.error.code === "not_found" ? "那一題已經不在了（可能已經答過或收掉）" : j.error.message, at: Date.now() }
       : { ok: true, plain: true, label: "回答", text: `已回答：${text}`, at: Date.now() });
+    return !j.error || j.error.code === "not_found";   // not there any more: not put back either
   });
 }
 // 收回 (kit pending undo, kit api 1.46): the answer back, the question waiting again
@@ -206,6 +215,8 @@ export function undoAnswer(_owner, u, cx) {
   });
 }
 
+// kit mod 1.113: each card's last kit task show ("<row>#<id>" -> what showTask gave), the newest 40, for every copy
+export const CARDS_READ = new Map();
 export class Agents {
   constructor(role) { this.role = role; }
 
@@ -256,11 +267,14 @@ export class Agents {
     // first whether kit is new enough (kit api), then kit agents --json; again when it is older than STALE
     const stale = () => !this.data || Date.now() - (this.data.at ?? 0) > STALE;
     const tick = (cx) => {
-      try { logTick(); } catch {}
       refreshWho();   // kit mod 1.110: who is who by Herdr's names now (a tab renamed: the next tick)
-      if (this.tab === "rel") cx.notify();   // its "3 分前" move on
       // 等你簽 / 等站長同意: kit status on every machine and root's report (the 各機器 load), every 10 minutes
       if (this.tab === "rel" && machinesDue()) { try { loadMachines(cx); } catch {} }
+      // kit mod 1.113: a page of 辦公室 (office.js) draws none of 關係 nor the agents' list: the Agents button's timers keep the
+      // log, what they said and who waits (each copy did it again, every 2 s, hidden ones too), and it redraws itself
+      if (this.office) { if (!apiKnown(null)) checkApi(null, cx); return; }
+      try { logTick(); } catch {}
+      if (this.tab === "rel") cx.notify();   // its "3 分前" move on
       // 做完等你看: what each agent said when it stopped; each one's sub-agents (said.js)
       if (this.tab === "rel") { try { saidTick(agents(), terminals(), cx); } catch {} }
       if (this.tab === "rel") whoTick(cx);
@@ -591,7 +605,8 @@ export class Agents {
     this.loadTask(x, cx);
   }
   loadTask(x, cx) {
-    if (this.taskShown?.key !== x.key) this.taskShown = { key: x.key, loading: true };
+    // kit mod 1.113: a card read before (here or in another copy) shows at once, read again behind it
+    if (this.taskShown?.key !== x.key) this.taskShown = CARDS_READ.has(x.key) ? { key: x.key, data: CARDS_READ.get(x.key) } : { key: x.key, loading: true };
     const seq = (this.taskSeq = (this.taskSeq ?? 0) + 1);
     this.taskReading = true;
     cx.spawn(async (cx) => {
@@ -600,6 +615,9 @@ export class Agents {
       this.taskReading = false;
       const had = this.taskShown?.key === x.key && this.taskShown.data;
       // a read again that failed keeps what the card showed
+      if (!got.error) { CARDS_READ.delete(x.key); CARDS_READ.set(x.key, got); if (CARDS_READ.size > 40) CARDS_READ.delete(CARDS_READ.keys().next().value); }
+      // the same card as shown (most 5-second reads): not drawn again
+      if (had && !got.error && JSON.stringify(had) === JSON.stringify(got)) return;
       if (this.taskOpen === x.key && !(got.error && had)) this.taskShown = got.error ? { key: x.key, error: got.error } : { key: x.key, data: got };
       cx.notify();
     });

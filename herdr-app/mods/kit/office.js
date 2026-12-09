@@ -8,13 +8,13 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents, terminals, panes, spaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_MSG, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar } from "./common.js";
-import { refreshWho, relLine, sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
+import { relLine, sayOffice, channelShow, channelSay, cardView, cardTalk, talkCount, askText, pagesRow, groupTasks, lineText, avatar, msgRow, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, waitText, splitText } from "./machines.js";
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
-import { Agents, whoOf as askerOf, undoAnswer } from "./agents.js";
+import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 
 // the open dialog's overlay id (module code is shared by copies), so ⌘K shows or hides it
 const open = { say: null };
@@ -195,11 +195,13 @@ export function setShowAll(on) { cardsAll = on; localSet(CARDS, on ? "all" : "mi
 // Herdr's agents and their sidebar names
 export function officeData(now = Date.now()) {
   const d = machinesData(), rows = d?.rows, tasks = taskRows(rows) ?? [], office = officeRow(rows);
+  // kit mod 1.113: each of Herdr's lists asked once (each call copies it into the script)
   let ags = agents() ?? [];
+  const pn = panes(), sp = spaces();
   // each under its own space (角色 groups by space as it goes): after the last of that space, else at the end
-  try { for (const s of silentClaudes(ags, terminals(), panes(), spaces())) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
+  try { for (const s of silentClaudes(ags, terminals(), pn, sp)) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
   let names = {};
-  try { names = shortNames(sidebarNames(ags, panes(), spaces())); } catch {}
+  try { names = shortNames(sidebarNames(ags, pn, sp)); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
   const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
   // cards: what the lists show; related: how many are yours (null: no kit says, all shown, no toggle). A card from an
@@ -207,6 +209,7 @@ export function officeData(now = Date.now()) {
   const rel = tasks.some((x) => x.forYou) ? tasks.filter((x) => x.forYou !== "none") : null;
   return { d, tasks, cards: rel && !showAll() ? rel : tasks, related: rel ? rel.length : null, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, mine: office?.mine ?? null, ags, names, stuck, stuckKeys: new Set(stuck.map((s) => `here#${s.id}`)),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now,
+    get who() { return (this.whoRead ??= [shared(WHO)])[0]; },   // kit mod 1.113: who asked (agents.js whoOf), read once when needed
     // kit api 1.49: agents kit restarts by itself once they stop (relaunch=auto), each machine's, addressed from here
     relaunch: (rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.relaunch ?? []).map((x) => ({ ...x, addr: r.here || !r.machine || x.address.includes("/") ? x.address : `${r.machine}/${x.address}` }))),
     // machines not read this time (kit too slow there): what was read before is shown, and said so
@@ -304,8 +307,7 @@ const folded = {};   // the left column's folded sections (this screen only, unt
 export class OfficeNav {
   init() {}
   render() {
-    const t = theme(), S = sizes(), D = officeData(), shown = shownTab();
-    const page = KINDS.find((k) => shown && pageTab(k) === shown) ?? null;
+    const t = theme(), S = sizes(), D = officeData(), page = shownPage();
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
@@ -420,8 +422,11 @@ const seenOf = (ch) => seenAll()[ch] ?? null;
 function seenSet(ch, id) { const o = seenAll(); if (o[ch] === id) return; o[ch] = id; localSet(SEEN, JSON.stringify(o)); }
 // a page in its tab: what the left column picked; the task open on the right (the one open last time, or the one a pane
 // header's chip asked for), 主管早報 there on 首頁 when none is
+// kit mod 1.113: each channel's talk last read (channel -> list), for every copy: a channel opened again shows at once
+export const TALKS = new Map();
 export class Office extends Agents {
   init(p, cx) {
+    this.office = true;   // Agents' timer: none of 關係's work (agents.js)
     super.init(p, cx);
     this.tab = "rel"; this.view = "tasks";
     this.handOff = true;   // an agent dropped on a space while this waits too: the Agents button places it (place.js)
@@ -442,29 +447,68 @@ export class Office extends Agents {
     const asked = o?.at && Date.now() - o.at < 10000;
     this.openAt = asked ? null : o?.at ?? null;
     if (!FORGET.has(this.kind)) this.showOpen(cx);
-    this.touchedAt = Date.now();
+    this.touchedAt = Date.now(); this.named = 0; this.minute = Math.floor(Date.now() / 60000);
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
     nameOfficePanes(); this.liveNow(); this.readReport(cx); cx.timer.every(60000, (cx) => this.readReport(cx));
     // a window not in front (Windows: minimised, behind) skips it: no redraw while nobody looks (win-build's ask)
-    cx.timer.every(2000, (cx) => { if (!moving()) return; nameOfficePanes(); this.liveNow(); this.wantedCard(cx); cx.notify(); });
+    // kit mod 1.113: drawn again only when 現在 / 動態 changed or the minute turned (「N 分鐘前」); every 2 s for each copy,
+    // hidden ones too, made the whole window draw again about twice a second
+    cx.timer.every(2000, (cx) => {
+      if (!moving()) return;
+      if (++this.named % 5 === 1) nameOfficePanes();   // a new page's pane: within 10 s
+      this.wantedCard(cx);
+      const minute = Math.floor(Date.now() / 60000), was = this.liveKey;
+      if (this.kind === "home") this.liveNow();
+      if (this.liveKey !== was || minute !== this.minute) { this.minute = minute; cx.notify(); }
+    });
   }
   tick(cx) {
-    // kit mod 1.111: the left column picked another page for the one Kit tab
-    const n = shared(OPEN), k = pageNow(this.ownPage);
-    if (k !== this.kind) this.toPage(k, cx);
+    // kit mod 1.111: the left column picked another page for the one Kit tab (1.113: drawn by the render that saw it, follow)
+    this.follow();
+    const m = this.moved, n = shared(OPEN);   // (read before a closed card clears it: a card asked for with the page wins)
+    if (m) {
+      this.moved = null;
+      if (m.open) { this.taskOpen = null; this.openTask(m.open, cx); }   // a page's kept card: read again, OPEN, the box
+      else if (m.closed) { setShared(OPEN, null); try { this.keys?.focus(); } catch {} }
+      if (this.kind === "home") this.readReport(cx);
+      cx.notify();
+    }
     // a card asked for just now (a pane header's chip, tasks.js toOffice; 回到 #N): shown at once
     if (n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx, n); cx.notify(); }
-    // another page or channel: kit's words from before it are not shown (message); 首頁 / 卡片 pressed again: the overview
-    const vk = JSON.stringify(viewOf(this.kind));
-    if (vk !== this.viewKey) { if (this.viewKey != null) { this.viewAt = Date.now(); this.membersOpen = false; if (FORGET.has(this.kind)) this.closeCard(cx); cx.notify(); } this.viewKey = vk; }
     this.cardGone(cx);
     this.afterStep(cx);
     if (FORGET.has(this.kind)) this.forgetAgain(cx);
     if (this.kind === "mine") this.typeBoxes(cx);
     this.sayBox(cx);
-    refreshWho();   // kit mod 1.110: Herdr's names now, for who said it (a tab renamed: the next tick)
     if (this.kind === "channel") { this.loadTalk(cx); this.talkEnd(cx); }
+  }
+  // kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): another page (the left column's PAGE) or another view of it (a
+  // channel, 首頁 / 卡片 pressed again) is taken by the first render or tick that sees it, so the press shows at once, not at
+  // the next tick (up to 400 ms on, then more draws). Only this copy's fields here (a render can't write shared state or
+  // make a box): the tick after it does the rest (moved: the card to open again, or that one was closed)
+  follow() {
+    const k = pageNow(this.ownPage);
+    if (k !== this.kind) {
+      const kept = (this.kept ??= {}), had = Boolean(this.taskOpen);
+      if (this.taskOpen && this.taskOpenTask && !FORGET.has(this.kind)) kept[this.kind] = this.taskOpenTask.key; else delete kept[this.kind];
+      this.taskOpen = null; this.sayTo = null;
+      this.kind = k; this.viewKey = null; this.viewAt = Date.now(); this.pageShown = false;
+      this.after = null; this.afterNow = null; this.membersOpen = false; this.pick = null;
+      const x = kept[k] && (taskRows(machinesData()?.rows) ?? []).find((y) => y.key === kept[k]);
+      if (x) { this.taskOpen = x.key; this.taskOpenTask = x; if (CARDS_READ.has(x.key)) this.taskShown = { key: x.key, data: CARDS_READ.get(x.key) }; }
+      this.moved = { open: x ?? null, closed: had };
+    }
+    const vk = JSON.stringify(viewOf(this.kind));
+    if (vk !== this.viewKey) {
+      if (this.viewKey != null) {
+        this.viewAt = Date.now(); this.membersOpen = false;
+        if (FORGET.has(this.kind) && this.taskOpen) { this.taskOpen = null; this.sayTo = null; this.moved = { open: null, closed: true }; }
+      }
+      this.viewKey = vk;
+      const v = viewOf("channel");   // a channel read before: its talk at once, read again at the tick
+      if (this.kind === "channel" && v.ch && this.talk?.ch !== v.ch && TALKS.has(v.ch)) this.talk = { ch: v.ch, list: TALKS.get(v.ch), error: null, at: 0, loading: false };
+    }
   }
   // the box's words name the card open, or the channel and who answers: a new box when they change (an InputState can't
   // be made while it draws; the old one is left, not released, as the last frame may still hold it)
@@ -491,18 +535,23 @@ export class Office extends Agents {
     const v = viewOf("channel"), C = chanSource(machinesData()?.rows), was = this.talk;
     if (!v.ch || v.ch === NONE || !C.talk) return;
     if (!force && was?.ch === v.ch && (was.loading || Date.now() - was.at < 15000)) return;
-    this.talk = { ch: v.ch, list: was?.ch === v.ch ? was.list : null, error: null, at: Date.now(), loading: true };
+    this.talk = { ch: v.ch, list: was?.ch === v.ch ? was.list : TALKS.get(v.ch) ?? null, error: was?.ch === v.ch ? was.error : null, at: Date.now(), loading: true };
     cx.spawn(async (cx) => {
       const r = await channelShow(C.chanHost, v.ch).catch((e) => ({ error: String(e?.message ?? e) }));
       if (this.talk?.ch !== v.ch) return;
-      this.talk = { ch: v.ch, list: r.list ?? this.talk.list, error: r.error ?? null, at: Date.now(), loading: false };
-      cx.notify();
+      const same = r.list && this.talk.list && JSON.stringify(r.list) === JSON.stringify(this.talk.list);
+      this.talk = { ch: v.ch, list: same ? this.talk.list : r.list ?? this.talk.list, error: r.error ?? null, at: Date.now(), loading: false };
+      if (r.list) TALKS.set(v.ch, r.list);
+      if (!same || r.error) cx.notify();   // kit mod 1.113: the same talk read again (every 15 s): not drawn again
     });
   }
   // the supervisor's morning report (kit office report, kit api 1.46: kept in kit), read here a minute apart, not while drawing
   readReport(cx) {
     const here = (machinesData()?.rows ?? []).find((r) => r.here);
+    // kit mod 1.113: only while this copy shows 首頁 (each copy read it every minute); turned to 首頁: read if a minute old
+    if (this.kind !== "home" || Date.now() - (this.reportAt ?? 0) < 55000) return;
     if (this.reportBusy || !moving() || apiCmp(apiOf(here?.api) ?? [0, 0], [1, 46]) < 0) return;
+    this.reportAt = Date.now();
     this.reportBusy = true;
     cx.spawn(async (cx) => {
       try {
@@ -521,7 +570,7 @@ export class Office extends Agents {
       } finally { this.reportBusy = false; cx.notify(); }
     });
   }
-  liveNow() { const D = officeData(); this.atWork = liveOf(D); this.feedRows = feedOf(D); }
+  liveNow() { const D = officeData(); this.atWork = liveOf(D); this.feedRows = feedOf(D); this.liveKey = JSON.stringify([this.atWork, this.feedRows.map((x) => [x.key, x.last?.at])]); }
   // a card you asked for that kit hasn't listed yet (交給主管 made it): opened once it shows, given up after 30 s
   wantedCard(cx) {
     const w = this.wanted;
@@ -548,6 +597,7 @@ export class Office extends Agents {
   // kit mod 1.108 (#253): 首頁 is the overview (1.111: 卡片 the list): a card opened there goes when you leave its tab, or
   // after 10 minutes untouched
   forgetAgain(cx) {
+    if (!this.taskOpen) { this.pageShown = false; return; }   // kit mod 1.113: Herdr's tabs looked at only while a card is open
     const tab = pageTab(this.kind), shown = Boolean(tab) && shownTab() === tab, left = this.pageShown && !shown;
     this.pageShown = shown;
     if (this.taskOpen && (left || Date.now() - (this.touchedAt ?? 0) > IDLE)) this.closeCard(cx);
@@ -555,18 +605,6 @@ export class Office extends Agents {
   showOpen(cx, o = shared(OPEN)) {
     const x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
     if (x) this.openTask(x, cx);
-  }
-  // kit mod 1.111: the one Kit tab turned to another page: the card open here goes (kept for a page that keeps its card,
-  // opened again when you come back), and with it what was said about the last page
-  toPage(k, cx) {
-    const kept = (this.kept ??= {});
-    if (this.taskOpen && this.taskOpenTask && !FORGET.has(this.kind)) kept[this.kind] = this.taskOpenTask.key; else delete kept[this.kind];
-    this.closeCard(cx);
-    this.kind = k; this.viewKey = null; this.viewAt = Date.now(); this.pageShown = false;
-    this.after = null; this.afterNow = null; this.membersOpen = false; this.pick = null;
-    const x = kept[k] && (taskRows(machinesData()?.rows) ?? []).find((y) => y.key === kept[k]);
-    if (x) this.openTask(x, cx);
-    this.sayBox(cx); cx.notify();
   }
   // the box talks on the open card (kit mod 1.103); on a channel's page it can talk in the channel instead (kit mod 1.105,
   // #253: 對 #N / 對頻道 on the box, the card first each time one opens)
@@ -589,6 +627,7 @@ export class Office extends Agents {
     this.after = { key: askKey(p), p, card: this.taskOpen ?? null, home: FORGET.has(this.kind) && Boolean(this.taskOpen), view: JSON.stringify(viewOf(this.kind)), pressAt: Date.now(), at: null };
     this.afterNow = null;
     super.answer(p, text, cx);
+    this.afterStep(cx);   // kit mod 1.113: 答好了 at the press (the answer leaves the lists at once, agents.js answering)
   }
   // on the timer, not while drawing: once kit took it (common.js ANSWERED), afterNow says 答好了 (and kit's 按了之後) for
   // 4 s, with the next step: 還有 N 件等你 › 帶我走 (opened on the next one; stays till 20 s), or 沒有要你做的了 ✓ (and a
@@ -598,11 +637,10 @@ export class Office extends Agents {
     const a = this.after, now = Date.now();
     if (!a || a.over) return;
     if (JSON.stringify(viewOf(this.kind)) !== a.view || (this.taskOpen && this.taskOpen !== a.card)) { this.after = null; this.afterNow = null; cx.notify(); return; }
-    if (!a.at) {
-      const got = answeredNow(now).get(a.key);
-      if (!got) { if (answeringNow(a.p) == null) { this.after = null; cx.notify(); } return; }
-      a.at = now; a.text = got.text;
-    }
+    const got = answeredNow(now).get(a.key);
+    // not taken (yet): kit still at it, wait; kit said no (1.113: it was out of the lists from the press), the block goes
+    if (!got) { if (answeringNow(a.p) == null) { this.after = null; this.afterNow = null; cx.notify(); } return; }
+    if (!a.at) { a.at = now; a.text = got.text; }
     const asks = guideOrder(pendingRows(machinesData()?.rows).filter((p) => !p.fyi)), said = now - a.at < SAID;
     const next = said || (asks.length && now - a.at < NEXT) ? { said, text: a.text, then: a.p.then ?? null, left: asks.length, next: asks[0] ? askKey(asks[0]) : null, card: a.card } : null;
     if (!next) { a.over = true; if (a.home && !asks.length && this.taskOpen === a.card) this.closeCard(cx); }
@@ -652,6 +690,7 @@ export class Office extends Agents {
   }
 
   render() {
+    this.follow();   // kit mod 1.113: a page or view picked just now, drawn now
     const t = theme(), z = fs(), S = sizes(z), D = officeData(), v = viewOf(this.kind), msg = shared(AGENTS_MSG);
     this.talkDrawn = null;   // talkBox sets it when the talk is on screen (talkEnd scrolls only then)
     const x = this.taskOpen ? D.tasks.find((y) => y.key === this.taskOpen) ?? this.taskOpenTask : null;
@@ -885,7 +924,7 @@ export class Office extends Agents {
       .when(Boolean(box.text.trim()), (el) => el.child(btn(t, S.small, `kit-office-type-send-${hk}`, "送出", { small: true, kind: "primary", on: (cx) => this.sendTyped(hk, cx) })));
   }
   askRow(t, S, D, p) {
-    const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null, who = askerOf(p);
+    const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null, who = askerOf(p, D.who);
     const fresh = !p.since || D.now - p.since <= 3 * DAY, key = p.id ?? p.name;
     const hk = `${p.host ?? ""}|${key}`, picked = this.pick?.key === hk, cs = picked ? this.askChoices(p) : [], armed = picked ? this.pick.armed : null;
     const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
@@ -1451,7 +1490,7 @@ export class Office extends Agents {
       .child(div().text_size(S.small).text_color(t.muted).child("在做什麼"))
       .child(div().text_size(S.body).line_height(1.45).child(D.notes[a.address])));
     const mine = tasksOfRole(a, D);
-    const asks = D.asks.filter((p) => askerOf(p) === a.address || mine.some((x) => p.task === x.id && sameHost(p.host, x.host)));
+    const asks = D.asks.filter((p) => askerOf(p, D.who) === a.address || mine.some((x) => p.task === x.id && sameHost(p.host, x.host)));
     box.child(this.section(t, S, "等你", asks.length));
     if (!asks.length) box.child(this.quiet(t, S, "它沒有在等你"));
     for (const p of asks) box.child(this.askRow(t, S, D, p));
@@ -1611,11 +1650,14 @@ export class Guide extends Office {
     this.now = guideStep(this.g, D.asks, D.now);
     if (this.now.p) this.doneAt = null;
     else if (!this.doneAt) { this.doneAt = Date.now(); cx.timer.after(2000, () => { if (this.doneAt && !this.now?.p) this.shut(); }); }
-    cx.notify();
+    // kit mod 1.113: drawn again only when what it shows changed (or the minute turned: 「N 分鐘前」), not every 400 ms
+    const k = JSON.stringify([this.now, Math.floor(D.now / 60000)]);
+    if (k !== this.shownKey) { this.shownKey = k; cx.notify(); }
   }
   shut() { if (this.overlay) closeOverlay(this.overlay); }
   away() { this.shut(); }   // 到 Kit 簽, 打開那格: you go there, the dialog goes
   skip(cx, by = 1) { guideSkip(this.g, by); this.step(cx); }
+  answer(p, text, cx) { super.answer(p, text, cx); this.step(cx); }   // kit mod 1.113: the next question at the press
   // its card (kit mod 1.111): opened in 辦公室 (首頁, the card on it), else in its window; you go there, the dialog goes
   toCard(task) { if (!toOffice(task)) openTask(task.host ?? null, task.id); this.shut(); }
   list() { goView({ v: "mine", ...(this.f ? { f: this.f } : {}) }); this.shut(); }
@@ -1633,7 +1675,7 @@ export class Guide extends Office {
     if (!s.p) return root.child(v_flex().py(24).items_center().justify_center().gap(6)
       .child(div().text_size(S.num).font_semibold().text_color(t.done).child("都做完了"))
       .child(div().text_size(S.small).text_color(t.muted).child("沒有要你做的了，這個視窗會自己關掉")));
-    const p = s.p, key = p.id ?? p.name, who = askerOf(p);
+    const p = s.p, key = p.id ?? p.name, who = askerOf(p, D.who);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
     // its card on top (kit mod 1.111: #N and its title, a click opens it), then the machine (not this one) and how long it
     // waits; not who asked (站長: he needn't know who)
@@ -1690,13 +1732,18 @@ function tellAsks(tell) {
   notify({ title: one ? "有一件要你做" : `有 ${tell.length} 件要你做`, body: short80(one ? tell[0].body : `最急的：${tell[0].body}`), level: "warning", timeout: 20000,
     action: { name: one && tell[0].key ? `kit.guide:${tell[0].key}` : "kit.guide" } });
 }
+// kit mod 1.113: when the last turn ran, here (every header copy shares the module); ASKS is written only when what it
+// keeps changed (written every 3 s, it made every mod draw again)
+export const asksMark = { at: 0 };
+const sameAsks = (a, b) => JSON.stringify({ ...a, at: 0 }) === JSON.stringify({ ...b, at: 0 });
 export function asksTick(cx, now = Date.now()) {
-  const old = shared(ASKS) ?? {}, d = machinesData();
-  if (now - (old.at ?? 0) < ASK_EVERY - 300 || !d?.at) return;   // not read yet: no 0 on the Dock, no backlog as new
+  const old = shared(ASKS) ?? {}, d = machinesData(), last = Math.max(old.at ?? 0, asksMark.at > now ? 0 : asksMark.at);
+  if (now - last < ASK_EVERY - 300 || !d?.at) return;   // not read yet: no 0 on the Dock, no backlog as new
+  asksMark.at = now;
   const asks = pendingRows(d.rows).filter((p) => !p.fyi), { state, tell } = asksStep(old, d.rows, asks);
   const badge = asks.length ? String(asks.length) : "";
   if (badge !== old.badge) setBadge(badge || null);
-  setShared(ASKS, { ...state, at: now, badge });
+  if (!sameAsks({ ...state, badge }, old)) setShared(ASKS, { ...state, at: now, badge });
   tellAsks(tell);
   if (now - (old.docAt ?? 0) < DOC_EVERY || (old.asking && now - old.asking < 15000)) return;
   const hosts = state.hosts;

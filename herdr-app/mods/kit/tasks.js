@@ -704,8 +704,8 @@ export const OPEN = "kit.office.open";   // { host, id, at? }: the task open in 
 export const VIEW = "kit.office.view";
 export const NAV = { id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } };
 // #171 三分頁: 任務 is 卡片 now (its old tab is renamed when found), 找我的 is new
-export const PAGES = { home: "首頁", tasks: "卡片", mine: "找我的", channel: "頻道", role: "角色" };
-const OLD_NAMES = { tasks: "任務" };
+export const PAGES = { home: "首頁", tasks: "任務", mine: "找我的", channel: "頻道", role: "角色" };
+const OLD_NAMES = { tasks: "卡片" };   // (12/10 站長：叫「任務」；1.71–1.117 叫「卡片」的分頁改名一次)
 const isToggle = (c) => c.id === "kit-office-toggle" || (c.content?.mod === "kit" && c.content?.props?.role === "office-toggle");
 
 // a layout -> the one screen: the sidebar's Herdr lists (spaces, agents) become the office's left column (the brand and

@@ -2379,9 +2379,9 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   // the left column
   const nav = view(M, { role: "office-nav" });
   let out = render(nav);
-  assert.match(out, /^辦公室\n首\n首頁\n卡\n卡片\n找\n找我的\n/, "the office's name; 首頁, 卡片, 找我的 with no numbers (#171: the tiles have them)");
+  assert.match(out, /^辦公室\n首\n首頁\n任\n任務\n找\n找我的\n/, "the office's name; 首頁, 任務, 找我的 with no numbers (#171: the tiles have them)");
   assert.ok(ids(nav).includes("kit-office-nav-mine"), "找我的 in the left column");
-  for (const x of ["卡片", "herdr", "qt-app", "還沒分", "主管", "ci"]) assert.ok(out.includes(x), x);
+  for (const x of ["任務", "herdr", "qt-app", "還沒分", "主管", "ci"]) assert.ok(out.includes(x), x);
   { const r = out.slice(out.indexOf("角色")); assert.ok(r.includes("\nt3\n") && r.includes("\nsrv/t7\n"), "a role's address with its name, another machine's machine/tab (kit mod 1.48)"); }
   assert.ok(out.indexOf("herdr") < out.indexOf("qt-app") && out.indexOf("qt-app") < out.indexOf("還沒分"), "channels by name, 還沒分 last");
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
@@ -2504,15 +2504,15 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   // the left column shows a page in its tab: made once, then selected
   H.runs = []; render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
   assert.equal(H.store["kit.office.view"].tasks.v, "tasks"); assert.ok(H.store["kit.office.view"].tasks.at > 0, "kit mod 1.111: each press a new one (the list again)");
-  assert.deepEqual(H.runs, [["tab.new", { name: "卡片", space: "s1", mod: "kit", props: { role: "office", page: "tasks" } }]]);
-  H.panes = [...H.panes, { pane: "pk", mod: "kit", tab: "tk", terminal: null }]; H.spaces[0].tabs.push({ id: "tk", name: "任務" });   // an older kit mod's 任務 tab
+  assert.deepEqual(H.runs, [["tab.new", { name: "任務", space: "s1", mod: "kit", props: { role: "office", page: "tasks" } }]]);
+  H.panes = [...H.panes, { pane: "pk", mod: "kit", tab: "tk", terminal: null }]; H.spaces[0].tabs.push({ id: "tk", name: "卡片" });   // kit mod 1.71–1.117's 卡片 tab
   // Herdr's bar over that pane shows its name, the mod's until renamed: an office page's pane is named 辦公室, once (kit mod 1.47)
   H.panes.at(-1).name = "kit"; H.runs = []; M.tasks.nameOfficePanes(); M.tasks.nameOfficePanes();
   assert.deepEqual(H.runs.filter((r) => r[0] === "pane.rename"), [["pane.rename", { pane: "pk", name: "辦公室" }]]);
   H.panes.push({ pane: "pz", mod: "kit", tab: "tk", terminal: null, name: "我的" }); H.runs = []; M.tasks.nameOfficePanes();
   assert.equal(H.runs.length, 0, "one the user named: left as it is");
   H.runs = []; render(nav); H.clicks["kit-office-nav-tasks"]({}, cx); render(nav);
-  assert.deepEqual(H.runs, [["tab.rename", { id: "tk", name: "卡片" }], ["tab.select", { id: "tk" }]], "#171: the old 任務 tab is 卡片 now, renamed once");
+  assert.deepEqual(H.runs, [["tab.rename", { id: "tk", name: "任務" }], ["tab.select", { id: "tk" }]], "12/10: the old 卡片 tab is 任務 again, renamed once");
   // 任務 (its own tab): by state, a channel's chip filters
   const wt = view(M, { role: "office", page: "tasks" }); await settle();
   out = render(wt);
@@ -2671,7 +2671,7 @@ test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the car
   assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["task", "say", "5", "--json", "--", "記得補測試"]]);
   assert.equal(kitCalls("office").length, 0, "no stray card");
   w.part.width = 800; out = render(w);
-  assert.match(out, /卡片 #5\n討論串 1 則/, "narrow: a switch"); assert.ok(H.ids.includes("kit-office-card-col") && !H.ids.includes("kit-office-talk-side") && H.ids.includes("kit-office-composer"));
+  assert.match(out, /任務 #5\n討論串 1 則/, "narrow: a switch"); assert.ok(H.ids.includes("kit-office-card-col") && !H.ids.includes("kit-office-talk-side") && H.ids.includes("kit-office-composer"));
   H.clicks["kit-office-show-talk"]({}, cx); out = render(w); assert.ok(!H.ids.includes("kit-office-card-col") && H.ids.includes("kit-office-talk-side")); assert.match(out, /跑完第一輪/);
   H.clicks["kit-office-show-card"]({}, cx); render(w); H.clicks["kit-office-card-close"]({}, cx); assert.match(w.part.sayPh, /跟主管說/, "closed: the bar hands it to the supervisor again");
   // 卡片 and 找我的 too
@@ -2934,7 +2934,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   const out = render(w);
   assert.doesNotMatch(out, /(^|\n)早報\n/, "no words this morning: no 早報 head");
   assert.match(out, /程式改動有寫是哪張卡\n昨天 21\/23（91%）\nherdr-jay\n9\/9\nqt-app\n12\/14\n/, "all, then each repo; a bad count dropped");
-  assert.match(out, /開工先講分工\n昨天 3 張卡問了分工，2 張有人回\n/, "kit api 1.51: yesterday's 分工 meetings");
+  assert.match(out, /開工先講分工\n昨天 3 個任務問了分工，2 個有人回\n/, "kit api 1.51: yesterday's 分工 meetings");
   // 停下來就重開 is on 找我的 (#171)
   const wm = view(M, { role: "office", page: "mine" }); await settle(); const om = render(wm);
   assert.match(om, /停下來就重開\n2\n等它做完這一輪，kit 自動重開、接回同一段對話\n/);
@@ -3191,7 +3191,7 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   assert.equal(H.widths["kit-office-talk-side"], 500, "the talk a third"); assert.equal(H.widths["kit-office-card-col"], undefined, "the card takes the rest (flex)");
   assert.match(out, /#5 的對話\n看整個頻道 ›/); assert.doesNotMatch(out, /^成員$/m, "the channel's other sections left out beside a card");
   w.part.width = 800; out = render(w);
-  assert.match(out, /卡片 #5\n對話 1 則/, "narrow: a switch"); assert.ok(H.ids.includes("kit-office-card-col") && !H.ids.includes("kit-office-talk-side"), "the card full width first");
+  assert.match(out, /任務 #5\n對話 1 則/, "narrow: a switch"); assert.ok(H.ids.includes("kit-office-card-col") && !H.ids.includes("kit-office-talk-side"), "the card full width first");
   H.clicks["kit-office-show-talk"]({}, cx); out = render(w);
   assert.ok(!H.ids.includes("kit-office-card-col") && H.ids.includes("kit-office-talk-side")); assert.match(out, /#5 好了嗎？/, "its talk");
   H.clicks["kit-office-show-card"]({}, cx); assert.ok(ids(w).includes("kit-office-card-col"));
@@ -6454,17 +6454,17 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
   H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.65", at: Date.now() } };
   const wk = view(M, { role: "office", page: "tasks" }); await settle();
   let out = render(wk);
-  assert.match(out, /跟你有關 3 張\n只看跟你有關的\n全部/, "the count and the toggle on the head");
-  assert.match(out, /3 張，照狀態分組/); assert.doesNotMatch(out, /內部修東西/, "a card that isn't yours: not listed by default");
+  assert.match(out, /跟你有關 3 個任務\n只看跟你有關的\n全部/, "the count and the toggle on the head");
+  assert.match(out, /3 個任務，照狀態分組/); assert.doesNotMatch(out, /內部修東西/, "a card that isn't yours: not listed by default");
   assert.match(out, /要你答的\n[^]*?\n跟你的關係：有 1 題要你答\n/, "the relation on a row (kit mod 1.112: under its title)"); assert.match(out, /你開的那張\n[^]*?\n跟你的關係：你開的/);
   // the toggle: 全部 shows every card, and is remembered
   H.clicks["kit-office-rel-all"]({}, cx); out = render(wk);
-  assert.match(out, /內部修東西/); assert.match(out, /內部修東西\n[^]*?\n跟你的關係：不用你做事/); assert.match(out, /4 張，照狀態分組/); assert.match(out, /跟你有關 3 張/);
+  assert.match(out, /內部修東西/); assert.match(out, /內部修東西\n[^]*?\n跟你的關係：不用你做事/); assert.match(out, /4 個任務，照狀態分組/); assert.match(out, /跟你有關 3 個任務/);
   assert.equal(localStorage.getItem("kit.office.cards"), "all");
   H.clicks["kit-office-rel-mine"]({}, cx); assert.doesNotMatch(render(wk), /內部修東西/); assert.equal(localStorage.getItem("kit.office.cards"), "mine");
   // 首頁's channel bars and a channel page count the ones that are yours
   const wh = view(M, { role: "office" }); await settle(); out = render(wh);
-  assert.match(out, /跟你有關 3 張/); assert.match(out, /# herdr\n[^]*?在做 3/, "首頁's channel bar: 3, not 4");
+  assert.match(out, /跟你有關 3 個任務/); assert.match(out, /# herdr\n[^]*?在做 3/, "首頁's channel bar: 3, not 4");
   H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
   const wc = view(M, { role: "office", page: "channel" }); await settle(); out = render(wc);
   assert.match(out, /任務 3/); assert.doesNotMatch(out, /內部修東西/);
@@ -6485,7 +6485,7 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
   // an older kit (no for_you): every card, no toggle, no relation line
   H.store["kit.machines.v1"] = store(M.machines.tasksOf(mine.map(({ for_you, for_you_why, ...x }) => x)), "1.64");
   out = render(wk);
-  assert.match(out, /內部修東西/); assert.match(out, /4 張，照狀態分組/);
+  assert.match(out, /內部修東西/); assert.match(out, /4 個任務，照狀態分組/);
   assert.doesNotMatch(out, /跟你有關|跟你的關係|只看跟你有關的/); assert.ok(!H.ids.includes("kit-office-rel"));
 });
 
@@ -6502,7 +6502,7 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   put([240, 241]);
   H.layout = { id: "root", children: [NAV_BLOCK] };
   H.panes = [{ pane: "ph", mod: "kit", tab: "th", terminal: null }, { pane: "pt", mod: "kit", tab: "tt", terminal: null }];
-  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "th", name: "首頁", active: true }, { id: "tt", name: "卡片" }, { id: "tz", name: "zsh" }] }];
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "th", name: "首頁", active: true }, { id: "tt", name: "任務" }, { id: "tz", name: "zsh" }] }];
   const shown = (id) => { for (const tb of H.spaces[0].tabs) tb.active = tb.id === id; };
   // 1. the open card's state as the 5 s read says, though the list's row is the old one
   const wk = view(M, { role: "office", page: "tasks" }); await settle();
@@ -6513,7 +6513,7 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   // 2. closed: 做完 and 這張已經收了 on it; 3 s later the page underneath, nothing kept
   state = "done"; await tick(); await tick();   // the read, then the 400 ms tick that sees it
   let out = render(wk);
-  assert.match(out, /做完\n · #herdr/); assert.match(out, /這張已經收了，馬上回到卡片/); assert.match(out, /1\/1 做完/);
+  assert.match(out, /做完\n · #herdr/); assert.match(out, /這張已經收了，馬上回到任務/); assert.match(out, /1\/1 做完/);
   await tick(); assert.equal(wk.part.taskOpen, "here#240", "still there before 3 s");
   wk.part.gone.at -= 3100; await tick();
   assert.equal(wk.part.taskOpen, null, "back to 卡片"); assert.equal(H.store["kit.office.open"], null); assert.doesNotMatch(render(wk), /已經收了/);
@@ -6620,12 +6620,12 @@ test("kit mod 1.109 (#253): an answer says 答好了 (and 按了之後) where it
   wk.part.openTask(card(), cx); await settle(); render(wk);
   H.clicks["kit-graph-answer-acc-0"]({}, cx); await settle();
   state = "done"; await tick(); await tick();
-  assert.match(render(wk), /你驗收通過，這張收了，馬上回到卡片/);
+  assert.match(render(wk), /你驗收通過，這張收了，馬上回到任務/);
   wk.part.gone.at -= 3100; await tick(); assert.equal(wk.part.taskOpen, null);
   state = "doing"; H.store["kit.answered"] = {}; wk.part.openTask(card(), cx); await settle(); render(wk);
   H.clicks["kit-graph-answer-acc-1"]({}, cx); await settle();
   state = "done"; await tick(); await tick();
-  out = render(wk); assert.match(out, /這張已經收了，馬上回到卡片/); assert.doesNotMatch(out, /你驗收通過/, "要改 was the last answer");
+  out = render(wk); assert.match(out, /這張已經收了，馬上回到任務/); assert.doesNotMatch(out, /你驗收通過/, "要改 was the last answer");
   await wk.close(cx); await w.close(cx);
 });
 
@@ -6717,7 +6717,7 @@ test("kit mod 1.110 (#264): the channel reads like a chat app: the newest at the
   await w.close(cx);
 });
 // ---------- kit mod 1.111 (#253): one Kit tab; 卡片 lets a closed card go; 決定 once; 帶我走 shows its card ----------
-test("kit mod 1.111 (#253): the left column turns one Kit tab (selected, renamed, the older Kit tabs closed; none: made once); the pane follows the page; 卡片 drops its card (tab left, pressed again, reload), ‹ 卡片; 回到 #N gives that page back", async (M) => {
+test("kit mod 1.111 (#253): the left column turns one Kit tab (selected, renamed, the older Kit tabs closed; none: made once); the pane follows the page; 卡片 drops its card (tab left, pressed again, reload), ‹ 任務; 回到 #N gives that page back", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   const now = Date.now(), base = H.answer;
   H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
@@ -6736,20 +6736,20 @@ test("kit mod 1.111 (#253): the left column turns one Kit tab (selected, renamed
   // tab with a terminal beside its Kit pane is not ours to close
   H.panes = [{ pane: "pm", mod: "kit", tab: "tm", terminal: null }, { pane: "ph", mod: "kit", tab: "th", terminal: null }, { pane: "pc", mod: "kit", tab: "tc", terminal: null },
     { pane: "px", mod: "kit", tab: "tx", terminal: null }, { pane: "py", tab: "tx", terminal: "t9" }];
-  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "th", name: "首頁" }, { id: "tm", name: "找我的", active: true }, { id: "tc", name: "卡片" }, { id: "tx", name: "角色" }, { id: "tz", name: "zsh" }] }];
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "th", name: "首頁" }, { id: "tm", name: "找我的", active: true }, { id: "tc", name: "任務" }, { id: "tx", name: "角色" }, { id: "tz", name: "zsh" }] }];
   const w = view(M, { role: "office", page: "mine" }); await settle(); await tick();
   H.runs = []; render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
-  assert.deepEqual(H.runs, [["tab.rename", { id: "tm", name: "卡片" }], ["tab.select", { id: "tm" }], ["tab.close", { id: "th" }], ["tab.close", { id: "tc" }]], "the shown Kit tab turned; no new tab");
-  H.spaces[0].tabs = H.spaces[0].tabs.filter((tb) => !["th", "tc"].includes(tb.id)); H.spaces[0].tabs[0].name = "卡片";
+  assert.deepEqual(H.runs, [["tab.rename", { id: "tm", name: "任務" }], ["tab.select", { id: "tm" }], ["tab.close", { id: "th" }], ["tab.close", { id: "tc" }]], "the shown Kit tab turned; no new tab");
+  H.spaces[0].tabs = H.spaces[0].tabs.filter((tb) => !["th", "tc"].includes(tb.id)); H.spaces[0].tabs[0].name = "任務";
   H.runs = []; render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
   assert.deepEqual(H.runs, [["tab.select", { id: "tm" }]], "its name already: only selected");
   // the pane shows the page picked; the left column lights it
-  await tick(); assert.equal(w.part.kind, "tasks"); assert.match(render(w), /卡片\n1 張，照狀態分組/);
+  await tick(); assert.equal(w.part.kind, "tasks"); assert.match(render(w), /任務\n1 個任務，照狀態分組/);
   render(nav); assert.equal(H.colors["kit-office-nav-tasks"]?.bg != null, true, "卡片 lit");
-  // 卡片: a card opened there goes when 卡片 is pressed again, ‹ 卡片 in the title, and when its tab is left
+  // 卡片: a card opened there goes when 卡片 is pressed again, ‹ 任務 in the title, and when its tab is left
   render(w); H.clicks["kit-task-here#240"]({}, cx); await settle();
-  assert.equal(w.part.taskOpen, "here#240"); assert.match(render(w), /‹ 卡片/);
-  H.clicks["kit-office-back-home"]({}, cx); assert.equal(w.part.taskOpen, null, "‹ 卡片: the list");
+  assert.equal(w.part.taskOpen, "here#240"); assert.match(render(w), /‹ 任務/);
+  H.clicks["kit-office-back-home"]({}, cx); assert.equal(w.part.taskOpen, null, "‹ 任務: the list");
   render(w); H.clicks["kit-task-here#240"]({}, cx); await settle(); await tick();
   render(nav); H.clicks["kit-office-nav-tasks"]({}, cx); await tick(); assert.equal(w.part.taskOpen, null, "卡片 pressed again: the list");
   render(w); H.clicks["kit-task-here#240"]({}, cx); await settle(); await tick();
@@ -6859,7 +6859,7 @@ test("kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): the 
   assert.equal(w.part.kind, "home");
   // 1. a page picked in the left column: the pane draws it in the next render, no tick between
   render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
-  assert.match(render(w), /卡片\n1 張，照狀態分組/, "卡片 at once (it waited for the 400 ms tick)"); assert.equal(w.part.kind, "tasks");
+  assert.match(render(w), /任務\n1 個任務，照狀態分組/, "任務 at once (it waited for the 400 ms tick)"); assert.equal(w.part.kind, "tasks");
   render(nav); H.clicks["kit-office-nav-mine"]({}, cx); assert.match(render(w), /找我的\n/);
   // 2. a card read before opens with what it said at once, read again behind it
   render(nav); H.clicks["kit-office-nav-tasks"]({}, cx); render(w);

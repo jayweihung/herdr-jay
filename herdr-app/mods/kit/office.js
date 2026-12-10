@@ -382,7 +382,7 @@ export class OfficeNav {
     const root = v_flex().id("kit-office-nav").size_full().pb(12).bg(t.chrome).text_color(t.foreground).overflow_y_scrollbar()
       .child(h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")))
       .child(row("kit-office-nav-home", "首頁", avatar(t, S.icon, { name: "首頁" }), page === "home", () => goView({ v: "home" })))
-      .child(row("kit-office-nav-tasks", "卡片", avatar(t, S.icon, { name: "卡片" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })))
+      .child(row("kit-office-nav-tasks", "任務", avatar(t, S.icon, { name: "任務" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })))
       .child(row("kit-office-nav-mine", "找我的", avatar(t, S.icon, { name: "找我的" }), page === "mine", () => goView({ v: "mine" }), 0, D.asks.length > 0));
     const chs = channelsOf(D.tasks), chOn = page === "channel" ? viewOf("channel").ch : null;
     if (chs.length) root.child(fold("ch", "頻道"));
@@ -796,11 +796,11 @@ export class Office extends Agents {
     return head(root)
       // kit mod 1.112: card or talk as two segments (not two buttons)
       .when(split.stacked, (el) => el.child(h_flex().id("kit-office-split-tabs").flex_none().items_center().border_b(1).border_color(t.border)
-        .child(segTabs(t, S, "kit-office-split-seg", [["kit-office-show-card", `卡片 #${x.id}`, !talkOn, (cx) => { this.talkSide = null; cx.notify(); }],
+        .child(segTabs(t, S, "kit-office-split-seg", [["kit-office-show-card", `任務 #${x.id}`, !talkOn, (cx) => { this.talkSide = null; cx.notify(); }],
           ["kit-office-show-talk", `${ch ? "對話" : "討論串"} ${n} 則`, talkOn, (cx) => { this.talkSide = x.key; cx.notify(); }]]).flex_1())
         // kit mod 1.105 (#253): the card's × is on the card's side; on the talk's side too
         .when(talkOn, (e2) => e2.child(h_flex().id("kit-office-talk-close").size(28).mr(8).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-          .text_size(S.title).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("關掉卡片（Esc）")
+          .text_size(S.title).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("關掉任務（Esc）")
           .on_mouse_down("left", stop).on_click((_e, cx) => this.closeCard(cx)).child("×")))))
       .child(h_flex().flex_1().min_h(0).items_start()
         .when(!talkOn, (el) => el.child(card()))
@@ -815,12 +815,12 @@ export class Office extends Agents {
   topBar(t, S, D, v) {
     const d = new Date(D.now), pad = (n) => String(n).padStart(2, "0"), a = v.v === "role" ? D.ags.find((y) => y.address === v.a) : null;
     const list = v.v === "channel" ? D.cards.filter((x) => chOf(x) === v.ch) : [];
-    const title = v.v === "tasks" ? "卡片" : v.v === "mine" ? "找我的" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
+    const title = v.v === "tasks" ? "任務" : v.v === "mine" ? "找我的" : v.v === "channel" ? chName(v.ch ?? NONE) : v.v === "role" ? D.names[v.a] ?? v.a ?? "角色" : "首頁";
     const back = FORGET.has(v.v) && Boolean(this.taskOpen);   // kit mod 1.108 (#253): a card open on 首頁 (1.111: 卡片), the way back
     // kit mod 1.114 (ui-feel): 首頁 says how old what it shows is (drawn from the last read, the next one under way)
     const read = Math.max(D.d?.at ?? 0, D.d?.pendAt ?? 0);
     const note = v.v === "home" ? `${d.getMonth() + 1}/${d.getDate()} 星期${"日一二三四五六"[d.getDay()]} ${pad(d.getHours())}:${pad(d.getMinutes())}${read ? ` · ${agoText(read, D.now)}更新` : ""}`
-      : v.v === "tasks" ? `${D.cards.length} 張，照狀態分組` : v.v === "mine" ? "要你答的題、別格回你、CI 紅、卡住的卡" : v.v === "channel" ? this.channelNote(D, v.ch, list)
+      : v.v === "tasks" ? `${D.cards.length} 個任務，照狀態分組` : v.v === "mine" ? "要你答的題、別格回你、CI 紅、卡住的任務" : v.v === "channel" ? this.channelNote(D, v.ch, list)
       : a ? `${a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}${a.space_name ? ` · ${a.space_name}` : ""}` : "";
     const bar = h_flex().flex_none().h(42).pl(14).pr(8).gap(8).items_center().border_b(1).border_color(t.border)
       .child(back ? h_flex().id("kit-office-back-home").flex_none().cursor_pointer().text_size(S.body).font_semibold().text_color(t.muted).hover((s) => s.text_color(t.foreground))
@@ -840,7 +840,7 @@ export class Office extends Agents {
     if (a) bar.child(btn(t, S.small, "kit-office-role-open", "打開那格", { small: true, kind: "outline", on: () => focusCell(a.address) }));
     if (!this.hasNav)   // a layout with no left column: 首頁 / 卡片 / 找我的 here
       bar.child(btn(t, S.small, "kit-office-go-home", "首頁", { small: true, kind: "outline", on: () => goView({ v: "home" }) }))
-        .child(btn(t, S.small, "kit-office-go-tasks", "卡片", { small: true, kind: "outline", on: () => goView({ v: "tasks", ch: null }) }))
+        .child(btn(t, S.small, "kit-office-go-tasks", "任務", { small: true, kind: "outline", on: () => goView({ v: "tasks", ch: null }) }))
         .child(btn(t, S.small, "kit-office-go-mine", "找我的", { small: true, kind: "outline", on: () => goView({ v: "mine" }) }));
     // kit mod 1.106 (#256): one at a time, the most urgent first; kit mod 1.109: just answered, 答好了's next step instead (one 帶我走, not two)
     if (["home", "mine"].includes(v.v) && !back && D.asks.length && !this.afterNow)
@@ -856,7 +856,7 @@ export class Office extends Agents {
   relToggle(t, S, D) {
     const all = showAll(), pick = (to) => (cx) => { setShowAll(to); cx.notify(); };
     return h_flex().id("kit-office-rel").flex_none().gap(6).items_center()
-      .child(div().flex_none().text_size(S.small).text_color(t.muted).child(`跟你有關 ${D.related} 張`))
+      .child(div().flex_none().text_size(S.small).text_color(t.muted).child(`跟你有關 ${D.related} 個任務`))
       .child(chip(t, S, "kit-office-rel-mine", "只看跟你有關的", { on: !all, click: pick(false) })).child(chip(t, S, "kit-office-rel-all", "全部", { on: all, click: pick(true) }));
   }
   // the box at the bottom, as a chat app's composer
@@ -1590,7 +1590,7 @@ export class Office extends Agents {
             .child(h_flex().gap(8).items_center()
               .child(div().flex_none().font_family(mono()).text_size(S.small).text_color(t.muted).child(`#${q.card}`))
               .child(div().flex_1().min_w(0).truncate().text_size(S.body).font_semibold().child(title))
-              .child(div().flex_none().text_size(S.small).text_color(t.muted).child(k ? `${k} 則回覆` : "看卡片"))
+              .child(div().flex_none().text_size(S.small).text_color(t.muted).child(k ? `${k} 則回覆` : "看任務"))
               .child(div().flex_none().text_size(S.small).text_color(t.dim).child(talkTime(latest.at, D.now))))
             .child(div().truncate().text_size(S.small).text_color(t.muted).child(`${who(latest).name}：${latest.text.replace(/^\[[^\]]*\]\s*/, "").split("\n")[0]}`))));
         if (!task && open.has(id)) { add(div().pl(44).child(row(q, false))); answers(it.replies); }
@@ -1737,7 +1737,7 @@ export class Office extends Agents {
     if (this.metrics) this.metricsBox(t, S, box, head);   // commit 有寫 Task and 接卡後有講分工 are two of them
     else if (this.report?.commits.length) this.commitsBox(t, S, box, head);
     if (this.report?.split && !this.metrics) { const { talked, all } = this.report.split;
-      box.child(head("開工先講分工")).child(div().px(14).text_size(S.body).text_color(t.foreground).child(`昨天 ${all} 張卡問了分工，${talked} 張有人回`)); }
+      box.child(head("開工先講分工")).child(div().px(14).text_size(S.body).text_color(t.foreground).child(`昨天 ${all} 個任務問了分工，${talked} 個有人回`)); }
     box.child(head("巡邏發現"));
     // kit office mine's 卡住 (one a card, #171) when there is one: patrol's list names a card once per reason (#185 three times)
     const st = D.mine ? D.mine.items.filter((i) => i.kind === "stuck").map((i) => ({ key: i.id, id: i.card, text: i.card ? `#${i.card} ${i.text}` : i.text }))
@@ -1748,7 +1748,7 @@ export class Office extends Agents {
       box.child(line(`kit-office-brief-stuck-${s.key}`, s.text, t.ansi1, task ? (cx) => this.openTask(task, cx) : null));
     }
     if (st.length > 6) box.child(div().id("kit-office-brief-stuck-more").px(14).text_size(S.small).text_color(t.muted).cursor_pointer().on_mouse_down("left", stop)
-      .on_click(() => goView({ v: "mine", f: "stuck" })).child(`還有 ${st.length - 6} 張 → 找我的`));
+      .on_click(() => goView({ v: "mine", f: "stuck" })).child(`還有 ${st.length - 6} 個 → 找我的`));
     if (meets.length) {
       box.child(head("開會中"));
       for (const x of meets) box.child(line(`kit-office-brief-meet-${x.key}`, `#${x.id} ${x.meets.find((m) => m.open).topic || x.title}`, t.working, (cx) => this.openTask(x, cx)));

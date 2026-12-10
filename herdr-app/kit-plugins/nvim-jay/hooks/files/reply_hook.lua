@@ -231,7 +231,7 @@ pcall(function()
       for _, w in ipairs(QUIET) do if x:find(w, 1, true) then return true end end
     end
     -- said so first, after the time and card tag kit puts there: （通知）…; an hourly summary: 收（mac-main）…
-    local head = s:gsub("^%s*%d%d?:%d%d%s+", ""):gsub("^%[#[^%]\n]-%]%s*", "")
+    local head = s:gsub("^%s*%d%d?:%d%d%s+", ""):gsub("^%[#[^%]\n]-%]%s*", ""):gsub("^%d%d?:%d%d%s+", "")   -- (kit task say puts the card tag first, then the sender's own time)
     if head:find("^（通知）") or head:find("^收（[%w%-_.]+）") then return true end
     if s:find("？", 1, true) or s:find("?", 1, true) then return false end
     for _, w in ipairs(NOTICE) do if s:find(w, 1, true) then return true end end

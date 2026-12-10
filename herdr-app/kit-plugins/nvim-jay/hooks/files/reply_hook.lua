@@ -2,7 +2,7 @@
 -- Stop hook of Claude Code or Codex (omp: through omp_hook.js), run as: nvim -l <this file>. Before the agent stops:
 -- did a message from another agent come in
 -- (herdr-core's <hc from="..."> tag) since its last stop that it didn't answer with hc send to that agent, and that
--- doesn't say it wants no answer (不用回, 不用再回, 不必回, [FYI] in its first line)? Then keep it going once with a
+-- doesn't say it wants no answer (不用回, 不用再回, 不必回, [FYI] in its first or last line, a leading （通知）)? Then keep it going once with a
 -- reminder (answer, or stop if it was only a notice). How far it looked: ~/.cache/nvim-jay/reply/<session>, so each
 -- message is said once. Anything wrong (no transcript, bad input): stays quiet and lets the agent stop.
 -- Transcripts it reads: Claude Code's (records "user" / "assistant"), Codex's rollout ("response_item" messages,
@@ -224,10 +224,15 @@ pcall(function()
   -- kit's own messages (the card or kit stopcheck carries what they hand out): no hc reply (#152 12/10, ten tabs)
   local NOTICE = { "自動通知", "等的事到了", "等的時間到了", "事件：", "站長答了", "[你的回答]", "已排第", "開始跑", "全部通過", "記在任務",
     "標成做完了", "行動都做完了", "收掉不做", "改給你了", "輪到你了", "在等你回", "開會：", "巡邏：", "通知，" }
-  local function no_reply(s)
-    local l = s:lower()
-    if l:find("不用回", 1, true) or l:find("不用再回", 1, true) or l:find("不必回", 1, true) or l:find("不必再回", 1, true)
-      or l:find("[fyi]", 1, true) then return true end
+  local QUIET = { "不用回", "不用再回", "不必回", "不必再回", "[fyi]" }
+  -- s: its first line; tail: its last (kit task say --kind fyi ends it with （通知，不用回）, #152)
+  local function no_reply(s, tail)
+    for _, x in ipairs({ s:lower(), tail:lower() }) do
+      for _, w in ipairs(QUIET) do if x:find(w, 1, true) then return true end end
+    end
+    -- said so first, after the time and card tag kit puts there: （通知）…; an hourly summary: 收（mac-main）…
+    local head = s:gsub("^%s*%d%d?:%d%d%s+", ""):gsub("^%[#[^%]\n]-%]%s*", "")
+    if head:find("^（通知）") or head:find("^收（[%w%-_.]+）") then return true end
     if s:find("？", 1, true) or s:find("?", 1, true) then return false end
     for _, w in ipairs(NOTICE) do if s:find(w, 1, true) then return true end end
     -- a report on a card ([#channel #N] near the start: the card keeps it, kit stopcheck the actions it hands out) is
@@ -317,8 +322,9 @@ pcall(function()
             local name = who:match("^%S+%s+(.+)$")
             local reach = attrs:match('reach="(hc send %S+)')
             local first = (body:match("^(.-)\n") or body):gsub("</hc>.*$", "")
+            local tail = body:gsub("</hc>.*$", ""):match("([^\n]*%S[^\n]*)%s*$") or ""
             if id and id ~= "" and id ~= vim.env.HC_TERMINAL_ID then
-              if no_reply(first) then
+              if no_reply(first, tail) then
                 wants[id] = nil
               else
                 if not wants[id] then order[#order + 1] = id end
@@ -330,12 +336,24 @@ pcall(function()
       end
       for _, cmd in ipairs(commands(rec)) do
         -- answered on the card instead: kit task say N --to <it>, or kit task say N --kind reply on the card its message named
-        for card, args in cmd:gmatch("kit task say%s+(%d+)([^&|;\n]*)") do
-          local to = args:match("%-%-to[%s=]+[\"']?([^%s\"']+)")
-          local tid = to and (to:match("([^/]+)$") or "")
+        -- its card: the number right after it; whom: every --to (a,b; machine/tab or an agent name), looked for up to the next
+        -- kit task say or hc send, so a quoted ; or a message of several lines before --to doesn't hide it (#152)
+        local at = 1
+        while true do
+          local _, e = cmd:find("kit task say%s", at)
+          if not e then break end
+          at = e
+          local stop = math.min(cmd:find("kit task say%s", e) or #cmd + 1, cmd:find("hc send%s", e) or #cmd + 1)
+          local args = cmd:sub(e, stop - 1)
+          local card, tos = args:match("^%s*(%d+)"), {}
+          for to in args:gmatch("%-%-to[%s=]+[\"']?([^%s\"']+)") do
+            for x in to:gmatch("[^,]+") do tos[#tos + 1] = x end
+          end
           for id, m in pairs(wants) do
             -- (#152 12/10: any say on the card its message named is an answer there; home tabs cannot hc send to the Mac's)
-            if n > m.at and ((tid and (tid == id or to == m.name)) or m.card == card) then wants[id] = nil end
+            local hit = card ~= nil and m.card == card
+            for _, x in ipairs(tos) do hit = hit or x:match("([^/]+)$") == id or x == m.name end
+            if n > m.at and hit then wants[id] = nil end
           end
         end
         -- every hc send in it (one line may hold several: hc send a … && hc send b …), past its options

@@ -1075,6 +1075,21 @@ test("reply hook: agent-page 進度", function()
   out = run()
   check("a card report quoting 「請…」 or asking another tab (請 home/t2…): no reminder; 請你…: still reminded", out and out.reason:find("t15 rv", 1, true)
     and not out.reason:find("t13 ui", 1, true) and not out.reason:find("t14 kit", 1, true), out)
+  -- (#152 12/10 action 51) kit's notices, an hourly summary, a notice marked by its sender (a leading （通知）, kit task say
+  -- --kind fyi's （通知，不用回） at the end of several lines), and kit task say --to past several lines or a quoted ;
+  vim.uv.sleep(1100)
+  local function msg(from, text) return vim.json.encode({ type = "user", message = { content = '<hc from="' .. from .. '">' .. text .. '</hc>' } }) .. "\n" end
+  add(msg("home/t4 boss", "[#herdr #152] boss 把你寫的行動 #51 標成做完了") .. msg("t4 boss", "事件：ci abc 綠了")
+    .. msg("t4 boss", "[#herdr #152] 等的時間到了：行動 #9") .. msg("home/t21 sum", "14:00 收（mac-main）：3 張卡在做") .. msg("home/t22 sum", "[#herdr #152] 13:30 收（mac-main）：這一小時 2 件")
+    .. msg("t22 a", "（通知）我先下線，CI 有問題嗎再說") .. msg("t23 b", "[#herdr #152] 結果如下\n1. 什麼都綠了\n2. 請看 log（通知，不用回）")
+    .. msg("home/t16q dev", "第一題：你那邊的 log 給我嗎") .. msg("home/t24 dev", "要你看一下 diff")
+    .. msg("t20 q", "CI 那台現在誰在用？")
+    .. tool("kit task say 300 \"第一行\n第二行; 還有\" --to laptop/t16q") .. tool("kit task say 301 'x' --to=home/t9,home/t24 | cat") .. tool("ls"))
+  out = run()
+  local r = out and out.reason or ""
+  check("kit's notices, a summary, （通知） and a trailing （通知，不用回）, kit task say --to (several lines, a,b): not reminded; a plain question: still",
+    r:find("t20 q", 1, true) and not r:find("boss", 1, true) and not r:find("t21", 1, true) and not r:find("t22", 1, true)
+    and not r:find("t23", 1, true) and not r:find("t16q", 1, true) and not r:find("t24", 1, true), out)
   vim.uv.sleep(1100)
   add(tool("ls") .. tool("ls") .. tool("ls"))
   check("no kit on this account (win-trade's trade): the page not asked for", run(false, "/usr/bin:/bin") == nil)

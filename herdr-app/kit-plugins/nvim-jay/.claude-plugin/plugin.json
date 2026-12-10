@@ -1,6 +1,6 @@
 {
   "name": "nvim-jay",
-  "version": "1.12-2018fd16",
+  "version": "1.13-0b7c7830",
   "description": "nvim-jay's agent hooks for Claude Code, Codex and omp: before a shell command, a copy of the files it names (so nvim-jay can mark what it changed); before an agent stops, a reminder to answer the agents that asked it, and its sub-agents for Herdr's Agents panel. They run nvim-jay's Lua hooks with nvim: the copy this plugin carries (hooks/files, written from herdr-jay's nvim.js by tests/nvim-jay/hook-files.js), else the one nvim-jay writes on the machine (~/.config/nvim-jay). The version is nvim-jay's and a sum of hooks/, so each change installs again.",
   "repository": "https://github.com/jayweihung/herdr-jay",
   "license": "Apache-2.0"

@@ -164,7 +164,9 @@ export function mineOf(j) {
       .map((x) => ({ channel: x.channel, waits: n0(x.waits), stuck: n0(x.stuck) })),
     items: (Array.isArray(j.items) ? j.items : []).slice(0, 80).filter((i) => MINE_KINDS.has(i?.kind) && str(i.id, 200) && typeof i.text === "string" && i.text.trim())
       .slice(0, 60).map((i) => ({ id: i.id, kind: i.kind, card: card(i.card), title: str(i.title, 300), text: i.text.replace(/\s+/g, " ").trim().slice(0, 600),
-        who: str(i.who, 64), at: ms(i.at), repo: str(i.repo, 100), n: n0(i.n) })) };
+        who: str(i.who, 64), at: ms(i.at), repo: str(i.repo, 100), n: n0(i.n),
+        // kit mod 1.117: its card's channel (kit's, for a card kit status didn't list), CI's step that went red
+        channel: /^[\w.-]{1,64}$/.test(String(i.channel ?? "")) ? i.channel : null, step: str(i.step, 300) })) };
 }
 // this computer's office, when its kit has one (kit api 1.31): { boss, tab, stuck, mine }; else null
 export function officeRow(rows) {
@@ -179,7 +181,7 @@ export function officeRow(rows) {
 //                                                                  task, kit api 1.29: the task card it is for;
 //                                                                  sign, kit api 1.34: answered only with a fingerprint)
 //                                                                  say, in, blocking, kit api 1.55: the words to type and where;
-//                                                                  卡住上線 (kept first, before the 100 are cut)
+//                                                                  擋住上線 (kept first, before the 100 are cut)
 // since: Unix ms. Another kind: said by its what.
 export function pendingOf(list) {
   if (!Array.isArray(list)) return [];

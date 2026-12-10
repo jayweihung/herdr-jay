@@ -190,7 +190,7 @@ export const skeleton = (t, n = 6) => v_flex().id("kit-skeleton").children(Array
 // kit mod 1.114 (ui-feel: one set of state marks everywhere, as GitHub's checks): run turns (a still dot while the window
 // is behind), ok a green ✓, bad a red ✕, idle a grey dot
 export function markEl(t, kind, size = 11) {
-  if (kind === "run") return window()?.active !== false ? spin(size, t.working) : div().size(8).flex_none().rounded(4).bg(t.working);
+  if (kind === "run") return spin(size, t.working);   // kit mod 1.117: always (a native spin stops by itself when not shown)
   if (kind === "ok" || kind === "bad") return div().flex_none().font_bold().text_color(kind === "ok" ? t.done : t.ansi1).child(kind === "ok" ? "✓" : "✕");
   return div().size(8).flex_none().rounded(4).bg(t.dim);
 }

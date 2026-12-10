@@ -117,7 +117,7 @@ export function loadShots(x, shots) {
 export function shotRow(t, S, x, shots, id) {
   return h_flex().id(id).pt(4).gap(6).flex_wrap().children(shots.map((s) => {
     const e = SHOTS.get(shotKey(x, s.name)), box = div().id(`${id}-${s.name}`).w(120).h(80).flex_none().rounded(6).overflow_hidden().border_1().border_color(t.border);
-    if (e?.state === "ready") return box.bg(t.background).cursor_pointer().hover((st) => st.border_color(t.accent)).tooltip("點一下放大")
+    if (e?.state === "ready") return box.bg(t.background).cursor_pointer().hover((st) => st.border_color(t.muted)).tooltip("點一下放大")
       .on_mouse_down("left", stop).on_click(() => openShot(e.file, `#${x.id} · ${s.name}${s.by ? ` · ${s.by}` : ""}`)).child(image(e.file).size_full());
     if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").child("✕ 讀不到圖");
     return box.bg(t.raised);
@@ -142,7 +142,7 @@ export class ShotPart {
 // kit mod 1.107 (#259): 跟你的關係：<kit's sentence>, first on a card and its row; the accent when it waits on you
 export function relLine(t, size, x, id) {
   if (!x?.forYouWhy) return null;
-  return div().id(id).min_w(0).truncate().text_size(size).text_color(x.forYou === "ask" || x.forYou === "accept" ? t.accent : t.muted).child(`跟你的關係：${x.forYouWhy}`);
+  return div().id(id).min_w(0).truncate().text_size(size).text_color(t.muted).child(`跟你的關係：${x.forYouWhy}`);
 }
 // kit mod 1.101 (#250): who said what last on the card, by tab and by agent -> { [who]: text }: the thread's lines (in
 // words), and an act's now.last when newer (not a wait's key as kit records it, time:1796731247)
@@ -189,7 +189,7 @@ function meetBox(t, S, x, m) {
     .child(div().flex_none().text_size(S.small).text_color(t.dim).child(all ? "收起" : "看經過")));
   if (!all) return box;
   if (m.step) box.child(h_flex().gap(4).children(STEPS.map((s, i) => div().flex_1().min_w(0).truncate().px(6).py(2).rounded(4).text_size(S.meta)
-    .bg(i + 1 === m.step ? tint(t.accent, 0.18) : tint(t.foreground, 0.04)).text_color(i + 1 === m.step ? t.foreground : i + 1 < m.step ? t.muted : t.dim)
+    .bg(i + 1 === m.step ? tint(t.foreground, 0.12) : tint(t.foreground, 0.04)).text_color(i + 1 === m.step ? t.foreground : i + 1 < m.step ? t.muted : t.dim)
     .child(`${i + 1} ${s}`))));
   const shown = m.members.slice(0, 6);
   for (const p of shown) box.child(h_flex().gap(8).items_start().text_size(S.small)
@@ -201,8 +201,8 @@ function meetBox(t, S, x, m) {
   if (m.members.length > shown.length) box.child(div().text_size(S.small).text_color(t.dim).child(`還有 ${m.members.length - shown.length} 人`));
   for (const o of m.options) box.child(h_flex().gap(8).items_center().text_size(S.small)
     .child(div().flex_none().w(16).font_family(mono()).text_size(S.meta).text_color(t.dim).child(String(o.n)))
-    .child(div().flex_1().min_w(0).truncate().when(o.recommended, (el) => el.font_semibold().text_color(t.accent)).child(o.text))
-    .when(o.recommended, (el) => el.child(div().flex_none().px(6).rounded(4).border_1().border_color(tint(t.accent, 0.5)).text_size(S.meta).text_color(t.accent).child("主管建議"))));
+    .child(div().flex_1().min_w(0).truncate().when(o.recommended, (el) => el.font_semibold()).child(o.text))
+    .when(o.recommended, (el) => el.child(div().flex_none().px(6).rounded(4).border_1().border_color(t.border).text_size(S.meta).text_color(t.muted).child("主管建議"))));
   return box;
 }
 const clock = (at) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -227,14 +227,14 @@ function shasBox(t, S, h, key) {
       .child(div().text_color(v ? (bad ? t.ansi1 : t.foreground) : t.dim).child(copied?.sha === v && v && Date.now() - copied.at < 2000 ? "已複製" : v?.slice(0, n) ?? "—"))
       .when(Boolean(mark), (el) => el.child(div().text_color(t.done).child("✓"))));
   const [text, c] = liveBad ? [(h.each && !one ? off.map(who).join("、") + " " : "") + "裝的跟審查看過的不一樣", t.ansi1]
-    : !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.blocked]
+    : !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.ansi1]
     : odd.length && !on.length ? [`${odd.map(who).join("、")} 種類不同，沒辦法比`, t.muted]
     : h.each?.length ? [one ? "裝的就是審查看過的" : `${on.length} 台裝的都是審查看過的${odd.length ? `（${odd.map(who).join("、")} 種類不同沒比）` : ""}`, t.done] : live && h.same ? ["裝的就是審查看過的", t.done] : ["審查看過的就是送審的那個，還沒裝", t.done];
   return v_flex().flex_1().min_w(0).gap(4)
     .child(h_flex().gap(4).child(cell("sent", `送審${h.sentReported ? " · 回報的" : ""}`, h.sent, false, false, h.sentFile ? 8 : 7))
       .child(cell("reviewed", `審查 OK${h.reviewedReported ? " · 回報的" : ""}`, h.reviewed, h.ok, false, h.reviewedFile ? 8 : 7))
       .child(cell("live", `實際裝的${first?.file ? "（檔案 sha256）" : ""}${h.each?.length && !one ? ` · ${h.each.length} 台` : ""}${h.each?.some((y) => y.reported) ? " · 有回報的" : ""}`, live, h.each ? on.length > 0 && !off.length : h.same, liveBad, first?.file ? 8 : 7)))
-    .child(h_flex().gap(8).items_center().text_size(S.small).text_color(c === t.ansi1 ? t.ansi1 : c === t.blocked ? t.foreground : t.muted)
+    .child(h_flex().gap(8).items_center().text_size(S.small).text_color(c === t.ansi1 ? t.foreground : t.muted)
       .when(c === t.ansi1, (el) => el.font_semibold()).child(div().size(8).rounded(4).bg(c)).child(text));
 }
 
@@ -314,7 +314,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
         box.child(h_flex().id(`kit-stuck-${s.id}`).px(6).py(2).gap(6).items_center().rounded(6).text_size(z - 1.5)
           .when(Boolean(task), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => onToggle?.(task, cx)))
           .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`#${s.id} ${task?.title ?? s.text}`))
-          .child(div().flex_none().text_color(t.blocked).child(WHY[s.why] ?? s.why))
+          .child(div().flex_none().text_color(t.ansi1).child(WHY[s.why] ?? s.why))
           .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(s.since ? agoText(s.since, now) : "")));
       }
     }
@@ -341,13 +341,13 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(`#${x.id}`))
         .child(v_flex().flex_1().min_w(0).when(Boolean(x.forYouWhy), (el) => el.child(relLine(t, z - 2.5, x, `kit-task-rel-row-${x.key}`)))
           .child(div().min_w(0).truncate().text_size(z - 1).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）")))
-        .when(x.asks > 0 && !x.stuckYou, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.blocked)))
+        .when(x.asks > 0 && !x.stuckYou, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.accent)))
         .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child(splitText(x) ?? "開會中")))
         .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
         .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now)))
         .child(pillEl(t, z, x)));
       for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])
-        box.child(h_flex().ml(14).mb(2).px(8).py(4).rounded(6).border_1().border_color(t.blocked).text_size(z - 1.5)
+        box.child(h_flex().ml(14).mb(2).px(8).py(4).rounded(6).border_1().border_color(t.accent).text_size(z - 1.5)
           .child(answerBox(t, z, p, askText(p), onAnswer)));
       if (isOpen && inline) box.child(cardView(t, z, x, shown?.key === x.key ? shown : { loading: true }, input, onSay, now));
     }
@@ -399,7 +399,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     // jay 12/9 #240 design (1209-1630): on you, an orange band on top with the question's buttons on it
     // kit mod 1.112: not a solid orange block, the CI panel's to-do line: 輪到你 in its color, the buttons under it
     if (youOn) cur.child(v_flex().id(`kit-task-you-${x.key}`).pb(8).gap(6).border_b(1).border_color(t.border)
-      .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.blocked).child(`等你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
+      .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.foreground).child(`等你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
     else if (!plain && !d.part && d.stuck) cur.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
       .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
@@ -428,22 +428,22 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       const lit = picked.get(x.key) === a.k;   // its node clicked in the chart: lit, with its proof
       list.child(rowLook(h_flex().gap(6).items_start()).when(lit, (el) => el.bg(t.selected))
         // kit mod 1.104 (#250): its cell really at it now: the turning yellow mark (1.48's at work), else ✓ / ○
-        .child(a.move?.k === "moving" ? div().w(14).flex_none().flex().justify_center().pt(3).child(window()?.active !== false ? spin(12, t.working) : div().size(8).rounded(4).bg(t.working))
+        .child(a.move?.k === "moving" ? div().w(14).flex_none().flex().justify_center().pt(3).child(spin(12, t.working))
           : div().w(14).flex_none().flex().justify_center().pt(a.done ? 0 : 5).child(markEl(t, a.done ? "ok" : "idle")))   // kit mod 1.114: one set of marks
         .child(v_flex().flex_1().min_w(0).child(div().text_color(a.done ? t.muted : t.foreground).child(`#${a.k} ${a.text}`))
           .when(lit && Boolean(a.proof), (el) => el.child(div().text_size(S.meta).text_color(t.done).child(`證明：${a.proof}`)))
           // kit mod 1.114 (#234): the screenshots handed in with it (kit task act N K done --shot)
           .when((d.shots ?? []).some((p) => p.act === a.k), (el) => el.child(shotRow(t, S, x, d.shots.filter((p) => p.act === a.k), `kit-task-shots-${x.key}-${a.k}`)))
           // kit api 1.58: one line, who and 在做／等什麼／還沒動 since when; the last thing its owner said under it
-          .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ idle: t.blocked, over: t.blocked, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
+          .when(Boolean(st), (el) => el.child(div().text_size(S.meta).text_color({ over: t.ansi1, doing: t.working, met: t.done }[st.tone] ?? t.muted).child(st.text))
             .when(Boolean(st.said), (e2) => e2.child(div().text_size(S.meta).text_color(t.muted).truncate()
               .child(`「${st.said.text}」${st.said.who && st.said.who !== a.now.who ? ` — ${nameOf(st.said.who, x.host ?? null)}` : ""}`))))
           // an older kit (no now): the wait on its own line, as before
           .when(!st && Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
-            return el.child(div().text_size(S.meta).text_color(w.over ? t.blocked : w.met ? t.done : t.muted).child(w.text)); }))
+            return el.child(div().text_size(S.meta).text_color(w.over ? t.ansi1 : w.met ? t.done : t.muted).child(w.text)); }))
         // an older kit (no now): who and what it comes after on the right, as before
         .when(!st && Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
-        .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.blocked).child(`等 ${wait.join("、")}`))));
+        .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());
     actsN = `${done.length}/${acts.length}`;
@@ -452,7 +452,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     const rest = asks.filter((p) => p !== bandAsk);
     if (rest.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);
-      for (const p of rest) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.blocked))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
+      for (const p of rest) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.accent))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
       cur.child(field("等你", qs));
     }
     // a meeting (kit mod 1.46): its own faint block, the open one first in look: #m and its topic, 進行中 / 已結論 as a dot
@@ -493,7 +493,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // plain: the blocks in order (现在 always; 行動 when it has acts; 討論串 when it is drawn here)
   function finish() {
     if (plain) {
-      v.child(frame(t, S, `kit-task-now-${x.key}`, { title: "現在", color: youOn ? t.blocked : t.accent }, cur));
+      v.child(frame(t, S, `kit-task-now-${x.key}`, { title: "現在", color: youOn ? t.accent : t.border }, cur));
       if (actsEl) v.child(frame(t, S, `kit-task-acts-${x.key}`, { title: `行動 ${actsN}`, color: t.done }, actsEl));
       if (talkEl) v.child(frame(t, S, `kit-task-talk-${x.key}`, { title: `討論串 ${talkN}`, color: t.border }, talkEl));
     }
@@ -531,7 +531,7 @@ function talkInto(t, z, x, d, now, v, framed = false) {
     v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: who(l).name, cell: who(l).cell, at: l.at, now, px: 0, same: prev != null && whoOf(prev) === whoOf(l),
       on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
       body: pics.has(l) ? v_flex().min_w(0).child(div().text_size(S.body).line_height(1.45).text_color(color).child(lineText(l))).child(shotRow(t, S, x, pics.get(l), `kit-task-shots-${x.key}-line-${i}`)) : lineText(l),
-      bodyColor: color, sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.blocked }));
+      bodyColor: color, sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.muted }));
     prev = l;
   };
   // kit mod 1.114 (ui-feel, as Linear's activity): kit's own lines and the card's events in a row one line 「N 則系統紀錄 ›」,
@@ -562,7 +562,21 @@ export function cardTalk(t, z, x, shown, now) {
 export const talkCount = (shown) => (shown?.data?.thread ?? []).filter((l) => !QUIET.has(l.kind)).length;
 // #240: the four meanings' colors (jay's design): orange needs you (Herdr's blocked), yellow runs, grey waits, green
 // done; red only a failure
-const toneColor = (t, tone) => ({ you: t.blocked, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);
+const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);
+// kit mod 1.117 (站長: 「多一點圖形流程，輔助理解」): a card's acts (#240's steps) as small dots on one line, the colors
+// above: done solid green, at work turning, waiting hollow; red: the step kit's patrol says it is stuck at, a ring round
+// it; then 第 N 步卡住 · done/all 做完
+export function stepDots(t, S, id, steps, red = null) {
+  const done = steps.filter((s) => s.tone === "done").length;
+  return h_flex().id(id).flex_none().gap(3).items_center()
+    .children(steps.map((s) => {
+      const bad = s.k === red, c = bad ? t.ansi1 : toneColor(t, s.tone), hollow = !bad && ["wait", "idle", "stale"].includes(s.tone);
+      if (!bad && (s.live || s.tone === "ci")) return spin(8, c);
+      return div().size(bad ? 10 : 8).flex_none().rounded(5).when(hollow, (el) => el.border_1().border_color(t.muted)).when(!hollow, (el) => el.bg(c))
+        .when(bad, (el) => el.border_2().border_color(tint(t.ansi1, 0.4)));
+    }))
+    .child(div().pl(4).flex_none().text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${red ? `第 ${red} 步卡住 · ` : ""}${done}/${steps.length} 做完`));
+}
 // kit mod 1.99 (#245 jay: 版面多一點流程圖): the acts as a flow chart (flowOf), left to right by what each waits on, a
 // column per level, → between columns; the done ones one green node 「✓ N 個做完」 first (a click shows them as their
 // own columns, and in the list below); a node: #k, a few words, whose, its state in the 1.97 colors. Hover: the whole
@@ -579,9 +593,9 @@ function flowEl(t, S, x, flow, now) {
       .on_mouse_down("left", stop).on_click((_e, cx) => { if (picked.get(x.key) === s.k) picked.delete(x.key); else picked.set(x.key, s.k); cx.notify(); })
       .child(h_flex().h(24).gap(4).items_center()
         .when(Boolean(mark), (el) => el.child(div().flex_none().font_bold().text_color(you ? t.background : c).child(mark)))
-        // CI running turns (a still ◐ when the window is behind, as office.js liveMark)
+        // CI running turns (kit mod 1.117: always, as office.js liveMark)
         // kit mod 1.104 (#250): 在做 turns too, only while its cell really works on it (s.live)
-        .when(s.tone === "ci" || s.live === true, (el) => el.child(window()?.active !== false ? spin(14, c) : div().flex_none().text_color(c).child("◐")))
+        .when(s.tone === "ci" || s.live === true, (el) => el.child(spin(14, c)))
         .child(div().flex_1().min_w(0).font_family(mono()).text_size(S.meta).font_semibold().text_color(you ? t.background : t.foreground).child(`#${s.k}`))
         .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, s.agent, s.tone === "doing"))))
       .child(div().truncate().text_size(S.small).text_color(you ? t.background : s.tone === "done" ? t.muted : t.foreground).child(s.label))
@@ -633,7 +647,7 @@ export const faceEl = (t, S, name, on) => div().h(24).min_w(24).px(5).flex_none(
 export function pillEl(t, z, x) {
   const p = x.pill ?? { text: null, tone: "wait" }, c = p.tone === "wait" ? t.muted : toneColor(t, p.tone === "run" ? "ci" : p.tone);
   const text = p.tone === "you" && x.asks > 0 ? `等你 ${x.asks} 題` : p.text ?? STATES[x.state] ?? x.state;
-  return div().flex_none().px(6).rounded(8).text_size(z - 2.5).when(p.tone === "you", (el) => el.bg(t.blocked).font_semibold().text_color(t.background))
+  return div().flex_none().px(6).rounded(8).text_size(z - 2.5).when(p.tone === "you", (el) => el.border_1().border_color(t.accent).font_semibold().text_color(t.accent))
     .when(p.tone !== "you" && p.tone !== "done", (el) => el.border_1().border_color(p.tone === "wait" ? t.border : c).text_color(c))
     .when(p.tone === "done", (el) => el.text_color(c)).child(text);
 }
@@ -657,7 +671,7 @@ export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), 
     .child(same ? div().w(S.avatar).flex_none() : avatar(t, S.avatar, { name, ...(face ?? {}) }))
     .child(v_flex().flex_1().min_w(0)
       .when(!same, (el) => el.child(h_flex().gap(8).items_center()
-        .child(div().flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(name === "你" ? t.accent : t.foreground).child(String(name ?? "")))
+        .child(div().flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(t.foreground).child(String(name ?? "")))
         .child(div().flex_none().text_size(S.small).text_color(t.dim).child([cell, when ?? (at ? agoText(at, now) : "")].filter(Boolean).join(" · ")))
         .child(div().flex_1())
         .when(Boolean(right), (r) => r.child(right))))

@@ -42,6 +42,7 @@ const el = new Proxy(function () {}, {
       if ((String(k) === "border_color" || String(k) === "bg") && H.lastId) (H.colors[H.lastId] ??= {})[String(k)] ??= args[0];   // an element's own colors, by its id (children without one come later)
       if (String(k) === "w" && H.lastId && H.widths) H.widths[H.lastId] ??= args[0];   // an element's own width, by its id (H.widths = {} to record)
       if (String(k) === "on_drag") H.drags.push([H.lastId, ...args]);   // a newer Herdr: what the element carries when dragged
+      if (String(k) === "spin") H.spinCount = (H.spinCount ?? 0) + 1;   // a native spinner drawn (kit mod 1.117)
       return el;
     };
   },
@@ -1658,7 +1659,7 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   const { pendingOf, pendingRows } = M.machines;
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x" }])[0].choices, [], "an older kit: none");
-  // kit api 1.55: 卡住上線 first (before the 100 are cut), the words to type and where; 27 open all show (#152 12/9: 20 hid the 23rd)
+  // kit api 1.55: 擋住上線 first (before the 100 are cut), the words to type and where; 27 open all show (#152 12/9: 20 hid the 23rd)
   const bl = pendingOf([...Array.from({ length: 105 }, (_, i) => ({ kind: "owner", id: `n${i}`, what: "x" })), { kind: "owner", id: "b", what: "y", blocking: true, say: "你合 #5593", in: "home/t2" }]);
   assert.deepEqual([bl.length, bl[0].id, bl[0].blocking, bl[0].say, bl[0].in, bl[1].blocking, bl[1].say], [100, "b", true, "你合 #5593", "home/t2", false, null]);
   assert.equal(pendingOf(Array.from({ length: 27 }, (_, i) => ({ kind: "owner", id: `m${i}`, what: "x" }))).length, 27, "27 open: all 27");
@@ -2443,9 +2444,9 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   { const o = render(wm); assert.ok(o.includes("lib 有 1 個新 commit") && o.includes("up 要上嗎"), "kit mod 1.116: 等你 lists every question, 要你做 and 選一個 alike");
     H.clicks["kit-mine-f-q"]({}, cx); const o2 = render(wm); assert.ok(o2.includes("up 要上嗎") && o2.includes("lib 有 1 個新 commit"), "等你: every question"); }
   H.clicks["kit-mine-f-all"]({}, cx); out = render(wm);
-  assert.ok(at("up 要上嗎") < at("lib 有 1 個新 commit") && at("lib 有 1 個新 commit") < at("other 要上嗎"), "newest first");
+  assert.ok(at("#herdr") < at("up 要上嗎") && at("up 要上嗎") < at("沒有卡") && at("沒有卡") < at("other 要上嗎") && at("other 要上嗎") < at("lib 有 1 個新 commit"), "kit mod 1.117: by channel and card (#5 under #herdr), 沒有卡 last; the oldest first");
   assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-office-sign-lib"], "buttons on their rows: answer, 到 Kit 簽");
-  assert.match(out, /up 要上嗎\n5 分鐘前\n選一個 · #5 修 CI · srv\n/, "a question, since when; what it wants (kit mod 1.116), its task and where under it");
+  assert.match(out, /#5\n修 CI\n[^]*up 要上嗎\n5 分鐘前\n選一個 · srv\n/, "a question under its card, since when; what it wants (kit mod 1.116) and where under it (kit mod 1.117: the card is its head)");
   assert.match(out, /#5\n這台的 #5\n巡邏：很久沒動靜 · 3 小時前/);
   // an answer from its row
   H.calls = [];
@@ -2626,10 +2627,10 @@ test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the car
     { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }] };
   H.layout = { id: "root", children: [NAV_BLOCK] };
   const w = view(M, { role: "office" }); await settle();
-  // 4: 首頁 lists the oldest 3 等你答 above the tiles (卡住上線 first, as 找我的), their buttons; 還有 N 題 › to 找我的's 等你答
+  // 4: 首頁 lists the oldest 3 等你答 above the tiles (擋住上線 first, as 找我的), their buttons; 還有 N 題 › to 找我的's 等你答
   let out = render(w);
   const at = (x) => { const i = out.indexOf(x); assert.ok(i >= 0, x); return i; };
-  assert.ok(at("等你最久的") < at("題q5") && at("題q5") < at("打密碼") && at("打密碼") < at("題q3") && at("等你\n6") < at("等你最久的"), "q5 (卡住上線), then the oldest two, 要你做 too (kit mod 1.116)");
+  assert.ok(at("等你最久的") < at("題q5") && at("題q5") < at("打密碼") && at("打密碼") < at("題q3") && at("等你\n6") < at("等你最久的"), "q5 (擋住上線), then the oldest two, 要你做 too (kit mod 1.116)");
   assert.match(out, /要你做 · /, "kit mod 1.116: each says what it wants of him"); assert.match(out, /選一個 · /);
   assert.ok(!out.includes("題q4") && !out.includes("題q1") && !out.includes("題q2"), "3 only");
   assert.match(out, /還有 3 件 ›/); assert.ok(H.clicks["kit-graph-answer-q3-0"], "its buttons, answerRow's");
@@ -2784,14 +2785,15 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   await w.close(cx);
   const wm = view(M, { role: "office", page: "mine" }); await settle();
   let om = render(wm);
-  assert.match(om, /回你\n收到，<先做>首頁\n去那格\n✕\n#4 手機三分頁 · mac-main · ＋1 則 · 1 分鐘前\n/, "回你: the words; 去那格 and 清掉 (✕, kit mod 1.112) on the right; its card, who, how many more, when under it");
+  assert.match(om, /#herdr\n2\n#4\n手機三分頁\n1\/2 做完\n[^]*去那格\n✕\nmac-main 回你了\n收到，<先做>首頁 · 另 1 件 · 1 分鐘前\n/, "回你 under #herdr's #4 (kit mod 1.117): who replied; 去那格 and 清掉 (✕, kit mod 1.112) on the right; the words, how many more, when under it");
   // kit mod 1.102: 去那格 goes to the cell that replied (‹ 回到 #4 back); a CI 紅 with no card opens the Kit panel's 各機器
   { const ags = H.agents; H.agents = [{ address: "mac-main", tab: "tab1", status: "idle", title: "mac" }]; H.runs = [];
     H.clicks["kit-mine-go-reply:4:1"]({}, cx); assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "mac-main" }]);
     assert.equal(H.store["kit.task.jump"]?.id, 4, "jumpTo: back to #4");
     H.agents = ags; H.store["kit.task.jump"] = null;
     H.clicks["kit-mine-ci:ab"]({}, cx); assert.equal(H.store["kit.tab"], "machines", "CI 紅 with no card: 各機器"); H.store["kit.tab"] = null; }
-  assert.match(om, /CI 紅\nkit 測試紅\n✕\nagentkit · home\/jay · 2 分鐘前\n/); assert.match(om, /卡住\n很久沒有動靜：手機三分頁\n✕\n#4 · 2 小時前/);
+  assert.match(om, /沒有卡\n2\n[^]*✕\nagentkit CI 沒過\nkit 測試紅 · 2 分鐘前\n/); assert.match(om, /2 小時沒有動靜\n手機三分頁 · 2 小時前\n/, "kit mod 1.117: in plain words, the patrol's sentence not pasted");
+  assert.ok(om.indexOf("2 小時沒有動靜") >= 0 && om.indexOf("2 小時沒有動靜") < om.indexOf("mac-main 回你了"), "a card's 卡住 before its 回你");
   assert.doesNotMatch(om, /patrol's/, "卡住 is kit office mine's, not patrol's");
   assert.match(om, /打：sudo sh -c 'echo k > \/etc\/x'\n複製\n/, "what to type, a 複製 beside it (#171 行動 16)");
   H.clicks["kit-office-say-copy-key"]({}, cx); assert.deepEqual(H.clipboard, ["sudo sh -c 'echo k > /etc/x'"], "copied as it is");
@@ -2807,6 +2809,75 @@ test("#171 找我的 (kit api 1.60, kit mod 1.85): kit office mine checked; 首�
   const wk = view(M, { role: "office", page: "tasks" }); await settle(); om = render(wk);
   assert.match(om, /手機三分頁\n#herdr\n[^]*?\nfront\n/, "its act's agent"); assert.doesNotMatch(om, /\nold\n/);
   await wk.close(cx); H.answer = base;
+});
+test("kit mod 1.117 (站長: 「是卡還是行動？沒有編號」「沒有頻道」「分組不對」): 找我的 by channel, then by card, its questions then its 卡住 line in plain words; the group 擋住上線 first, 沒有卡 last; a card's steps as dots; 首頁's rows #channel · #id 卡名", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  const now = Date.now(), MIN = 60000, HOUR = 60 * MIN;
+  const q = (id, mins, extra = {}) => ({ kind: "owner", id, what: `要你同意：題${id}`, since: now - mins * MIN, choices: ["好", "不要"], ...extra });
+  const mine = M.machines.mineOf({ counts: { stuck: { n: 1 } }, items: [
+    { id: "stuck:226:1", kind: "stuck", card: 226, channel: "herdr", text: "等的行動都做完了還沒開始：撤 key-tradetest 的舊金鑰", who: "t2", at: now - 14 * HOUR, n: 3 },
+    { id: "reply:7:1", kind: "reply", card: 7, text: "收到，先做首頁", who: "t5", at: now - 2 * MIN, n: 1 }] });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true,
+    office: { boss: "boss", tab: "t3" }, stuck: [], mine,
+    pending: M.machines.pendingOf([q("a", 30, { task: 226 }), q("b", 5, { task: 7, blocking: true }), q("c", 100), q("d", 20, { task: 999 })]),
+    tasks: M.machines.tasksOf([
+      { id: 226, title: "tradetest 金鑰", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, acts: [{ k: 1, text: "做新金鑰", done: true }, { k: 2, text: "換上", done: true }, { k: 3, text: "撤 key-tradetest 的舊金鑰", agent: "t2", after: [2] }], meets: [] },
+      { id: 7, title: "手機", channel: "qt-app", state: "doing", agents: [], tabs: [], since: now, at: now, acts: [{ k: 1, text: "畫", agent: "t5" }], meets: [] }]) }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  // plain words, not the patrol's sentence
+  assert.deepEqual(M.office.mineWords({ kind: "stuck", text: "行動 #16 派了還沒動：寫測試", who: "t1d6", at: now - 10 * HOUR }, null, {}, now),
+    { k: 16, head: "第 16 步交給 t1d6，10 小時沒動", detail: "寫測試" });
+  const wm = view(M, { role: "office", page: "mine" }); await settle();
+  let out = render(wm);
+  const at = (x) => { const i = out.indexOf(x); assert.ok(i >= 0, x); return i; };
+  // #qt-app (its question 擋住上線) → #7 → its question, its 回你; #herdr → #226 → its question, its 卡住; 頻道不明 → #999; 沒有卡 last
+  const order = ["#qt-app", "#7\n手機", "題b", "t5 回你了", "#herdr", "#226\ntradetest 金鑰", "題a", "卡在第 3 步：前面都做完了，還沒人開始", "頻道不明", "#999", "題d", "沒有卡", "題c"];
+  order.slice(1).forEach((x, i) => assert.ok(at(order[i]) < at(x), `${order[i]} before ${x}`));
+  assert.match(out, /#qt-app\n2\n擋住上線\n/, "the channel band: its count; the one holding a blocking question says so");
+  assert.match(out, /卡在第 3 步：前面都做完了，還沒人開始\n撤 key-tradetest 的舊金鑰 · 負責：t2 · 另 2 件 · 14 小時前\n/, "卡住 in plain words: the step, what it does, who has it");
+  assert.match(out, /#226\ntradetest 金鑰\n第 3 步卡住 · 2\/3 做完\n/, "its steps as dots, the stuck one red and said");
+  assert.ok(H.ids.includes("kit-mine-card-|226-steps"));
+  assert.match(out, /題a\n30 分鐘前\n選一個 · 這台電腦\n/, "a question's grey line: no card (it is the head above)");
+  assert.deepEqual(wm.part.keyAsks.map((p) => p.id), ["b", "a", "d", "c"], "↑↓ walks the questions as drawn");
+  assert.doesNotMatch(out, /24 小時內|3 天內|更早/, "no age bands");
+  H.clicks["kit-mine-card-|226"]({}, cx); assert.equal(wm.part.taskOpen, "here#226", "the card's head opens it");
+  wm.part.taskOpen = null;
+  // the filter inside the grouping: 卡住 only
+  H.clicks["kit-mine-f-stuck"]({}, cx); out = render(wm);
+  assert.ok(out.includes("#herdr") && out.includes("卡在第 3 步") && !out.includes("題a") && !out.includes("#qt-app"), "卡住: only #226's line, under its channel and card");
+  await wm.close(cx);
+  // 首頁: each row its card on top, #channel · #id 卡名; not listed: #id; no card: none
+  H.store["kit.office.page"] = null;
+  const w = view(M, { role: "office" }); await settle(); out = render(w);
+  assert.match(out, /#qt-app\n·\n#7\n手機\n0\/1 做完\n題b\n/, "the blocking one first, its card above it: channel, #id, title, its steps");
+  assert.ok(out.includes("題c") && !H.ids.includes("kit-office-ask-card-|c"), "no card: no line");
+  assert.match(out, /#herdr\n·\n#226\ntradetest 金鑰\n第 3 步卡住 · 2\/3 做完\n卡在第 3 步：前面都做完了，還沒人開始\n/, "首頁's 卡住: its card's line, the dots, the plain words");
+  // the channel's dot: one color for a channel wherever it is (找我的's head, 首頁's question and 卡住 rows), the phone's hash
+  const hue = M.office.CHAN_HUES.dark[[..."herdr"].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 0) % 6];
+  assert.equal(M.office.chanHue("#herdr"), M.office.chanHue("herdr"), "a leading # left out");
+  assert.deepEqual([H.colors["kit-mine-ch-dot-herdr"]?.bg, H.colors["kit-office-ask-card-|a-dot"]?.bg, H.colors["kit-mine-card-stuck:226:1-dot"]?.bg], [hue, hue, hue]);
+  assert.equal(M.office.CHAN_HUES.light.length, 6); assert.equal(M.office.CHAN_HUES.dark.length, 6);
+  assert.equal(M.office.chanColor({ is_dark: false }, "herdr"), M.office.CHAN_HUES.light[M.office.chanHue("herdr")], "light themes: the light values");
+  await w.close(cx);
+});
+test("kit mod 1.117: a working agent spins while Herdr isn't the key window (window active false): the left column, 首頁's 現在, the card list", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  const now = Date.now();
+  H.window = { platform: "macos", active: false };
+  H.agents = [{ address: "t2", app: "claude-code", status: "working", title: "api", space_name: "main" }];
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.60", hasStatus: true, pending: [],
+    office: { boss: "boss", tab: "t3" }, stuck: [], tasks: M.machines.tasksOf([{ id: 3, title: "改字", channel: "herdr", state: "doing", agents: [], tabs: ["t2"], since: now, at: now, acts: [], meets: [] }]) }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const spins = (v) => { H.spinCount = 0; render(v); return H.spinCount; };
+  const nav = view(M, { role: "office-nav" }); await settle();
+  assert.ok(spins(nav) > 0, "the left column (角色): a spinner, not a still dot");
+  const w = view(M, { role: "office" }); await settle();
+  assert.ok(spins(w) > 0, "首頁's 現在");
+  H.store["kit.office.page"] = "tasks"; await tick();
+  assert.ok(spins(w) > 0, "the card list");
+  H.agents = [{ ...H.agents[0], status: "idle" }];
+  assert.equal(spins(nav), 0, "not working: no spinner");
+  await w.close(cx); await nav.close(cx);
 });
 test("#198 要你做 as steps (kit mod 1.90): a number a step, 複製指令 and its grey line, 做好了; kit's check: 檢查中…, ✓ one green line (steps folded), ✗ why and 再檢查一次", async (M) => {
   fresh(); fakeKit({ api: "1.60" });
@@ -3091,7 +3162,7 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   assert.ok(!H.ids.includes("kit-task-node-h#9-1"), "done acts folded into the ✓ node");
   const c = (k) => H.colors[`kit-task-node-h#9-${k}`];
   assert.equal(c(3).border_color, "#working", "CI running: yellow"); assert.equal(c(5).border_color, "#working", "doing: yellow");
-  assert.equal(c(4).bg, "#blocked", "on you: solid orange"); assert.equal(c(6).border_color, "#ansi1", "CI failed: red"); assert.equal(c(7).border_color, "#border", "waiting: grey");
+  assert.equal(c(4).bg, "#accent", "on you: solid orange (kit mod 1.117: the accent, 等你's one color)"); assert.equal(c(6).border_color, "#ansi1", "CI failed: red"); assert.equal(c(7).border_color, "#border", "waiting: grey");
   H.clicks["kit-task-flow-done-h#9"]({}, cx); out = card();
   assert.match(out, /✓ 2 個做完 ‹\n✓\n#1\n第一步做完了的那件事情很…\n做完\n✓\n#2/, "a click: the done ones as nodes");
   assert.equal(c(1).border_color, "#done", "done: green");
@@ -5072,7 +5143,7 @@ const guideRows = (M, pending, more = []) => ({ done: true, at: Date.now(), pend
   { key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending, tasks: M.machines.tasksOf([{ id: 7, title: "上線 web", channel: "herdr", state: "doing", agents: [], tabs: [], since: 1, at: 1, private: false, acts: [{ k: 1, text: "a" }] }]) },
   { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }, ...more] });
 const gq = (id, mins, extra = {}) => ({ kind: "owner", id, what: `要你同意：題${id}`, since: Date.now() - mins * 60000, machine: "srv", choices: ["好", "不要"], ...extra });
-test("帶我走 order (kit mod 1.106): 卡住上線 first, then the oldest; an answered one gone: the one after it, 第 n 題 goes on; 跳過 goes round", ({ office: O }) => {
+test("帶我走 order (kit mod 1.106): 擋住上線 first, then the oldest; an answered one gone: the one after it, 第 n 題 goes on; 跳過 goes round", ({ office: O }) => {
   const now = Date.now(), at = (m) => now - m * 60000;
   const a = { host: "srv", id: "a", since: at(5) }, b = { host: "srv", id: "b", since: at(50) }, c = { host: "srv", id: "c", since: at(1), blocking: true }, d = { host: null, id: "d", since: at(500) };
   assert.deepEqual(O.guideOrder([a, b, c, d], now).map((p) => p.id), ["c", "d", "b", "a"]);
@@ -5101,7 +5172,7 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
   H.clicks["kit-office-guide"]({}, cx); assert.equal(H.overlays.length, 1, "one at a time");
   const g = view(M, { role: "guide", overlay: "o1" }); await settle();
   let out = render(g);
-  assert.match(out, /第 1 題／共 3 題/); assert.match(out, /卡住上線：先做這件\n題q3/); assert.match(out, /打開設定頁/);
+  assert.match(out, /第 1 題／共 3 題/); assert.match(out, /擋住上線：先做這件\n題q3/); assert.match(out, /打開設定頁/);
   assert.doesNotMatch(out, /按了之後/, "no then: no line"); assert.ok(H.clicks["kit-guide-skip"], "跳過，下一題");
   H.clicks["kit-graph-answer-q3-0"]({}, cx); await settle(); await tick();
   out = render(g);
@@ -6758,7 +6829,7 @@ test("kit mod 1.112 (#265): sections are grey bands (chrome, a line under); card
   // 找我的: filters are pills; 帶我走 in the head
   H.store["kit.office.page"] = "mine"; await tick(); out = look(w);
   assert.match(out, /找我的\n帶我走（1）\n/); assert.deepEqual([H.colors["kit-mine-f-all"].bg, H.colors["kit-mine-f-q"].bg], ["#selected", "#background"], "the picked pill selected");
-  assert.equal(H.colors["kit-office-asks-24 小時內"].bg, "#chrome", "the age groups are bands");
+  assert.ok(H.ids.some((id) => id.startsWith("kit-mine-ch-")) && !H.ids.some((id) => id.startsWith("kit-office-asks-")), "kit mod 1.117: by channel, no age bands");
   // every button 辦公室 draws is one of two kinds at one height (solid for the one to press, else bordered)
   const src = readFileSync(join(MOD, "office.js"), "utf8"), calls = src.match(/\bbtn\(t, [^\n]*/g);
   assert.ok(calls.length > 15);
@@ -6961,7 +7032,7 @@ test("kit mod 1.114 (ui-feel): 已答…撤銷 at the bottom for 6 s; 已處理 
   const w = view(M, { role: "office" }); await settle();
   let out = render(w);
   assert.match(out, /星期. \d\d:\d\d · 3 分鐘前更新\n/);
-  assert.match(out, /還有 1 個 ›\n卡住\n4\nstuck 1\n✕\n#5 · 1 分鐘前\nstuck 2\n/); assert.doesNotMatch(out, /\nstuck 4\n/);
+  assert.match(out, /還有 1 個 ›\n卡住\n4\n✕\n#herdr\n·\n#5\n卡5\n0\/1 做完\nstuck 1\n1 分鐘前\n✕\n#herdr\n/, "kit mod 1.117: its card on top, #channel · #id 卡名 and its steps"); assert.doesNotMatch(out, /\nstuck 4\n/);
   { const i = (id) => H.ids.indexOf(id); assert.ok(i("kit-office-sec-卡住") > 0 && i("kit-office-sec-卡住") < i("kit-office-sec-現在") && i("kit-office-sec-現在") < i("kit-office-sec-CI 紅") && i("kit-office-sec-CI 紅") < i("kit-office-sec-頻道"), "要你答 → 卡住 → 在做的 → CI"); }
   H.clicks["kit-office-home-stuck-more"]({}, cx); assert.deepEqual(H.store["kit.office.view"].mine, { v: "mine", f: "stuck" });
   H.store["kit.office.page"] = null;

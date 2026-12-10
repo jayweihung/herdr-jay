@@ -450,7 +450,11 @@ export function giveAnswer(p, id) { const all = { ...(shared(ANSWERING) ?? {}) }
 // kit on the ask's machine builds the message (kit pending sign-message, with this Mac's time and name), herdr-sign signs
 // it here (Touch ID; it is in ~/.local/bin, not on Herdr's PATH), and kit there takes the answer with that signature and
 // the same --at / --host. Nothing is answered unless it was signed. -> { ok, text }
-export const NO_SIGN = "要簽章：到手機 App 按（按了跳指紋）";
+// kit mod 1.119 (#295 要簽章的題): where to press, in the order the fingers go; signed: kit's --sign, or a question whose name
+// says only jay's own fingerprint answers it (real-, key-, secret-, dbw-, del-, money-, sec-: decide-yourself)
+export const SIGN_PATH = "手機 Herdr App › 等你 › 這題 › 放行 › 指紋";
+export const NO_SIGN = `要簽章：${SIGN_PATH}`;
+export const signed = (p) => Boolean(p?.sign) || /^(real|key|secret|dbw|del|money|sec)-/.test(String(p?.id ?? ""));
 // 這台能不能簽：有 herdr-sign 也有鑰匙（Mac 現在都沒有，簽在手機 App；站長 12/9「要指紋，到底要去哪按」）。
 // 沒鑰匙就跟 Windows 一樣不放按不動的按鈕，直接寫去哪按。結果記在 shared，每 10 分鐘重查（之後才 init 的也會出按鈕），
 // 第一次查完之前先當不能簽

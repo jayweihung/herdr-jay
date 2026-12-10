@@ -142,6 +142,8 @@ export default class AgentPage extends View {
     this.dir = clean(p.dir);
     this.me = p.pane;
     this.beside = p.beside;
+    // opened from a task in Kit's 辦公室 (kit mod 1.119): 「‹ 回到 任務 #N 標題」 on top closes this pane, the task beside as it was
+    this.back = typeof p.back === "string" && p.back.trim() ? p.back.trim().slice(0, 80) : null;
     this.remote = p.machine ? { machine: String(p.machine), term: clean(p.term ?? String(p.dir ?? "").split("/").pop()) } : null;
     // The agent makes the folder (a mod may not write here); the mod's own folder is watched, which on macOS and
     // Windows includes everything under it.
@@ -363,6 +365,9 @@ export default class AgentPage extends View {
       .child(versionLabel(t, z, "agent-page", this.changes));
     const body = page ? web.new(CELL, { src: fileUrl(`${this.folder}/${this.tab}`) + pageTheme(t, settings()), persist: true }) : this.renderStatus(t, z);
     return v_flex().id("agent-page").size_full().bg(t.surface).text_size(z).text_color(t.foreground)
+      .when(Boolean(this.back), (el) => el.child(h_flex().id("ap-back").h(30).px(10).flex_none().items_center().border_b(1).border_color(t.border)
+        .cursor_pointer().text_size(z).font_semibold().text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+        .on_click(() => { run("pane.close", { pane: this.me }); this.giveBack(); }).child(div().min_w(0).truncate().child(`‹ ${this.back}`))))
       .child(bar)
       .when(changesOpen("agent-page", this.changes), (el) => el.child(changesBox(t, z, "agent-page", this.changes)))
       .when(Boolean(this.note && page), (el) => el.child(div().px(8).py(4).text_size(z - 1).text_color(t.muted).child(this.note)))

@@ -308,7 +308,8 @@ export function waitText(w, now = Date.now()) {
   const label = WAIT_KINDS[w.kind] ?? w.kind, key = w.kind === "time" ? timeKey(w.key, now) : /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
   // an ask: the question's own words (jay #171: 等你回答 1796724420-70870 was its id), 一題 when it's gone from the list
   const ask = w.kind === "ask" ? (() => { try { return pendingRows(machinesData()?.rows).find((p) => p.id === w.key)?.what ?? null; } catch { return null; } })() : null;
-  const parts = [w.kind === "ask" ? `等你回答${ask ? `：${ask.length > 40 ? `${ask.slice(0, 39)}…` : ask}` : "一題"}` : `等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
+  // kit mod 1.119 (#295): an event's key (on:subagent-…, on:kit-1117) is kit's own name for it, never shown
+  const parts = [w.kind === "ask" ? `等你回答${ask ? `：${ask.length > 40 ? `${ask.slice(0, 39)}…` : ask}` : "一題"}` : w.kind === "on" ? "等事件" : `等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
   if (w.met) return { text: [...parts, `到了：${w.met.result}${w.met.note ? `（${w.met.note}）` : ""}`].join(" · "), over: false, met: true };
   if (w.progress) parts.push(`${w.progress.note ?? w.progress.result}（${agoText(w.progress.at, now)}）`);
   const due = waitDue(w), over = due != null && now >= due;
@@ -406,13 +407,58 @@ export function pillOf(x) {
 export function nextOf(acts, now = Date.now()) {
   acts = [...(acts ?? [])].sort((a, b) => a.k - b.k);
   const left = acts.filter((a) => !a.done), open = (a) => a.after.filter((n) => acts.some((b) => b.k === n && !b.done));
-  if (!left.length) return acts.length ? { text: "都做完了，等收卡", wait: false } : null;
+  if (!left.length) return acts.length ? { text: "都做完了，等收尾", wait: false } : null;
   const go = left.find((a) => !open(a).length && (a.now ? ["doing", "idle"].includes(a.now.state) : !a.wait || a.wait.met));
   if (go) { const who = go.now?.who ?? go.agent, cs = [...go.text];
     return { text: `接著：#${go.k}${who ? ` ${nameOf(who)}` : ""} ${cs.length > 30 ? `${cs.slice(0, 30).join("")}…` : go.text}`, wait: false }; }
   const w = left.find((a) => a.wait && !a.wait.met) ?? left[0];
   const what = w.wait && !w.wait.met ? waitText(w.wait, now).text.split(" · ")[0].replace(/^等\s*/, "") : open(w).length ? `#${open(w).join("、#")} 先做完` : `#${w.k}`;
   return { text: `在等：${what}`, wait: true };
+}
+// kit mod 1.119 (#295 §2: 在等 is not 卡住): where a card stands, in plain words -> { tone, text, since, due } or null (done,
+// no acts). you: on you (kit's stuck_you, or a question waits: ask its words); stuck: kit's patrol flagged it (flag: its
+// words) or the act it waits on is past its ETA; doing: an act's cell is at it now; wait: 在等：<what> (CI 跑完, #3 <its
+// words> 做完, 12:52; an event or a wait kit doesn't name: the task's latest line, never the wait's own key), since and due
+// for the time bar; idle: 接著 the act nobody started. Worked out from what kit said, the mod only draws it
+const cutW = (s, n) => { const cs = [...String(s ?? "").replace(/\s+/g, " ").trim()]; return cs.length > n ? `${cs.slice(0, n - 1).join("")}…` : cs.join(""); };
+export function waitWords(a, acts, last = null, now = Date.now()) {
+  const named = /^after:(.+)$/.exec(a?.now?.wait ?? "")?.[1]?.split(/[,、]/).map((x) => Number(x.replace(/\D/g, ""))) ?? a?.after ?? [];
+  const before = named.map((n) => acts.find((b) => b.k === n && !b.done)).find(Boolean);
+  if (before) return `#${before.k} ${cutW(before.text, 24)} 做完`;
+  const w = a?.wait && !a.wait.met ? a.wait : null;
+  if (w?.kind === "time") return timeKey(w.key, now);
+  const plain = w ? { ci: "CI 跑完", pr: "PR 合併", review: "審查", ask: "你回答" }[w.kind] : null;
+  if (plain) return plain;
+  const said = last?.text && !/^[a-z]+:\S+$/.test(String(last.text).trim()) ? last.text : null;
+  return cutW(said ?? a?.text ?? "", 40);
+}
+export function whereOf(x, { acts = x?.acts ?? [], steps = x?.steps ?? [], flag = null, ask = null, last = x?.last ?? null, now = Date.now() } = {}) {
+  if (!x || x.state === "done") return null;
+  if (x.stuckYou || ask) return { tone: "you", text: ask ? `等你：${cutW(ask, 60)}` : "等你" };
+  const open = acts.filter((a) => !a.done);
+  if (!open.length) return flag ? { tone: "stuck", text: `卡住：${flag}` } : acts.length ? { tone: "idle", text: "都做完了，等收尾" } : null;
+  const k = Number(/^行動 #(\d+)/.exec(x.stuck ?? "")?.[1]) || null;
+  const a = open.find((b) => b.k === k) ?? open.find((b) => b.wait && !b.wait.met) ?? open[0];
+  const words = waitWords(a, acts, last, now), due = a.wait && !a.wait.met ? waitDue(a.wait) : null, over = due != null && now >= due;
+  if (flag || over) return { tone: "stuck", text: `卡住：${over ? `等${/^[A-Za-z0-9#]/.test(words) ? " " : ""}${words}，超過預計 ${Math.max(1, Math.floor((now - due) / 60000))} 分鐘` : flag}` };
+  const live = steps.find((s) => s.live), doing = live && acts.find((b) => b.k === live.k);
+  if (doing) return { tone: "doing", text: `在做：#${doing.k} ${cutW(doing.text, 30)}` };
+  // kit says it is being done, its cell not at it now (1.104's 已接 / 忙別的, 1.101's N 小時沒動靜): grey, never 在做
+  if (a.now?.state === "doing") { const st = steps.find((s) => s.k === a.k);
+    return { tone: "wait", text: `${st?.tone === "stale" ? `${st.quiet} 小時沒動靜` : st?.what === "忙別的" ? "負責的人在忙別的" : "已接"}：#${a.k} ${cutW(a.text, 30)}` }; }
+  const waits = (a.wait && !a.wait.met) || a.now?.state === "waiting" || a.after.some((n) => acts.some((b) => b.k === n && !b.done));
+  if (waits) return { tone: "wait", text: `在等：${words}`, since: a.wait?.since ?? null, due };
+  return { tone: "idle", text: `接著：#${a.k} ${cutW(a.text, 30)}` };
+}
+// kit mod 1.119 (#295 誰在做): the task a cell is at now: one of its open acts is that cell's and moving (moveOf: Herdr says
+// it works and it reported there in the last 10 minutes); none: null
+export function movingTask(tasks, addr, ags, now = Date.now()) {
+  const at = (y, c) => (c.includes("/") || !y.host ? c : `${y.host}/${c}`);
+  for (const y of tasks ?? []) {
+    const live = (c) => { const g = ags.find((z) => z.address === at(y, c)); return g ? { on: g.status === "working" } : null; };
+    if ((y.acts ?? []).some((a) => !a.done && cellOfAct(a) && at(y, cellOfAct(a)) === addr && moveOf(a, live, now)?.k === "moving")) return y;
+  }
+  return null;
 }
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []

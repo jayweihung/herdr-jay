@@ -5,12 +5,14 @@
 // task), the supervisor named above it, and what its patrol finds stuck (machines.js officeRow) below it.
 // kit api 1.31, a pane's header (header.js): the task its terminal took (paneTask), a click opens the card in a window
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
-import { div, svg, image } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, theme, hc, shared, setShared, openOverlay, closeOverlay, run, layout, layouts, panes, spaces, exec, window, agents, terminals, appHome } from "herdr";
 import * as files from "fs/promises";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl } from "./common.js";
-import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct } from "./machines.js";
+import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
+import { avatar, msgRow, stepDots, whereLine } from "./components.js";
+export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf } from "./names.js";
 
@@ -154,7 +156,10 @@ export function saidBy(thread, acts) {
 }
 // #180 (jay 21:5x: 有一個按鈕讓我看設計稿): a page a question or card points to, in an agent-page tab of its own on its
 // tab; one already open for that folder takes it (the new copy closes itself) and shows that tab
-export function openPageTab(pg, host = null) {
+// kit mod 1.119 (#295 從任務打開說明頁): from (the 辦公室 pane and its open task: { pane, id, title }): beside the task, not
+// in a tab of its own, with 「‹ 回到 任務 #N 標題」 on top (agent-page's back); its press closes the page and the task is as
+// it was, where it was scrolled
+export function openPageTab(pg, host = null, from = null) {
   if (pg.url) {   // a web address: the system's browser (as the trend mod opens links)
     const p = window()?.platform;
     (p === "windows" ? exec("C:\\Windows\\System32\\rundll32.exe", ["url.dll,FileProtocolHandler", pg.url]) : exec(p === "macos" ? "/usr/bin/open" : "xdg-open", [pg.url])).catch?.(() => {});
@@ -162,19 +167,22 @@ export function openPageTab(pg, host = null) {
   }
   const { dir, file, machine, term } = pageAt(pg, host);
   setShared(`agent-page/${dir}/tab`, file);
+  const where = machine ? { machine, term } : {};
+  if (from?.pane) return run("pane.split", { direction: "right", pane: from.pane, mod: "agent-page", share: 0.5,
+    props: { dir, ...where, beside: from.pane, back: `回到 任務 #${from.id}${from.title ? ` ${from.title.length > 24 ? `${from.title.slice(0, 23)}…` : from.title}` : ""}` } });
   run("tab.new", { name: (pg.title ?? file.replace(/\.html?$/i, "")).slice(0, 30), mod: "agent-page", props: { dir, ...(machine ? { machine, term } : {}) } });
 }
 // a 看說明頁 button per page (its title, cut), quiet outlines that wrap
-export function pagesRow(t, z, id, pages, host = null) {
+export function pagesRow(t, z, id, pages, host = null, from = null) {
   const label = (pg) => { const s = pg.title ?? (pg.url ? pg.url.replace(/^https?:\/\//, "") : pg.path.split("/").pop()).replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
   // kit mod 1.115: pressed in a window (帶我走, a card's window): it goes, else it covers the page (Herdr draws no web page under one)
-  const open = (pg) => { openPageTab(pg, host); const o = props()?.overlay; if (o) closeOverlay(o); };
+  const open = (pg) => { openPageTab(pg, host, from); const o = props()?.overlay; if (o) closeOverlay(o); };
   return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { small: true, kind: "outline", on: () => open(pg) })));
 }
 // a meeting as kit api 1.46 says it (畫面 3-1, 3-2 on the card): the topic and its state, the 4 steps (done ones muted, the
 // one now on a faint accent), one line each asked (a filled dot: handed in its way, a ring: not yet), then the ways with
 // the supervisor's pick marked. Only to look at: picking one is a question in 等你. Closed: the conclusion, the rest folded
-const STEPS = ["先問清楚", "各自提做法", "選做法", "寫成任務卡"], openMeets = new Set();
+const STEPS = ["先問清楚", "各自提做法", "選做法", "寫成任務"], openMeets = new Set();
 function meetBox(t, S, x, m) {
   const key = `${x.key}-${m.m}`, all = m.open || openMeets.has(key);
   const box = v_flex().id(`kit-task-meet-${key}`).px(12).py(8).gap(6).rounded(8).bg(tint(t.foreground, m.open ? 0.06 : 0.03))
@@ -319,7 +327,7 @@ export function tasksView(t, z, list, { loading = false, open = null, shown = nu
       }
     }
   }
-  if (!list) return box.child(loading ? waiting(t, z - 1, "讀取中…") : div().text_size(z - 1.5).text_color(t.dim).child("這台的 kit 還沒有任務卡（要 0.23.0）"));
+  if (!list) return box.child(loading ? waiting(t, z - 1, "讀取中…") : div().text_size(z - 1.5).text_color(t.dim).child("這台的 kit 還沒有任務（要 0.23.0）"));
   if (!list.length) return box.child(div().text_size(z - 1.5).text_color(t.dim).child("現在沒有還沒做完的任務（agent 用 kit task new 開一張）"));
   const label = (text, bg) => div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(bg).child(text);
   const many = new Set(list.map((x) => x.where)).size > 1;   // say the machine only when there is more than one
@@ -364,7 +372,9 @@ const unfolded = new Set();   // the task keys whose whole talk is shown (module
 // plain: no frame of its own (辦公室's right column is one)
 const openDone = new Set();   // cards whose done acts are unfolded (this screen only)
 // talk false (辦公室 with its talk beside the card, kit mod 1.103): no 討論串 here (cardTalk draws it there)
-export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true } = {}) {
+// from: the 辦公室 pane (a page opens beside the card, openPageTab); onTask(y, cx): open another task (誰在做's 正在做 #M);
+// flag: what kit's patrol says it is stuck at (卡住, else 在等: machines.js whereOf)
+export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true, from = null, onTask = null, flag = null } = {}) {
   const S = sizes(z);
   const v = plain ? v_flex().px(14).py(12).gap(10) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
   // kit mod 1.112 (#265, plain: 辦公室): three blocks as the CI panel's, 現在 (what it waits on, who, its goal…), 行動 k/n
@@ -384,8 +394,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // its question just answered here (kit mod 1.100): the band goes now, not after the card's next read
   const youOn = d.stuckYou && !(youStep?.ask && answeredNow(now).has(`${x.host ?? ""}|${youStep.ask}`));
   const bandAsk = youOn && onAnswer ? asks.find((p) => youStep?.ask && p.id === youStep.ask) ?? asks[0] ?? null : null;
-  const rel = relLine(t, S.small, shown.data?.forYouWhy ? shown.data : x, `kit-task-rel-${x.key}`);
-  if (rel) cur.child(rel);
+  // (kit mod 1.119, #295: no 跟你的關係 line: the lists' grouping says it)
   if (shown.loading) { if (late(shown.since, now)) cur.child(waiting(t, S.small, "讀取中…")); }   // kit mod 1.114: nothing the first second
   else if (shown.error) cur.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
   let actsEl = null, actsN = "", talkEl = null, talkN = 0;
@@ -401,11 +410,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (youOn) cur.child(v_flex().id(`kit-task-you-${x.key}`).pb(8).gap(6).border_b(1).border_color(t.border)
       .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.foreground).child(`等你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
-    else if (!plain && !d.part && d.stuck) cur.child(h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
-      .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).font_bold().text_color(t.muted).child("在等"))
-      .child(div().flex_1().min_w(0).text_color(t.foreground).child(`${d.stuck} · 不用你處理`)));
+    // kit mod 1.119 (#295): 在等：<plain words> in grey, 卡住 (red) only past its ETA or flagged by the patrol
+    else if (!plain && !d.part && d.stuck) cur.child(whereLine(t, S, `kit-task-where-${x.key}`, whereOf({ ...x, ...d, stuckYou: false, asks: 0 }, { acts: d.acts, steps, flag, last: d.thread?.at(-1) ?? x.last, now }), now));
     if (steps.length) cur.child(flowEl(t, S, x, flow, now));
-    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners)));
+    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners, d.acts, onTask)));
     if (!d.part) {
       if (d.goal) cur.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
       if (d.why) cur.child(field("為什麼", d.why));
@@ -481,7 +489,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       cur.child(field("格子", cells.length ? cs : none("還沒有格子接")));
     }
     if (d.part) return finish();
-    if (d.pages?.length) cur.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null)));
+    if (d.pages?.length) cur.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null, from)));
     if (d.shas) cur.child(field("放行", shasBox(t, S, d.shas, x.key)));
     // kit mod 1.111 (#253): a conclusion kit wrote twice (the meeting's end and its notice) shown once
     const decided = [...new Set(d.thread.filter((l) => l.kind === "meetend").map((l) => String(l.text ?? "").trim()).filter(Boolean))];
@@ -563,20 +571,6 @@ export const talkCount = (shown) => (shown?.data?.thread ?? []).filter((l) => !Q
 // #240: the four meanings' colors (jay's design): orange needs you (Herdr's blocked), yellow runs, grey waits, green
 // done; red only a failure
 const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);
-// kit mod 1.117 (站長: 「多一點圖形流程，輔助理解」): a card's acts (#240's steps) as small dots on one line, the colors
-// above: done solid green, at work turning, waiting hollow; red: the step kit's patrol says it is stuck at, a ring round
-// it; then 第 N 步卡住 · done/all 做完
-export function stepDots(t, S, id, steps, red = null) {
-  const done = steps.filter((s) => s.tone === "done").length;
-  return h_flex().id(id).flex_none().gap(3).items_center()
-    .children(steps.map((s) => {
-      const bad = s.k === red, c = bad ? t.ansi1 : toneColor(t, s.tone), hollow = !bad && ["wait", "idle", "stale"].includes(s.tone);
-      if (!bad && (s.live || s.tone === "ci")) return spin(8, c);
-      return div().size(bad ? 10 : 8).flex_none().rounded(5).when(hollow, (el) => el.border_1().border_color(t.muted)).when(!hollow, (el) => el.bg(c))
-        .when(bad, (el) => el.border_2().border_color(tint(t.ansi1, 0.4)));
-    }))
-    .child(div().pl(4).flex_none().text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${red ? `第 ${red} 步卡住 · ` : ""}${done}/${steps.length} 做完`));
-}
 // kit mod 1.99 (#245 jay: 版面多一點流程圖): the acts as a flow chart (flowOf), left to right by what each waits on, a
 // column per level, → between columns; the done ones one green node 「✓ N 個做完」 first (a click shows them as their
 // own columns, and in the list below); a node: #k, a few words, whose, its state in the 1.97 colors. Hover: the whole
@@ -619,24 +613,36 @@ const statusLine = (terms, addr) => { const r = terms.find((y) => y?.address ===
 // kit mod 1.104 (#250): Herdr's word on a card's cell now, for moveOf -> (cell) => { on, msg } or null (not in its list)
 const cellNow = (x, ags, terms) => (c) => { const a = cellAddr(x, c), g = ags.find((y) => y.address === a);
   return g ? { on: g.status === "working", msg: g.status === "working" ? statusLine(terms, a) : "" } : null; };
-// 誰在做 (#240): a face per tab (its name), a yellow ring on one whose Herdr status is working now (unknown: none, never
-// made up); 「X 正在做」 or the agents, and when the card last moved. kit mod 1.101 (#250 jay: 不知道在幹嘛，也不能切過去看):
-// under it, a line per working cell of what it does now (Herdr's status line for it, else its last word on this card);
-// a click on its face or line goes to its terminal (jumpTo); one not in Herdr's list: its address copied.
-// kit mod 1.104 (#250): owners: the cells of the acts not done (showTask), a face each too (home/t2 doing #4 wasn't one)
-function whoRow(t, S, x, cells, now, said = null, back = null, owners = []) {
+// 誰在做 (#240): a face per tab (its name); 「X 正在做」 and when the card last moved. kit mod 1.119 (#295 §3 誰在做, the
+// phone's 0.0.219): a cell is 正在做 here only while its current work is this task (Herdr says it works and one of this
+// card's open acts is its and moving: machines.js moveOf), a yellow ring on its face and a line of what it does (Herdr's
+// status line, else its last word here). Working on another task: 「<名> 正在做 #M 標題 ›」 (a click opens that one, onTask),
+// and this card 「這張 N 小時沒動」. A click on a face goes to its terminal (jumpTo); one not in Herdr's list: its
+// address copied. owners: the cells of the acts not done (showTask), a face each too
+function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts = [], onTask = null) {
   const ags = agents() ?? [], names = new Map((cells ?? []).map((c) => [c.address, c.name])), seen = new Set();
-  const faces = [...(x.tabs ?? []), ...(owners ?? [])].filter((tb) => !seen.has(cellAddr(x, tb)) && seen.add(cellAddr(x, tb))).map((tb) => { const a = cellAddr(x, tb), g = ags.find((y) => y.address === a); return { tb, a, name: names.get(a) ?? tb, here: Boolean(g), on: g?.status === "working" }; });
+  const here = (a) => (acts ?? []).some((b) => !b.done && cellOfAct(b) && cellAddr(x, cellOfAct(b)) === a && b.move?.k === "moving");
+  const faces = [...(x.tabs ?? []), ...(owners ?? [])].filter((tb) => !seen.has(cellAddr(x, tb)) && seen.add(cellAddr(x, tb))).map((tb) => {
+    const a = cellAddr(x, tb), g = ags.find((y) => y.address === a), working = g?.status === "working";
+    return { tb, a, name: names.get(a) ?? tb, here: Boolean(g), working, on: working && here(a) }; });
   const on = faces.filter((f) => f.on), terms = on.length ? terminals() ?? [] : [];
-  const words = [on.length ? `${on.map((f) => f.name).join("、")} 正在做` : (x.agents ?? []).join("、"), x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ");
+  const busy = on.length ? null : faces.find((f) => f.working), there = busy ? movingTask((taskRows(machinesData()?.rows) ?? []).filter((y) => y.key !== x.key), busy.a, ags, now) : null;
+  const still = x.last?.at && now - x.last.at > 10 * 60000 ? `這張 ${agoText(x.last.at, now).replace(/前$/, "")}沒動` : null;
+  const words = on.length ? [`${on.map((f) => f.name).join("、")} 正在做`, x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ")
+    : busy ? null : [(x.agents ?? []).join("、"), still ?? (x.last?.at ? agoText(x.last.at, now) : null)].filter(Boolean).join(" · ");
   const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.a}` : `${f.a} 不在這台的清單上：點一下複製位址`)
     .on_click((_e, cx) => { if (!jumpTo(f.a, x, back)) cx.write_to_clipboard(f.a); });
   const doing = (f) => statusLine(terms, f.a) || said?.[f.tb] || said?.[f.a] || "";
   const lines = on.map((f) => [f, doing(f)]).filter(([, w]) => w);
+  const cut = (s) => (s.length > 24 ? `${s.slice(0, 23)}…` : s);
   return v_flex().flex_1().min_w(0).gap(2)
     .child(h_flex().min_w(0).gap(6).items_center().flex_wrap()
       .children(faces.map((f) => go(f, `kit-task-who-${x.key}-${f.tb}`, div().flex_none().child(faceEl(t, S, f.name, f.on)))))
-      .when(Boolean(words), (el) => el.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words))))
+      .when(Boolean(words), (el) => el.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words)))
+      .when(Boolean(busy), (el) => el.child(div().id(`kit-task-busy-${x.key}`).min_w(0).truncate().text_size(S.small).text_color(t.muted)
+        .when(Boolean(there && onTask), (e2) => e2.cursor_pointer().hover((st) => st.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => onTask(there, cx)))
+        .child(there ? `${busy.name} 正在做 #${there.id} ${cut(there.title ?? "")} ›` : `${busy.name} 在忙別的`))
+        .when(Boolean(still), (e2) => e2.child(div().flex_none().text_size(S.small).text_color(t.muted).child(still)))))
     .children(lines.map(([f, w]) => go(f, `kit-task-doing-${x.key}-${f.tb}`, div().min_w(0).truncate().rounded(4).hover((st) => st.bg(t.hover))
       .text_size(S.small).text_color(t.muted).child(`${f.name}：${w}`))));
 }
@@ -650,33 +656,6 @@ export function pillEl(t, z, x) {
   return div().flex_none().px(6).rounded(8).text_size(z - 2.5).when(p.tone === "you", (el) => el.border_1().border_color(t.accent).font_semibold().text_color(t.accent))
     .when(p.tone !== "you" && p.tone !== "done", (el) => el.border_1().border_color(p.tone === "wait" ? t.border : c).text_color(c))
     .when(p.tone === "done", (el) => el.text_color(c)).child(text);
-}
-// a face: an agent's program icon (program: as agents() gives it) on a rounded square, else the name's first letter
-export function avatar(t, size, { program = null, name = "" } = {}) {
-  const S = sizes(), g = Math.round(size * 0.55);
-  if (program?.icon && size < S.avatar) return program.tint ? svg(program.icon).size(size).flex_none().text_color(t.foreground) : image(program.icon).w(size).h(size).flex_none();
-  const inner = program?.icon ? (program.tint ? svg(program.icon).size(g).flex_none().text_color(t.foreground) : image(program.icon).w(g).h(g).flex_none())
-    : div().text_size(size >= S.avatar ? S.body : S.small - 2).font_semibold().text_color(t.muted).child([...String(name ?? "").trim()][0] ?? "?");
-  return div().size(size).flex_none().rounded(size >= S.avatar ? 8 : 4).bg(t.raised).flex().items_center().justify_center().child(inner);
-}
-// one message-like row (a task, a line of talk, a patrol finding), as a chat app draws one: the face, the name bold and
-// when (grey) on one line, the text under it; right after one by the same name (same): the text only. click: what a
-// press opens (the row lights up on hover); on: the open one; right: something at the end of the name's line
-// cell: the terminal's address, grey before when (kit mod 1.110: the name is Herdr's); when: the time as words, else agoText
-export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), body, sub = null, subColor = null, same = false, on = false, click = null, right = null, bodyColor = null, px = null, cell = null, when = null }) {
-  const S = sizes();
-  return h_flex().id(id).px(px ?? S.pad).pt(same ? 0 : 8).pb(4).gap(8).items_start().rounded(px === 0 ? 0 : 8)
-    .when(on, (el) => el.bg(t.selected))
-    .when(Boolean(click), (el) => el.cursor_pointer().hover((s) => s.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
-    .child(same ? div().w(S.avatar).flex_none() : avatar(t, S.avatar, { name, ...(face ?? {}) }))
-    .child(v_flex().flex_1().min_w(0)
-      .when(!same, (el) => el.child(h_flex().gap(8).items_center()
-        .child(div().flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(t.foreground).child(String(name ?? "")))
-        .child(div().flex_none().text_size(S.small).text_color(t.dim).child([cell, when ?? (at ? agoText(at, now) : "")].filter(Boolean).join(" · ")))
-        .child(div().flex_1())
-        .when(Boolean(right), (r) => r.child(right))))
-      .child(typeof body === "string" ? div().text_size(S.body).line_height(1.45).text_color(bodyColor ?? t.foreground).child(body) : body)
-      .when(Boolean(sub), (el) => el.child(div().text_size(S.small).text_color(subColor ?? t.muted).child(sub))));
 }
 // a question's text without kit's 要你同意： in front
 export const askText = (p) => String(p.what ?? p.name ?? "").replace(/^要你同意[：:]\s*/, "");
@@ -703,9 +682,12 @@ export const OPEN = "kit.office.open";   // { host, id, at? }: the task open in 
 // what each page's tab shows: { home: { v: "home" }, tasks: { v: "tasks", ch }, channel: { v: "channel", ch }, role: { v: "role", a } }
 export const VIEW = "kit.office.view";
 export const NAV = { id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } }, size: { weight: 1 } };
-// #171 三分頁: 任務 is 卡片 now (its old tab is renamed when found), 找我的 is new
-export const PAGES = { home: "首頁", tasks: "任務", mine: "找我的", channel: "頻道", role: "角色" };
-const OLD_NAMES = { tasks: "卡片" };   // (12/10 站長：叫「任務」；1.71–1.117 叫「卡片」的分頁改名一次)
+// kit mod 1.119 (#283 站長「照這個做」: only two pages): 等你 (首頁 and 找我的 in one, home: it opens first) and 任務 (卡住,
+// CI, 早報 there); a channel and a role are views the left column opens. An older tab named for a page that is gone is
+// renamed once (卡片 → 任務 in 1.117; 首頁, 找我的 → 等你 now), a second one closed
+export const PAGES = { home: "等你", tasks: "任務", channel: "頻道", role: "角色" };
+const OLD_NAMES = { home: ["首頁", "找我的"], tasks: ["卡片"] };
+const OLD_KINDS = { mine: "home" };   // a page kept by an older kit mod (PAGE, a tab's props.page)
 const isToggle = (c) => c.id === "kit-office-toggle" || (c.content?.mod === "kit" && c.content?.props?.role === "office-toggle");
 
 // a layout -> the one screen: the sidebar's Herdr lists (spaces, agents) become the office's left column (the brand and
@@ -730,9 +712,10 @@ export function officeTree(root) {
 // for every page; the page it shows is PAGE (shared), the tab renamed to that page's name. Herdr has no command to give a
 // mod pane new props, so the pane reads PAGE itself (office.js Office.tick) and the tab is only selected and renamed.
 export const PAGE = "kit.office.page";
-const pageName = (name) => Object.keys(PAGES).find((k) => PAGES[k] === name || OLD_NAMES[k] === name) ?? null;
+const pageName = (name) => Object.keys(PAGES).find((k) => PAGES[k] === name || (OLD_NAMES[k] ?? []).includes(name)) ?? null;
+export const kindOf = (k) => OLD_KINDS[k] ?? k;
 // the page the Kit tab shows: PAGE, else the page its own name says (a tab made by an older kit mod), else fallback
-export const pageNow = (fallback = "home") => { const p = shared(PAGE); return typeof p === "string" && Object.hasOwn(PAGES, p) ? p : fallback; };
+export const pageNow = (fallback = "home") => { const p = kindOf(shared(PAGE)); return typeof p === "string" && Object.hasOwn(PAGES, p) ? p : kindOf(fallback); };
 // the Kit tabs (a tab with a kit mod pane, named as a page), the shown one first; an older kit mod made one per page
 function officeTabs() {
   const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit" && !p.terminal).map((p) => p.tab));
@@ -755,7 +738,7 @@ export function shownPage() {
 const named = new Set();
 export function nameOfficePanes() {
   const tabs = new Map((spaces() ?? []).flatMap((s) => (s.tabs ?? []).map((tb) => [tb.id, tb.name])));
-  const pages = new Set([...Object.values(PAGES), ...Object.values(OLD_NAMES)]);
+  const pages = new Set([...Object.values(PAGES), ...Object.values(OLD_NAMES).flat()]);
   for (const p of panes() ?? []) {
     if (p.mod !== "kit" || p.terminal || named.has(p.pane) || (p.name != null && p.name !== "kit") || !pages.has(tabs.get(p.tab))) continue;
     named.add(p.pane); run("pane.rename", { pane: p.pane, name: "辦公室" });
@@ -764,25 +747,32 @@ export function nameOfficePanes() {
 // a page shown: the one Kit tab selected and renamed to it (the other Kit tabs an older kit mod made, mod panes only,
 // closed), or made once (in this computer's first space; 首頁 moved to the front)
 export function openPage(kind) {
+  kind = kindOf(kind);
   setShared(PAGE, kind);
-  const [tb, ...more] = officeTabs();
-  if (tb) {
-    if (tb.name !== PAGES[kind]) run("tab.rename", { id: tb.id, name: PAGES[kind] });
-    run("tab.select", { id: tb.id });
-    const kitOnly = (id) => (panes() ?? []).filter((p) => p.tab === id).every((p) => p.mod === "kit" && !p.terminal);
-    for (const x of more) if (kitOnly(x.id)) { try { run("tab.close", { id: x.id }); } catch { /* gone meanwhile */ } }
-    return;
-  }
+  if (tidyTabs(kind, true)) return;
   const space = (spaces() ?? []).find((s) => !s.machine)?.id;
   run("tab.new", { name: PAGES[kind], ...(space ? { space } : {}), mod: "kit", props: { role: "office", page: kind } });
   if (kind === "home") run("tab.move", { index: 1 });   // the new tab is the selected one: moved first
 }
-// a pane header's task chip: 首頁 with that task's card open; false: a layout with no terminals' block (no tabs to show it in)
+// the one Kit tab named for its page (kind: the one it shows now; an older name, 首頁 or 找我的, renamed once), the other
+// Kit tabs an older kit mod made (mod panes only) closed; select: that one selected first -> that tab, or null when there is none (kit mod 1.119: also
+// when the mod loads, oneScreen)
+export function tidyTabs(kind = null, select = false) {
+  const [tb, ...more] = officeTabs();
+  if (!tb) return null;
+  const want = PAGES[kindOf(kind ?? pageNow(pageName(tb.name)))];
+  if (want && tb.name !== want) run("tab.rename", { id: tb.id, name: want });
+  if (select) run("tab.select", { id: tb.id });
+  const kitOnly = (id) => (panes() ?? []).filter((p) => p.tab === id).every((p) => p.mod === "kit" && !p.terminal);
+  for (const x of more) if (kitOnly(x.id)) { try { run("tab.close", { id: x.id }); } catch { /* gone meanwhile */ } }
+  return tb;
+}
+// a pane header's task chip (kit mod 1.119: and 帶我走, a toast): 任務 with that task's card open; false: a layout with no terminals' block (no tabs to show it in)
 const hasTabs = (n) => n?.content?.tab != null || (n?.children ?? []).some(hasTabs);
 export function toOffice(task) {
   if (!task || !hasTabs(layout())) return false;
   setShared(OPEN, { host: task.host ?? null, id: task.id, at: Date.now() });
-  openPage("home");
+  openPage("tasks");
   return true;
 }
 // a terminal shown and focused (a role, a task's cell); none: the open task's first terminal
@@ -801,15 +791,15 @@ export function jumpTo(addr, x, tab = null) {
   run("pane.focus", { terminal: addr });
   return true;
 }
-// 回到 #N: its page's tab again, that page, the card asked for there again (首頁 and 卡片 drop a card once left);
-// that tab gone: 首頁 with the card, else the card's window
+// 回到 #N: its page's tab again, that page, the card asked for there again (等你 and 任務 drop a card once left);
+// that tab gone: 任務 with the card, else the card's window
 export function backToCard() {
   const b = shared(JUMP);
   if (!b) return;
   setShared(JUMP, null);
   if (!(b.tab && (spaces() ?? []).some((s) => (s.tabs ?? []).some((tb) => tb.id === b.tab)))) { if (!toOffice({ host: b.host, id: b.id })) openTask(b.host, b.id); return; }
   setShared(OPEN, { host: b.host ?? null, id: b.id, at: Date.now() });
-  if (b.page && Object.hasOwn(PAGES, b.page)) setShared(PAGE, b.page);
+  if (b.page && Object.hasOwn(PAGES, kindOf(b.page))) setShared(PAGE, kindOf(b.page));
   run("tab.select", { id: b.tab });
 }
 // the layout to leave an older kit's office layout for: the one it was entered from, else jay, else the first other
@@ -919,6 +909,6 @@ export class TaskPart {
       .child(btn(t, z, "kit-task-close", "關掉", { tiny: true, on: close })))
       .when(Boolean(note), (el) => el.child(note))
       .child(div().id("kit-task-body").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(cardView(t, z, x, this.shown ?? { loading: true }, this.input, (_x, cx) => this.say(cx), Date.now())));
+        .child(cardView(t, z, x, this.shown ?? { loading: true }, this.input, (_x, cx) => this.say(cx), Date.now(), { onTask: (y) => openTask(y.host ?? null, y.id) })));
   }
 }

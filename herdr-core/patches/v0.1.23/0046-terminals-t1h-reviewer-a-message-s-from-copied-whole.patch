@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 02:14:32 +0800
+Subject: [PATCH 46/46] terminals: "t1h reviewer" (a message's from=, copied
+ whole) reaches t1h
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 275
+---
+ crates/herdr-core/src/terminals.rs | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index cceb7dc..7d85c81 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -420,6 +420,11 @@ impl Registry {
+                 .live_named(local)
+                 .or_else(|| self.terminals.values().rev().find(|t| t.name.as_deref() == Some(local))),
+         };
++        // "t1h reviewer", the address and name hc writes in a message's from="", copied whole to answer it
++        let found = found.or_else(|| {
++            let (first, _) = local.split_once(char::is_whitespace)?;
++            parse_id(first).and_then(|id| self.terminals.get(&id))
++        });
+         found
+             .map(Terminal::id)
+             .ok_or_else(|| RpcError::new("not_found", format!("no terminal {local:?}"), "see `hc ls --all`"))
+@@ -591,6 +596,16 @@ mod tests {
+         NewTerminal { name: name.map(Into::into), argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }
+     }
+ 
++    #[test]
++    fn from_copied_whole_reaches_its_terminal() {
++        let mut r = Registry::default();
++        let id = r.create(new(Some("reviewer")), 0).unwrap();
++        let addr = address(id);
++        assert_eq!(r.resolve(&format!("{addr} reviewer")).unwrap(), id);
++        assert_eq!(r.resolve("reviewer").unwrap(), id);
++        assert!(r.resolve("nobody here").is_err());
++    }
++
+     #[test]
+     fn a_registry_from_jays_0_1_22_with_resume_as_a_name_still_loads() {
+         let mut r = Registry::default();

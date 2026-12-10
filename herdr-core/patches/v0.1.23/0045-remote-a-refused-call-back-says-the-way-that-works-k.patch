@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 01:06:00 +0800
+Subject: [PATCH 45/46] remote: a refused call back says the way that works
+ (kit task say on the card)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 275
+---
+ crates/herdr-core/src/remote.rs       | 5 ++++-
+ crates/herdr-core/src/remote/tests.rs | 2 +-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 05661a9..0275e61 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -699,7 +699,10 @@ pub(crate) fn calls_back(
+     let method = if method == "terminal.unqueue" { "terminal.send" } else { method };
+     let named = target.filter(|t| method != "notes" && reach.contains(t));
+     let Some(id) = parent.or(named) else {
+-        return Err(format!("{} may only reach the terminals here that started its own", m.name));
++        return Err(format!(
++            "{} may only reach the terminals here that started its own (or listed in its reach); to tell another, say it on the card: kit task say <card> --to <machine>/<tab>",
++            m.name
++        ));
+     };
+     if method == "notes" {
+         return Ok(id);
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 52e97d0..e716e68 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -584,7 +584,7 @@ fn reach_lets_a_machine_call_the_terminals_named_there_directly() {
+             "host": "away", "version": "test", "calls_back": ["send"], "reach": reach}))
+         .unwrap()
+     };
+-    let only_parents = Err("away may only reach the terminals here that started its own".to_string());
++    let only_parents = Err("away may only reach the terminals here that started its own (or listed in its reach); to tell another, say it on the card: kit task say <card> --to <machine>/<tab>".to_string());
+     let named = m(&["boss"]);
+     // boss is terminal 4 here, 5 is another
+     assert_eq!(calls_back("away", Some(&named), "terminal.send", None, Some(4), &[4]), Ok(4));

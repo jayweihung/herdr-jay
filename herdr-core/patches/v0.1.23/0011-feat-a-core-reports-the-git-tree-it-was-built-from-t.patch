@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 00:12:32 +0800
-Subject: [PATCH 11/44] feat: a core reports the git tree it was built from
+Subject: [PATCH 11/46] feat: a core reports the git tree it was built from
  (tree in hello, server status and machine ls)
 
 build.rs embeds HEAD^{tree} (12 hex digits, +dirty with uncommitted changes to tracked files);

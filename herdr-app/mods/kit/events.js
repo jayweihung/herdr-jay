@@ -9,13 +9,15 @@
 //   { at, k: "start" | "gone", a }     a appeared (its status then in v) / went away
 //   { at, k: "down" | "up", m }        machine m (Herdr's name for it) went offline / came back
 // It also keeps since when each machine is offline (machines in the shared state: name -> { down, since }).
-import { shared, setShared, agents, terminals, machines } from "herdr";
-import { NOTE, localGet, localSet, readShared, writeShared } from "./common.js";
+import { shared, setShared, agents as hostAgents, terminals as hostTerminals, machines } from "herdr";
+import { NOTE, localGet, localSet, readShared, writeShared, once } from "./common.js";
+// kit mod 1.118: read once per tick (the Agents button's 2 s tick reads them for what agents said too: common.js held)
+const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 
 export const EVENTS = "kit.events.v1";   // shared: { last: { address -> { status, sent: { to -> count }, note } }, log }
 const STORE = "kit.agent-events";
 export const KEEP_MS = 24 * 3600000, MAX = 5000;
-const SAVE_MS = 15000;
+const SAVE_MS = 60000;   // kit mod 1.118: the log (up to 750 KB) saved for the next start at most once a minute, not every 15 s
 
 // address -> its note (the pane header keeps them by `machine|cwd|terminal`)
 export const notesByAddr = (notes) => Object.fromEntries(Object.entries(notes ?? {}).filter(([, n]) => n?.text)
@@ -75,8 +77,9 @@ export function logTick(now = Date.now()) {
   const save = now - (st.savedAt ?? 0) > SAVE_MS && (events.length || st.dirty);
   if (save) localSet(STORE, JSON.stringify({ last, log }));
   const dirty = !save && Boolean(events.length || st.dirty);
-  // nothing new: no write, so the readers keep their copy (a write every 2 s made each of them read it all again)
-  if (cur && shared(`${EVENTS}#rev`) != null && !events.length && !save && dirty === Boolean(st.dirty) && JSON.stringify(last) === JSON.stringify(st.last) && JSON.stringify(ms.now) === JSON.stringify(st.machines)) return;
+  // nothing new: no write, so the readers keep their copy (a write every 2 s made each of them read it all again); its
+  // #rev is the one readShared just read (in a tick: kit mod 1.118)
+  if (cur && once(`s:${EVENTS}#rev`, () => shared(`${EVENTS}#rev`)) != null && !events.length && !save && dirty === Boolean(st.dirty) && JSON.stringify(last) === JSON.stringify(st.last) && JSON.stringify(ms.now) === JSON.stringify(st.machines)) return;
   writeShared(EVENTS, { last, log, machines: ms.now, savedAt: save ? now : st.savedAt, dirty });
 }
 

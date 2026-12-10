@@ -14,7 +14,7 @@ import { offerRelaunch, agentName } from "./relaunch.js";
 // changed, else the copy it read last. Callers must not mutate what they get (spread it, as they all do).
 const REV = (k) => `${k}#rev`, MEMO = new Map();
 export function readShared(k) {
-  const r = shared(REV(k)), m = MEMO.get(k);
+  const r = once(`s:${REV(k)}`, () => shared(REV(k))), m = MEMO.get(k);   // kit mod 1.118: its #rev once per tick too (held)
   if (r != null && m && m.rev === r) return m.val;
   const v = shared(k);
   if (r != null) MEMO.set(k, { rev: r, val: v });
@@ -23,7 +23,7 @@ export function readShared(k) {
 export function writeShared(k, v) {
   setShared(k, v);
   const r = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  setShared(REV(k), r);
+  setShared(REV(k), r); forget(`s:${REV(k)}`);
   // kit mod 1.115: what was written kept here, not read back out of Herdr (the event log, 750 KB, was copied back after
   // every write): writers, like readers, don't change an object once it is written
   MEMO.set(k, { rev: r, val: v });

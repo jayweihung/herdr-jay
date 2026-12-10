@@ -9,8 +9,11 @@
 // PowerShell). said: once per stop, only for agents done and not looked at; subs: every SUBS_MS while an agent
 // works, once more when it stops. Nothing is guessed: a said file older than the stop says nothing (no hook there,
 // or not Claude Code).
-import { exec, hc, home, readTextFile, shared, setShared } from "herdr";
-import { isWindows, slash, readShared, writeShared } from "./common.js";
+import { exec, hc, home, readTextFile, shared as hostShared, setShared as hostSetShared } from "herdr";
+import { isWindows, slash, readShared, writeShared, once, forget } from "./common.js";
+// kit mod 1.118: each key read once per tick (the Agents button's, common.js held: SUBS was read 3 times, BG twice); a
+// write forgets what was read of that key
+const shared = (k) => once(`s:${k}`, () => hostShared(k)), setShared = (k, v) => { forget(`s:${k}`); return hostSetShared(k, v); };
 
 export const SAID = "kit.said.v1";   // address -> { at, text, asked, for, busy }
 export const SUBS = "kit.subs.v1";   // address -> { at, list, asked, for, busy }
@@ -531,8 +534,8 @@ export function saidTick(ags, terms, cx) {
       if (put(STEPS, k, d, STEP_IO)) cx.notify();
     });
   }
-  const keep = Object.fromEntries(Object.entries(readShared(STEPS) ?? {}).filter(([k]) => live.has(k.slice(0, k.lastIndexOf("|")))));
-  if (Object.keys(keep).length !== Object.keys(readShared(STEPS) ?? {}).length) writeShared(STEPS, keep);
+  const keep = Object.fromEntries(Object.entries(steps).filter(([k]) => live.has(k.slice(0, k.lastIndexOf("|")))));   // (its reads come after an await: steps is still it)
+  if (Object.keys(keep).length !== Object.keys(steps).length) writeShared(STEPS, keep);
   const busy = busyOf(ags, terms, shared(BG), shared(SUBS), now);
   if (JSON.stringify(busy) !== JSON.stringify(shared(BUSY) ?? {})) setShared(BUSY, busy);
 }

@@ -6953,6 +6953,38 @@ test("kit mod 1.115 (#273): one header ticks every header's pane with Herdr's li
   assert.equal(H.counts["shared:kit.agents.data.v1"] ?? 0, 0, "drawn twice: the list not copied again");
   H.counts = null; for (const h of heads) await h.close(cx); await tg.close(cx);
 });
+// ---------- kit mod 1.118 (#273 round 3): the Agents button's timers and the pane headers read Herdr less ----------
+test("kit mod 1.118 (#273): with 10 agents and nothing changing, each of the Agents button's timers asks Herdr a few times per tick (each list once); a header round reads no agent-page keys for agents without pages", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  const now = Date.now(), N = 10, st = ["idle", "working", "done"];
+  H.spaces = [{ id: "s1", name: "main", active: true, tabs: Array.from({ length: N }, (_, i) => ({ id: `tab${i + 1}`, active: i < 4 })) }];
+  H.panes = Array.from({ length: N }, (_, i) => ({ pane: `p${i + 1}`, terminal: `t${i + 1}`, tab: `tab${i + 1}`, cwd: `/x/${i}`, status: st[i % 3], program: { agent: true, name: "Claude Code", key: "claude" }, app: "claude-code" }));
+  H.agents = H.panes.map((p) => ag(p.terminal, p.status, { pane: p.pane }));
+  H.terminals = H.agents.map((a, i) => ({ address: a.address, status: a.status, status_ms: now - 60000 * (i + 1), turn: 3 }));
+  M.common.writeShared("kit.machines.v1", { done: true, at: now, seq: 1, rows: [{ key: "here", here: true, machine: null, state: "ok", hasStatus: true, pending: [] }] });   // with its #rev, as kit writes it
+  const tg = view(M, { role: "agents-toggle" }); await settle();
+  const own = [...timers];
+  for (let i = 0; i < 3; i++) { skew += 5000; for (const f of own) f(cx); await settle(); }   // settled: the log, what they said, pending
+  const per = {};
+  for (const f of own) {
+    H.counts = {}; f(cx); await settle();
+    per[f.ms] = Object.values(H.counts).reduce((a, b) => a + b, 0);
+    for (const k of ["agents", "terminals"]) assert.ok((H.counts[k] ?? 0) <= 1, `${f.ms} ms tick: ${k} asked ${H.counts[k]} times (once at most)`);
+    assert.ok(!Object.keys(H.counts).some((k) => k.startsWith("set:")), `${f.ms} ms tick, nothing changed: nothing written (${Object.keys(H.counts)})`);
+  }
+  assert.deepEqual(own.map((f) => f.ms), [400, 2000, 5000], "three timers");
+  assert.ok(per[400] <= 2, `400 ms: ${per[400]} calls`);
+  assert.ok(per[2000] <= 10, `2 s: ${per[2000]} calls`);
+  assert.ok(per[5000] <= 10, `5 s: ${per[5000]} calls`);
+  H.counts = null; await tg.close(cx);
+  // the headers: one round of the lead, agents without pages: agent-page's keys not read
+  timers.length = 0;
+  const heads = H.panes.map((p) => { const hp = { role: "header", pane: p.pane, terminal: p.terminal }; H.props = hp; return view(M, hp); });
+  await settle(); for (let i = 0; i < 4; i++) { skew += 1600; for (const h of heads) h.part.tick(cx); await settle(); }
+  H.counts = {}; skew += 1600; for (const h of heads) h.part.tick(cx); await settle();
+  assert.deepEqual(Object.keys(H.counts).filter((k) => k.startsWith("shared:agent-page/")), [], "no pages: agent-page's keys not read");
+  H.counts = null; for (const h of heads) await h.close(cx);
+});
 test("kit mod 1.114 (#234): a card's screenshots: small pictures under their act and under the line said with them, fetched once into Herdr's folder (this computer: kit's --path read; another machine's: --base64), a click opens it big (Esc closes); read again: not fetched again; a card without any: no kit task shot", async (M) => {
   fresh(); fakeKit({ api: "1.60" });
   const now = Date.now(), base = H.answer, PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 250, 255]), b64 = Buffer.from(PNG).toString("base64");

@@ -180,7 +180,7 @@ export function placeAgent(agent, space, tool, cx, label = "放到 space", owner
 }
 
 // the asks still waiting (younger than ASK_OLD); a JSON copy of the space: shared state keeps plain values
-const asksNow = () => (arrOf(shared(PLACE_ASK))).filter((a) => a && Date.now() - (a.at ?? 0) < ASK_OLD);
+const asksNow = (list = arrOf(shared(PLACE_ASK))) => list.filter((a) => a && Date.now() - (a.at ?? 0) < ASK_OLD);
 const plainSpace = (s) => ({ id: s.id, name: s.name ?? "", machine: s.machine ?? null, folder: s.folder ?? "", at: s.at ?? null });
 // take one ask off the list (only one copy gets it: copies run one at a time) -> the ask, or null when it is gone
 function takeAsk(id) {
@@ -207,8 +207,8 @@ export function requestPlace(agent, space, tool, cx, label = "放到 space", own
 }
 // The tab-bar button (owner): start the places the Agents window handed over, one each time (the lock: one at a time)
 export function takeAsks(owner, cx) {
-  const all = asksNow();
-  if (all.length !== arrOf(shared(PLACE_ASK)).length) setShared(PLACE_ASK, all);   // drop old ones
+  const list = arrOf(shared(PLACE_ASK)), all = asksNow(list);   // read once (kit mod 1.118: it was twice every 400 ms)
+  if (all.length !== list.length) setShared(PLACE_ASK, all);   // drop old ones
   if (!all.length || busyNow()) return;
   const a = takeAsk(all[0].id);
   if (a) placeAgent(a.agent, a.space, a.tool, cx, a.label, owner, a.task ?? null);

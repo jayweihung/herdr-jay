@@ -69,7 +69,7 @@ function placeOf(p) {
 }
 const agentPanes = () => panes().filter((p) => p.terminal && p.program?.agent);
 // 額度恢復後自動打「繼續」: on unless turned off in the context window (this computer)
-const autoContinue = () => localGet("kit.autoContinue") !== "off";
+const autoContinue = () => once("autoContinue", () => localGet("kit.autoContinue") !== "off");   // (once a round, not once a pane: kit mod 1.118)
 // only the keys of panes that still exist (each folder change makes a new key)
 function pruned(obj) {
   const live = new Set(agentPanes().map((p) => placeOf(p).key));
@@ -221,8 +221,11 @@ function sendUnseen(dir) {
   setShared(`agent-page/${dir}/unseen`, now);
 }
 function markShown(p) {
-  const dir = pageDir(p.terminal), tab = shared(`agent-page/${dir}/tab`), sig = pageSigs.get(dir)?.sigs?.get(tab);
-  if (!pageOpen(p) || !sig) return;
+  // kit mod 1.118: an agent without pages (most) reads neither of agent-page's keys (two per pane, every round)
+  const dir = pageDir(p.terminal), sigs = pageSigs.get(dir)?.sigs;
+  if (!sigs?.size) return;
+  const tab = shared(`agent-page/${dir}/tab`), sig = sigs.get(tab);
+  if (!sig || !pageOpen(p)) return;
   const seen = seenOf(dir) ?? {};
   if (seen[tab] !== sig) { seen[tab] = sig; setSeen(dir, seen); sendUnseen(dir); }
 }

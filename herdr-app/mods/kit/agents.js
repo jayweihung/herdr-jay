@@ -25,8 +25,8 @@
 // cards of every machine (tasks.js: kit task show / say on the card's machine; kit office say / patrol on this one).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
-import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents, terminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, setFailed, clean } from "./common.js";
+import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents as hostAgents, terminals as hostTerminals, settings, panes, hc } from "herdr";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, setFailed, clean, held, once } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -37,6 +37,8 @@ import { timelineView, timelineHeight, SPANS } from "./timeline.js";
 import { sidebarNames } from "./names.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows, officeRow } from "./machines.js";
 import { tasksView, showTask, sayTask, sayOffice, refreshWho, loadShots } from "./tasks.js";
+// kit mod 1.118: read once per tick or draw (common.js held)
+const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 
 const PANEL = NODES.agents;
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
@@ -230,25 +232,30 @@ export class Agents {
     // while the panel is shown (place.js)
     dropLoop(this, cx);
     if (this.role === "agents-toggle") {   // the button only reads what the panel loaded, and runs the window's places
-      cx.timer.every(400, (cx) => takeAsks(this, cx));
-      // an agent's status or focus changed (you looked at one, it stopped, it started): Herdr doesn't re-render mods
-      // for that, so the 關係 drawing (its own tick: 2 s) and Herdr's Agents list (agents.waiting: 5 s) lagged behind
-      // what you just did. Seen here within 400 ms: a shared key every mod re-renders on, and the list's key at once.
+      // kit mod 1.118 (#273: this button was Kit's largest cost, 26 host calls a second): three timers, not five, each
+      // inside held, so a tick reads Herdr's agents and terminals lists (and a shared key) once, not 2–4 times
       let sig = "";
-      cx.timer.every(400, () => {
+      cx.timer.every(400, (cx) => held(() => {
+        try { takeAsks(this, cx); } catch {}
+        // an agent's status or focus changed (you looked at one, it stopped, it started): Herdr doesn't re-render mods
+        // for that, so the 關係 drawing (its own tick: 2 s) and Herdr's Agents list (agents.waiting: 5 s) lagged behind
+        // what you just did. Seen here within 400 ms: a shared key every mod re-renders on, and the list's key at once.
         try {
           const now = (agents() ?? []).map((a) => `${a.address}:${a.status}:${a.focused ? 1 : 0}`).join("|");
           if (now === sig) return;
           sig = now; setShared(AGENTS_SIG, now); publishWaiting();
         } catch {}
-      });
-      cx.timer.every(2000, () => { try { logTick(); } catch {} });   // the 關係 timeline's log, while Herdr runs
-      // background work of done agents for Herdr's Agents list (agents.busy), and what they said, while Herdr runs
-      cx.timer.every(2000, (cx) => { try { saidTick(agents(), terminals(), cx); } catch {} });
+      }));
+      // the 關係 timeline's log; background work of done agents for Herdr's Agents list (agents.busy), and what they
+      // said, while Herdr runs
+      cx.timer.every(2000, (cx) => held(() => {
+        try { logTick(); } catch {}
+        try { saidTick(agents(), terminals(), cx); } catch {}
+      }));
       // who waits for the owner's OK, for Herdr's own Agents list too (agents.waiting): kit status every 10 minutes, its pending every 15 s (this computer's every 5 s)
-      cx.timer.every(5000, (cx) => {
+      cx.timer.every(5000, (cx) => held(() => {
         try { if (machinesDue()) loadMachines(cx); else { const w = pendingDue(); if (w) refreshPending(cx, w); } whoTick(cx); publishWaiting(); } catch {}
-      });
+      }));
       return;
     }
     loadChanges(cx);

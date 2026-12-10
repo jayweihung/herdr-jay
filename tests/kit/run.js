@@ -7193,7 +7193,7 @@ test("kit mod 1.119 (#295 從任務打開說明頁): a page opened from a task i
   const ap = readFileSync(join(MODS, "agent-page", "main.js"), "utf8");
   assert.match(ap, /id\("ap-back"\)/); assert.match(ap, /run\("pane\.close", \{ pane: this\.me \}\); this\.giveBack\(\)/, "agent-page: the back line closes the page, the keyboard back on the task");
 });
-test("kit mod 1.119 (#295 要簽章的題): a question only a fingerprint answers (kit's sign, or real-/key-/secret-/dbw-/del-/money-/sec-) says where to press, finger by finger, and 送到手機 writes its notice again (notice.kit-ask, a new id) on its machine", async (M) => {
+test("kit mod 1.119 (#295 要簽章的題): a question only a fingerprint answers (kit's sign, or real-/key-/secret-/dbw-/del-/money-/sec-) says where to press, finger by finger (no 送到手機 until kit has a command for it); again (notice.kit-ask, a new id) on its machine", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   assert.deepEqual(["real-1", "key-a", "secret-x", "dbw-1", "del-2", "money-3", "sec-4", "accept-1", "keyword"].map((id) => M.common.signed({ id })), [true, true, true, true, true, true, true, false, false]);
   assert.equal(M.common.signed({ id: "x", sign: true }), true);
@@ -7204,19 +7204,10 @@ test("kit mod 1.119 (#295 要簽章的題): a question only a fingerprint answer
   let out = render(w);
   assert.equal(out.match(/要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋\n手機應該已經跳通知，點通知直接到這題/g)?.length, 2, "both: the path, and that the phone was told");
   assert.ok(!H.clicks["kit-graph-answer-real-buy-0"] && !H.clicks["kit-graph-answer-key-rotate-0"], "no answer buttons that can't sign here");
-  H.calls = []; H.clicks["kit-office-phone-real-buy"]({}, cx);
-  assert.match(render(w), /送出中…/); await settle();
-  const hcs = H.calls.filter((c) => c.argv[0] === "hc");
-  assert.deepEqual(hcs.map((c) => [c.argv.slice(1, 4), c.argv.slice(5)]), [[["doc", "set", "notice.kit-ask"], ["--on", "srv"]]], "on the question's machine");
-  const doc = JSON.parse(hcs[0].argv[4]);
-  assert.match(doc.id, /^real-buy@\d+$/); assert.deepEqual({ ...doc, id: 0 }, { id: 0, title: "有一件要你做", body: "題real-buy", task: 7, ask: "real-buy" }, "kit's own notice (README: notice.kit-ask)");
-  assert.match(render(w), /已送到手機/);
-  H.hcAnswer = () => ({ code: 1, stdout: "", stderr: "hc: no doc\n" });
-  H.clicks["kit-office-phone-key-rotate"]({}, cx); await settle();
-  assert.match(render(w), /沒送到手機：hc: no doc/);
+  assert.ok(!H.clicks["kit-office-phone-real-buy"], "no 送到手機: the mod does not write kit's notice (waits for a kit command)");
   // 帶我走 the same
   const g = view(M, { role: "guide", overlay: "o1" }); await settle(); out = render(g);
-  assert.match(out, /要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋/); assert.ok(H.clicks["kit-office-phone-real-buy"] || H.clicks["kit-office-phone-key-rotate"]);
+  assert.match(out, /要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋/);
   await g.close(cx); await w.close(cx);
 });
 

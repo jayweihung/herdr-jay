@@ -1039,7 +1039,7 @@ export class Office extends Agents {
     // #180: the page it points to (a design draft, a 說明頁), one press away
     if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null)));
     if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`));
-    const buttons = ck ? null : phone ? this.phoneBtn(t, S, p, key)
+    const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
       : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
       : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
@@ -1051,26 +1051,6 @@ export class Office extends Agents {
     return v_flex().id(`kit-office-sign-path-${key}`).gap(2)
       .child(div().text_size(S.small).text_color(t.foreground).child(NO_SIGN))
       .child(div().text_size(S.small).text_color(t.muted).child("手機應該已經跳通知，點通知直接到這題"));
-  }
-  // 送到手機: the question's notice written again (kit's notice.kit-ask on its machine, a new id), so the phone shows it
-  // again; kit has no command for it (kit pending add writes it once)
-  phoneBtn(t, S, p, key) {
-    const s = this.phoneSent?.k === askKey(p) ? this.phoneSent : null, recent = s && Date.now() - s.at < 6000;
-    const label = s?.state === "sending" ? "送出中…" : recent && s.state === "ok" ? "已送到手機" : "送到手機";
-    return h_flex().gap(8).items_center()
-      .child(btn(t, S.small, `kit-office-phone-${key}`, label, { small: true, kind: "outline", off: s?.state === "sending", on: (cx) => this.toPhone(p, cx) }))
-      .when(Boolean(recent && s.state === "fail"), (el) => el.child(div().min_w(0).truncate().text_size(S.small).text_color(t.ansi1).child(`沒送到手機：${s.why}`)));
-  }
-  toPhone(p, cx) {
-    const k = askKey(p), now = Date.now();
-    this.phoneSent = { k, at: now, state: "sending" }; cx.notify();
-    const doc = JSON.stringify({ id: `${p.id}@${now}`, title: "有一件要你做", body: short80(askWords(p)), task: p.task ?? null, ask: p.id });
-    cx.spawn(async (cx) => {
-      let r;
-      try { r = await hc(["doc", "set", ASK_DOC, doc, ...(p.host ? ["--on", p.host] : [])]); } catch (e) { r = { code: 1, stderr: String(e?.message ?? e) }; }
-      this.phoneSent = { k, at: Date.now(), state: r?.code === 0 ? "ok" : "fail", why: clean(String(r?.stderr || r?.stdout || r?.code || "")).slice(0, 120) };
-      cx.notify();
-    });
   }
   // #198 the steps of a 要你做: a number each, its words; a long command is a 複製指令 button and one grey line, a page an
   // 打開 button (pagesRow)

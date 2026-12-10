@@ -291,6 +291,12 @@ export async function channelShow(host, ch) {
   const list = talkOf(j.data);
   return list ? { list } : { error: "kit channel show 的格式看不懂" };
 }
+// kit mod 1.120 (#295 §4): the tasks done in the last 7 days on a machine, for a channel's 做完 N 個 (kit's raw list; the
+// office groups it by channel off the drawing)
+export async function doneTasks(host) {
+  const j = kitJson(await kit(["task", "list", "--state", "done", "--since", "7d", "--json"], 15000, host), "kit task list");
+  return j.error ? { error: j.error.message } : { list: Array.isArray(j.data?.tasks) ? j.data.tasks : [] };
+}
 export async function channelSay(host, ch, text) {
   const j = kitJson(await kit(["channel", "say", ch, "--json", "--", text], SAY_TTL, host), "kit channel say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };

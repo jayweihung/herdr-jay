@@ -167,8 +167,8 @@ export function avatar(t, size, { program = null, name = "" } = {}) {
 }
 // one message-like row (a line of talk, a channel's line), as a chat app draws one: the face, the name bold and when (dim)
 // on one line, the text under it; right after one by the same name (same): the text only. click: what a press opens; on:
-// the open one; right: something at the end of the name's line; cell: the terminal's address before when; when: the time
-// as words, else agoText
+// the open one; right: something at the end of the name's line; cell: the terminal's address, a tooltip on the name (kit mod
+// 1.120, #295 名字: only Herdr's name is written); when: the time as words, else agoText
 export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), body, sub = null, subColor = null, same = false, on = false, click = null, right = null, bodyColor = null, px = null, cell = null, when = null }) {
   const S = sizes();
   return h_flex().id(id).px(px ?? S.pad).pt(same ? 0 : 8).pb(4).gap(8).items_start().rounded(px === 0 ? 0 : 8)
@@ -177,8 +177,8 @@ export function msgRow(t, id, { name, face = null, at = null, now = Date.now(), 
     .child(same ? div().w(S.avatar).flex_none() : avatar(t, S.avatar, { name, ...(face ?? {}) }))
     .child(v_flex().flex_1().min_w(0)
       .when(!same, (el) => el.child(h_flex().gap(8).items_center()
-        .child(div().flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(t.foreground).child(String(name ?? "")))
-        .child(div().flex_none().text_size(S.small).text_color(t.dim).child([cell, when ?? (at ? agoText(at, now) : "")].filter(Boolean).join(" · ")))
+        .child(div().when(Boolean(cell), (n) => n.id(`${id}-who`).tooltip(cell)).flex_none().max_w(240).truncate().text_size(S.body).font_bold().text_color(t.foreground).child(String(name ?? "")))
+        .child(div().flex_none().text_size(S.small).text_color(t.dim).child(when ?? (at ? agoText(at, now) : "")))
         .child(div().flex_1())
         .when(Boolean(right), (r) => r.child(right))))
       .child(typeof body === "string" ? div().text_size(S.body).line_height(1.45).text_color(bodyColor ?? t.foreground).child(body) : body)

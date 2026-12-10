@@ -3069,13 +3069,14 @@ test("頻道好讀 (kit mod 1.98, #245): kit's 開工 line on one line with 分�
   assert.deepEqual(M.machines.startOf("[#qt-app #196] 開工：K 線頁手勢。分工：t2 做前端，t7 做 API"), { n: 196, title: "K 線頁手勢", split: "t2 做前端，t7 做 API" });
   assert.equal(M.machines.startOf("[#qt-app #196] 開工：x。請回自己接哪塊：kit task act 196").split, "請回自己接哪塊：kit task act 196");
   assert.equal(M.machines.startOf("開工了"), null);
-  const long = "很長的一段話。".repeat(40);
+  const long = "很長的一段話。".repeat(40), day0 = new Date(now - 24 * HOUR).setHours(0, 0, 0, 0);
   H.answer = (argv, on) => {
     const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "channel" && a[1] === "show") return { code: 0, stdout: JSON.stringify([
-      { id: 1, from: "t7", at: sec(now - 20 * HOUR), text: "[#herdr #3] 開工：舊的一張。分工：t7 全做", reply_to: null },
-      { id: 2, from: "t7", at: sec(now - 19 * HOUR), text: "[#herdr #4] 開工：又一張。分工：t7 全做", reply_to: null },
-      { id: 3, from: "t7", at: sec(now - 18 * HOUR), text: "#3 做完了", reply_to: null },
+      // (yesterday 01:00–03:00: one day whatever the hour now; now - 20 h and now - 19 h straddled midnight between 19:00 and 20:00)
+      { id: 1, from: "t7", at: sec(day0 + 1 * HOUR), text: "[#herdr #3] 開工：舊的一張。分工：t7 全做", reply_to: null },
+      { id: 2, from: "t7", at: sec(day0 + 2 * HOUR), text: "[#herdr #4] 開工：又一張。分工：t7 全做", reply_to: null },
+      { id: 3, from: "t7", at: sec(day0 + 3 * HOUR), text: "#3 做完了", reply_to: null },
       { id: 4, from: "t7", at: sec(now - 10 * MIN), text: "[#herdr #5] 開工：修 CI 的那個很長很長的標題。分工：t7 查 flaky test，t9 看 Windows 那台為什麼紅", reply_to: null },
       { id: 5, from: null, at: sec(now - 5 * MIN), text: long, reply_to: null },
       { id: 6, from: null, at: sec(now - 4 * MIN), text: "#5 好了嗎？", reply_to: null },

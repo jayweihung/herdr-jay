@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 21:55:39 +0800
-Subject: [PATCH 39/46] deps: serde_json 1.0.157, past the two new advisories
+Subject: [PATCH 39/49] deps: serde_json 1.0.157, past the two new advisories
  cargo deny flags (RawValue from a map, deep nesting)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

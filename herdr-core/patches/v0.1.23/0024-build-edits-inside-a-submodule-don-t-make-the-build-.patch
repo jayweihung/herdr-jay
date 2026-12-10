@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 21:39:18 +0800
-Subject: [PATCH 24/46] build: edits inside a submodule don't make the build
+Subject: [PATCH 24/49] build: edits inside a submodule don't make the build
  +dirty (the Windows cross-build patches vendor/ghostty)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

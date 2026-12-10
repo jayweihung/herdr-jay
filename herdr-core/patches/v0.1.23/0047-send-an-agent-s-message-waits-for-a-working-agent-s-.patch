@@ -1,0 +1,783 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 14:20:37 +0800
+Subject: [PATCH 47/49] send: an agent's message waits for a working agent's
+ turn to end (--now, --digest)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+An agent's hc send to another agent that is working is held in the existing
+send queue and typed in when the turn ends, every held one in one paste a
+blank line apart. --now types at once; --digest holds a notice from anyone and
+folds the same sender's adjacent notices into one block headed
+（整理 N 則通知）. Messages with no agent caller (the App, the phone, a shell,
+a script), --wait/--if, plain shells and agents inside hc wait go in at once.
+A held message is typed in anyway after 15 minutes; if no agent runs there any
+more it goes back to a local sender as one line instead. hc get shows held
+(count, oldest_s).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 305
+---
+ CHANGELOG.md                       |   1 +
+ crates/herdr-core/src/SKILL.md     |   2 +
+ crates/herdr-core/src/api.rs       |  65 ++++--
+ crates/herdr-core/src/api/types.rs |  11 ++
+ crates/herdr-core/src/cli.rs       |   3 +
+ crates/herdr-core/src/input.rs     |   2 +-
+ crates/herdr-core/src/queue.rs     | 306 +++++++++++++++++++++++++----
+ crates/herdr-core/src/terminals.rs |  27 +++
+ crates/herdr-core/tests/queue.rs   |  41 ++++
+ docs/commands.md                   |   2 +
+ schema/hc.openrpc.json             |  60 ++++++
+ 11 files changed, 457 insertions(+), 63 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index a435e96..affc1de 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **An agent's message waits for the agent it goes to to finish its turn.** `hc send` from one agent to another that is working holds the message until that turn ends (done, idle; blocked ones still wait until it stops), then types every held message in as one paste, a blank line apart, so the receiver gets one turn instead of being interrupted. `--now` types it at once; `--digest` holds a notice from anyone, and the same sender's notices next to each other go in as one block headed （整理 N 則通知）. A held message goes in anyway after 15 minutes; if no agent runs there any more (it ended, a reboot), it goes back to its sender as one line (對方 agent 沒在跑，訊息先留著) instead of flooding the next start, and a message to a terminal whose agent is gone is refused at once (`not_agent`) instead of held. Messages from the person (the App, the phone, a shell) and to a plain shell or an agent inside `hc wait` still go in at once. `hc get` shows `held` (`count`, `oldest_s`).
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
+ - **Queued sends that wait together go in together.** When a busy agent stops, every send queued for it is typed in as one message (a `/command` still goes alone), instead of one per turn: before, the last of several waited through each earlier one's turn and could arrive an hour late.
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index b46f5dd..bc2af6d 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -62,6 +62,8 @@ hc ls                              # all live terminals, not just yours
+ hc get review                      # one terminal's observed state/status
+ hc send review "Focus on the first bug"
+ hc send --wait review "Recheck the fix"
++hc send --now review "Stop: wrong branch"    # typed now; without it, waits for a working agent's turn to end
++hc send --digest review "CI green on main"   # a notice: held, the same sender's fold into one block
+ hc send --queue --key compact review "/compact"   # typed once it stops working; one per key
+ hc send --queue --ttl 600 review "Status?"        # dropped if still not typed in after 10 min
+ hc unqueue review --older 3600                    # drop queued sends older than an hour
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 20a485a..82725d8 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -5,7 +5,7 @@
+ use crate::holder_proto as proto;
+ use crate::rpc::{RpcError, methods};
+ use crate::runtime::{Core, now_ms};
+-use crate::terminals::{NewTerminal, Public, Terminal};
++use crate::terminals::{NewTerminal, Public, Queued, Terminal};
+ use crate::wait::{WaitResult, WaitSpec};
+ use serde_json::json;
+ use std::collections::BTreeMap;
+@@ -573,39 +573,66 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+     let ttl = seconds(p.ttl)?;
+     let id = resolve(core, &p.terminal)?;
+     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+-    let queued = |key: &str, force: bool, expires_ms: Option<u64>| {
+-        core.queue_send(id, key, &text, force, expires_ms);
++    let only_if = p.only_if.map(|w| word(&w));
++    // --if and --wait are about now, --queue waits its own way; a person's or a script's message has no tier.
++    let tier = match only_if.is_some() || p.wait || p.queue {
++        true => None,
++        false => crate::queue::tier(&core.lock(), p.caller.as_deref(), id, p.now, p.digest),
++    };
++    let from = p.caller.clone().filter(|c| !c.contains("ppid:"));
++    let told_parent = || {
++        let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) else { return };
++        let mut st = core.lock();
++        if let Some(c) = st
++            .reg
++            .terminals
++            .get_mut(&child)
++            .filter(|c| c.parent.as_deref() == Some(crate::terminals::address(id).as_str()))
++        {
++            c.told_parent = true;
++        }
++    };
++    let queued = |key: String, force: bool, expires_ms: Option<u64>| {
++        let tier = tier.map(String::from);
++        let entry = Queued {
++            key,
++            text: text.clone(),
++            at_ms: now_ms(),
++            state: "queued".into(),
++            turn: None,
++            force,
++            expires_ms,
++            tier,
++            from: from.clone(),
++        };
++        core.queue_send(id, entry);
+         let st = core.lock();
+         let t = st.reg.terminals.get(&id);
+         let status = t.and_then(|t| t.status.as_ref()).map(|s| s.state.clone());
+         let turn = t.map_or(0, |t| t.turn);
+         SendResult { status, turn, started: None, wait: None, queued: true }
+     };
++    // Each held message under its own key, so none replaces another (ms alone: two in one ms did).
++    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++    let own_key = || format!("send-{}-{}", now_ms(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+     if p.queue {
+         let expires_ms = ttl.map(|d| now_ms().saturating_add(d.as_millis() as u64));
+-        return Ok(queued(p.key.as_deref().unwrap_or("send"), p.force, expires_ms));
++        return Ok(queued(p.key.clone().unwrap_or_else(|| "send".into()), p.force, expires_ms));
++    }
++    if tier.is_some() && crate::queue::holds(&core.lock(), id) {
++        told_parent();
++        return Ok(queued(own_key(), p.force, None));
+     }
+-    let only_if = p.only_if.map(|w| word(&w));
+     let sent = match core.send(id, &text, p.force, only_if.as_deref()).await {
+         // It is asking its person something: typing would answer that, refusing loses the message (the sender
+-        // was often not watching). Held until it stops instead, each under its own key so none replaces
+-        // another; --if and --wait still refuse (they are about now), --force types now.
++        // was often not watching). Held until it stops instead; --if and --wait still refuse (they are about
++        // now), --force types now.
+         Err(e) if e.kind == "blocked" && only_if.is_none() && !p.wait => {
+-            return Ok(queued(&format!("send-{}", crate::runtime::now_ms()), false, None));
++            return Ok(queued(own_key(), false, None));
+         }
+         r => r?,
+     };
+-    if let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) {
+-        let mut st = core.lock();
+-        if let Some(c) = st
+-            .reg
+-            .terminals
+-            .get_mut(&child)
+-            .filter(|c| c.parent.as_deref() == Some(crate::terminals::address(id).as_str()))
+-        {
+-            c.told_parent = true;
+-        }
+-    }
++    told_parent();
+     if sent.status.as_deref() == Some("working") {
+         let mut st = core.lock();
+         let from = p
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index d53af36..29c62f8 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -530,6 +530,17 @@ pub struct SendParams {
+     #[arg(long)]
+     #[serde(default)]
+     pub wait: bool,
++    /// Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to
++    /// end (all waiting ones go in together; typed anyway after 15 minutes, or handed back to the sender if no agent
++    /// runs there any more); others' messages always go in now.
++    #[arg(long, conflicts_with_all = ["queue", "digest"])]
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub now: bool,
++    /// A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices
++    /// waiting next to each other go in as one block (（整理 N 則通知）).
++    #[arg(long, conflicts_with_all = ["queue", "wait", "only_if"])]
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub digest: bool,
+     /// Don't type now: hold it until the program stops working, then type it (one per --key).
+     #[arg(long, conflicts_with_all = ["wait", "only_if"])]
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 65f86ff..1847912 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -398,6 +398,9 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+                     Some("blocked") => {
+                         "queued: it is asking its person something; it goes in once it stops".to_string()
+                     }
++                    Some("working") if !p.queue => {
++                        "held: it is working; it goes in when this turn ends (--now types it now)".to_string()
++                    }
+                     s => format!("queued: it goes in once it stops working (now {})", s.unwrap_or("no status")),
+                 };
+                 return Ok(Some(Out { json: r, human }));
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 94ef6ce..43dacf8 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -691,7 +691,7 @@ fn program_of(argv: &[String]) -> Option<String> {
+ 
+ /// An agent is in front: a known one runs there (past runners). A status doesn't count: it is OSC 7501 in the
+ /// output, which any text shown there can carry (ssh then tail a log; t10v 11/29). No foreground known: none.
+-fn agent_in_front(t: &Terminal) -> bool {
++pub(crate) fn agent_in_front(t: &Terminal) -> bool {
+     let Some(f) = &t.foreground else { return false };
+     AGENTS.contains(&program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()).as_str())
+ }
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 1d00ba7..e29c554 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -1,30 +1,53 @@
+-//! Sends that wait until the program stops working (`hc send --queue --key k`):
+-//! one per key, typed in (all waiting ones together) when it is no longer working or blocked, then kept as
+-//! `sent` until that turn ends, so every panel can show "compacting" the same way.
++//! Sends that wait until the program stops working (`hc send --queue --key k`, an agent's message to a working
++//! agent, `--digest`): one per key, typed in (all waiting ones together) when it is no longer working or blocked,
++//! then kept as `sent` until that turn ends, so every panel can show "compacting" the same way.
+ 
+-use crate::runtime::{Core, now_ms};
+-use crate::terminals::Queued;
++use crate::input::agent_in_front;
++use crate::runtime::{Core, State, now_ms};
++use crate::terminals::{Queued, Terminal, parse_id};
+ use std::sync::Arc;
+ use std::time::Duration;
+ 
+ /// A sent entry no turn ever ended for (a program that never reports) goes after this.
+ const SENT_FOR: u64 = 10 * 60 * 1000;
++/// Held messages (a `tier`) go in anyway once one has waited this long: nothing starves behind a long turn.
++const HOLD_CAP: u64 = 15 * 60 * 1000;
++
++/// The tier a send waits in while its target works: `digest` when asked, `stop` for an agent's message (a terminal
++/// here that reports status, or `box/t3`); none (typed now) with `now` and for everyone else: the person in the App
++/// or on the phone (no caller), a shell or a script (`ppid:…`).
++pub(crate) fn tier(st: &State, caller: Option<&str>, to: u32, now: bool, digest: bool) -> Option<&'static str> {
++    let agent = caller.is_some_and(|c| match c.rsplit_once('/') {
++        Some((_, local)) => parse_id(local).is_some(),
++        None => parse_id(c).filter(|f| *f != to).and_then(|f| st.reg.terminals.get(&f)).is_some_and(|t| t.reported),
++    });
++    if now {
++        None
++    } else if digest {
++        Some("digest")
++    } else if agent {
++        Some("stop")
++    } else {
++        None
++    }
++}
++
++/// Whether a send with a tier waits now: an agent runs in `to` and is working, not inside `hc wait` (it waits for
++/// news there, and a message ends that wait). Idle, done, no status (a plain shell): now. Blocked: `send` holds it
++/// anyway. No agent in front (it ended, a reboot): `send` says so to the sender instead of holding it for nobody.
++pub(crate) fn holds(st: &State, to: u32) -> bool {
++    let Some(t) = st.reg.terminals.get(&to) else { return false };
++    let working = t.status.as_ref().is_some_and(|s| s.state == "working");
++    working && agent_in_front(t) && !st.waiting.keys().any(|(c, _)| parse_id(c) == Some(to))
++}
+ 
+ impl Core {
+-    /// Queue `text` for `id` under `key`, replacing that key's earlier entry; dropped unsent after `expires_ms`.
+-    pub fn queue_send(&self, id: u32, key: &str, text: &str, force: bool, expires_ms: Option<u64>) {
++    /// Queue `q` for `id`, replacing its key's earlier entry.
++    pub fn queue_send(&self, id: u32, q: Queued) {
+         let mut st = self.lock();
+         let Some(t) = st.reg.terminals.get_mut(&id) else { return };
+-        t.queued.retain(|q| q.key != key);
+-        t.queued.push(Queued {
+-            key: key.into(),
+-            text: text.into(),
+-            at_ms: now_ms(),
+-            state: "queued".into(),
+-            turn: None,
+-            force,
+-            expires_ms,
+-        });
++        t.queued.retain(|x| x.key != q.key);
++        t.queued.push(q);
+         self.queued_changed(&mut st, id);
+         drop(st);
+         self.changed.notify_waiters();
+@@ -77,41 +100,40 @@ impl Core {
+         }
+     }
+ 
+-    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl. All that wait
+-    /// go in together, one turn (one each, a busy agent got the last of several an hour late); a command (`/…`) alone.
++    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl.
+     fn due(&self) -> Vec<(u32, Vec<String>, String, bool)> {
+         let mut st = self.lock();
+         let now = now_ms();
+         let mut due = Vec::new();
+         let mut touched = Vec::new();
++        let mut back = Vec::new();
+         for (id, t) in st.reg.terminals.iter_mut().filter(|(_, t)| !t.queued.is_empty()) {
+-            let word = t.status.as_ref().map(|s| s.state.as_str());
+-            let busy = matches!(word, Some("working" | "blocked"));
+-            let before = t.queued.len();
+-            let turn = t.turn;
+-            t.queued.retain(|q| {
+-                if q.state != "sent" {
+-                    return q.expires_ms.is_none_or(|e| now < e); // stale by now: never typed in
+-                }
+-                (q.turn.is_some_and(|n| turn <= n) || busy) && now.saturating_sub(q.at_ms) < SENT_FOR
+-            });
+-            if t.queued.len() != before {
++            let (dropped, next, stalled) = next_due(t, now);
++            if dropped {
+                 touched.push(*id);
+             }
+-            if t.state == "live"
+-                && !busy
+-                && !t.queued.iter().any(|q| q.state == "sent")
+-                && let Some(q) = t.queued.iter().find(|q| q.state == "queued")
+-            {
+-                let cmd = |x: &crate::terminals::Queued| x.text.starts_with('/');
+-                let group: Vec<_> = if cmd(q) {
+-                    vec![q]
+-                } else {
+-                    t.queued.iter().filter(|x| x.state == "queued" && !cmd(x) && x.force == q.force).collect()
+-                };
+-                let text = group.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n\n");
+-                due.push((*id, group.iter().map(|x| x.key.clone()).collect(), text, q.force));
++            if let Some((keys, text, force)) = next {
++                due.push((*id, keys, text, force));
+             }
++            back.extend(stalled.into_iter().map(|q| (*id, q)));
++        }
++        // Each sender here hears once, held for its own turn's end, with what it sent: it decides what to do. One
++        // from another machine or outside any terminal stays, without the cap: nobody here to tell.
++        for (to, q) in back {
++            let address = crate::terminals::address(to);
++            let sender = q.from.as_deref().and_then(parse_id).filter(|f| st.reg.terminals.contains_key(f));
++            let (id, q) = match sender {
++                Some(f) => {
++                    let text = format!("對方 agent 沒在跑，訊息先留著（{address} 沒收到，之後再送）：\n{}", q.text);
++                    let key = format!("stalled-{}-{}", q.at_ms, q.key);
++                    (f, Queued { key, text, at_ms: now, tier: Some("stop".into()), from: None, ..q })
++                }
++                None => (to, Queued { tier: None, ..q }),
++            };
++            let Some(t) = st.reg.terminals.get_mut(&id) else { continue };
++            t.queued.retain(|x| x.key != q.key);
++            t.queued.push(q);
++            touched.push(id);
+         }
+         for id in touched {
+             self.queued_changed(&mut st, id);
+@@ -119,3 +141,201 @@ impl Core {
+         due
+     }
+ }
++
++/// Keys, text and force of what goes in now.
++type Due = (Vec<String>, String, bool);
++
++/// One terminal's queue: drops what is done or stale (true if any went), then what to type in now. All that wait
++/// go in together, one turn (one each, a busy agent got the last of several an hour late); a command (`/…`) alone.
++/// Held ones waiting past `HOLD_CAP` go in while it works, without the rest; with no agent in front then (it
++/// ended, a reboot: 11 waited 8 hours on 12/10, then all went in at once), they are taken out for their senders.
++fn next_due(t: &mut Terminal, now: u64) -> (bool, Option<Due>, Vec<Queued>) {
++    let word = t.status.as_ref().map(|s| s.state.as_str());
++    let busy = matches!(word, Some("working" | "blocked"));
++    let before = t.queued.len();
++    let turn = t.turn;
++    t.queued.retain(|q| {
++        if q.state != "sent" {
++            return q.expires_ms.is_none_or(|e| now < e); // stale by now: never typed in
++        }
++        (q.turn.is_some_and(|n| turn <= n) || busy) && now.saturating_sub(q.at_ms) < SENT_FOR
++    });
++    let late = |q: &Queued| q.state == "queued" && q.tier.is_some() && now.saturating_sub(q.at_ms) >= HOLD_CAP;
++    let mut stalled = Vec::new();
++    if !agent_in_front(t) && t.queued.iter().any(late) {
++        let all = std::mem::take(&mut t.queued);
++        (stalled, t.queued) = all.into_iter().partition(late);
++    }
++    let dropped = t.queued.len() != before;
++    let overdue = word == Some("working") && t.queued.iter().any(late);
++    let waits = |q: &Queued| q.state == "queued" && (!overdue || q.tier.is_some());
++    if t.state != "live" || (busy && !overdue) || t.queued.iter().any(|q| q.state == "sent") {
++        return (dropped, None, stalled);
++    }
++    let Some(q) = t.queued.iter().find(|q| waits(q)) else { return (dropped, None, stalled) };
++    let cmd = |x: &Queued| x.text.starts_with('/');
++    let group: Vec<_> =
++        if cmd(q) { vec![q] } else { t.queued.iter().filter(|x| waits(x) && !cmd(x) && x.force == q.force).collect() };
++    (dropped, Some((group.iter().map(|x| x.key.clone()).collect(), joined(&group), q.force)), stalled)
++}
++
++/// Entries going in together, a blank line apart; `digest` ones from one sender next to each other as one block.
++fn joined(group: &[&Queued]) -> String {
++    let digest = |q: &Queued| q.tier.as_deref() == Some("digest");
++    group
++        .chunk_by(|a, b| digest(a) && digest(b) && a.from == b.from)
++        .map(|run| match run {
++            [one] => one.text.clone(),
++            _ => format!(
++                "（整理 {} 則通知）\n{}",
++                run.len(),
++                run.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join("\n")
++            ),
++        })
++        .collect::<Vec<_>>()
++        .join("\n\n")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::terminals::{NewTerminal, address};
++
++    /// A state with an agent `from` and a target `to` in `word` (none: a plain shell).
++    fn state(word: Option<&str>) -> (State, u32, u32) {
++        let mut st = State::default();
++        let mut new =
++            || st.reg.create(NewTerminal { argv: vec!["x".into()], cwd: "/".into(), ..Default::default() }, 0);
++        let (from, to) = (new().unwrap(), new().unwrap());
++        set(&mut st, from, Some("working"));
++        set(&mut st, to, word);
++        (st, from, to)
++    }
++
++    /// Its status word; with one, claude in front (none: a plain shell).
++    fn set(st: &mut State, id: u32, word: Option<&str>) {
++        let t = st.reg.terminals.get_mut(&id).unwrap();
++        t.status = word.map(|w| serde_json::from_value(serde_json::json!({ "state": w })).unwrap());
++        t.reported = word.is_some();
++        let claude = serde_json::json!({ "pid": 1, "name": "claude", "argv": ["claude"], "cwd": "/" });
++        t.foreground = word.map(|_| serde_json::from_value(claude).unwrap());
++    }
++
++    fn entry(key: &str, text: &str, at_ms: u64, tier: Option<&str>, from: Option<&str>) -> Queued {
++        Queued {
++            key: key.into(),
++            text: text.into(),
++            at_ms,
++            state: "queued".into(),
++            turn: None,
++            force: false,
++            expires_ms: None,
++            tier: tier.map(String::from),
++            from: from.map(String::from),
++        }
++    }
++
++    const NOW: u64 = 100 * 60 * 1000;
++
++    #[test]
++    fn an_agents_message_to_a_working_agent_is_held_then_all_go_in_together_when_it_is_done() {
++        let (mut st, from, to) = state(Some("working"));
++        let caller = address(from);
++        let tier = tier(&st, Some(&caller), to, false, false);
++        assert_eq!(tier, Some("stop"));
++        assert!(holds(&st, to), "working: held");
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.queued.push(entry("a", "first", NOW - 1000, tier, Some(&caller)));
++        t.queued.push(entry("b", "second", NOW - 500, tier, Some("box/t3")));
++        assert_eq!(next_due(t, NOW).1, None, "nothing while it works");
++
++        set(&mut st, to, Some("done"));
++        assert!(!holds(&st, to), "done: a new one goes in now");
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        let (keys, text, _) = next_due(t, NOW).1.expect("due once done");
++        assert_eq!(keys, ["a", "b"]);
++        assert_eq!(text, "first\n\nsecond", "one paste, in the order they came");
++        set(&mut st, to, Some("idle"));
++        assert!(!holds(&st, to));
++    }
++
++    #[test]
++    fn now_goes_in_at_once() {
++        let (st, from, to) = state(Some("working"));
++        assert_eq!(tier(&st, Some(&address(from)), to, true, false), None);
++        assert_eq!(tier(&st, Some("box/t3"), to, true, false), None);
++    }
++
++    #[test]
++    fn the_app_a_shell_or_a_script_go_in_at_once_unless_they_ask_for_digest() {
++        let (st, _, to) = state(Some("working"));
++        assert_eq!(tier(&st, None, to, false, false), None, "the App and the phone send with no caller");
++        assert_eq!(tier(&st, Some("ppid:42"), to, false, false), None, "a script outside any terminal");
++        assert_eq!(tier(&st, Some("box/ppid:42"), to, false, false), None);
++        assert_eq!(tier(&st, Some(&address(to)), to, false, false), None, "itself");
++        assert_eq!(tier(&st, None, to, false, true), Some("digest"));
++    }
++
++    #[test]
++    fn a_plain_shell_and_a_terminal_without_an_agent_get_everything_at_once() {
++        let (mut st, from, to) = state(None);
++        assert!(!holds(&st, to), "no status: a plain shell");
++        set(&mut st, from, None);
++        assert_eq!(tier(&st, Some(&address(from)), to, false, false), None, "a shell's hc send is a person's");
++    }
++
++    #[test]
++    fn an_agent_inside_hc_wait_gets_messages_at_once() {
++        let (mut st, _, to) = state(Some("working"));
++        st.waiting.insert((address(to), 99), 1);
++        assert!(!holds(&st, to));
++    }
++
++    #[test]
++    fn digest_notices_from_one_sender_next_to_each_other_fold_into_one_block() {
++        let d = |t: &str, from: &str| entry(t, t, 0, Some("digest"), Some(from));
++        let (a1, a2, b, a3, m) = (
++            d("ci red", "t2"),
++            d("ci green", "t2"),
++            d("say", "t5"),
++            d("event", "t2"),
++            entry("m", "hi", 0, Some("stop"), Some("t2")),
++        );
++        let group = [&a1, &a2, &b, &a3, &m];
++        assert_eq!(joined(&group), "（整理 2 則通知）\nci red\nci green\n\nsay\n\nevent\n\nhi");
++        let none = entry("x", "plain", 0, Some("digest"), None);
++        let none2 = entry("y", "also", 0, Some("digest"), None);
++        assert_eq!(joined(&[&none, &none2]), "（整理 2 則通知）\nplain\nalso", "outside any terminal: one sender");
++    }
++
++    #[test]
++    fn a_held_message_goes_in_after_15_minutes_even_while_it_works_but_a_queued_one_waits() {
++        let (mut st, _, to) = state(Some("working"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.queued.push(entry("compact", "/compact", 0, None, None)); // --queue: never typed in while it works
++        t.queued.push(entry("m1", "old", NOW - HOLD_CAP + 1, Some("stop"), None));
++        t.queued.push(entry("m2", "newer", NOW - 1000, Some("digest"), None));
++        assert_eq!(next_due(t, NOW).1, None, "none waited 15 minutes yet");
++        let (keys, text, _) = next_due(t, NOW + 1).1.expect("the cap");
++        assert_eq!((keys, text.as_str()), (vec!["m1".to_string(), "m2".to_string()], "old\n\nnewer"));
++
++        set(&mut st, to, Some("blocked"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        assert_eq!(next_due(t, NOW + 1).1, None, "blocked: typing would answer its dialog");
++    }
++
++    #[test]
++    fn with_no_agent_left_in_front_a_held_message_is_not_held_and_past_15_minutes_goes_back_to_its_sender() {
++        let (mut st, _, to) = state(Some("working"));
++        st.reg.terminals.get_mut(&to).unwrap().foreground = None; // claude ended; the status is its last word
++        assert!(!holds(&st, to), "send then refuses it (not_agent): the sender hears at once");
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.queued.push(entry("compact", "/compact", 0, None, None));
++        t.queued.push(entry("m1", "old", NOW - HOLD_CAP, Some("stop"), Some("t1")));
++        t.queued.push(entry("m2", "newer", NOW - 1000, Some("stop"), Some("t1")));
++        let (dropped, next, stalled) = next_due(t, NOW);
++        assert!(dropped && next.is_none(), "nothing typed into what is left in front");
++        assert_eq!(stalled.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["m1"]);
++        assert_eq!(t.queued.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["compact", "m2"]);
++    }
++}
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 7d85c81..20ac385 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -186,6 +186,12 @@ pub struct Queued {
+     /// Dropped if still queued at this time (`--ttl`).
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub expires_ms: Option<u64>,
++    /// Held for its turn to end (`stop`: an agent's message; `digest`: `--digest`): typed in anyway after 15 minutes.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub tier: Option<String>,
++    /// Who sent it (`t3`, `box/t3`; none from outside a terminal): `digest` ones from one sender fold together.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub from: Option<String>,
+ }
+ 
+ /// Receivers a terminal remembers sending to; the oldest goes first.
+@@ -550,11 +556,31 @@ impl Serialize for Public {
+         let mut value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
+         if let Some(fields) = value.as_object_mut() {
+             PRIVATE.iter().for_each(|k| drop(fields.remove(*k)));
++            if let Some(held) = Held::of(&self.0) {
++                fields.insert("held".into(), serde_json::to_value(held).map_err(serde::ser::Error::custom)?);
++            }
+         }
+         value.serialize(s)
+     }
+ }
+ 
++/// Sends still waiting to go in (its `queued` ones not sent yet).
++#[derive(Serialize, JsonSchema)]
++pub struct Held {
++    /// How many.
++    pub count: usize,
++    /// Seconds the oldest has waited.
++    pub oldest_s: u64,
++}
++
++impl Held {
++    fn of(t: &Terminal) -> Option<Held> {
++        let waiting = t.queued.iter().filter(|q| q.state == "queued");
++        let oldest = waiting.clone().map(|q| q.at_ms).min()?;
++        Some(Held { count: waiting.count(), oldest_s: crate::runtime::now_ms().saturating_sub(oldest) / 1000 })
++    }
++}
++
+ impl JsonSchema for Public {
+     fn schema_name() -> std::borrow::Cow<'static, str> {
+         "Terminal".into()
+@@ -564,6 +590,7 @@ impl JsonSchema for Public {
+         let mut schema = Terminal::json_schema(generator);
+         if let Some(props) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
+             PRIVATE.iter().for_each(|k| drop(props.remove(*k)));
++            props.insert("held".into(), generator.subschema_for::<Held>().into());
+         }
+         if let Some(required) = schema.get_mut("required").and_then(|r| r.as_array_mut()) {
+             required.retain(|k| !k.as_str().is_some_and(|k| PRIVATE.contains(&k)));
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index 89560c2..a8e9c4d 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -100,3 +100,44 @@ fn unqueue_drops_waiting_sends_by_key_age_or_all() {
+     assert_eq!(s.json(&["unqueue", &t])["dropped"], 2);
+     assert!(get(&s, &t).get("queued").is_none());
+ }
++
++#[test]
++fn an_agents_message_to_a_working_agent_waits_for_its_turn_and_a_persons_goes_in_now() {
++    let mut s = session();
++    let from = s.json(&["run", "--bg", "sh", "-c", &script(&s, "r state=idle; sleep 100")])["address"]
++        .as_str()
++        .unwrap()
++        .to_string();
++    // Named claude: an agent in front (only one with an agent running holds messages).
++    let claude = s.root.join("claude");
++    std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
++    let body = "r state=working; w a; r state=done; while IFS= read -r l; do echo \"got $l\"; done";
++    let t = s.json(&["run", "--bg", claude.to_str().unwrap(), "-c", &script(&s, body)])["address"]
++        .as_str()
++        .unwrap()
++        .to_string();
++    wait_until("working", || get(&s, &t)["status"]["state"] == "working");
++    wait_until("sender reported", || get(&s, &from)["status"]["state"] == "idle");
++    wait_until("claude in front", || {
++        get(&s, &t)["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("claude"))
++    });
++
++    // From outside any terminal (the person, the App, a script): typed now.
++    assert!(s.json(&["send", &t, "person"]).get("queued").is_none());
++
++    s.env.push(("HC_TERMINAL_ID".into(), from));
++    assert_eq!(s.json(&["send", &t, "one"])["queued"], true);
++    assert_eq!(s.json(&["send", &t, "two"])["queued"], true);
++    assert!(s.json(&["send", "--now", &t, "urgent"]).get("queued").is_none());
++    let held = get(&s, &t)["held"].clone();
++    assert_eq!(held["count"], 2, "{held}");
++    assert!(held["oldest_s"].is_u64(), "{held}");
++
++    touch(&s, "a"); // its turn ends: both go in, in one paste, after what was typed at once
++    let got = |s: &Session, w: &str| text(s, &t).matches(w).count() >= 2; // echoed when typed, then read
++    wait_until("both", || got(&s, "one") && got(&s, "two"));
++    let text = text(&s, &t); // the terminal echoes each when typed: the first of each word is that order
++    let at = |w: &str| text.find(w).unwrap_or_else(|| panic!("{w} in {text}"));
++    assert!(at("person") < at("urgent") && at("urgent") < at("one") && at("one") < at("two"), "{text}");
++    wait_until("none held", || get(&s, &t).get("held").is_none());
++}
+diff --git a/docs/commands.md b/docs/commands.md
+index 7f809b3..4ca2c4b 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -641,6 +641,8 @@ Options:
+       --json               JSON output even in a terminal
+       --if <STATUS>        Only type if the status is exactly this [possible values: idle, working]
+       --wait               Then wait for the turn this send started
++      --now                Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to end (all waiting ones go in together; typed anyway after 15 minutes, or handed back to the sender if no agent runs there any more); others' messages always go in now
++      --digest             A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices waiting next to each other go in as one block (（整理 N 則通知）)
+       --queue              Don't type now: hold it until the program stops working, then type it (one per --key)
+       --key <KEY>          With queue: queuing the same key again replaces the earlier one (default: send)
+       --ttl <TTL>          With queue: drop it if it is still not typed in after this many seconds
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index d0fa0cf..e6aa547 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -420,6 +420,28 @@
+         ],
+         "type": "object"
+       },
++      "Held": {
++        "description": "Sends still waiting to go in (its `queued` ones not sent yet).",
++        "properties": {
++          "count": {
++            "description": "How many.",
++            "format": "uint",
++            "minimum": 0,
++            "type": "integer"
++          },
++          "oldest_s": {
++            "description": "Seconds the oldest has waited.",
++            "format": "uint64",
++            "minimum": 0,
++            "type": "integer"
++          }
++        },
++        "required": [
++          "count",
++          "oldest_s"
++        ],
++        "type": "object"
++      },
+       "HelloResult": {
+         "properties": {
+           "core": {
+@@ -1007,6 +1029,13 @@
+             "description": "Queued with `force`: typed in even with no agent in front.",
+             "type": "boolean"
+           },
++          "from": {
++            "description": "Who sent it (`t3`, `box/t3`; none from outside a terminal): `digest` ones from one sender fold together.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "key": {
+             "description": "One entry per key: queuing the same key again replaces it.",
+             "type": "string"
+@@ -1019,6 +1048,13 @@
+             "description": "What gets typed in.",
+             "type": "string"
+           },
++          "tier": {
++            "description": "Held for its turn to end (`stop`: an agent's message; `digest`: `--digest`): typed in anyway after 15 minutes.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
+           "turn": {
+             "description": "The turn it went in at (sent only).",
+             "format": "uint64",
+@@ -1222,6 +1258,9 @@
+             ],
+             "description": "What runs in it right now and where (null once it has finished)."
+           },
++          "held": {
++            "$ref": "#/components/schemas/Held"
++          },
+           "history": {
+             "description": "Its words over the last day, oldest first (at most 40), so an app can\ntell when it stopped after something.",
+             "items": {
+@@ -1794,6 +1833,9 @@
+             ],
+             "description": "What runs in it right now and where (null once it has finished)."
+           },
++          "held": {
++            "$ref": "#/components/schemas/Held"
++          },
+           "history": {
+             "description": "Its words over the last day, oldest first (at most 40), so an app can\ntell when it stopped after something.",
+             "items": {
+@@ -3361,6 +3403,15 @@
+             ]
+           }
+         },
++        {
++          "description": "A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices\nwaiting next to each other go in as one block (（整理 N 則通知）).",
++          "name": "digest",
++          "required": false,
++          "schema": {
++            "description": "A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices\nwaiting next to each other go in as one block (（整理 N 則通知）).",
++            "type": "boolean"
++          }
++        },
+         {
+           "description": "Type even if the program is blocked (it may answer its dialog) or no agent is in front (a shell runs it).",
+           "name": "force",
+@@ -3399,6 +3450,15 @@
+             ]
+           }
+         },
++        {
++          "description": "Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to\nend (all waiting ones go in together; typed anyway after 15 minutes, or handed back to the sender if no agent\nruns there any more); others' messages always go in now.",
++          "name": "now",
++          "required": false,
++          "schema": {
++            "description": "Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to\nend (all waiting ones go in together; typed anyway after 15 minutes, or handed back to the sender if no agent\nruns there any more); others' messages always go in now.",
++            "type": "boolean"
++          }
++        },
+         {
+           "description": "Don't type now: hold it until the program stops working, then type it (one per --key).",
+           "name": "queue",

@@ -1,0 +1,573 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 15:41:21 +0800
+Subject: [PATCH 49/49] send: on-task messages go in now, late ones say how
+ late, answered ones say so
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A message whose leading tag ([#channel #N], [#channel #N #M], [#N]) names a
+task in the receiver's task label (hc label <t> task=N[,M], set by kit when a
+terminal takes a card) is typed in at once, like --now. Held messages that
+waited 2 minutes or more go in headed （N 分鐘前送的）; three or more going
+in together after a /compact turn or a 10-minute wait get one first line
+（這段時間收到 N 則，最舊 M 分鐘前）. hc unqueue <t> --answered N
+(terminal.unqueue with answered: N) drops nothing: it marks held messages
+tagged with task N, which then go in headed （任務上已回）.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 305
+---
+ CHANGELOG.md                       |   1 +
+ crates/herdr-core/src/SKILL.md     |   6 ++
+ crates/herdr-core/src/api.rs       |   8 +-
+ crates/herdr-core/src/api/types.rs |   8 ++
+ crates/herdr-core/src/cli.rs       |   8 +-
+ crates/herdr-core/src/help.txt     |   3 +-
+ crates/herdr-core/src/queue.rs     | 161 +++++++++++++++++++++++++----
+ crates/herdr-core/src/terminals.rs |   4 +
+ crates/herdr-core/tests/queue.rs   |  14 ++-
+ docs/commands.md                   |  14 +--
+ schema/hc.openrpc.json             |  27 +++++
+ 11 files changed, 219 insertions(+), 35 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index affc1de..98f076e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **A held message says how late it is, and one about the receiver's task goes in now.** A message whose leading tag (`[#channel #N]`, `[#channel #N #M]`, `[#N]`) names a task in the receiver's `task` label (`hc label <t> task=305,306`, which kit sets when a terminal takes a card) is typed in at once, like `--now`. A held message that waited 2 minutes or more goes in headed （N 分鐘前送的）; three or more going in together after a `/compact` turn or a 10-minute wait get one first line （這段時間收到 N 則，最舊 M 分鐘前）. `hc unqueue <t> --answered N` (RPC `terminal.unqueue` with `answered: N`) drops nothing: it marks the held messages tagged with task N, which then go in headed （任務上已回）; the reply carries `answered` (how many).
+ - **An agent's message waits for the agent it goes to to finish its turn.** `hc send` from one agent to another that is working holds the message until that turn ends (done, idle; blocked ones still wait until it stops), then types every held message in as one paste, a blank line apart, so the receiver gets one turn instead of being interrupted. `--now` types it at once; `--digest` holds a notice from anyone, and the same sender's notices next to each other go in as one block headed （整理 N 則通知）. A held message goes in anyway after 15 minutes; if no agent runs there any more (it ended, a reboot), it goes back to its sender as one line (對方 agent 沒在跑，訊息先留著) instead of flooding the next start, and a message to a terminal whose agent is gone is refused at once (`not_agent`) instead of held. Messages from the person (the App, the phone, a shell) and to a plain shell or an agent inside `hc wait` still go in at once. `hc get` shows `held` (`count`, `oldest_s`).
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
+ - **Queued sends that wait together go in together.** When a busy agent stops, every send queued for it is typed in as one message (a `/command` still goes alone), instead of one per turn: before, the last of several waited through each earlier one's turn and could arrive an hour late.
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 6723809..6470923 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -67,11 +67,17 @@ hc send --digest review "CI green on main"   # a notice: held, the same sender's
+ hc send --queue --key compact review "/compact"   # typed once it stops working; one per key
+ hc send --queue --ttl 600 review "Status?"        # dropped if still not typed in after 10 min
+ hc unqueue review --older 3600                    # drop queued sends older than an hour
++hc label review task=305                          # "[#ops #305] …" to it goes in now, not held
++hc unqueue review --answered 305                  # held "[#… #305]" ones go in headed （任務上已回）
+ hc read --lines 100 review          # screen plus history; waits return status only
+ hc interrupt review                # stop its current turn, not the process
+ hc relations                       # who waits for whom, stuck chains, two in one folder
+ ```
+ 
++Held messages that waited 2 minutes or more go in headed （N 分鐘前送的）; three
++or more after a `/compact` or a 10-minute wait get one first line
++（這段時間收到 N 則，最舊 M 分鐘前）.
++
+ In human-readable output, `ls` shows the `where` label or the current folder;
+ `get` shows the full current folder. Both fall back to the launch folder when
+ it is unknown. JSON keeps `cwd` as the launch folder; `get` also includes the
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index e154bcc..e04d6e2 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -564,8 +564,11 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
+ async fn terminal_unqueue(core: Ctx<'_>, p: UnqueueParams) -> Result<UnqueueResult, RpcError> {
+     let older = seconds(p.older)?;
+     let id = resolve(core, &p.terminal)?;
++    if let Some(task) = p.answered {
++        return Ok(UnqueueResult { dropped: 0, answered: Some(core.answered(id, task)) });
++    }
+     let before_ms = older.map(|d| now_ms().saturating_sub(d.as_millis() as u64));
+-    Ok(UnqueueResult { dropped: core.unqueue(id, p.key.as_deref(), before_ms) })
++    Ok(UnqueueResult { dropped: core.unqueue(id, p.key.as_deref(), before_ms), answered: None })
+ }
+ 
+ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcError> {
+@@ -578,7 +581,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+     // --if and --wait are about now, --queue waits its own way; a person's or a script's message has no tier.
+     let tier = match only_if.is_some() || p.wait || p.queue {
+         true => None,
+-        false => crate::queue::tier(&core.lock(), p.caller.as_deref(), id, p.now, p.digest),
++        false => crate::queue::tier(&core.lock(), p.caller.as_deref(), id, &p.text, p.now, p.digest),
+     };
+     let from = p.caller.clone().filter(|c| !c.contains("ppid:"));
+     let told_parent = || {
+@@ -605,6 +608,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             expires_ms,
+             tier,
+             from: from.clone(),
++            answered: false,
+         };
+         core.queue_send(id, entry);
+         let st = core.lock();
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 9e72e4f..4cbac7a 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -574,12 +574,20 @@ pub struct UnqueueParams {
+     #[arg(long, value_parser = cli_seconds)]
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub older: Option<f64>,
++    /// Drop nothing: mark the waiting entries whose `[#channel #N]` tag names this task as already answered on
++    /// the card; they go in headed （任務上已回）.
++    #[arg(long, value_name = "TASK", conflicts_with_all = ["key", "older"])]
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub answered: Option<u32>,
+ }
+ 
+ #[derive(Serialize, JsonSchema)]
+ pub struct UnqueueResult {
+     /// How many waiting entries went (none of them was typed in).
+     pub dropped: usize,
++    /// With `answered`: how many waiting entries were marked.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub answered: Option<usize>,
+ }
+ 
+ #[derive(Serialize, JsonSchema)]
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index bbcc7e1..3ec6398 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -65,7 +65,8 @@ enum Cmd {
+     Keep(crate::api::KeepParams),
+     /// Paste text into a terminal and press Enter (waits for a person's unfinished draft).
+     Send(SendParams),
+-    /// Drop sends still waiting to go in (--queue, or held while it was blocked); no filter drops all.
++    /// Drop sends still waiting to go in (--queue, held while it worked or was blocked); no filter drops all.
++    /// --answered N drops nothing: it marks the ones tagged with task N as answered on the card.
+     Unqueue(UnqueueParams),
+     /// Wait for your children (--children any) or one terminal; a message to you also ends it.
+     Wait(WaitParams),
+@@ -506,7 +507,10 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+         }
+         Cmd::Unqueue(p) => {
+             let r = call("terminal.unqueue", to(&p))?;
+-            let human = format!("dropped {}", r["dropped"]);
++            let human = match r.get("answered") {
++                Some(n) => format!("marked {n} as answered"),
++                None => format!("dropped {}", r["dropped"]),
++            };
+             Out { json: r, human }
+         }
+         Cmd::Label(p) => {
+diff --git a/crates/herdr-core/src/help.txt b/crates/herdr-core/src/help.txt
+index 24b4450..c5deda3 100644
+--- a/crates/herdr-core/src/help.txt
++++ b/crates/herdr-core/src/help.txt
+@@ -20,7 +20,8 @@ Terminals
+ 
+ Talk to programs
+   send <t> <text>             paste text and press enter
+-  unqueue <t>                 drop sends still queued for it (--key K, --older SECS)
++  unqueue <t>                 drop sends still queued for it (--key K, --older SECS;
++                              --answered N: mark task N's as answered instead)
+   keys <t> <keys...>          press keys: enter, esc, up, ctrl+c
+   interrupt <t>               press the stop key, report what happened
+   wait <t>                    wait until it stops working (--output X: until it prints X,
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 4885209..91ddb7e 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -14,11 +14,18 @@ const SENT_FOR: u64 = 10 * 60 * 1000;
+ const HOLD_CAP: u64 = 15 * 60 * 1000;
+ 
+ /// The tier a send waits in while its target works: `digest` when asked, `stop` for an agent's message (a terminal
+-/// here that reports status, or `box/t3`); none (typed now) with `now` and for everyone else: the person in the App
+-/// or on the phone (no caller), a shell or a script (`ppid:…`).
+-pub(crate) fn tier(st: &State, caller: Option<&str>, to: u32, now: bool, digest: bool) -> Option<&'static str> {
++/// here that reports status, or `box/t3`); none (typed now) with `now`, for a message about the task `to` works on,
++/// and for everyone else: the person in the App or on the phone (no caller), a shell or a script (`ppid:…`).
++pub(crate) fn tier(
++    st: &State,
++    caller: Option<&str>,
++    to: u32,
++    text: &str,
++    now: bool,
++    digest: bool,
++) -> Option<&'static str> {
+     let agent = from_agent(st, caller, to);
+-    if now {
++    if now || on_its_task(st, to, text) {
+         None
+     } else if digest {
+         Some("digest")
+@@ -38,6 +45,23 @@ pub(crate) fn from_agent(st: &State, caller: Option<&str>, to: u32) -> bool {
+     })
+ }
+ 
++/// Whether `text`'s tag names a task in `to`'s `task` label (`task=305,306`, set by kit when it takes a card): it
++/// is about the work at hand. The one place core reads a label's meaning; elsewhere labels are opaque.
++fn on_its_task(st: &State, to: u32, text: &str) -> bool {
++    let Some(label) = st.reg.terminals.get(&to).and_then(|t| t.labels.get("task")) else { return false };
++    let mine: Vec<u32> = label.split(',').filter_map(|n| n.trim().parse().ok()).collect();
++    tagged_tasks(text).iter().any(|n| mine.contains(n))
++}
++
++/// The tasks a message's leading tag names: `[#channel #305]`, `[#channel #305 #306]`, `[#305]`, also inside hc's
++/// own `<hc from=…>` wrapper. Anything else: none.
++fn tagged_tasks(text: &str) -> Vec<u32> {
++    let text = text.strip_prefix("<hc ").and_then(|r| r.split_once('>')).map_or(text, |(_, t)| t);
++    let tag = text.strip_prefix('[').and_then(|r| r.split_once(']')).map_or("", |(tag, _)| tag);
++    let words: Option<Vec<&str>> = tag.split_whitespace().map(|w| w.strip_prefix('#')).collect();
++    words.unwrap_or_default().iter().filter_map(|w| w.parse().ok()).collect()
++}
++
+ /// Whether a send with a tier waits now: an agent runs in `to` and is working, not inside `hc wait` (it waits for
+ /// news there, and a message ends that wait). Idle, done, no status (a plain shell): now. Blocked: `send` holds it
+ /// anyway. No agent in front (it ended, a reboot): `send` says so to the sender instead of holding it for nobody.
+@@ -59,6 +83,21 @@ impl Core {
+         self.changed.notify_waiters();
+     }
+ 
++    /// Mark `id`'s entries still waiting whose tag names `task` as already answered on the card; how many.
++    pub fn answered(&self, id: u32, task: u32) -> usize {
++        let mut st = self.lock();
++        let Some(t) = st.reg.terminals.get_mut(&id) else { return 0 };
++        let mut n = 0;
++        for q in t.queued.iter_mut().filter(|q| q.state == "queued" && tagged_tasks(&q.text).contains(&task)) {
++            q.answered = true;
++            n += 1;
++        }
++        if n > 0 {
++            self.queued_changed(&mut st, id);
++        }
++        n
++    }
++
+     /// Drop entries for `id` still waiting to be typed in: only `key`'s, only those queued by `before_ms`.
+     pub fn unqueue(&self, id: u32, key: Option<&str>, before_ms: Option<u64>) -> usize {
+         let mut st = self.lock();
+@@ -170,11 +209,14 @@ fn next_due(t: &mut Terminal, now: u64) -> (bool, Option<Due>, Vec<Queued>) {
+     let busy = matches!(word, Some("working" | "blocked"));
+     let before = t.queued.len();
+     let turn = t.turn;
++    let mut compacted = false; // a `/compact` turn ended just now: what waited through it gets a summary line
+     t.queued.retain(|q| {
+         if q.state != "sent" {
+             return q.expires_ms.is_none_or(|e| now < e); // stale by now: never typed in
+         }
+-        (q.turn.is_some_and(|n| turn <= n) || busy) && now.saturating_sub(q.at_ms) < SENT_FOR
++        let keep = (q.turn.is_some_and(|n| turn <= n) || busy) && now.saturating_sub(q.at_ms) < SENT_FOR;
++        compacted |= !keep && q.text.starts_with("/compact");
++        keep
+     });
+     let late = |q: &Queued| q.state == "queued" && q.tier.is_some() && now.saturating_sub(q.at_ms) >= HOLD_CAP;
+     let mut stalled = Vec::new();
+@@ -192,20 +234,37 @@ fn next_due(t: &mut Terminal, now: u64) -> (bool, Option<Due>, Vec<Queued>) {
+     let cmd = |x: &Queued| x.text.starts_with('/');
+     let group: Vec<_> =
+         if cmd(q) { vec![q] } else { t.queued.iter().filter(|x| waits(x) && !cmd(x) && x.force == q.force).collect() };
+-    (dropped, Some((group.iter().map(|x| x.key.clone()).collect(), joined(&group), q.force)), stalled)
++    let mut text = joined(&group, now);
++    let oldest = group.iter().map(|x| now.saturating_sub(x.at_ms)).max().unwrap_or(0) / 60_000;
++    if group.len() >= 3 && (compacted || oldest >= 10) {
++        text = format!("（這段時間收到 {} 則，最舊 {oldest} 分鐘前）\n{text}", group.len());
++    }
++    (dropped, Some((group.iter().map(|x| x.key.clone()).collect(), text, q.force)), stalled)
++}
++
++/// What an entry goes in as: headed when its task was already answered on the card, and when it waited 2 minutes
++/// or more. A command (`/…`) as it is.
++fn noted(q: &Queued, now: u64) -> String {
++    if q.text.starts_with('/') {
++        return q.text.clone();
++    }
++    let answered = if q.answered { "（任務上已回）" } else { "" };
++    let minutes = now.saturating_sub(q.at_ms) / 60_000;
++    let late = if minutes >= 2 { format!("（{minutes} 分鐘前送的）") } else { String::new() };
++    format!("{answered}{late}{}", q.text)
+ }
+ 
+ /// Entries going in together, a blank line apart; `digest` ones from one sender next to each other as one block.
+-fn joined(group: &[&Queued]) -> String {
++fn joined(group: &[&Queued], now: u64) -> String {
+     let digest = |q: &Queued| q.tier.as_deref() == Some("digest");
+     group
+         .chunk_by(|a, b| digest(a) && digest(b) && a.from == b.from)
+         .map(|run| match run {
+-            [one] => one.text.clone(),
++            [one] => noted(one, now),
+             _ => format!(
+                 "（整理 {} 則通知）\n{}",
+                 run.len(),
+-                run.iter().map(|q| q.text.as_str()).collect::<Vec<_>>().join("\n")
++                run.iter().map(|q| noted(q, now)).collect::<Vec<_>>().join("\n")
+             ),
+         })
+         .collect::<Vec<_>>()
+@@ -248,6 +307,7 @@ mod tests {
+             expires_ms: None,
+             tier: tier.map(String::from),
+             from: from.map(String::from),
++            answered: false,
+         }
+     }
+ 
+@@ -257,7 +317,7 @@ mod tests {
+     fn an_agents_message_to_a_working_agent_is_held_then_all_go_in_together_when_it_is_done() {
+         let (mut st, from, to) = state(Some("working"));
+         let caller = address(from);
+-        let tier = tier(&st, Some(&caller), to, false, false);
++        let tier = tier(&st, Some(&caller), to, "", false, false);
+         assert_eq!(tier, Some("stop"));
+         assert!(holds(&st, to), "working: held");
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+@@ -278,18 +338,18 @@ mod tests {
+     #[test]
+     fn now_goes_in_at_once() {
+         let (st, from, to) = state(Some("working"));
+-        assert_eq!(tier(&st, Some(&address(from)), to, true, false), None);
+-        assert_eq!(tier(&st, Some("box/t3"), to, true, false), None);
++        assert_eq!(tier(&st, Some(&address(from)), to, "", true, false), None);
++        assert_eq!(tier(&st, Some("box/t3"), to, "", true, false), None);
+     }
+ 
+     #[test]
+     fn the_app_a_shell_or_a_script_go_in_at_once_unless_they_ask_for_digest() {
+         let (st, _, to) = state(Some("working"));
+-        assert_eq!(tier(&st, None, to, false, false), None, "the App and the phone send with no caller");
+-        assert_eq!(tier(&st, Some("ppid:42"), to, false, false), None, "a script outside any terminal");
+-        assert_eq!(tier(&st, Some("box/ppid:42"), to, false, false), None);
+-        assert_eq!(tier(&st, Some(&address(to)), to, false, false), None, "itself");
+-        assert_eq!(tier(&st, None, to, false, true), Some("digest"));
++        assert_eq!(tier(&st, None, to, "", false, false), None, "the App and the phone send with no caller");
++        assert_eq!(tier(&st, Some("ppid:42"), to, "", false, false), None, "a script outside any terminal");
++        assert_eq!(tier(&st, Some("box/ppid:42"), to, "", false, false), None);
++        assert_eq!(tier(&st, Some(&address(to)), to, "", false, false), None, "itself");
++        assert_eq!(tier(&st, None, to, "", false, true), Some("digest"));
+     }
+ 
+     #[test]
+@@ -297,7 +357,7 @@ mod tests {
+         let (mut st, from, to) = state(None);
+         assert!(!holds(&st, to), "no status: a plain shell");
+         set(&mut st, from, None);
+-        assert_eq!(tier(&st, Some(&address(from)), to, false, false), None, "a shell's hc send is a person's");
++        assert_eq!(tier(&st, Some(&address(from)), to, "", false, false), None, "a shell's hc send is a person's");
+     }
+ 
+     #[test]
+@@ -318,10 +378,10 @@ mod tests {
+             entry("m", "hi", 0, Some("stop"), Some("t2")),
+         );
+         let group = [&a1, &a2, &b, &a3, &m];
+-        assert_eq!(joined(&group), "（整理 2 則通知）\nci red\nci green\n\nsay\n\nevent\n\nhi");
++        assert_eq!(joined(&group, 0), "（整理 2 則通知）\nci red\nci green\n\nsay\n\nevent\n\nhi");
+         let none = entry("x", "plain", 0, Some("digest"), None);
+         let none2 = entry("y", "also", 0, Some("digest"), None);
+-        assert_eq!(joined(&[&none, &none2]), "（整理 2 則通知）\nplain\nalso", "outside any terminal: one sender");
++        assert_eq!(joined(&[&none, &none2], 0), "（整理 2 則通知）\nplain\nalso", "outside any terminal: one sender");
+     }
+ 
+     #[test]
+@@ -333,7 +393,7 @@ mod tests {
+         t.queued.push(entry("m2", "newer", NOW - 1000, Some("digest"), None));
+         assert_eq!(next_due(t, NOW).1, None, "none waited 15 minutes yet");
+         let (keys, text, _) = next_due(t, NOW + 1).1.expect("the cap");
+-        assert_eq!((keys, text.as_str()), (vec!["m1".to_string(), "m2".to_string()], "old\n\nnewer"));
++        assert_eq!((keys, text.as_str()), (vec!["m1".to_string(), "m2".to_string()], "（15 分鐘前送的）old\n\nnewer"));
+ 
+         set(&mut st, to, Some("blocked"));
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+@@ -354,4 +414,63 @@ mod tests {
+         assert_eq!(stalled.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["m1"]);
+         assert_eq!(t.queued.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["compact", "m2"]);
+     }
++
++    #[test]
++    fn a_message_tagged_with_the_task_it_works_on_goes_in_now() {
++        let (mut st, from, to) = state(Some("working"));
++        let caller = address(from);
++        let tier = |st: &State, text: &str| tier(st, Some(&caller), to, text, false, false);
++        assert_eq!(tier(&st, "[#ops #305] look"), Some("stop"), "no task label: held");
++        st.reg.terminals.get_mut(&to).unwrap().labels.insert("task".into(), "305, 306".into());
++        assert_eq!(tier(&st, "[#ops #305] look"), None);
++        assert_eq!(tier(&st, "[#ops #12 #306] look"), None, "any task it names");
++        assert_eq!(tier(&st, "[#306]"), None, "no channel");
++        assert_eq!(tier(&st, "[#ops #307] other work"), Some("stop"));
++        assert_eq!(tier(&st, "untagged"), Some("stop"));
++        assert_eq!(tier(&st, "see [#ops #305]"), Some("stop"), "only a leading tag");
++        assert_eq!(tagged_tasks("<hc from=\"t3 (review)\">[#ops #305 #7] x"), [305, 7], "inside hc's wrapper");
++        assert_eq!(tagged_tasks("[draft 305] x"), Vec::<u32>::new(), "not a tag");
++    }
++
++    #[test]
++    fn a_late_message_says_when_it_was_sent_and_a_long_wait_gets_a_summary_line() {
++        let min = 60 * 1000;
++        let (mut st, _, to) = state(Some("done"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.queued.push(entry("a", "fresh", NOW - 2 * min + 1, Some("stop"), None));
++        t.queued.push(entry("b", "late", NOW - 2 * min - 59_000, Some("stop"), None));
++        assert_eq!(next_due(t, NOW).1.unwrap().1, "fresh\n\n（2 分鐘前送的）late", "minutes rounded down");
++
++        t.queued.push(entry("c", "older", NOW - 10 * min, Some("digest"), Some("t2")));
++        let (_, text, _) = next_due(t, NOW).1.unwrap();
++        assert_eq!(
++            text,
++            "（這段時間收到 3 則，最舊 10 分鐘前）\nfresh\n\n（2 分鐘前送的）late\n\n（10 分鐘前送的）older"
++        );
++
++        // Three that waited a few minutes through a /compact turn: summed up once it ends.
++        let (mut st, _, to) = state(Some("done"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        for k in ["x", "y", "z"] {
++            t.queued.push(entry(k, k, NOW - 3 * min, Some("stop"), None));
++        }
++        assert!(next_due(t, NOW).1.unwrap().1.starts_with("（3 分鐘前送的）x"), "3 short waits: no summary");
++        let mut compact = entry("compact", "/compact", NOW - 4 * min, None, None);
++        compact.state = "sent".into();
++        compact.turn = Some(4);
++        t.turn = 5; // its turn ended
++        t.queued.insert(0, compact);
++        let (_, text, _) = next_due(t, NOW).1.unwrap();
++        assert!(text.starts_with("（這段時間收到 3 則，最舊 3 分鐘前）\n（3 分鐘前送的）x\n\n"), "{text}");
++        assert!(!next_due(t, NOW).1.unwrap().1.starts_with("（這段"), "summed up once, for that compact");
++    }
++
++    #[test]
++    fn a_held_message_already_answered_on_its_task_says_so() {
++        let mut q = entry("a", "<hc from=\"t3\">[#ops #305] is CI red?</hc>", NOW - 5 * 60 * 1000, Some("stop"), None);
++        q.answered = true;
++        assert_eq!(noted(&q, NOW), "（任務上已回）（5 分鐘前送的）<hc from=\"t3\">[#ops #305] is CI red?</hc>");
++        let cmd = entry("c", "/compact", 0, None, None);
++        assert_eq!(noted(&cmd, NOW), "/compact", "a command goes in as it is");
++    }
+ }
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 20ac385..313346b 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -192,6 +192,10 @@ pub struct Queued {
+     /// Who sent it (`t3`, `box/t3`; none from outside a terminal): `digest` ones from one sender fold together.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub from: Option<String>,
++    /// Its `[#channel #N]` tag names a task already answered on the card (`hc unqueue --answered N`): it goes in
++    /// headed （任務上已回）.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub answered: bool,
+ }
+ 
+ /// Receivers a terminal remembers sending to; the oldest goes first.
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index a8e9c4d..7a1a1ed 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -129,15 +129,23 @@ fn an_agents_message_to_a_working_agent_waits_for_its_turn_and_a_persons_goes_in
+     assert_eq!(s.json(&["send", &t, "one"])["queued"], true);
+     assert_eq!(s.json(&["send", &t, "two"])["queued"], true);
+     assert!(s.json(&["send", "--now", &t, "urgent"]).get("queued").is_none());
++    // kit labels the task it took: a message tagged with it is about the work at hand, typed now.
++    s.json(&["label", &t, "task=305"]);
++    assert!(s.json(&["send", &t, "[#ops #305] on task"]).get("queued").is_none());
++    assert_eq!(s.json(&["send", &t, "[#ops #307] settled"])["queued"], true, "another task: held");
++    assert_eq!(s.json(&["unqueue", &t, "--answered", "307"])["answered"], 1);
++    assert_eq!(s.json(&["unqueue", &t, "--answered", "999"])["answered"], 0);
+     let held = get(&s, &t)["held"].clone();
+-    assert_eq!(held["count"], 2, "{held}");
++    assert_eq!(held["count"], 3, "{held}");
+     assert!(held["oldest_s"].is_u64(), "{held}");
+ 
+     touch(&s, "a"); // its turn ends: both go in, in one paste, after what was typed at once
+     let got = |s: &Session, w: &str| text(s, &t).matches(w).count() >= 2; // echoed when typed, then read
+-    wait_until("both", || got(&s, "one") && got(&s, "two"));
++    wait_until("all three", || got(&s, "one") && got(&s, "two") && got(&s, "settled"));
++    assert!(text(&s, &t).contains("（任務上已回）"), "{}", text(&s, &t));
+     let text = text(&s, &t); // the terminal echoes each when typed: the first of each word is that order
+     let at = |w: &str| text.find(w).unwrap_or_else(|| panic!("{w} in {text}"));
+-    assert!(at("person") < at("urgent") && at("urgent") < at("one") && at("one") < at("two"), "{text}");
++    assert!(at("person") < at("urgent") && at("urgent") < at("on task") && at("on task") < at("one"), "{text}");
++    assert!(at("one") < at("two") && at("two") < at("settled"), "{text}");
+     wait_until("none held", || get(&s, &t).get("held").is_none());
+ }
+diff --git a/docs/commands.md b/docs/commands.md
+index 4ca2c4b..9949c7b 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -30,7 +30,8 @@ Terminals
+ 
+ Talk to programs
+   send <t> <text>             paste text and press enter
+-  unqueue <t>                 drop sends still queued for it (--key K, --older SECS)
++  unqueue <t>                 drop sends still queued for it (--key K, --older SECS;
++                              --answered N: mark task N's as answered instead)
+   keys <t> <keys...>          press keys: enter, esc, up, ctrl+c
+   interrupt <t>               press the stop key, report what happened
+   wait <t>                    wait until it stops working (--output X: until it prints X,
+@@ -736,7 +737,7 @@ Options:
+ ## hc unqueue
+ 
+ ```text
+-Drop sends still waiting to go in (--queue, or held while it was blocked); no filter drops all
++Drop sends still waiting to go in (--queue, held while it worked or was blocked); no filter drops all. --answered N drops nothing: it marks the ones tagged with task N as answered on the card
+ 
+ Usage: hc unqueue [OPTIONS] <TERMINAL>
+ 
+@@ -744,10 +745,11 @@ Arguments:
+   <TERMINAL>  The terminal: `t7`, a name, or `machine/t7`
+ 
+ Options:
+-      --json           JSON output even in a terminal
+-      --key <KEY>      Only the entry queued under this key
+-      --older <OLDER>  Only entries queued at least this many seconds ago
+-  -h, --help           Print help
++      --json             JSON output even in a terminal
++      --key <KEY>        Only the entry queued under this key
++      --older <OLDER>    Only entries queued at least this many seconds ago
++      --answered <TASK>  Drop nothing: mark the waiting entries whose `[#channel #N]` tag names this task as already answered on the card; they go in headed （任務上已回）
++  -h, --help             Print help
+ ```
+ 
+ ## hc update
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index ccc7758..4651542 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1010,6 +1010,10 @@
+       "Queued": {
+         "description": "A send waiting for the program to stop working, then the turn it started.",
+         "properties": {
++          "answered": {
++            "description": "Its `[#channel #N]` tag names a task already answered on the card (`hc unqueue --answered N`): it goes in\nheaded （任務上已回）.",
++            "type": "boolean"
++          },
+           "at_ms": {
+             "description": "When it was queued, or typed in once sent.",
+             "format": "uint64",
+@@ -2043,6 +2047,15 @@
+       },
+       "UnqueueResult": {
+         "properties": {
++          "answered": {
++            "description": "With `answered`: how many waiting entries were marked.",
++            "format": "uint",
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "dropped": {
+             "description": "How many waiting entries went (none of them was typed in).",
+             "format": "uint",
+@@ -3572,6 +3585,20 @@
+       "name": "terminal.unqueue",
+       "paramStructure": "by-name",
+       "params": [
++        {
++          "description": "Drop nothing: mark the waiting entries whose `[#channel #N]` tag names this task as already answered on\nthe card; they go in headed （任務上已回）.",
++          "name": "answered",
++          "required": false,
++          "schema": {
++            "description": "Drop nothing: mark the waiting entries whose `[#channel #N]` tag names this task as already answered on\nthe card; they go in headed （任務上已回）.",
++            "format": "uint32",
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          }
++        },
+         {
+           "description": "Only the entry queued under this key.",
+           "name": "key",

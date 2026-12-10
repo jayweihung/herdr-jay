@@ -1,0 +1,519 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 14:41:49 +0800
+Subject: [PATCH 48/49] send, keys, put: an agent's refused into a terminal
+ with a root program in front
+
+home/t2 is `sudo claude` inside a user's terminal: any of that user's
+agents could type into it and make it act as root. A core that is not root
+now refuses (`refused`) an agent's terminal.send (before any tier hold or
+queue; held and queued ones stay held, a template's first task is not
+sent), terminal.keys and terminal.put/put_begin while any process in the
+terminal's foreground group has euid 0 (Linux /proc, macOS libproc short
+info, which reads another user's process). Who is an agent follows the
+send tiers (queue::from_agent, now shared): another terminal here that
+reports status, or box/tN. No caller (the Herdr App, the phone), the App's
+pasted image and a shell (ppid:) still go in; attach typing is viewer
+input and untouched. put and put_begin now carry caller. A guard against
+mistakes only: any of that user's processes can call without a caller,
+attach, restart or ptrace the core. Schema regenerated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 297
+---
+ crates/herdr-core/src/SKILL.md      |   2 +
+ crates/herdr-core/src/api.rs        |  16 +++--
+ crates/herdr-core/src/api/put.rs    |   7 +-
+ crates/herdr-core/src/api/types.rs  |   5 ++
+ crates/herdr-core/src/cli.rs        |   1 +
+ crates/herdr-core/src/foreground.rs | 106 ++++++++++++++++++++++++++++
+ crates/herdr-core/src/queue.rs      |  24 +++++--
+ crates/herdr-core/src/remote/put.rs |   3 +-
+ crates/herdr-core/src/templates.rs  |   3 +
+ docs/security.md                    |   2 +
+ schema/hc.openrpc.json              |  58 ++++++++++++++-
+ 11 files changed, 209 insertions(+), 18 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index bc2af6d..6723809 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -192,6 +192,8 @@ Use the returned address to wait/read it; don't launch a duplicate.
+ `hc put <t> <file>` sends a file beside a terminal and prints its destination.
+ A direct link with chunk support times out per piece. On a multi-hop route,
+ a core sending the whole file to a relay applies its machine timeout to that call.
++An agent's `send`, `keys` and `put` are refused (`refused`) while a root program
++(`sudo claude`) runs in front of a terminal of a core that is not root; ask its person instead.
+ `hc label <t> key=value` adds labels.
+ `hc report <state> --app <app>` sets your own terminal's status (`--to <t>` another's),
+ as if its program wrote OSC 7501: for hooks that cannot write to the terminal.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 82725d8..e154bcc 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -115,8 +115,8 @@ methods! { Ctx<'_>;
+         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
+     "terminal.send" => terminal_send, SendParams => SendResult,
+-        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
+-        errors ["not_found", "machine_unknown", "finished", "unavailable", "not_agent", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
++        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes). Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++        errors ["not_found", "machine_unknown", "finished", "unavailable", "not_agent", "blocked", "status_mismatch", "invalid_params", "config", "cancelled", "refused"];
+     "terminal.unqueue" => terminal_unqueue, UnqueueParams => UnqueueResult,
+         "Drop sends still waiting to be typed in (`queue`, or held while blocked): only `key`'s, only those queued at least `older` seconds ago; neither drops them all. Sent ones stay.",
+         errors ["not_found", "machine_unknown", "invalid_params", "unavailable"];
+@@ -124,17 +124,17 @@ methods! { Ctx<'_>;
+         "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
+         errors ["not_found", "machine_unknown", "invalid_params", "needs_target", "config", "unavailable"];
+     "terminal.keys" => terminal_keys, KeysParams => KeysResult,
+-        "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft.",
+-        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
++        "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params", "refused"];
+     "terminal.interrupt" => terminal_interrupt, InterruptParams => InterruptResult,
+         "Press the stop key (esc if it reports status, else ctrl+c), then report what was observed. Never escalates.",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
+     "terminal.put" => terminal_put, PutParams => PutResult,
+-        "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). On a direct route with chunk support, the timeout applies to each piece. A core sending the whole file to a relay applies its machine timeout to that call. Types nothing: paste the path yourself.",
+-        errors ["not_found", "machine_unknown", "finished", "invalid_params", "unavailable", "internal"];
++        "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). On a direct route with chunk support, the timeout applies to each piece. A core sending the whole file to a relay applies its machine timeout to that call. Types nothing: paste the path yourself. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++        errors ["not_found", "machine_unknown", "finished", "invalid_params", "unavailable", "internal", "refused"];
+     "terminal.put_begin" => terminal_put_begin, PutBeginParams => PutBeginResult,
+         "Between cores: begin a put that comes in pieces, so a big file never holds up a line. The file appears only once finished.",
+-        errors ["not_found", "finished", "invalid_params", "unavailable", "internal", "needs_framed"];
++        errors ["not_found", "finished", "invalid_params", "unavailable", "internal", "needs_framed", "refused"];
+     "terminal.put_chunk" => terminal_put_chunk, PutPieceParams => PutPieceResult,
+         "Between cores: the next piece of a put, at exactly the offset received so far. Answers once written.",
+         errors ["not_found", "finished", "invalid_params", "internal", "needs_framed"];
+@@ -572,6 +572,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
+     let ttl = seconds(p.ttl)?;
+     let id = resolve(core, &p.terminal)?;
++    core.refuse_root(id, p.caller.as_deref()).await?; // before any hold or queue: it would go in unseen later
+     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+     let only_if = p.only_if.map(|w| word(&w));
+     // --if and --wait are about now, --queue waits its own way; a person's or a script's message has no tier.
+@@ -691,6 +692,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, RpcError> + S
+ 
+ async fn terminal_keys(core: Ctx<'_>, p: KeysParams) -> Result<KeysResult, RpcError> {
+     let id = resolve(core, &p.terminal)?;
++    core.refuse_root(id, p.caller.as_deref()).await?;
+     let (status, turn) = core.keys(id, &p.keys).await?;
+     core.saw(p.caller.as_deref(), id);
+     core.flush_observed().await?;
+diff --git a/crates/herdr-core/src/api/put.rs b/crates/herdr-core/src/api/put.rs
+index c7bb837..eb96e87 100644
+--- a/crates/herdr-core/src/api/put.rs
++++ b/crates/herdr-core/src/api/put.rs
+@@ -13,12 +13,13 @@ fn too_big() -> RpcError {
+ }
+ 
+ /// A live terminal here, or why a file for it would go unread.
+-fn live(core: Ctx<'_>, terminal: &str) -> Result<u32, RpcError> {
++async fn live(core: Ctx<'_>, terminal: &str, caller: Option<&str>) -> Result<u32, RpcError> {
+     let id = resolve(core, terminal)?;
+     record(core, id)?;
+     if !is_live(&core.lock(), id) {
+         return Err(finished(id));
+     }
++    core.refuse_root(id, caller).await?;
+     Ok(id)
+ }
+ 
+@@ -42,7 +43,7 @@ pub(super) async fn terminal_put(core: Ctx<'_>, p: PutParams) -> Result<PutResul
+     if bytes.len() > put::MAX_BYTES {
+         return Err(too_big());
+     }
+-    let id = live(core, &p.terminal)?;
++    let id = live(core, &p.terminal, p.caller.as_deref()).await?;
+     let path = put::stage(&core.paths.state, id, &p.name, &bytes).map_err(cannot_write)?;
+     Ok(PutResult { path: path.display().to_string(), bytes: bytes.len() })
+ }
+@@ -101,7 +102,7 @@ pub(super) async fn terminal_put_begin(core: Ctx<'_>, p: PutBeginParams) -> Resu
+     if p.bytes > put::MAX_BYTES {
+         return Err(too_big());
+     }
+-    let id = live(core, &p.terminal)?;
++    let id = live(core, &p.terminal, p.caller.as_deref()).await?;
+     let busy = || RpcError::new("unavailable", put::BUSY, "try again when one is done");
+     let taken = || RpcError::invalid_params(format!("put {} is taken", p.transfer));
+     {
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 29c62f8..9e72e4f 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -674,6 +674,9 @@ pub struct PutParams {
+     /// Its bytes, base64; at most 8 MB raw.
+     #[arg(skip)]
+     pub data: String,
++    /// See `terminal.send`.
++    #[arg(skip)]
++    pub caller: Option<String>,
+ }
+ 
+ #[derive(Serialize, JsonSchema)]
+@@ -693,6 +696,8 @@ pub struct PutBeginParams {
+     pub bytes: usize,
+     /// Names this transfer in its pieces: 16 to 64 hex digits the sender picks.
+     pub transfer: String,
++    /// See `terminal.send`.
++    pub caller: Option<String>,
+ }
+ 
+ #[derive(Serialize, Deserialize, JsonSchema)]
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 1847912..bbcc7e1 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -547,6 +547,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             let bytes = std::fs::read(&p.name)
+                 .map_err(|e| RpcError::new("usage", format!("cannot read {}: {e}", p.name), ""))?;
+             p.data = crate::put::encode(&bytes);
++            p.caller = Some(caller());
+             let r = call("terminal.put", to(&p))?;
+             let human = r["path"].as_str().unwrap_or_default().to_string();
+             Out { json: r, human }
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index 1c7a0f9..a8dc34a 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -157,6 +157,63 @@ pub fn procargs(pid: i32) -> Option<(Vec<String>, Vec<u8>)> {
+     Some((argv, rest.to_vec()))
+ }
+ 
++/// The effective uids of the processes in group `pgid`, its leader included.
++/// `sudo claude` is sudo (root) leading the group, claude its root child.
++#[cfg(target_os = "linux")]
++fn group_euids(pgid: i32) -> Vec<u32> {
++    let read = |pid: i32, file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}")).ok();
++    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
++    dir.flatten()
++        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
++        // stat: pid (comm) state ppid pgrp …; comm may hold spaces and parens
++        .filter(|pid| {
++            read(*pid, "stat").and_then(|s| s.rsplit_once(')')?.1.split_whitespace().nth(2)?.parse().ok()) == Some(pgid)
++        })
++        // status: Uid: real effective saved fs
++        .filter_map(|pid| {
++            read(pid, "status")?.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().nth(1)?.parse().ok()
++        })
++        .collect()
++}
++
++#[cfg(target_os = "macos")]
++fn group_euids(pgid: i32) -> Vec<u32> {
++    let mut pids = vec![0i32; 256];
++    // unlike proc_listpids, this counts pids, not bytes
++    let n = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast(), (pids.len() * 4) as i32) };
++    pids.truncate(n.clamp(0, 256) as usize);
++    // the short info is the one flavor readable for another user's process
++    let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
++    pids.into_iter()
++        .filter_map(|pid| {
++            let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
++            let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
++            (got == size).then_some(info.pbsi_uid)
++        })
++        .collect()
++}
++
++/// Windows has no root to guard.
++#[cfg(windows)]
++fn group_euids(_pgid: i32) -> Vec<u32> {
++    Vec::new()
++}
++
++#[cfg(unix)]
++fn server_euid() -> u32 {
++    unsafe { libc::geteuid() }
++}
++
++#[cfg(windows)]
++fn server_euid() -> u32 {
++    u32::MAX
++}
++
++/// An agent's typing or file is refused when root runs in front and this core is not root.
++fn root_guarded(server_euid: u32, agent: bool, group: &[u32]) -> bool {
++    agent && server_euid != 0 && group.contains(&0)
++}
++
+ fn shell_root(root: &Foreground) -> bool {
+     // Command and script wrappers can share their foreground group with a live agent.
+     if root.argv.iter().skip(1).any(|arg| {
+@@ -173,6 +230,26 @@ fn shell_root(root: &Foreground) -> bool {
+ }
+ 
+ impl Core {
++    /// Refuses an agent's send, keys and put into terminal `id` while a root program is in its foreground
++    /// (`sudo claude` in a user's terminal), so another of that user's agents cannot make it act as root by
++    /// mistake. Who is sending follows the send tiers (`queue::from_agent`): the person in the Herdr App or on
++    /// the phone (no caller), the App's pasted image and a shell (`ppid:…`) still go in, and so does typing
++    /// through `attach`, which is viewer input, not these calls.
++    /// shortcut: guards against mistakes only, not an attacker: any process of that user can call without a
++    /// caller, attach, restart or ptrace this core; upgrade by moving root's terminals into a core of their own.
++    pub(crate) async fn refuse_root(&self, id: u32, caller: Option<&str>) -> Result<(), crate::rpc::RpcError> {
++        let agent = crate::queue::from_agent(&self.lock(), caller, id);
++        let pgid = if agent { self.foreground(id).await } else { -1 };
++        if pgid <= 0 || !root_guarded(server_euid(), agent, &group_euids(pgid)) {
++            return Ok(());
++        }
++        Err(crate::rpc::RpcError::new(
++            "refused",
++            format!("{}：這一格跑的是 root 的程式，別格不能對它打字或送檔", crate::terminals::address(id)),
++            "要 root 做事請寫在卡上，由站長在 root 那格親口說",
++        ))
++    }
++
+     /// Keeps every live terminal's `foreground` current, with an event on each change.
+     pub async fn watch_foreground(self: Arc<Self>) {
+         let ms = std::env::var("HC_FOREGROUND_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
+@@ -216,6 +293,35 @@ impl Core {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn only_an_agent_is_refused_a_root_group_in_front_of_a_non_root_core() {
++        assert!(root_guarded(501, true, &[0]), "sudo leading the group");
++        assert!(root_guarded(501, true, &[501, 0]), "a root member");
++        assert!(!root_guarded(501, true, &[501, 501]), "the same user");
++        assert!(!root_guarded(501, true, &[]), "nothing readable");
++        assert!(!root_guarded(0, true, &[0]), "a root core types into its own");
++    }
++
++    #[test]
++    fn the_person_with_no_caller_still_reaches_root() {
++        let st = crate::runtime::State::default();
++        let agent = |caller| crate::queue::from_agent(&st, caller, 1);
++        assert!(!root_guarded(501, agent(None), &[0]), "the Herdr App or the phone");
++        assert!(!root_guarded(501, agent(Some("ppid:42")), &[0]), "the App's pasted image, a shell");
++        assert!(root_guarded(501, agent(Some("box/t3")), &[0]), "an agent on another machine");
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn a_group_reads_its_members_effective_uids() {
++        let pgid = unsafe { libc::getpgrp() };
++        let euids = group_euids(pgid);
++        assert!(euids.contains(&server_euid()));
++        // the leader and this test (one process when it leads): every member is read
++        let leads = pgid == std::process::id() as i32;
++        assert!(euids.len() >= if leads { 1 } else { 2 }, "{euids:?}");
++    }
++
+     #[test]
+     fn command_flags_keep_shell_roots_from_clearing_live_status() {
+         for shell in ["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"] {
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index e29c554..4885209 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -17,10 +17,7 @@ const HOLD_CAP: u64 = 15 * 60 * 1000;
+ /// here that reports status, or `box/t3`); none (typed now) with `now` and for everyone else: the person in the App
+ /// or on the phone (no caller), a shell or a script (`ppid:…`).
+ pub(crate) fn tier(st: &State, caller: Option<&str>, to: u32, now: bool, digest: bool) -> Option<&'static str> {
+-    let agent = caller.is_some_and(|c| match c.rsplit_once('/') {
+-        Some((_, local)) => parse_id(local).is_some(),
+-        None => parse_id(c).filter(|f| *f != to).and_then(|f| st.reg.terminals.get(&f)).is_some_and(|t| t.reported),
+-    });
++    let agent = from_agent(st, caller, to);
+     if now {
+         None
+     } else if digest {
+@@ -32,6 +29,15 @@ pub(crate) fn tier(st: &State, caller: Option<&str>, to: u32, now: bool, digest:
+     }
+ }
+ 
++/// Whether `caller` is an agent: another terminal here that reports status, or `box/t3`. The person in the App
++/// or on the phone (no caller), a shell or a script (`ppid:…`) is not.
++pub(crate) fn from_agent(st: &State, caller: Option<&str>, to: u32) -> bool {
++    caller.is_some_and(|c| match c.rsplit_once('/') {
++        Some((_, local)) => parse_id(local).is_some(),
++        None => parse_id(c).filter(|f| *f != to).and_then(|f| st.reg.terminals.get(&f)).is_some_and(|t| t.reported),
++    })
++}
++
+ /// Whether a send with a tier waits now: an agent runs in `to` and is working, not inside `hc wait` (it waits for
+ /// news there, and a message ends that wait). Idle, done, no status (a plain shell): now. Blocked: `send` holds it
+ /// anyway. No agent in front (it ended, a reboot): `send` says so to the sender instead of holding it for nobody.
+@@ -80,6 +86,16 @@ impl Core {
+         loop {
+             let changed = self.changed.notified();
+             for (id, keys, text, force) in self.due() {
++                // An agent's, held while root came to the front, stays held (see refuse_root).
++                let agent = {
++                    let st = self.lock();
++                    let queued = st.reg.terminals.get(&id).map(|t| t.queued.as_slice()).unwrap_or_default();
++                    let mut from = queued.iter().filter(|q| keys.contains(&q.key)).map(|q| q.from.as_deref());
++                    from.find(|f| from_agent(&st, *f, id)).flatten().map(String::from)
++                };
++                if self.refuse_root(id, agent.as_deref()).await.is_err() {
++                    continue;
++                }
+                 // Typed like any send (waits for a person's draft); a refusal leaves it queued for the next change.
+                 if let Ok(sent) = self.send(id, &text, force, None).await {
+                     let mut st = self.lock();
+diff --git a/crates/herdr-core/src/remote/put.rs b/crates/herdr-core/src/remote/put.rs
+index 8b04e47..478b481 100644
+--- a/crates/herdr-core/src/remote/put.rs
++++ b/crates/herdr-core/src/remote/put.rs
+@@ -53,7 +53,8 @@ pub(super) async fn forward(core: &Core, m: &Machine, params: Value) -> Result<V
+     // Named here, so a begin whose answer never comes can still be aborted.
+     let transfer = crate::platform::random_hex();
+     let mut abort = Abort { line: &line, transfer: &transfer, armed: false };
+-    let begin = json!({"terminal": p.terminal, "name": p.name, "bytes": bytes.len(), "transfer": transfer});
++    let begin =
++        json!({"terminal": p.terminal, "name": p.name, "bytes": bytes.len(), "transfer": transfer, "caller": p.caller});
+     let stuck = || late(&m.name, "an earlier piece", deadline);
+     loop {
+         if line.bulk.stuck.load(Ordering::SeqCst) {
+diff --git a/crates/herdr-core/src/templates.rs b/crates/herdr-core/src/templates.rs
+index 8c86fc3..58a3002 100644
+--- a/crates/herdr-core/src/templates.rs
++++ b/crates/herdr-core/src/templates.rs
+@@ -168,6 +168,9 @@ impl Core {
+         if !live(&self.lock()) {
+             return not_sent("it exited before it was ready".into());
+         }
++        if let Err(e) = self.refuse_root(id, from).await {
++            return not_sent(format!("{}; {}", e.message, e.hint));
++        }
+         let text = self.tagged(from, id, text, true);
+         loop {
+             match self.send_first_task(id, &text).await {
+diff --git a/docs/security.md b/docs/security.md
+index b72d28a..a178311 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -14,6 +14,8 @@ Templates are shell commands and opening instructions, not isolation rules.
+ 
+ Do not run core as root or as an administrator unless you intend to give its clients that access.
+ A status of blocked can prevent a normal send, but it is not an access boundary against another client.
++A core that is not root refuses an agent's send, keys and put to a terminal with a root program in front (`sudo claude`), so an agent does not make it act as root by mistake. A call with no caller (the App, the phone) still goes in.
++That is not an access boundary either: any client can call without a caller, attach and type, or restart the core. Run root's terminals in a core of their own.
+ 
+ ## Who can connect
+ 
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index e6aa547..ccc7758 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3315,7 +3315,7 @@
+       }
+     },
+     {
+-      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes).",
++      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes). Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
+       "errors": [
+         {
+           "code": -32000,
+@@ -3386,6 +3386,13 @@
+             "kind": "cancelled"
+           },
+           "message": "cancelled"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "refused"
++          },
++          "message": "refused"
+         }
+       ],
+       "name": "terminal.send",
+@@ -3730,7 +3737,7 @@
+       }
+     },
+     {
+-      "description": "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft.",
++      "description": "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
+       "errors": [
+         {
+           "code": -32000,
+@@ -3766,6 +3773,13 @@
+             "kind": "invalid_params"
+           },
+           "message": "invalid_params"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "refused"
++          },
++          "message": "refused"
+         }
+       ],
+       "name": "terminal.keys",
+@@ -3883,7 +3897,7 @@
+       }
+     },
+     {
+-      "description": "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). On a direct route with chunk support, the timeout applies to each piece. A core sending the whole file to a relay applies its machine timeout to that call. Types nothing: paste the path yourself.",
++      "description": "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). On a direct route with chunk support, the timeout applies to each piece. A core sending the whole file to a relay applies its machine timeout to that call. Types nothing: paste the path yourself. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
+       "errors": [
+         {
+           "code": -32000,
+@@ -3926,11 +3940,30 @@
+             "kind": "internal"
+           },
+           "message": "internal"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "refused"
++          },
++          "message": "refused"
+         }
+       ],
+       "name": "terminal.put",
+       "paramStructure": "by-name",
+       "params": [
++        {
++          "description": "See `terminal.send`.",
++          "name": "caller",
++          "required": false,
++          "schema": {
++            "description": "See `terminal.send`.",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
+         {
+           "description": "Its bytes, base64; at most 8 MB raw.",
+           "name": "data",
+@@ -4010,6 +4043,13 @@
+             "kind": "needs_framed"
+           },
+           "message": "needs_framed"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "refused"
++          },
++          "message": "refused"
+         }
+       ],
+       "name": "terminal.put_begin",
+@@ -4026,6 +4066,18 @@
+             "type": "integer"
+           }
+         },
++        {
++          "description": "See `terminal.send`.",
++          "name": "caller",
++          "required": false,
++          "schema": {
++            "description": "See `terminal.send`.",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
+         {
+           "description": "The file's name, as for terminal.put.",
+           "name": "name",

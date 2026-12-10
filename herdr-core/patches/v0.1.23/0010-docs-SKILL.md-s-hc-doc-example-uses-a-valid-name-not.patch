@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 04:55:49 +0800
-Subject: [PATCH 10/46] docs: SKILL.md's hc doc example uses a valid name
+Subject: [PATCH 10/49] docs: SKILL.md's hc doc example uses a valid name
  (notice.build: document names follow the terminal name rules, no slash)
 
 ---

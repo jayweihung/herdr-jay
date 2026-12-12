@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 6 Dec 2026 22:22:29 +0800
-Subject: [PATCH 31/49] feat: a machine's reach lets its terminals call those
+Subject: [PATCH 31/51] feat: a machine's reach lets its terminals call those
  terminals here directly
 
 Before, a terminal on a machine we dialed could call back only the terminals

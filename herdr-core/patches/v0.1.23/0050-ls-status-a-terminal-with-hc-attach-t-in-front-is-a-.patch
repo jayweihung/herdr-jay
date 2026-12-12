@@ -1,0 +1,249 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 10:18:40 +0800
+Subject: [PATCH 50/51] ls, status: a terminal with `hc attach <t>` in front is
+ a window on <t>, not an agent
+
+After a Mac restart, mac/t6g3 ran `hc attach home/t1p` and mac/t3pw
+`hc attach home/t1`: the viewed Claude's OSC 7501 reports came through
+the attach into the local terminal, so `hc ls` listed each agent twice
+(home/t1p and mac/t6g3, both claude-code) and kit could count, nudge
+or hand work to the window. foreground::attached reads the foreground
+argv (program hc or herdr-core, past flags: `attach [--observe]
+[--history N] <t>` gives <t>; a bare hc, the picker, gives ""). While
+one is in front the core keeps no status of its own: report_status
+drops reports (parsed or `hc report`), and watch_foreground clears what
+came in before it noticed, as it does for a shell back in front.
+`hc ls --json` adds "attach": "<t>" and lists agent as `attach`, from
+the foreground in the record, so remote rows from older cores show it
+too. SKILL.md says so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Task: 351
+---
+ crates/herdr-core/src/SKILL.md         |  4 ++
+ crates/herdr-core/src/cli/output.rs    | 17 ++++++++-
+ crates/herdr-core/src/cli/tests.rs     | 10 +++++
+ crates/herdr-core/src/foreground.rs    | 51 +++++++++++++++++++++++++-
+ crates/herdr-core/src/input.rs         |  2 +-
+ crates/herdr-core/src/runtime/tests.rs | 33 +++++++++++++++++
+ crates/herdr-core/src/viewers.rs       |  4 ++
+ 7 files changed, 118 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 6470923..5682888 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -83,6 +83,10 @@ In human-readable output, `ls` shows the `where` label or the current folder;
+ it is unknown. JSON keeps `cwd` as the launch folder; `get` also includes the
+ current folder in `foreground.cwd`.
+ 
++A terminal running `hc attach <t>` is a window on `<t>`, not an agent: `ls`
++shows its agent as `attach`, JSON adds `"attach": "<t>"` (empty when unknown),
++and it keeps no status of its own. Don't send it work; send to `<t>`.
++
+ `read --lines 0` reads only the visible screen. History reads may scroll a
+ full-screen app, then restore its view. While its status is `working`,
+ `blocked` or `error`, history reads return only the screen immediately,
+diff --git a/crates/herdr-core/src/cli/output.rs b/crates/herdr-core/src/cli/output.rs
+index d5460bc..110f644 100644
+--- a/crates/herdr-core/src/cli/output.rs
++++ b/crates/herdr-core/src/cli/output.rs
+@@ -23,8 +23,19 @@ pub(super) fn status(t: &Value) -> (String, &'static str) {
+     (word.into(), dot)
+ }
+ 
+-/// Who runs in a terminal: the app it reports, else its program's name.
++/// The terminal `hc attach` shows in it (empty: not known), when that is what runs there.
++fn attached(t: &Value) -> Option<String> {
++    let argv: Vec<String> =
++        t["foreground"]["argv"].as_array()?.iter().filter_map(|a| a.as_str().map(String::from)).collect();
++    crate::foreground::attached(&argv)
++}
++
++/// Who runs in a terminal: `attach` for a viewer of another (an older core still passes its status on), else the
++/// app it reports, else its program's name.
+ pub(super) fn agent(t: &Value) -> String {
++    if attached(t).is_some() {
++        return "attach".into();
++    }
+     let program = t["argv"][0].as_str().unwrap_or_default();
+     t["status"]["app"].as_str().unwrap_or_else(|| program.rsplit('/').next().unwrap_or_default()).into()
+ }
+@@ -157,6 +168,10 @@ pub(super) fn short(t: &Value) -> Value {
+     }
+     // What and where, as a person's ls shows them: agents find each other this way.
+     out.insert("agent".into(), agent(t).into());
++    // a window on another terminal, not an agent: kit skips it (#351)
++    if let Some(address) = attached(t) {
++        out.insert("attach".into(), address.into());
++    }
+     if let Some(place) = place(t) {
+         out.insert("where".into(), place.into());
+     }
+diff --git a/crates/herdr-core/src/cli/tests.rs b/crates/herdr-core/src/cli/tests.rs
+index f5a51a7..ce6ae9f 100644
+--- a/crates/herdr-core/src/cli/tests.rs
++++ b/crates/herdr-core/src/cli/tests.rs
+@@ -70,6 +70,16 @@ fn human_folders_follow_the_foreground_but_json_keeps_the_launch_folder() {
+     }
+ }
+ 
++#[test]
++fn a_viewer_of_another_terminal_lists_as_attach_not_its_agent() {
++    let mut t = json!({"address": "t6g3", "argv": ["/bin/zsh", "-l"], "status": {"state": "done", "app": "claude-code"},
++        "foreground": {"argv": ["hc", "attach", "home/t1p"], "name": "herdr-core"}});
++    assert_eq!((short(&t)["agent"].clone(), short(&t)["attach"].clone()), (json!("attach"), json!("home/t1p")));
++    t["foreground"]["argv"] = json!(["claude"]);
++    assert_eq!(short(&t)["agent"], "claude-code");
++    assert!(short(&t).get("attach").is_none(), "no viewer, no key");
++}
++
+ #[test]
+ fn get_keeps_an_unsent_first_message_visible_to_people() {
+     let mut t = json!({"address": "t1", "argv": ["pi"], "state": "live"});
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index a8dc34a..c00ca98 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -19,6 +19,32 @@ pub struct Foreground {
+     pub cwd: String,
+ }
+ 
++/// The address `argv` shows when it is this core's own viewer (`hc attach home/t1p`): it shows another terminal's
++/// screen, that terminal's status reports included, so it is no agent of its own. A bare `hc` (the picker, then
++/// attach) shows an unknown one: empty.
++pub fn attached(argv: &[String]) -> Option<String> {
++    if !matches!(crate::input::program_of(argv.get(..1)?)?.as_str(), "hc" | "herdr-core") {
++        return None;
++    }
++    let mut args = argv[1..].iter().skip_while(|a| a.starts_with('-'));
++    match args.next().map(String::as_str) {
++        None => Some(String::new()),
++        Some("attach") => {
++            let mut address = String::new();
++            while let Some(a) = args.next() {
++                if a == "--history" {
++                    args.next();
++                } else if !a.starts_with('-') {
++                    address = a.clone();
++                    break;
++                }
++            }
++            Some(address)
++        }
++        Some(_) => None,
++    }
++}
++
+ /// The facts about `pid`, if it is still there to read.
+ #[cfg(target_os = "linux")]
+ pub fn about(pid: i32) -> Option<Foreground> {
+@@ -266,7 +292,9 @@ impl Core {
+                 };
+                 let at_shell = crate::platform::foreground_tracks_jobs()
+                     && now.as_ref().is_some_and(|n| Some(n.pid as u32) == t.pid && shell_root(n));
+-                let change = (at_shell && (t.status.is_some() || !t.records.is_empty())).then(|| {
++                // a viewer in front shows another terminal's reports: it keeps none of them (#351)
++                let viewing = now.as_ref().is_some_and(|n| attached(&n.argv).is_some());
++                let change = ((at_shell || viewing) && (t.status.is_some() || !t.records.is_empty())).then(|| {
+                     t.first_task_turn = None;
+                     crate::status::reset(t)
+                 });
+@@ -322,6 +350,27 @@ mod tests {
+         assert!(euids.len() >= if leads { 1 } else { 2 }, "{euids:?}");
+     }
+ 
++    #[test]
++    fn hc_attach_in_front_names_the_terminal_it_shows() {
++        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
++        for (argv, address) in [
++            (vec!["hc", "attach", "home/t1p"], Some("home/t1p")),
++            (vec!["/Users/me/.local/bin/hc", "attach", "--history", "200", "t3"], Some("t3")),
++            (vec!["herdr-core", "attach", "--observe", "box/t7"], Some("box/t7")),
++            (vec!["C:\\bin\\hc.exe", "attach", "t2"], Some("t2")),
++            (vec!["hc", "--json", "attach", "t2"], Some("t2")),
++            (vec!["hc"], Some("")),
++            (vec!["hc", "attach"], Some("")),
++            (vec!["hc", "ls"], None),
++            (vec!["hc", "wait", "t3"], None),
++            (vec!["claude"], None),
++            (vec!["ssh", "home", "hc", "attach", "t1"], None),
++            (vec![], None),
++        ] {
++            assert_eq!(attached(&s(&argv)).as_deref(), address, "{argv:?}");
++        }
++    }
++
+     #[test]
+     fn command_flags_keep_shell_roots_from_clearing_live_status() {
+         for shell in ["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh"] {
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 43dacf8..69f6921 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -674,7 +674,7 @@ const RUNNERS: &[&str] =
+     &["node", "bun", "bunx", "deno", "python", "python3", "npx", "pnpm", "uv", "uvx", "env", "sudo"];
+ 
+ /// What `argv` runs, past runners: no folder, no `.exe`, `.js` or `.cmd`.
+-fn program_of(argv: &[String]) -> Option<String> {
++pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+     let base = |s: &str| {
+         let s = s.rsplit(['/', '\\']).next().unwrap_or(s).trim_start_matches('-').to_lowercase();
+         [".exe", ".js", ".mjs", ".cmd", ".ps1"]
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index 29ffc63..271364f 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -867,3 +867,36 @@ fn adopting_a_holder_whose_tail_repeats_the_status_announces_nothing() {
+     let events = status_events_on_crash_adoption(b"\x1b]7501;state=working\x1b\\");
+     assert!(events.is_empty(), "a replay of what subscribers already heard: {events:?}");
+ }
++
++#[tokio::test]
++async fn a_viewer_in_front_keeps_none_of_the_viewed_terminals_reports() {
++    let (core, root) = test_core();
++    let report = ghostty_vt::StatusReport {
++        state: "working",
++        kind: None,
++        progress: None,
++        id: String::new(),
++        app: "claude-code".into(),
++        title: String::new(),
++        message: String::new(),
++    };
++    let front = |argv: &[&str]| crate::foreground::Foreground {
++        pid: 1,
++        name: "herdr-core".into(),
++        argv: argv.iter().map(|a| a.to_string()).collect(),
++        cwd: "/".into(),
++    };
++    let mut st = core.lock();
++    let new = crate::terminals::NewTerminal { argv: vec!["zsh".into()], ..Default::default() };
++    let id = st.reg.create(new, now_ms()).unwrap();
++    st.reg.terminals.get_mut(&id).unwrap().foreground = Some(front(&["hc", "attach", "home/t1p"]));
++    core.report_status(&mut st, id, std::slice::from_ref(&report));
++    let t = &st.reg.terminals[&id];
++    assert_eq!((t.status.is_none(), t.turn), (true, 0), "home/t1p's report stays home/t1p's");
++    st.reg.terminals.get_mut(&id).unwrap().foreground = Some(front(&["hc", "ls"]));
++    core.report_status(&mut st, id, &[report]);
++    assert_eq!(st.reg.terminals[&id].status.as_ref().map(|s| s.app.as_str()), Some("claude-code"), "not a viewer");
++    drop(st);
++    drop(core);
++    remove_root(&root);
++}
+diff --git a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+index 7d906d5..ef0c971 100644
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -238,6 +238,10 @@ impl Core {
+     /// Applies 7501 reports and tells subscribers what changed.
+     pub fn report_status(&self, st: &mut State, id: u32, reports: &[ghostty_vt::StatusReport]) {
+         let word = |st: &State| st.reg.terminals[&id].status.as_ref().map(|s| s.state.clone());
++        // `hc attach` in front: the reports are the viewed terminal's, already counted there (#351)
++        if st.reg.terminals[&id].foreground.as_ref().is_some_and(|f| crate::foreground::attached(&f.argv).is_some()) {
++            return;
++        }
+         let mut word_changed = false;
+         for r in reports {
+             let was = word(st);

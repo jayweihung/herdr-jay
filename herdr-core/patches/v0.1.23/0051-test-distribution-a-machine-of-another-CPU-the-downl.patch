@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 13:44:38 +0800
+Subject: [PATCH 51/51] test distribution: a machine of another CPU, the
+ download, tar and add waited for 60 s, not 10 (red on a busy CI machine, load
+ 72)
+
+Task: 351
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/distribution.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/tests/distribution.rs b/crates/herdr-core/tests/distribution.rs
+index 3529245..5617e2c 100644
+--- a/crates/herdr-core/tests/distribution.rs
++++ b/crates/herdr-core/tests/distribution.rs
+@@ -692,7 +692,8 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
+     let t = run(&s, &["sh", "-c", &format!("{BIN} machine add odd; echo added-$?; sleep 100")]);
+     wait_until("the offer", || text(&s, &t).contains("[Y/n]"));
+     s.json(&["send", "--force", &t, "y"]);
+-    wait_until("added", || text(&s, &t).contains("added-0"));
++    // (a download, tar and the add: 10 s was too short on a busy CI machine, load 72; 12/12)
++    wait_until_for("added", std::time::Duration::from_secs(60), || text(&s, &t).contains("added-0"));
+     assert!(odd.root.join(".local/bin/herdr-core").is_file());
+     odd.bin = odd.root.join(".local/bin/herdr-core");
+     drop(r);

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 14:41:49 +0800
-Subject: [PATCH 48/49] send, keys, put: an agent's refused into a terminal
+Subject: [PATCH 48/51] send, keys, put: an agent's refused into a terminal
  with a root program in front
 
 home/t2 is `sudo claude` inside a user's terminal: any of that user's

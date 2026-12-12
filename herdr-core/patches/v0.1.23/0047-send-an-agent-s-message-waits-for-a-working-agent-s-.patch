@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 14:20:37 +0800
-Subject: [PATCH 47/49] send: an agent's message waits for a working agent's
+Subject: [PATCH 47/51] send: an agent's message waits for a working agent's
  turn to end (--now, --digest)
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

@@ -302,7 +302,7 @@ const whoText = (x, D) => (x.tabs.some((tb) => D.names[tabAddr(x, tb)]) ? x.tabs
   : x.agents.length ? x.agents.map((a) => nameOf(a, x.host ?? null)).join("、") : x.tabs.length ? x.tabs.join("、")
   : [...new Set((x.acts ?? []).filter((a) => !a.done && a.agent).map((a) => nameOf(a.agent, x.host ?? null)))].join("、") || "—");
 const cellsOf = (x, D) => x.tabs.map((tb) => ({ address: tabAddr(x, tb), name: D.names[tabAddr(x, tb)] ?? tb }));
-const asksOf = (x, D) => D.asks.filter((p) => p.task === x.id && sameHost(p.host, x.host));
+const asksOf = (x, D) => guideOrder(D.asks.filter((p) => p.task === x.id && sameHost(p.host, x.host)), D.now);
 // a role's tasks: the ones its terminal took
 const tasksOfRole = (a, D) => D.tasks.filter((x) => x.tabs.some((tb) => tabAddr(x, tb) === a.address));
 // a task's face: its terminal's program (an agent's icon), else its name's letter
@@ -1019,13 +1019,24 @@ export class Office extends Agents {
   // right; under it its steps as dots, where it stands in plain words (machines.js whereOf: 等你, 卡住 red only past its ETA
   // or flagged by the patrol, 在做 only while its cell is at it, else 在等：…) and who has it (a click goes there)
   taskRow(t, S, D, x, w = taskWhere(x, D)) {
-    const { fl, where } = w;
+    const { fl } = w, asks = x.state === "done" ? [] : asksOf(x, D), title = x.title || "（沒有標題）";
+    // kit mod 1.124 (#390: he looked for a question and saw only its card's name): a task that asks you is named by its question, its own name under it
+    const where = asks.length ? { tone: "you", text: `等你${asks.length > 1 ? ` ${asks.length} 題` : ""} · ${title}` } : w.where;
     const at = x.last?.at ?? x.at ?? x.since, who = whoText(x, D);
     // 誰: who has it; a click goes to that agent, not the card (the text color only while it is at this task: isLive)
     const a = agentOfTask(x, D), addr = a?.address ?? (x.tabs[0] ? tabAddr(x, x.tabs[0]) : null);
-    return taskRowEl(t, S, `kit-task-${x.key}`, { num: x.id, title: x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], red: fl?.k ?? null, where,
+    return taskRowEl(t, S, `kit-task-${x.key}`, { num: x.id, title: (asks.length && askWords(asks[0])) || x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], red: fl?.k ?? null, where,
       who: who === "—" ? null : { id: `kit-task-who-${x.key}`, text: who, live: isLive(x), tip: `跳到 ${who}`, go: addr ? (cx) => this.goCell(addr, who, x.where, cx) : null },
       on: this.taskOpen === x.key, dim: x.private, click: (cx) => this.openTask(x, cx) });
+  }
+  // kit mod 1.124 (#390): what needs your fingerprint, on top of 等你 and of 任務 whatever channel is picked there; some: the
+  // first three, the rest on 等你 (任務 is for the tasks)
+  signBox(t, S, D, box, some = false) {
+    const l = guideOrder(D.asks.filter((p) => p.sign), D.now), list = some && l.length > 4 ? l.slice(0, 3) : l;
+    if (!l.length) return;
+    box.child(band(t, S, "kit-office-sign", "要你簽", { n: l.length, color: t.accent }));
+    for (const p of list) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
+    if (list.length < l.length) box.child(div().px(14).py(6).child(btn(t, S.small, "kit-office-sign-more", `還有 ${l.length - list.length} 題要你簽 ›`, { small: true, kind: "outline", on: () => goView({ v: "home" }) })));
   }
   table(t, S, D, list, box) {
     for (const x of list) box.child(this.taskRow(t, S, D, x));
@@ -1103,7 +1114,7 @@ export class Office extends Agents {
     const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host) : null;
-    const meta = [c ? `#${c.id}${c.x?.title ? ` ${cut(c.x.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    const meta = [c && card === "ch" && c.x?.channel ? `#${c.x.channel}` : null, c ? `#${c.id}${c.x?.title ? ` ${cut(c.x.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const head = questionHead(t, S, { text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30,
@@ -1317,7 +1328,9 @@ export class Office extends Agents {
     if (after) box.child(after);
     this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
     const items = (D.mine?.items ?? []).filter((i) => i.kind === "reply" && show("reply") && !this.cleared?.has(i.id));
-    const groups = mineGroups(D, show("q") ? D.asks : [], items);
+    const signs = show("q") && D.asks.some((p) => p.sign);
+    if (signs) this.signBox(t, S, D, box);
+    const groups = mineGroups(D, show("q") ? D.asks.filter((p) => !p.sign) : [], items);
     for (const g of groups) {
       box.child(this.chanHead(t, S, g));
       for (const cd of g.cards) {
@@ -1327,7 +1340,7 @@ export class Office extends Agents {
       }
     }
     if (show("q")) { this.fyiBox(t, S, D, box); this.relaunchBox(t, S, D, box); }
-    if (!groups.length && !(show("q") && D.fyi.length)) {
+    if (!groups.length && !signs && !(show("q") && D.fyi.length)) {
       const c = D.mine?.counts, sN = c ? c.stuck.n : D.stuck.length, red = c?.red.n ?? 0;
       const sum = [`${D.cards.length} 個任務`, sN ? `${sN} 個卡住` : null, c ? (red ? `CI 紅 ${red}` : "CI 全綠") : null].filter(Boolean).join(" · ");
       box.child(emptyState(t, S, "kit-office-empty", f == null ? "沒有要你做的了 ✓" : "這類沒有", { id: "kit-office-empty-tasks", text: `${sum} ›`, click: () => goView({ v: "tasks" }) }));
@@ -1376,6 +1389,8 @@ export class Office extends Agents {
   tasksPage(t, S, D, v) {
     const box = v_flex().pb(16);
     if (this.notReady(t, S, D, box)) return box;
+    this.keyAsks = [];
+    if (v.f == null && !this.find.value().trim()) this.signBox(t, S, D, box, true);
     if (D.phase === "ok") box.child(this.briefLine(t, S, D));
     const ci = (D.mine?.items ?? []).filter((i) => i.kind === "ci" && !this.cleared?.has(i.id));
     if (ci.length && (v.f == null || v.f === "ci")) {
@@ -1739,13 +1754,15 @@ export class Office extends Agents {
 // card and where it came from, the steps / copy / page buttons 找我的 has, 按了之後 (kit 0.32.34's then), the answer
 // buttons (answerPending, each question's own 送出中…; a --sign one asks the fingerprint as before). Answered: gone from
 // the list at once (common.js ANSWERED), so the next one shows by itself; 都做完了 and it closes itself 2 s later.
-// Order: 擋住上線 (blocking) first, then the oldest. Opened from 找我的's 帶我走（N）, 首頁's 等你答 / 輪到你, and the toast.
+// Order: the ones to sign first, the newest on top (kit mod 1.124, #390: he looks for the one just asked), then 擋住上線
+// (blocking), then the oldest. Opened from 找我的's 帶我走（N）, 首頁's 等你答 / 輪到你, and the toast.
 const STEP_OPENED = new Set();   // kit mod 1.115: a step's web address opened here (its 做好了 kit 會自己發現)
 export const GUIDE_AT = "kit.guide.at";   // { key }: the question 帶我走 showed last: opened again, it goes on there (kit mod 1.115)
 export const GUIDE = "kit.guide.go";   // { key, f, at }: the question to show (askKey; null: the first), f: the list 看清單 opens
 const guided = { id: null, live: 0 };   // the open dialog's overlay id (module code is shared by copies): one at a time; live: its last step (one closed without close() doesn't block the next)
 export const askWords = (p) => (p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p));
-export const guideOrder = (asks, now = Date.now()) => [...asks].sort((a, b) => Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (a.since ?? now) - (b.since ?? now));
+export const guideOrder = (asks, now = Date.now()) => [...asks].sort((a, b) => Number(Boolean(b.sign)) - Number(Boolean(a.sign))
+  || Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (a.sign ? -1 : 1) * ((a.since ?? now) - (b.since ?? now)));
 // g: { cur, prev, seen } kept by the dialog. -> { p: the question shown (null: none left), n, total }. The one shown
 // stays while it waits; gone (answered here or anywhere): the one after it in the order before; n counts the gone ones
 // as done, so 第 2 題／共 5 題 goes on after an answer and a question that comes meanwhile adds to the total

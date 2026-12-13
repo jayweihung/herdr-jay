@@ -678,7 +678,7 @@ export function pillEl(t, z, x) {
     .when(p.tone === "done", (el) => el.text_color(c)).child(text);
 }
 // a question's text without kit's 要你同意： in front
-export const askText = (p) => String(p.what ?? p.name ?? "").replace(/^要你同意[：:]\s*/, "");
+export const askText = (p) => String(p.what ?? p.name ?? "").replace(/^要你(簽章同意|簽章|簽|同意)(（(#\d+|簽章)）)?[：:]\s*/, "");
 
 // ---------- a pane's task (header.js) and the roles "task" and "newtask" (main.js) ----------
 const MADE = "kit.task.made";   // { "<machine>|<terminal>": id }: what 開成任務 just made, on that header until its tab takes it

@@ -81,6 +81,10 @@ export async function relaunchFacts(addr, tool, g = null) {
 // written: the header's tick locked and freed each entry waiting on you (failed, 等你選) every 1.5 s, two writes, each
 // drawing every mod in the window again. The rest of an entry is written when it changes
 export const LOCKS = new Map();
+// kit mod 1.131 (#273): kept here between rounds, so a round reads the silent look's time and the supervisor's queue only
+// when there may be something (a test starts each one fresh: forgetKept)
+const KEPT = { silentAt: null, bossEmpty: false };
+export function forgetKept() { KEPT.silentAt = null; KEPT.bossEmpty = false; }
 // kit mod 1.130 (#273): read once per tick (held), not once per entry and twice per put (5 reads a second over a round)
 const entries = () => once(`s:${RELAUNCH}`, () => shared(RELAUNCH)) ?? {};
 const all = () => { const a = { ...entries() }; for (const [k, l] of LOCKS) if (a[k]) a[k] = { ...a[k], lock: l }; return a; };
@@ -153,7 +157,9 @@ const SILENT = "kit.relaunch.silent", SILENT_EVERY = 60000, SILENT_FOR = 600000;
 // it speaks again (a status between two looks): a later silence counts from its start
 const unsee = (addr) => { const s = shared(SILENT); if (s?.seen?.[addr]) { const seen = { ...s.seen }; delete seen[addr]; setShared(SILENT, { ...s, seen }); } };
 function silentTick(now, list) {
+  if (KEPT.silentAt != null && now >= KEPT.silentAt && now - KEPT.silentAt < SILENT_EVERY) return;
   const s = shared(SILENT);
+  KEPT.silentAt = s?.at ?? null;
   if (now - (s?.at ?? 0) < SILENT_EVERY) return;
   const seen = {};
   let terms = [];
@@ -169,7 +175,7 @@ function silentTick(now, list) {
     queue({ address: addr, tool: "claude", name: a ? agentName(a) : `${t.title || "Claude"}（${addr}）`, what: "狀態回報", silent: true });
     seen[addr] = { ...was, queued: true };
   }
-  setShared(SILENT, { at: now, seen });
+  setShared(SILENT, { at: now, seen }); KEPT.silentAt = now;
 }
 
 // ---------- the steps (relaunchStep says which; any header's tick walks them, one copy at a time per agent) ----------
@@ -189,12 +195,14 @@ const tellBoss = (item) => {
   const now = Date.now(), k = `${item.who}\t${item.why}`, s = shared(BOSS_SENT) ?? {};
   if (now - (s[k] ?? 0) < BOSS_AGAIN) return;
   setShared(BOSS_SENT, { ...Object.fromEntries(Object.entries(s).filter(([, at]) => now - at < BOSS_AGAIN)), [k]: now });
-  const q = shared(BOSS_Q); setShared(BOSS_Q, { at: q?.at ?? now, items: [...(q?.items ?? []), item] });
+  const q = shared(BOSS_Q); KEPT.bossEmpty = false; setShared(BOSS_Q, { at: q?.at ?? now, items: [...(q?.items ?? []), item] });
 };
 function bossFlush(now) {
+  if (KEPT.bossEmpty) return;
   const q = shared(BOSS_Q);
-  if (!q?.items?.length || now - (q.at ?? 0) < BOSS_WAIT) return;
-  setShared(BOSS_Q, null);
+  if (!q?.items?.length) { KEPT.bossEmpty = true; return; }
+  if (now - (q.at ?? 0) < BOSS_WAIT) return;
+  setShared(BOSS_Q, null); KEPT.bossEmpty = true;
   const it = q.items.map((x) => (typeof x === "string" ? { who: x, why: "", line: x } : x));   // (a string: queued by 1.62)
   const text = bossText(it);
   // kit office say refuses past 300 bytes; the herdr channel, else its own pick; failing: a toast, never nothing

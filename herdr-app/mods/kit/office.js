@@ -6,8 +6,8 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_MSG, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once } from "./common.js";
+import { theme, props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
+import { AGENTS_MSG, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared } from "./common.js";
 import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
@@ -586,10 +586,20 @@ export class Office extends Agents {
       if (this.liveKey !== was || minute !== this.minute) { this.minute = minute; cx.notify(); }
     });
   }
+  // kit mod 1.131 (#273 行動 9: 首頁 asked Herdr about 20 times a second): Herdr draws this page again after any shared
+  // write and when a list it drew from changes, so what those change (the page or view picked, a card asked for, the
+  // box's words, the questions' boxes) is looked at only after a draw, and every 2 s anyway (a page in a tab not shown
+  // isn't drawn); what time alone moves (a card's 3 s, 10 minutes untouched, an answer's steps, the snackbar, the
+  // talk's scrolling) and the tab left while a card is open every tick as before. Each shared key once a tick (held)
   tick(cx) {
+    const now = Date.now(), look = this.drawn !== false || now - (this.looked ?? 0) >= 2000 || now < (this.looked ?? 0);
+    if (look) { this.drawn = false; this.looked = now; }
+    held(() => this.tickHeld(cx, look));
+  }
+  tickHeld(cx, look) {
     // kit mod 1.111: the left column picked another page for the one Kit tab (1.113: drawn by the render that saw it, follow)
-    this.follow();
-    const m = this.moved, n = shared(OPEN);   // (read before a closed card clears it: a card asked for with the page wins)
+    if (look) this.follow();
+    const m = this.moved, n = look ? shared(OPEN) : null;   // (read before a closed card clears it: a card asked for with the page wins)
     if (m) {
       this.moved = null;
       if (m.open) { this.taskOpen = null; this.openTask(m.open, cx); }   // a page's kept card: read again, OPEN, the box
@@ -599,18 +609,18 @@ export class Office extends Agents {
     }
     // a card asked for just now (a pane header's chip, tasks.js toOffice; 回到 #N): shown at once
     if (n?.at && n.at !== this.openAt) { this.openAt = n.at; this.showOpen(cx, n); cx.notify(); }
-    this.cardGone(cx);
+    this.cardGone(cx, look);
     this.afterStep(cx);
-    if (FORGET.has(this.kind)) this.forgetAgain(cx);
-    if (this.kind === "home") this.typeBoxes(cx);
-    this.sayBox(cx);
-    if (this.kind === "channel") { this.loadTalk(cx); this.talkEnd(cx); this.loadDone(cx); }
-    this.lateDraw(cx);
+    if (FORGET.has(this.kind)) this.forgetAgain(cx);   // (every tick: a card open only; another tab picked doesn't draw a page not shown)
+    if (look && this.kind === "home") this.typeBoxes(cx);
+    if (look) this.sayBox(cx);
+    if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); }
+    this.lateDraw(cx, look);
   }
   // kit mod 1.114: drawn again when a loading page's first second is over (its skeleton), a card's read is a second
   // old (its spinner), or the snackbar comes or goes; nothing otherwise
-  lateDraw(cx) {
-    const now = Date.now(), s = this.taskShown, sk = this.snackKey(now);
+  lateDraw(cx, look = true) {
+    const now = Date.now(), s = this.taskShown, sk = look || this.snackWas ? this.snackKey(now) : "";   // (kit mod 1.131: none shown, one comes with a write: a draw)
     if (this.waitUntil && now >= this.waitUntil) { this.waitUntil = 0; cx.notify(); }
     if (s?.loading && s.since && !s.lateDrawn && late(s.since, now)) { s.lateDrawn = true; cx.notify(); }
     if (sk !== this.snackWas) { this.snackWas = sk; cx.notify(); }
@@ -718,13 +728,16 @@ export class Office extends Agents {
   }
   // kit mod 1.108 (#253): the open card read again every 5 s (Agents' timer) said done, or its machine's list has it no
   // more: 這張已經收了 on it, and the page underneath after 3 s
-  cardGone(cx) {
+  cardGone(cx, look = true) {
     const k = this.taskOpen;
     if (!k || (this.taskOpenTask?.key === k && this.taskOpenTask.state === "done")) { this.gone = null; return; }   // kit mod 1.120: opened from 做完
     if (this.gone?.key === k) { if (Date.now() - this.gone.at >= 3000) { this.gone = null; this.closeCard(cx); } return; }
-    const s = this.taskShown, rk = k.slice(0, k.lastIndexOf("#")), r = (machinesData()?.rows ?? []).find((y) => y.key === rk);
+    const s = this.taskShown;
+    if (s?.key === k && s.data?.state === "done") { this.gone = { key: k, at: Date.now() }; cx.notify(); return; }
+    if (!look) return;   // kit mod 1.131: the machines' list changes with a shared write, which draws again
+    const rk = k.slice(0, k.lastIndexOf("#")), r = (machinesData()?.rows ?? []).find((y) => y.key === rk);
     const listed = r?.state === "ok" && !r.reported && Array.isArray(r.tasks) ? r.tasks.find((y) => `${rk}#${y.id}` === k) ?? null : undefined;
-    if ((s?.key === k && s.data?.state === "done") || listed?.state === "done" || listed === null) { this.gone = { key: k, at: Date.now() }; cx.notify(); }
+    if (listed?.state === "done" || listed === null) { this.gone = { key: k, at: Date.now() }; cx.notify(); }
   }
   // kit mod 1.108 (#253): 首頁 is the overview (1.111: 卡片 the list): a card opened there goes when you leave its tab, or
   // after 10 minutes untouched
@@ -826,6 +839,7 @@ export class Office extends Agents {
   }
 
   render() {
+    this.drawn = true;   // kit mod 1.131: the next tick looks again (tick)
     this.follow();   // kit mod 1.113: a page or view picked just now, drawn now
     const t = theme(), z = fs(), S = sizes(z), D = officeData(), v = viewOf(this.kind), msg = shared(AGENTS_MSG);
     this.talkDrawn = null;   // talkBox sets it when the talk is on screen (talkEnd scrolls only then)

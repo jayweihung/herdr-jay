@@ -40,6 +40,11 @@ const memo = () => (HELD && Date.now() - HELD_AT < HELD_MS ? HELD : (HELD = null
 export function held(fn) { if (memo()) return fn(); HELD = new Map(); HELD_AT = Date.now(); try { return fn(); } finally { HELD = null; } }
 export const once = (k, get) => { const m = memo(); if (!m) return get(); if (!m.has(k)) m.set(k, get()); return m.get(k); };
 export const forget = (k) => { HELD?.delete(k); };
+// kit mod 1.131 (#273): a shared key read once per draw or tick (held), and a write that forgets what was read of it,
+// whichever file wrote it (office.js, tasks.js, agents.js and machines.js use these for shared and setShared; here: the
+// answers' and kit.busy keys)
+export function heldShared(k) { return once(`s:${k}`, () => shared(k)); }
+export function heldSetShared(k, v) { forget(`s:${k}`); return setShared(k, v); }
 export const DATA = "kit.data.v2";             // the repository's data ({ at: 0 } = out of date: the panel loads it again)
 export const LOAD = "kit.load";                // { seq, at, done } the repository's load in progress; only the newest is kept
 export const BUSY = "kit.busy";                // { label, at, ttl, id, build } one kit action at a time; older than its ttl or another build's = finished
@@ -317,10 +322,10 @@ export const copyOnRight = (el, value) => el.on_mouse_down("right", copyOn(value
 // while the kit action it started holds kit.busy, from the same frame on; any button, so every kitAction gets it
 let pressed = null;   // { id, at } the last button pressed in this copy
 export function btn(t, z, id, label, { kind, on, off, small, tiny, roomy } = {}) {
-  if (pressed?.id === id && busyNow() && (shared(BUSY)?.at ?? -1) >= pressed.at) { label = "送出中…"; off = true; }
+  if (pressed?.id === id && busyNow() && (heldShared(BUSY)?.at ?? -1) >= pressed.at) { label = "送出中…"; off = true; }
   // a press that took no lock (a page button, an answer: kit mod 1.103) is forgotten: a kit sync started later doesn't
   // make it say 送出中…
-  const click = (_e, cx) => { cx.stop_propagation(); const was = shared(BUSY)?.id; pressed = { id, at: Date.now() }; on?.(cx); if (!busyNow() || shared(BUSY)?.id === was) pressed = null; };
+  const click = (_e, cx) => { cx.stop_propagation(); const was = heldShared(BUSY)?.id; pressed = { id, at: Date.now() }; on?.(cx); if (!busyNow() || heldShared(BUSY)?.id === was) pressed = null; };
   if (kind === "suggest" && !off)
     return div().id(id).h(roomy ? 28 : small ? 26 : tiny ? 22 : 30).px(tiny ? 8 : 12).flex().flex_none().items_center().justify_center().rounded(roomy ? 8 : 6)
       .text_size(tiny ? z - 2 : small ? z - 1 : z).font_semibold().bg(tint(t.foreground, 0.12)).text_color(t.foreground).cursor_pointer()
@@ -360,20 +365,20 @@ export function liveEditors() {
 // and an edit mid-run had left every button grey that long.
 export const BUILD = `${Date.now()}-${Math.random()}`;
 const live = (b) => Boolean(b) && typeof b === "object" && b.build === BUILD && Date.now() - (b.at ?? 0) < (b.ttl ?? 0);
-export function busyNow() { const b = shared(BUSY); return live(b) ? b.label : null; }
+export function busyNow() { const b = heldShared(BUSY); return live(b) ? b.label : null; }
 // an action whose window closed (or the app quit, or the mod was reloaded) before it ended must not keep every button grey
 export function dropStaleBusy() {
-  const b = shared(BUSY);
-  if (b && !live(b)) setShared(BUSY, null);
+  const b = heldShared(BUSY);
+  if (b && !live(b)) heldSetShared(BUSY, null);
 }
 // take the lock: its id, or null when another action holds it; only the copy that took it gives it back
 export function takeBusy(label, ttl) {
   if (busyNow()) return null;
   const id = `${Date.now()}-${Math.random()}`;
-  setShared(BUSY, { label, at: Date.now(), ttl, id, build: BUILD });
+  heldSetShared(BUSY, { label, at: Date.now(), ttl, id, build: BUILD });
   return id;
 }
-export function giveBusy(id) { if (id && shared(BUSY)?.id === id) setShared(BUSY, null); }
+export function giveBusy(id) { if (id && heldShared(BUSY)?.id === id) heldSetShared(BUSY, null); }
 
 // A kit action (add / rm / sync / install …): takes the lock (owner.mine holds its id, so the owner's close can give it
 // back), clears the message, runs kit there (machine null: this computer), puts kit's words in the shared key msg,
@@ -418,13 +423,13 @@ const answeredLive = (v, now) => now - (v?.at ?? 0) < ANSWER_HIDE || now < (v?.u
 export const askKey = (p) => `${p.host ?? ""}|${p.id}`;
 export function markAnswered(p, text, until = null) {
   const now = Date.now(), all = {};
-  for (const [k, v] of Object.entries(shared(ANSWERED) ?? {})) if (answeredLive(v, now)) all[k] = v;
+  for (const [k, v] of Object.entries(heldShared(ANSWERED) ?? {})) if (answeredLive(v, now)) all[k] = v;
   all[askKey(p)] = { at: now, text: /decide-yourself/.test(text) ? "你自己決定" : text, p, until };
-  setShared(ANSWERED, all);
+  heldSetShared(ANSWERED, all);
 }
-export function unmarkAnswered(key) { const all = { ...(shared(ANSWERED) ?? {}) }; if (key in all) { delete all[key]; setShared(ANSWERED, all); } }
+export function unmarkAnswered(key) { const all = { ...(heldShared(ANSWERED) ?? {}) }; if (key in all) { delete all[key]; heldSetShared(ANSWERED, all); } }
 export function answeredNow(now = Date.now()) {
-  const all = shared(ANSWERED) ?? {}, out = new Map();
+  const all = heldShared(ANSWERED) ?? {}, out = new Map();
   for (const [k, v] of Object.entries(all)) if (answeredLive(v, now)) out.set(k, v);
   return out;
 }
@@ -432,31 +437,31 @@ export function answeredNow(now = Date.now()) {
 // one answer in flight per question instead, every copy: "<host>|<id>" -> { text, at, ttl, id, build }
 export const ANSWERING = "kit.answering";
 const answering = (v) => Boolean(v) && v.build === BUILD && Date.now() - (v.at ?? 0) < (v.ttl ?? 0);
-export function answeringNow(p) { const v = (shared(ANSWERING) ?? {})[askKey(p)]; return answering(v) ? v.text : null; }
+export function answeringNow(p) { const v = (heldShared(ANSWERING) ?? {})[askKey(p)]; return answering(v) ? v.text : null; }
 export function takeAnswer(p, text, ttl, sign = false) {
   if (answeringNow(p) != null) return null;
   const id = `${Date.now()}-${Math.random()}`, all = {};
-  for (const [k, v] of Object.entries(shared(ANSWERING) ?? {})) if (answering(v)) all[k] = v;
+  for (const [k, v] of Object.entries(heldShared(ANSWERING) ?? {})) if (answering(v)) all[k] = v;
   all[askKey(p)] = { text, at: Date.now(), ttl, id, build: BUILD, ...(sign ? { sign: true } : {}) };
-  setShared(ANSWERING, all);
+  heldSetShared(ANSWERING, all);
   return id;
 }
 // kit mod 1.121 (#379 站長: 按下去不知道有沒有在處理): what the pressed answer says while on its way, every copy: a --sign
 // one 請按指紋… until it is signed (signedAnswer), then 送出中…
-export const answeringWord = (p) => ((shared(ANSWERING) ?? {})[askKey(p)]?.sign ? "請按指紋…" : "送出中…");
-export function signedAnswer(p, id) { const all = { ...(shared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id && all[k].sign) { all[k] = { ...all[k], sign: false }; setShared(ANSWERING, all); } }
+export const answeringWord = (p) => ((heldShared(ANSWERING) ?? {})[askKey(p)]?.sign ? "請按指紋…" : "送出中…");
+export function signedAnswer(p, id) { const all = { ...(heldShared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id && all[k].sign) { all[k] = { ...all[k], sign: false }; heldSetShared(ANSWERING, all); } }
 // kit mod 1.114 (ui-feel: a failure marked on that item, with 重試): an answer kit didn't take, per question, every copy:
 // "<host>|<id>" -> { text, why, at }; gone once answered or pressed again, or after a minute
 export const ANSWER_FAIL = "kit.answer.fail";
 const FAIL_KEEP = 60000;
-export function failedAnswer(p, now = Date.now()) { const v = (shared(ANSWER_FAIL) ?? {})[askKey(p)]; return v && now - v.at < FAIL_KEEP ? v : null; }
+export function failedAnswer(p, now = Date.now()) { const v = (heldShared(ANSWER_FAIL) ?? {})[askKey(p)]; return v && now - v.at < FAIL_KEEP ? v : null; }
 export function setFailed(p, f) {
   const all = {}, now = Date.now();
-  for (const [k, v] of Object.entries(shared(ANSWER_FAIL) ?? {})) if (now - v.at < FAIL_KEEP && k !== askKey(p)) all[k] = v;
+  for (const [k, v] of Object.entries(heldShared(ANSWER_FAIL) ?? {})) if (now - v.at < FAIL_KEEP && k !== askKey(p)) all[k] = v;
   if (f) all[askKey(p)] = { ...f, at: now };
-  if (f || Object.keys(all).length !== Object.keys(shared(ANSWER_FAIL) ?? {}).length) setShared(ANSWER_FAIL, all);
+  if (f || Object.keys(all).length !== Object.keys(heldShared(ANSWER_FAIL) ?? {}).length) heldSetShared(ANSWER_FAIL, all);
 }
-export function giveAnswer(p, id) { const all = { ...(shared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id) { delete all[k]; setShared(ANSWERING, all); } }
+export function giveAnswer(p, id) { const all = { ...(heldShared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id) { delete all[k]; heldSetShared(ANSWERING, all); } }
 
 // ---------- a --sign ask's answer (kit api 1.35): signed here with a fingerprint ----------
 // kit on the ask's machine builds the message (kit pending sign-message, with this Mac's time and name), herdr-sign signs
@@ -564,9 +569,13 @@ export async function reloadAfter(args, machine, before = null, did = null) {
 // A half-typed draft in its input box: hc send itself holds the text until you send or clear it (at most draft_wait,
 // 60 s, after your last key); hc get says nothing about the input box, so past that it may land on the draft.
 export const TAKE_MS = 2000;
+// kit mod 1.131 (#273): the agents with one queued (written here; header.js reloadTick looks at every agent's key every
+// 4th round and keeps what it found), so the rounds between and each header's draw read only theirs
+export const RELOADS = { known: false, set: new Set() };
 export async function reloadOne(addr, status, text = RELOAD_TEXT) {
   const key = reloadKey(addr), e = shared(key), live = e && compactStep(e, null, null) === null;
   const texts = live ? (e.texts ?? [e.text]) : [], all = texts.includes(text) ? texts : [...texts, text];
+  RELOADS.set.add(addr);
   setShared(key, { ...(live ? e : {}), state: "queued", at: live ? e.at : Date.now(), text: all[0], texts: all });
   if (!sendArgs(addr, status, all[0]) || (live && e.next > Date.now())) return "queued";
   const r = await sendHead(addr);

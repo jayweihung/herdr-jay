@@ -112,6 +112,12 @@ globalThis.__stubs = {
   panes: () => (count("panes"), H.panes), spaces: () => (count("spaces"), H.spaces), machines: () => H.machines, agents: () => (count("agents"), H.agents ?? []), terminals: () => (count("terminals"), H.terminals ?? []), focused: () => H.focused ?? null,
   layouts: () => H.layoutNames ?? ["main", "jay"],
 };
+// H.all = {} to count every synchronous call into Herdr's module by name (what Herdr's mod_costs counts as calls; exec,
+// hc and file reads are async and not counted there); H.allKeys = {} also counts each shared key read
+for (const k of ["panes", "spaces", "agents", "terminals", "shared", "setShared", "props", "theme", "settings", "window", "home", "appHome", "machines", "focused", "layout", "layouts", "run", "openOverlay", "closeOverlay", "notify", "setBadge"]) {
+  const f = globalThis.__stubs[k];
+  globalThis.__stubs[k] = (...a) => { if (H.all) H.all[k] = (H.all[k] ?? 0) + 1; if (H.allKeys && (k === "shared" || k === "setShared")) H.allKeys[`${k}:${a[0]}`] = (H.allKeys[`${k}:${a[0]}`] ?? 0) + 1; return f(...a); };
+}
 
 // Load the mod (every .js in its folder, side by side in a temp folder) with its imports swapped for the stubs.
 async function loadMod() {
@@ -159,7 +165,7 @@ function logoPath(M, name) {
 // the agents' whole kit lists (common.js AGENT_LISTS: module state, not shared), as a header keeps them
 const lists = (M, o) => { M.common.AGENT_LISTS.clear(); for (const [k, d] of Object.entries(o)) M.common.AGENT_LISTS.set(k, d); };
 function fresh() {
-  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.office.DONE.clear(); M.header.lead.pane = null; M.header.HEADERS.clear(); M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear();   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
+  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.office.DONE.clear(); M.header.lead.pane = null; M.header.HEADERS.clear(); M.header.forgetKept(); M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear(); M.relaunch.forgetKept(); LIVE.length = 0;   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
   H.store = {}; H.revFor = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
@@ -187,15 +193,19 @@ function fakeKit({ api = "1.0", missing = false, list = KIT_LIST, agents = { kit
   };
 }
 const kitCalls = (sub) => H.calls.filter((c) => /kit(\.cmd)?$/.test(c.argv[0]) || c.argv[0] === "sh").filter((c) => (c.argv[0] === "sh" ? c.argv[4] : c.argv[1]) === sub);
+const LIVE = [];
 function view(M, props) {
   H.props = props;
   const v = new M.main.default();
   v.init(props, cx);
+  if (props?.role === "office") LIVE.push(v);
   return v;
 }
 function render(v) { H.texts = []; H.strings = []; H.clicks = {}; H.ids = []; H.tips = {}; v.render(cx); return [...H.texts, ...H.strings].join("\n"); }
 const ids = (v) => { render(v); return H.ids; };
-const tick = async () => { for (const f of [...timers]) f(cx); await settle(); };
+// (kit mod 1.131: 辦公室's tick looks at shared keys after a draw, or every 2 s; Herdr draws every shown mod after a shared
+// write, which these tests make by hand: as if it had drawn. The 1.131 test ticks without it)
+const tick = async () => { for (const v of LIVE) if (v.part && v.part.drawn === false) v.part.drawn = true; for (const f of [...timers]) f(cx); await settle(); };
 
 // ---------- tests ----------
 const tests = [];
@@ -7398,14 +7408,104 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   await nav.close?.(cx);
 });
 
+// ---------- kit mod 1.131 (#273 行動 9): a minute of 站長's window, every call into Herdr counted per copy ----------
+// 6 agents here and 4 on win-build, a header on each; 辦公室首頁 and its left column. Each copy's timers run on time;
+// every copy draws again after a shared write that changed something (Herdr redraws every mod then) and once a second
+// besides (agents' live data). Calls are what Herdr's mod_costs counts: each synchronous call into its module, charged
+// to the copy that made it. -> { copy name: { calls, renders } per second, keys: what the copy read most }
+async function costSim(M, { seconds = 60, log = false } = {}) {
+  fresh(); fakeKit({ api: "1.69" });
+  const now = Date.now(), base = H.answer;
+  const card = (id, ch, tabs) => ({ id, title: `卡 ${id}`, channel: ch, state: "doing", agents: ["dev"], tabs, since: now - 3600000, at: now - 60000, private: false, acts: [{ k: 1, text: "查" }] });
+  const status = { kit: "0.32.40", api: "1.69", office: { boss: "boss", tab: "t1" }, tasks: [card(1, "herdr", ["t2"]), card(2, "qt-app", ["t3"]), card(3, "herdr", ["t4"])],
+    pending: [{ id: "q1", text: "要你同意：x", task: 1, by: "t2", at: now - 600000, choices: ["好", "不要"] }], channels: [{ name: "herdr", members: ["t2", "win-build/t8"] }, { name: "qt-app", members: ["t3"] }] };
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "status") return { code: 0, stdout: `${JSON.stringify(on ? { ...status, tasks: [], pending: [], channels: [] } : status)}\n`, stderr: "" };
+    return base(argv, on);
+  };
+  H.machines = [{ name: "win-build", state: "connected" }];
+  const local = [1, 2, 3, 4, 5, 6].map((n) => ({ pane: `p${n}`, terminal: `t${n}`, tab: `tab${n}`, cwd: `/Users/amy/src/r${n}`, status: n % 3 ? "idle" : "working", program: { agent: true, name: "Claude Code", key: "claude" }, app: "claude-code", title: `t${n}` }));
+  const far = [7, 8, 9, 10].map((n) => ({ pane: `p${n}`, terminal: `win-build/t${n}`, tab: `wtab${n}`, cwd: `C:/src/r${n}`, status: "idle", program: { agent: true, name: "Claude Code", key: "claude" }, app: "claude-code", title: `t${n}` }));
+  H.panes = [...local, ...far, { pane: "pk", mod: "kit", tab: "tk", terminal: null }];
+  H.spaces = [{ id: "s1", name: "main", active: true, tabs: [{ id: "tk", name: "等你", active: true }, ...local.map((p, i) => ({ id: p.tab, name: p.terminal, active: i < 2 }))] },
+    { id: "s2", name: "win", machine: "win-build", active: true, tabs: far.map((p, i) => ({ id: p.tab, name: p.terminal, active: i < 2 })) }];
+  H.agents = [...local, ...far].map((p) => ag(p.terminal, p.status, { pane: p.pane }));
+  H.terminals = H.agents.map((a) => ({ address: a.address, status: a.status, status_ms: now - 60000, turn: 3 }));
+  H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] };
+  M.common.writeShared("kit.machines.v1", { done: true, at: now, seq: 1, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", here: true, machine: null, state: "ok", api: "1.69", hasStatus: true, pending: M.machines.pendingOf(status.pending), tasks: M.machines.tasksOf(status.tasks), office: { boss: "boss", tab: "t1" }, channels: M.machines.channelsOf(status.channels), stuck: [] },
+    { key: "m:win-build", machine: "win-build", state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: [] }] });
+  // the copies, in the order Herdr makes them (a header of win-build first: the one 站長 measured at 38 calls a second)
+  const copies = [];
+  const make = (name, props) => { const before = timers.length; H.props = props; const c = { name, props, counter: {}, keys: {}, renders: 0, phase: {} }; c.v = view(M, props); c.timers = timers.slice(before).map((f) => ({ f, due: Date.now() + f.ms })); copies.push(c); return c; };
+  for (const p of [far[0], ...local, ...far.slice(1)]) make(`header ${p.terminal}`, { role: "header", pane: p.pane, terminal: p.terminal });
+  make("office home", { role: "office", page: "home" }); make("office-nav", { role: "office-nav" });
+  await settle();
+  const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+  const phase = (c, k, n0) => { c.phase[k] = (c.phase[k] ?? 0) + sum(c.counter) - n0; };
+  const as = async (c, ms, f) => { const n0 = sum(c.counter); H.props = c.props; H.all = c.counter; H.allKeys = c.keys; try { f(); await settle(); } finally { H.all = null; H.allKeys = null; phase(c, `every ${ms}`, n0); } };
+  const draw = (c) => { const n0 = sum(c.counter); c.renders++; H.props = c.props; H.all = c.counter; H.allKeys = c.keys; try { render(c.v); } finally { H.all = null; H.allKeys = null; phase(c, "draw", n0); } };
+  // warm up (kit api, kit list, the contexts, the first status), then count
+  const run = async (ms, counting) => {
+    const end = Date.now() + ms;
+    let sinceDraw = 0;
+    while (Date.now() < end) {
+      skew += 100; sinceDraw += 100;
+      const before = JSON.stringify(H.store);
+      for (const c of copies) for (const t of c.timers) if (Date.now() >= t.due) { t.due += t.f.ms; await as(c, t.f.ms, () => t.f(cx)); }
+      const changed = JSON.stringify(H.store) !== before;
+      if (changed || sinceDraw >= 1000) { if (sinceDraw >= 1000) sinceDraw = 0; for (const c of copies) draw(c); }
+    }
+  };
+  await run(20000);
+  for (const c of copies) { c.counter = {}; c.keys = {}; c.renders = 0; c.phase = {}; }
+  const writes = {}; H.allKeys = null;
+  await run(seconds * 1000);
+  const out = {};
+  for (const c of copies) out[c.name] = { calls: Math.round(sum(c.counter) / seconds * 10) / 10, renders: Math.round(c.renders / seconds * 10) / 10, by: c.counter, phase: c.phase,
+    keys: Object.entries(c.keys).sort((a, b) => b[1] - a[1]) };
+  out.lead = M.header.lead.pane;
+  if (log) console.log(JSON.stringify(out, null, 1));
+  H.answer = base;
+  for (const c of copies) await c.v.close?.(cx);
+  return out;
+}
+test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on another machine), 辦公室首頁 and its column: calls into Herdr per second, per copy", async (M) => {
+  const r = await costSim(M, { log: Boolean(process.env.KIT_COSTS) });
+  const line = (k) => `${k}: ${r[k].calls}/s (${r[k].renders} draws/s)`;
+  console.log(`      ${Object.keys(r).filter((k) => k !== "lead").map(line).join("\n      ")}\n      lead: ${r.lead}`);
+  // before 1.131 (the same minute): the lead 40.8, a header here 17.6, one on win-build 16.5, 首頁 34.3, the column 10.4
+  assert.equal(r.lead, "p7", "the first header made leads (win-build/t7: the one measured)");
+  assert.ok(r["header win-build/t7"].calls <= 28, "the lead header: every header's 1.5 s work");
+  for (const k of ["t1", "t6", "win-build/t8", "win-build/t10"]) assert.ok(r[`header ${k}`].calls <= 13, `header ${k}: its draws`);
+  assert.ok(r["office home"].calls <= 24, "首頁"); assert.ok(r["office-nav"].calls <= 11, "the column");
+  // 首頁's 400 ms tick: shared keys only after a draw, or 2 s after it last looked
+  fresh(); fakeKit({ api: "1.69" });
+  const t0 = timers.length, w = view(M, { role: "office", page: "home" }), mine = timers.slice(t0).filter((f) => f.ms === 400);
+  const tick400 = async () => { for (const f of mine) f(cx); await settle(); };
+  await settle(); render(w); await tick400();
+  H.allKeys = {}; await tick400(); const idle = Object.keys(H.allKeys).filter((k) => k.startsWith("shared:")); H.allKeys = null;
+  assert.deepEqual(idle, [], "no draw since: no shared key read");
+  render(w); H.allKeys = {}; await tick400(); const after = Object.keys(H.allKeys).filter((k) => k.startsWith("shared:")); H.allKeys = null;
+  assert.ok(after.includes("shared:kit.office.open"), "drawn: looked again");
+  skew += 2000; H.allKeys = {}; await tick400(); const later = Object.keys(H.allKeys).filter((k) => k.startsWith("shared:")); H.allKeys = null;
+  assert.ok(later.includes("shared:kit.office.open"), "2 s: looked again without a draw (a page in a tab not shown)");
+  await w.close?.(cx);
+});
+
 // ---------- run ----------
 const M = await loadMod();
 let fail = 0;
+// KIT_TEST=<regex>: only the tests whose name matches (and no real kit)
+const only = process.env.KIT_TEST ? new RegExp(process.env.KIT_TEST) : null;
+if (only) tests.splice(0, tests.length, ...tests.filter(([name]) => only.test(name)));
 for (const [name, fn] of tests) {
   try { await fn(M); console.log(`ok    ${name}`); }
   catch (e) { fail++; console.log(`FAIL  ${name}\n      ${String(e.stack ?? e).split("\n").slice(0, 14).join("\n      ")}`); }
 }
 let skipped = 0;
+if (only) { console.log(`\n${tests.length - fail} ok, ${fail} failed (KIT_TEST=${process.env.KIT_TEST})`); process.exit(fail ? 1 : 0); }
 try { const said = await realKit(M); if (said.startsWith("skipped")) skipped++; console.log(said); }
 catch (e) { fail++; console.log(`FAIL  real kit\n      ${String(e.stack ?? e).split("\n").slice(0, 8).join("\n      ")}`); }
 console.log(`\n${tests.length + 1 - fail - skipped} ok, ${fail} failed${skipped ? `, ${skipped} skipped` : ""}`);

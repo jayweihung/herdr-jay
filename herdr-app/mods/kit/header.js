@@ -28,7 +28,7 @@ import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, theme, hc, shared as hostShared, setShared as hostSetShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
-  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir } from "./common.js";
+  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
@@ -60,12 +60,21 @@ const CTX_W = 480, CTX_H = 640;   // the context popup
 export const POPUP_W = 440, POPUP_H = 560;    // the "agent" popup (agent.js draws it this tall)
 
 // where a pane lives: its machine (its space's), and the key its answers are kept under
+// kit mod 1.131 (#273): a tab's machine is kept here (a tab stays on its machine), so a header's draw doesn't ask Herdr for
+// the spaces; only its space and tab name (a popup's, when opened) read them
+export const TAB_MACHINE = new Map();
+function machineOfTab(tab) {
+  if (!TAB_MACHINE.has(tab)) for (const s of spaces() ?? []) for (const t of s.tabs ?? []) TAB_MACHINE.set(t.id, s.machine ?? null);
+  return TAB_MACHINE.get(tab) ?? null;
+}
 function placeOf(p) {
-  const sp = spaces().find((s) => (s.tabs ?? []).some((t) => t.id === p.tab));
-  const machine = sp?.machine ?? null, tb = sp?.tabs?.find((t) => t.id === p.tab);
-  // its space / tab as hc ls names it ("work / 1"): two agents in one folder on one machine look alike without it
-  const tab = sp && tb ? `${sp.name} / ${tb.name}` : null;
-  return { machine, space: sp?.id ?? null, tab, key: `${machine ?? ""}|${p.cwd ?? ""}|${p.terminal}` };
+  const machine = machineOfTab(p.tab), sp = () => spaces().find((s) => (s.tabs ?? []).some((t) => t.id === p.tab));
+  return {
+    machine, key: `${machine ?? ""}|${p.cwd ?? ""}|${p.terminal}`,
+    get space() { return sp()?.id ?? null; },
+    // its space / tab as hc ls names it ("work / 1"): two agents in one folder on one machine look alike without it
+    get tab() { const s = sp(), tb = s?.tabs?.find((t) => t.id === p.tab); return s && tb ? `${s.name} / ${tb.name}` : null; },
+  };
 }
 const agentPanes = () => panes().filter((p) => p.terminal && p.program?.agent);
 // 額度恢復後自動打「繼續」: on unless turned off in the context window (this computer)
@@ -191,6 +200,7 @@ function checkPage(cx) {
 }
 const pageDir = (term) => String(term ?? "").replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "") || "default";
 const pageOpen = (p) => {
+  if (!panes().some((x) => x.mod === "agent-page")) return null;   // kit mod 1.131: none open anywhere, its key not read
   const open = shared(`agent-page/${pageDir(p.terminal)}`);
   return open && panes().some((x) => x.pane === open && x.mod === "agent-page") ? open : null;
 };
@@ -200,7 +210,7 @@ const pageFor = (p) => pageMod && p.terminal && p.program?.agent;
 // every PAGES_AGAIN; what this computer has seen is kept in localStorage per folder. The first look counts what is
 // there as seen. A page shown in an open agent-page (its tab, shared "agent-page/<dir>/tab") is seen. The list not
 // seen is shared ("agent-page/<dir>/unseen") for agent-page's tabs.
-const PAGES_AGAIN = 15000;
+const PAGES_AGAIN = 15000, PAGES_FAR = 60000;   // kit mod 1.131 (#273): another machine's over hc, a minute apart
 // There: pages/<term> or .pages/<term> (agent-page reads both, a page in both from the newer; its LIST is the same).
 const PAGE_ROOT = ".config/herdr-app/mods/agent-page";
 const PAGE_LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do for f in "$d/$2"/*.html "$d/$2"/*.htm; do [ -f "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$n"; done; done; exit 0';
@@ -233,9 +243,9 @@ function checkPages(p, cx) {
   const dir = pageDir(p.terminal), e = pageSigs.get(dir) ?? { at: 0 };
   pageSigs.set(dir, e);
   markShown(p);
-  if (e.busy || Date.now() - e.at < PAGES_AGAIN) return;
-  e.busy = true;
   const machine = placeOf(p).machine;
+  if (e.busy || Date.now() - e.at < (machine ? PAGES_FAR : PAGES_AGAIN)) return;
+  e.busy = true;
   cx.spawn(async (cx) => {
     try {
       let sigs;
@@ -267,9 +277,11 @@ function togglePage(p) {
   }
 }
 function offerMenu(cx) {
+  if (Date.now() - (offerMenu.at ?? 0) < MENU_AGAIN) return;   // kit mod 1.131: said by this module just now: not read again
   const m = shared("agents.menu") ?? {};
   const has = (m.kit?.items ?? []).some((i) => i?.id === "task");   // said by an older version: again now
-  if ((has && Date.now() - (m.kit?.at ?? 0) < MENU_AGAIN) || offerMenu.busy) return;
+  if (has && Date.now() - (m.kit?.at ?? 0) < MENU_AGAIN) { offerMenu.at = m.kit.at; return; }
+  if (offerMenu.busy) return;
   offerMenu.busy = true;
   cx.spawn(async () => {
     try {
@@ -278,7 +290,8 @@ function offerMenu(cx) {
       const items = [{ id: "context", label: "context 細項" }, ...(files ? [{ id: "files", label: "讀過、改過的檔案" }] : []),
         ...(pageMod ? [{ id: "page", label: "說明頁：進度和它寫的頁面" }] : []), { id: "kit", label: "Kit：它用的規則、技能、MCP" },
         { id: "task", label: "開成任務（交給主管）" }];   // kit mod 1.115: the header shows its 開成任務 only with 任務和題目 on
-      setShared("agents.menu", { ...(shared("agents.menu") ?? {}), kit: { at: Date.now(), items } });
+      offerMenu.at = Date.now();
+      setShared("agents.menu", { ...(shared("agents.menu") ?? {}), kit: { at: offerMenu.at, items } });
     } finally { offerMenu.busy = false; }
   });
 }
@@ -292,9 +305,13 @@ export function spaceLabel(s) {
   const what = spaceHome(s) ? "整個帳號" : s.machine ? ` ${s.folder}` : shortDir(s.folder);
   return `Kit：${s.machine ? `${s.machine} 的${what}` : what}`;
 }
+// kit mod 1.131 (#273): what was said last is kept here too: the same labels within MENU_AGAIN, the shared key isn't read
 export function offerSpaceMenu(now = Date.now()) {
-  const labels = Object.fromEntries((spaces() ?? []).map((s) => [s.id, spaceLabel(s)])), all = shared("spaces.menu") ?? {}, m = all.kit;
-  if (m && now - (m.at ?? 0) < MENU_AGAIN && JSON.stringify(m.items?.[0]?.labels) === JSON.stringify(labels)) return;
+  const labels = Object.fromEntries((spaces() ?? []).map((s) => [s.id, spaceLabel(s)])), said = JSON.stringify(labels), was = offerSpaceMenu.said;
+  if (was && was.labels === said && now - was.at < MENU_AGAIN && now >= was.at) return;
+  const all = shared("spaces.menu") ?? {}, m = all.kit;
+  if (m && now - (m.at ?? 0) < MENU_AGAIN && JSON.stringify(m.items?.[0]?.labels) === said) { offerSpaceMenu.said = { labels: said, at: m.at ?? 0 }; return; }
+  offerSpaceMenu.said = { labels: said, at: now };
   setShared("spaces.menu", { ...all, kit: { at: now, items: [{ id: "kit", label: "Kit…", labels, width: POPUP_W, height: POPUP_H, props: { role: "space" } }] } });
 }
 
@@ -333,19 +350,27 @@ function compactNext(addr, e, step, name, turn) {
 
 // what a kit change queued (common.js reloadAfter), for every agent, not only this header's: one in a tab not on screen
 // gets it too. Any header's tick walks them; reloadNext marks one before hc types, so two headers never send it twice
-export function reloadTick(now = Date.now()) {
+// kit mod 1.131 (#273): quick (the rounds between every 4th): only the agents RELOADS knows have one, none: nothing asked
+export function reloadTick(now = Date.now(), quick = false) {
+  if (quick && RELOADS.known && !RELOADS.set.size) return;
   let list = [];
   try { list = agents() ?? []; } catch {}
+  const found = new Set();
   for (const a of list) {
+    if (quick && RELOADS.known && !RELOADS.set.has(a.address)) continue;
     const r = shared(reloadKey(a.address)), step = r && !(r.next > now) && compactStep(r, statusOf(a), null, now);
+    if (r) found.add(a.address);
     if (step) reloadNext(a.address, r, step, nameOf(a)).catch(() => {});
   }
+  if (!quick) { RELOADS.set = found; RELOADS.known = true; } else for (const k of [...RELOADS.set]) if (!found.has(k) && list.some((a) => a.address === k)) RELOADS.set.delete(k);
 }
 
 // One header runs the ticks for every pane (reload, relaunch, tabs, space menu): the one that holds the lead, kept fresh
 // each tick; gone 5 s (its pane closed, Herdr asleep there): the next header to tick takes it. kit mod 1.113: held in
 // the module (every header copy shares it), not shared state: writing kit.header.lead every 2 s made every mod draw again
 export const lead = { pane: null, at: 0 };
+// kit mod 1.131: what this module keeps between rounds (a test starts each one fresh)
+export function forgetKept() { TAB_MACHINE.clear(); offerMenu.at = 0; offerSpaceMenu.said = null; RELOADS.known = false; RELOADS.set = new Set(); }
 export function leads(pane, now) {
   if (lead.pane && lead.pane !== pane && now - lead.at <= 5000 && now >= lead.at) return false;
   lead.pane = pane; lead.at = now;
@@ -366,18 +391,19 @@ export function headerTick(id, cx) {
   if (!leads(id, Date.now())) return;
   held(() => {
     const round = ++ROUND.n;
-    reloadTick();
+    reloadTick(Date.now(), round % 4 !== 1);
     relaunchTick();
-    tabTick(cx);   // kit 0.17: a closed tab's own copy goes (place.js)
+    if (round % 2 === 1) tabTick(cx);   // kit 0.17: a closed tab's own copy goes (place.js; kit mod 1.131: every 2nd round, it waits 5 s anyway)
     offerSpaceMenu();
     const ids = new Set([...HEADERS].map((h) => h.paneId)), list = agentPanes().filter((p) => ids.has(p.pane));
     if (!list.length) return;
     checkPage(cx);
     offerMenu(cx);
     const shown = new Set(spaces().filter((s) => s.active !== false).flatMap((s) => (s.tabs ?? []).filter((t) => t.active !== false).map((t) => t.id)));
+    // kit mod 1.131 (#273): another machine's pane shown every 2nd round (3 s; what it asks goes over hc to that machine)
     for (const p of list) {
-      const seen = shown.has(p.tab);
-      if (seen || round % 4 === 1) paneTick(p, cx, seen);
+      const seen = shown.has(p.tab), far = Boolean(machineOfTab(p.tab));
+      if ((seen && (!far || round % 2 === 1)) || round % 4 === 1) paneTick(p, cx, seen);
     }
   });
 }
@@ -469,7 +495,9 @@ function tickContext(p, cx, shown = true) {
 // per stop and only while it waits (idle, done). Marked before it is sent, so a second window's header of the same
 // pane doesn't type it too; a send that fails is unmarked (tried again next tick). The context is asked again after.
 function tickLimit(p, cx) {
-  const w = placeOf(p), c = (shared(CTX) ?? {})[w.key], sent = (shared(LIMIT_SENT) ?? {})[w.key];
+  const w = placeOf(p), c = (shared(CTX) ?? {})[w.key];
+  if (!limitOf(c)) return;   // kit mod 1.131: not stopped at a limit (most): what was sent isn't read
+  const sent = (shared(LIMIT_SENT) ?? {})[w.key];
   const a = agentOf(p), status = a?.status ?? p.status;
   if (CONTINUING.has(w.key) || !continueDue(c, status, sent, Date.now(), autoContinue())) return;
   const args = sendArgs(a?.address ?? p.terminal, status, CONTINUE_TEXT);
@@ -699,12 +727,13 @@ export class Header {
   renderHeader() {
     const t = theme(), p = this.me(), more = headerMore(shared);
     if (!p) return div();
-    if (p.terminal && p.program?.agent) this.menuPick(p);
+    if (p.terminal && p.program?.agent && p.focused) this.menuPick(p);   // (kit mod 1.131: the menu focuses its pane first; others don't look)
     const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
     // the task it took and what it asks you: only with 任務和題目 on (kit mod 1.115: off, neither is looked up)
     const pt = more && p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
-    const addr = agent ? agentOf(p)?.address ?? p.terminal : null;
+    // kit mod 1.131: Herdr's agents list only when it is needed (任務和題目 on, or a way back to check)
+    const addr = agent && more ? agentOf(p)?.address ?? p.terminal : null;
     // kit mod 1.101 (#250): came here from a card's 誰在做 (tasks.js jumpTo): the way back, for half an hour
     const jb = shared(JUMP), back = p.terminal && jb && Date.now() - jb.at < 30 * 60000 && (jb.to === p.terminal || jb.to === agentOf(p)?.address) ? jb : null;
     // (who asked: the WHO table read once, not once per question: 13 KB each, ~23 a draw)
@@ -738,7 +767,7 @@ export class Header {
         .on_click((_e, cx) => { cx.stop_propagation(); backToCard(); cx.notify(); }).child(`‹ 回到 #${back.id}`)))
       .when(Boolean(pt?.task), (el) => el.child(this.taskChip(t, p, pt)))
       .when(agent && more, (el) => el.child(this.newTaskButton(t, p, name)))
-      .when(agent && !rl && Boolean(shared(reloadKey(p.terminal))), (el) => el.child(div().flex_none().text_color(t.dim)
+      .when(agent && !rl && (!RELOADS.known || RELOADS.set.has(p.terminal)) && Boolean(shared(reloadKey(p.terminal))), (el) => el.child(div().flex_none().text_color(t.dim)
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again
       .when(Boolean(rl && p.terminal), (el) => el.child(this.relaunchLabel(t, p, rl)))

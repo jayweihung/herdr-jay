@@ -213,13 +213,13 @@ export function pagesOf(list) {
 // #198 a 要你做 question as steps (kit pending add --step): [{ text, copy, note, open }], at most 8; copy: the words a
 // 複製指令 button puts on the clipboard (a long command never laid out), note: one grey line saying what it does, open: a
 // page (as pagesOf). check: what kit checks when you say 做好了 (or patrol does); check_result: { state: running | ok |
-// fail, at, why }
+// partial | fail, at, why } (partial, #433: part of it done, why the progress: 2/3 已到…)
 export function stepsOf(list) {
   return (Array.isArray(list) ? list : []).filter((x) => x && typeof x === "object" && str(x.text, 300)).slice(0, 8)
     .map((x) => ({ text: str(x.text, 300), copy: str(x.copy, 4000), note: str(x.note, 200), open: x.open && typeof x.open === "object" ? pagesOf([x.open])[0] ?? null : null }));
 }
 export function checkOf(c) {
-  return c && typeof c === "object" && ["running", "ok", "fail"].includes(c.state) ? { state: c.state, at: ms(c.at), why: str(c.why, 300) } : null;
+  return c && typeof c === "object" && ["running", "ok", "partial", "fail"].includes(c.state) ? { state: c.state, at: ms(c.at), why: str(c.why, 300) } : null;
 }
 // where agent-page shows a page: its folder here (the cell's; another machine's under <machine>_<term>, as the ⎙ button
 // names it), the file, and machine/term for a page agent-page copies from there. host: the machine whose kit said it.

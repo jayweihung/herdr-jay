@@ -1250,7 +1250,9 @@ export class Office extends Agents {
     const line = h_flex().id(`kit-office-check-${key}`).pl(pl).pt(4).gap(8).items_center().text_size(S.small);
     if (ck.state === "running") return line.child(spin(10, t.working)).child(div().text_color(t.muted).child(`檢查中…${p.check ? `（${p.check}）` : ""}`));
     if (ck.state === "ok") return line.child(div().text_color(t.done).child(`✓ ${p.check ?? "檢查過了"}${hm ? `（${hm}）` : ""}`));
-    return line.child(div().flex_1().min_w(0).text_color(t.ansi1).child(`✗ ${ck.why ?? "檢查沒過"}`))
+    // #433: part of it done (pressed on 2 of 3 machines): the progress in grey, not a red failure
+    const part = ck.state === "partial";
+    return line.child(div().flex_1().min_w(0).text_color(part ? t.muted : t.ansi1).child(`${part ? "◐" : "✗"} ${ck.why ?? "檢查沒過"}`))
       // kit mod 1.121 (#379): pressed, it says 送出中… (greyed) till kit's check comes back
       .when(Boolean(again), (el) => el.child(btn(t, S.small, `kit-office-check-again-${key}`, answeringNow(p) != null ? "送出中…" : "再檢查一次", { small: true, kind: "outline", off: answeringNow(p) != null, on: (cx) => this.answer(p, again, cx) })));
   }

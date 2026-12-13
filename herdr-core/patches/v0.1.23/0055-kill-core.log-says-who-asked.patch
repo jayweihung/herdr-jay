@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 17:02:12 +0800
+Subject: [PATCH 55/55] kill: core.log says who asked
+
+Task: 386
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md |  3 ++-
+ crates/herdr-core/src/api.rs   | 35 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 5682888..d55f279 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -193,7 +193,8 @@ hc wait --children any             # several at once: the next one to finish
+ `--rm` removes a terminal once it exits and you have its exit code (keep it
+ when you still want to `read` its output). `--no-notify` keeps its exit note
+ out of your input when you wait for it anyway. Kill and remove helpers you
+-started once you have their results: `hc kill <t>; hc rm <t>`.
++started once you have their results: `hc kill <t>; hc rm <t>`. core.log says who
++asked for each kill.
+ 
+ `run` times out after 180 seconds by default (`--timeout S`): it prints
+ `[hc] still running as t3` and exits 124, but the program keeps running.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 70c1786..cc163f2 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -360,9 +360,29 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
+     result
+ }
+ 
++/// Who asked for a kill, as core.log says it: a terminal (`t7`, `home/t7`), the program that ran `hc`, or a
++/// connection that names nobody (framed: the app and its mods, or, `Some(true)`, another machine's core).
++fn killed_by(caller: Option<&str>, framed: Option<bool>) -> String {
++    match caller {
++        Some(c) => match c.strip_prefix("ppid:").and_then(|p| p.parse().ok()).and_then(crate::foreground::about) {
++            Some(f) => format!("{c} ({})", f.name.escape_debug()),
++            None => c.escape_debug().to_string(),
++        },
++        None => match framed {
++            Some(false) => "a client that names no caller (the app)",
++            Some(true) => "another machine's client that names no caller",
++            None => "a plain connection that names no caller",
++        }
++        .into(),
++    }
++}
++
+ async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+     let id = resolve(core, &p.terminal)?;
+     if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
++        // `killed` says only that someone asked: say who in core.log, or it can't be found out later.
++        let by = killed_by(p.caller.as_deref(), core.conn.map(|conn| crate::remote::is_peer(core, conn)));
++        let _ = writeln!(io::stderr(), "core: {} killed by {by} at_ms={}", crate::terminals::address(id), now_ms());
+         core.lock().killing.insert(id);
+         core.kill(&[id]).await;
+     }
+@@ -927,3 +947,18 @@ async fn machine_rm(core: Ctx<'_>, p: MachineParams) -> Result<RemoveResult, Rpc
+ async fn rpc_discover(_: Ctx<'_>, _: Empty) -> Result<serde_json::Value, RpcError> {
+     Ok(openrpc())
+ }
++
++#[cfg(test)]
++mod tests {
++    #[test]
++    fn a_kill_says_who_asked() {
++        let by = super::killed_by;
++        assert_eq!(by(Some("t7"), None), "t7");
++        let me = std::process::id();
++        let program = by(Some(&format!("ppid:{me}")), None);
++        assert!(program.starts_with(&format!("ppid:{me} (")), "the program that ran hc, by name: {program}");
++        assert_eq!(by(Some("ppid:x\nfake"), None), "ppid:x\\nfake", "one line, whatever it says");
++        assert!(by(None, Some(false)).contains("the app"));
++        assert!(by(None, Some(true)).contains("another machine"));
++    }
++}

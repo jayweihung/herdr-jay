@@ -2089,6 +2089,17 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   assert.deepEqual((await askKit(null)).stuck.map((x) => [x.id, x.why]), [[5, "ask"]], "this computer: patrolled");
   assert.equal((await askKit("srv")).stuck, null, "another machine: not patrolled");
   assert.deepEqual(kitCalls("office").map((c) => [c.on, c.argv.slice(1)]), [[null, ["office", "patrol", "--json"]]]);
+  { // kit api 1.67 (kit mod 1.129): --since-hash; {"same": true} → the last answer is used, an unknown hash → asked again in full
+    const prev = H.answer, st = { kit: "0.32.52", api: "1.67", office: { boss: "boss", tab: "t3" }, tasks: [] }, seen = [];
+    const api0 = H.store["kit.api.v1"]; H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.67", at: Date.now() } }; M.common.forget("s:kit.api.v1");
+    H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+      if (a[0] !== "status" || on) return prev(argv, on);
+      const i = a.indexOf("--since-hash"); seen.push(i < 0 ? null : a[i + 1]);
+      return { code: 0, stdout: JSON.stringify(i >= 0 && a[i + 1] === "h1" ? { same: true, hash: "h1" } : { ...st, ...(i >= 0 ? { hash: "h1" } : {}) }), stderr: "" }; };
+    const a1 = await askKit(null); await new Promise((r) => setTimeout(r, 1)); const a2 = await askKit(null);
+    assert.equal(a1.office.tab, "t3"); assert.equal(a2.office.tab, "t3", "same: the last answer");
+    assert.deepEqual(seen, ["", "h1"], "first with an empty hash, then the one kit gave");
+    H.answer = prev; H.store["kit.api.v1"] = api0; M.common.forget("s:kit.api.v1"); }
   H.calls = [];
   await Promise.all([M.common.kit(["office", "patrol", "--json"], 5000), M.common.kit(["office", "patrol", "--json"], 5000)]);
   assert.equal(kitCalls("office").length, 1, "patrol is a read: two at once share one run");

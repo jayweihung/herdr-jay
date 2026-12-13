@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:20:56 +0800
+Subject: [PATCH 65/65] fix: mods redraw after a snapshot published while the
+ window draws
+
+Task: 334
+---
+ src/window.rs | 48 +++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index a885f94..fbf7afb 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2118,12 +2118,14 @@ impl AppWindow {
+                     && changed(c.id)
+                 {
+                     let _ = runtime.refresh(root, cx);
++                    let view = root.read(cx).content().entity_id();
+                     if let Some(window) = window.as_deref_mut() {
+-                        let view = root.read(cx).content().entity_id();
+                         window.refresh_view_in_prepaint(view);
+-                        // A mod earlier in the frame may already have used the prior value.
+-                        cx.defer(move |cx| cx.notify(view));
+                     }
++                    // While the window draws (render publishes too), a notify asks for no
++                    // frame, and a mod earlier in the frame or drawn from its cache keeps
++                    // the prior value. Asked again after the draw, it draws the next frame.
++                    cx.defer(move |cx| cx.notify(view));
+                 }
+             }
+         }
+@@ -9179,6 +9181,46 @@ export default class Probe extends View {
+         }
+     }
+ 
++    /// What the window publishes while it draws (render tells mods window(),
++    /// the focused pane, the selection) reaches a mod the frame drew from its
++    /// cache: it draws again after that frame, though nothing else asks for one.
++    #[test]
++    fn mods_see_what_the_window_publishes_while_it_draws() {
++        in_own_process("publish_in_draw");
++    }
++
++    #[gpui::test]
++    fn publish_in_draw(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("publish_in_draw") {
++            return;
++        }
++        let probe = r#"import { View, div } from "gpui-kit";
++import { window, setShared } from "herdr";
++
++export default class Probe extends View {
++  render() {
++    setShared("probe.fullscreen", window().fullscreen);
++    return div();
++  }
++}
++"#;
++        let layout = json!({ "id": "root", "type": "row", "children": [
++            { "id": "probe", "type": "block", "content": { "mod": "fullscreen-probe" } }
++        ] });
++        let (view, cx) = open_window(cx, "fullscreen-probe", probe, layout);
++        cx.executor().advance_clock(std::time::Duration::from_secs(1));
++        cx.run_until_parked();
++        assert_eq!(crate::mods::shared("probe.fullscreen"), Some(json!(false)));
++        // Only render sees it: the test platform's resize comes later. The
++        // frame is the window's own, so the probe is drawn from its cache.
++        cx.update(|window, cx| {
++            window.toggle_fullscreen();
++            view.update(cx, |_, cx| cx.notify());
++        });
++        assert_eq!(crate::mods::shared("probe.fullscreen"), Some(json!(true)));
++    }
++
+     /// Mods see window().visible follow the platform from a timer, which is
+     /// all a hidden window runs: it draws no frame to publish it in.
+     #[test]

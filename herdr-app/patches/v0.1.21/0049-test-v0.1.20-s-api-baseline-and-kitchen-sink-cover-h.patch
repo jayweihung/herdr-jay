@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 13:43:57 +0800
-Subject: [PATCH 49/64] test: v0.1.20's api baseline and kitchen-sink cover
+Subject: [PATCH 49/65] test: v0.1.20's api baseline and kitchen-sink cover
  herdr-jay's own exports
 
 v0.1.19/20 added api_lock (api/ must match the declarations) and the

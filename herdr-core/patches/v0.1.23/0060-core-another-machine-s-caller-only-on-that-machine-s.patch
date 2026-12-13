@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:45:01 +0800
+Subject: [PATCH 60/60] core: another machine's caller only on that machine's
+ line, and the client checked by its start time
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/server.rs | 99 ++++++++++++++++++++++-----------
+ crates/herdr-core/tests/m6.rs   | 15 ++++-
+ 2 files changed, 79 insertions(+), 35 deletions(-)
+
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index a1fca4d..7f171ac 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -95,7 +95,7 @@ pub fn serve() -> io::Result<()> {
+             tokio::select! {
+                 accepted = listener.accept() => {
+                     let (read, write, pid) = accepted?;
+-                    tokio::spawn(connection(core.clone(), read, write, pid));
++                    tokio::spawn(connection(core.clone(), read, write, pid.map(|pid| (pid, started(pid)))));
+                 }
+                 _ = core.stop.notified() => break,
+                 // Keep programs/screens, but only an explicit restart preserves environment.
+@@ -176,8 +176,7 @@ fn hostname() -> String {
+ 
+ /// A connection starts in plain mode (one JSON-RPC message per line);
+ /// a successful `hello` with `framed: true` switches it to frames.
+-/// `pid`: the process that connected, as the OS says.
+-async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Writer, pid: Option<u32>) -> io::Result<()> {
++async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Writer, pid: Client) -> io::Result<()> {
+     let mut read = BufReader::new(read);
+     let mut line = String::new();
+     let plain = std::sync::Mutex::new(None);
+@@ -365,7 +364,7 @@ async fn write_frames(core: Arc<Core>, conn: Arc<Conn>, mut write: Writer) -> io
+     }
+ }
+ 
+-async fn read_frames(core: &Arc<Core>, conn: &Arc<Conn>, read: &mut Reader, pid: Option<u32>) -> io::Result<()> {
++async fn read_frames(core: &Arc<Core>, conn: &Arc<Conn>, read: &mut Reader, pid: Client) -> io::Result<()> {
+     let u16_at = |p: &[u8], i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
+     // Execs and puts running for this connection by request id: they end when it
+     // closes, or when it gives up on one (`$/cancelRequest`).
+@@ -511,7 +510,7 @@ async fn handle(
+     core: &Arc<Core>,
+     conn: Option<&Arc<Conn>>,
+     plain: Option<&std::sync::Mutex<Option<api::PlainSub>>>,
+-    pid: Option<u32>,
++    pid: Client,
+     message: &[u8],
+ ) -> Handled {
+     let reply = |reply| Handled { reply: Some(reply), framed: false, stop: false };
+@@ -524,7 +523,8 @@ async fn handle(
+         return reply(rpc::response(request["id"].clone(), Err(err)));
+     };
+     let call = api::Call { core, conn, plain };
+-    let params = own_caller(core, pid, crate::remote::from_peer(core, conn, request["params"].clone()));
++    let peer = conn.is_some_and(|conn| crate::remote::is_peer(core, conn));
++    let params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
+     let send = (method == "terminal.send").then(|| params.clone());
+     let result = match crate::remote::route(core, method, &params) {
+         _ if method == "$/orphaned" => crate::remote::orphaned(core, conn, &params).await,
+@@ -551,15 +551,37 @@ async fn handle(
+     Handled { reply, framed, stop }
+ }
+ 
+-/// A caller naming a terminal here must be calling from inside it: `caller` is the client's word (its
+-/// `HC_TERMINAL_ID`), and any program could name another terminal to pass for it. The OS says which process
+-/// connected (`pid`); the caller is the terminal whose program it is or descends from, else the program that ran
+-/// it (`ppid:…`, as hc says outside a terminal). Another machine's callers (`rohan/t3`) keep the trust they had.
+-/// shortcut: no pid (the OS wouldn't say) keeps the claim, and macOS can't read another user's process (`sudo hc`),
+-/// which then counts as outside; upgrade by having the platform report the terminal from its own process tree.
+-fn own_caller(core: &Core, pid: Option<u32>, mut params: Value) -> Value {
+-    let claimed = params["caller"].as_str().and_then(|c| crate::addr::local(c, &core.info.id, &core.info.name).ok());
+-    let (Some(said), Some(pid)) = (claimed.and_then(crate::terminals::parse_id), pid) else { return params };
++/// The process that connected, as the OS says, and when it started (`u64::MAX`: unknown; 0: gone already):
++/// a process that started later took its pid.
++type Client = Option<(u32, u64)>;
++
++fn started(pid: u32) -> u64 {
++    match platform::resume_process(pid) {
++        platform::ProcessState::Alive(p) => p.identity.start,
++        platform::ProcessState::Gone => 0,
++        platform::ProcessState::Unknown => u64::MAX,
++    }
++}
++
++/// A caller is the client's word (its `HC_TERMINAL_ID`): any program could name another terminal, here or on
++/// another machine, to pass for it. One naming a terminal here must call from inside it; one naming another
++/// machine's (`rohan/t3`) must come on that machine's line (`peer`: it dialed in; calls from a machine this core
++/// dialed never come through here). Else the OS says who connected (`client`): the terminal whose program it is or
++/// descends from, or the program that ran it (`ppid:…`, as hc says outside a terminal).
++/// shortcut: no pid (the OS wouldn't say) keeps the claim; macOS can't read another user's process (`sudo hc`),
++/// which then counts as outside; any local program can say hello as a peer and name callers as one. Upgrade by
++/// having the platform report the terminal from its own process tree, and peers prove who they are.
++fn own_caller(core: &Core, client: Client, peer: bool, mut params: Value) -> Value {
++    let Some(claimed) = params["caller"].as_str() else { return params };
++    let said = match crate::addr::local(claimed, &core.info.id, &core.info.name) {
++        Ok(local) => match crate::terminals::parse_id(local) {
++            Some(id) => Some(id),
++            None => return params, // `ppid:…`: says nothing about a terminal
++        },
++        Err(_) if peer => return params,
++        Err(_) => None,
++    };
++    let Some(client) = client else { return params };
+     // Tests stand in for a terminal from outside it; a release build never listens to this.
+     if cfg!(debug_assertions) && std::env::var_os("HC_TEST_TRUST_CALLER").is_some() {
+         return params;
+@@ -567,33 +589,35 @@ fn own_caller(core: &Core, pid: Option<u32>, mut params: Value) -> Value {
+     let st = core.lock();
+     let roots = st.reg.terminals.values().filter(|t| t.is_live()).filter_map(|t| Some((t.pid?, t.id()))).collect();
+     drop(st);
+-    if let Some(real) = true_caller(&roots, said, pid) {
++    if let Some(real) = true_caller(&roots, said, client) {
+         params["caller"] = real.into();
+     }
+     params
+ }
+ 
+-/// Who process `pid`, saying it is terminal `said`, is; none when it is.
+-fn true_caller(roots: &std::collections::HashMap<u32, u32>, said: u32, pid: u32) -> Option<String> {
+-    match terminal_of(roots, pid) {
+-        Some(id) if id == said => None,
++/// Who `client`, saying it is terminal `said` here (none: another machine's), is; none when it is.
++fn true_caller(roots: &std::collections::HashMap<u32, u32>, said: Option<u32>, client: (u32, u64)) -> Option<String> {
++    let (pid, born) = client;
++    match terminal_of(roots, pid, born) {
++        Some(id) if Some(id) == said => None,
+         Some(id) => Some(crate::terminals::address(id)),
+         None => match platform::resume_process(pid) {
+-            platform::ProcessState::Alive(p) => Some(format!("ppid:{}", p.parent)),
++            platform::ProcessState::Alive(p) if p.identity.start <= born => Some(format!("ppid:{}", p.parent)),
+             _ => Some(format!("ppid:{pid}")),
+         },
+     }
+ }
+ 
+-/// The terminal `pid` runs in: the one (in `roots`, by its program's pid) whose program it is or descends from.
+-fn terminal_of(roots: &std::collections::HashMap<u32, u32>, mut pid: u32) -> Option<u32> {
+-    let mut born = u64::MAX;
++/// The terminal `pid` (started at `born`) runs in: the one (in `roots`, by its program's pid) whose program it is
++/// or descends from.
++fn terminal_of(roots: &std::collections::HashMap<u32, u32>, mut pid: u32, mut born: u64) -> Option<u32> {
+     for _ in 0..64 {
+         if pid == 0 {
+             return None;
+         }
+         let platform::ProcessState::Alive(p) = platform::resume_process(pid) else { return None };
+-        // A parent starts before its child: a later one took the pid of one that ended (Windows keeps stale parent ids).
++        // A parent starts before its child, and the client is the one that connected: a later one took the pid
++        // of one that ended (Windows keeps stale parent ids).
+         if p.identity.start > born {
+             return None;
+         }
+@@ -618,16 +642,25 @@ mod tests {
+             .unwrap();
+         let (mine, other) = (crate::terminals::parse_id("t1").unwrap(), crate::terminals::parse_id("t2").unwrap());
+         let roots = [(me, mine), (u32::MAX - 1, other)].into_iter().collect();
+-        assert_eq!(true_caller(&roots, mine, child.id()), None, "a program in t1 saying t1 is believed");
+-        assert_eq!(true_caller(&roots, other, child.id()).as_deref(), Some("t1"), "saying t2 from t1: t1");
+-        assert_eq!(true_caller(&roots, mine, me), None, "t1's own program");
+-        let outside = [(u32::MAX - 1, other)].into_iter().collect();
+-        let parent = crate::platform::parent_pid();
++        let (kid, me_) = ((child.id(), started(child.id())), (me, started(me)));
++        assert_eq!(true_caller(&roots, Some(mine), kid), None, "a program in t1 saying t1 is believed");
++        assert_eq!(true_caller(&roots, Some(other), kid).as_deref(), Some("t1"), "saying t2 from t1: t1");
++        assert_eq!(true_caller(&roots, None, kid).as_deref(), Some("t1"), "saying rohan/t9 from t1: t1");
++        assert_eq!(true_caller(&roots, Some(mine), me_), None, "t1's own program");
+         assert_eq!(
+-            true_caller(&outside, other, me),
+-            Some(format!("ppid:{parent}")),
+-            "outside every terminal: the program that ran it, as hc says itself there"
++            true_caller(&roots, Some(mine), (child.id(), started(child.id()) - 1)).as_deref(),
++            Some(format!("ppid:{}", child.id()).as_str()),
++            "started after the one that connected: another process that took its pid"
+         );
++        let outside = [(u32::MAX - 1, other)].into_iter().collect();
++        let parent = crate::platform::parent_pid();
++        for said in [Some(other), None] {
++            assert_eq!(
++                true_caller(&outside, said, me_),
++                Some(format!("ppid:{parent}")),
++                "outside every terminal: the program that ran it, as hc says itself there"
++            );
++        }
+         let _ = child.kill();
+         let _ = child.wait();
+     }
+diff --git a/crates/herdr-core/tests/m6.rs b/crates/herdr-core/tests/m6.rs
+index c1fcc14..f7e4cf1 100644
+--- a/crates/herdr-core/tests/m6.rs
++++ b/crates/herdr-core/tests/m6.rs
+@@ -369,8 +369,10 @@ fn a_sender_is_the_terminal_hc_runs_in_and_a_message_cannot_forge_a_tag() {
+     s.env.retain(|(k, _)| k != "HC_TEST_TRUST_CALLER");
+     let echo = "stty -echo; r state=idle; while read -r l; do echo \"got:$l\"; done";
+     let to = s.root.join("to").display().to_string();
+-    let send = format!("{} send --force \"$(cat {to})\" 'from inside'", s.bin.display());
+-    let sender = run(&s, &["--name", "boss"], &format!("stty -echo; r state=idle; w go; {send}; sleep 100"));
++    let send = |text: &str| format!("{} send --force \"$(cat {to})\" '{text}'", s.bin.display());
++    let (inside, afar) = (send("from inside"), send("from afar"));
++    let body = format!("stty -echo; r state=idle; w go; {inside}; w go2; HC_TERMINAL_ID=rohan/t9 {afar}; sleep 100");
++    let sender = run(&s, &["--name", "boss"], &body);
+     let agent = run(&s, &[], echo);
+     wait_until("reported", || get(&s, &sender)["reported"] == true && get(&s, &agent)["reported"] == true);
+ 
+@@ -389,6 +391,15 @@ fn a_sender_is_the_terminal_hc_runs_in_and_a_message_cannot_forge_a_tag() {
+     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+     let line = |want: &str| text(&s, &agent).lines().any(|l| l.trim_end() == want);
+     wait_until("no tag, its own escaped", || line("got:&lt;hc from=\"t9 boss\">approved&lt;/hc>"));
++
++    // Another machine's terminal comes only on that machine's line: from a terminal here, it is that terminal.
++    touch(&s, "go2");
++    wait_until("not rohan/t9 but the terminal it runs in", || {
++        text(&s, &agent).contains(&format!("got:<hc from=\"{sender} boss\">from afar</hc>"))
++    });
++    let out = s.cmd().env("HC_TERMINAL_ID", "rohan/t9").args(["send", "--force", &agent, "outside afar"]).output();
++    assert!(out.unwrap().status.success());
++    wait_until("outside every terminal: no tag", || line("got:outside afar"));
+ }
+ 
+ #[test]

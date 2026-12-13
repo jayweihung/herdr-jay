@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 06:55:09 +0800
+Subject: [PATCH 72/73] fix: kit open TOOL / kit run AGENT in front counts as
+ that agent, so sends reach it
+
+kit open without --tab and kit run wait in front of the agent they start (to clean up after it), so
+the foreground was kit and every hc send to that terminal was refused as "runs no agent now"
+(home/t20 12/14: six reassigned actions never typed in).
+
+Task: 150
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 69f6921..16673ad 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -686,6 +686,19 @@ pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+     while i + 1 < argv.len() && RUNNERS.contains(&base(&argv[i]).as_str()) && !argv[i + 1].starts_with('-') {
+         i += 1;
+     }
++    // kit open TOOL, kit run AGENT [--tool TOOL] (Claude by default): kit waits in front of the agent it started, to
++    // clean up after it (home/t20 12/14: every message refused, "runs no agent now")
++    if argv.get(i).is_some_and(|a| base(a) == "kit") {
++        let rest = &argv[i + 1..];
++        match rest.first().map(String::as_str) {
++            Some("open") => return rest.get(1).map(|a| base(a)),
++            Some("run") => {
++                let tool = rest.iter().position(|a| a == "--tool").and_then(|p| rest.get(p + 1));
++                return Some(tool.map_or("claude".into(), |a| base(a)));
++            }
++            _ => {}
++        }
++    }
+     argv.get(i).map(|a| base(a))
+ }
+ 
+@@ -708,6 +721,11 @@ mod tests {
+         assert_eq!(super::program_of(&s(&["python3"])).as_deref(), Some("python3"));
+         assert_eq!(super::program_of(&s(&["sudo", "-i"])).as_deref(), Some("sudo"));
+         assert_eq!(super::program_of(&s(&["python3", "-c", "x"])).as_deref(), Some("python3"));
++        assert_eq!(super::program_of(&s(&["kit", "open", "claude", "--agent", "orderline"])).as_deref(), Some("claude"));
++        assert_eq!(super::program_of(&s(&["C:\\bin\\kit.cmd", "open", "codex"])).as_deref(), Some("codex"));
++        assert_eq!(super::program_of(&s(&["kit", "run", "dev"])).as_deref(), Some("claude"));
++        assert_eq!(super::program_of(&s(&["kit", "run", "dev", "--tool", "omp"])).as_deref(), Some("omp"));
++        assert_eq!(super::program_of(&s(&["kit", "sync"])).as_deref(), Some("kit"));
+         // status: whether the program printed an OSC 7501 status; it never makes an agent (any shown text can carry one)
+         for (argv, status, ok) in [
+             (vec!["claude"], false, true),

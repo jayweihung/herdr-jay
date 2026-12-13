@@ -6521,6 +6521,8 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   assert.equal(wh.part.taskOpen, null, "首頁 pressed: the overview");
   // 回到 #N from a cell shown from 首頁's card: 首頁 asks for that card again (it dropped it when its tab was left)
   H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] };
+  // (asked for in a later ms than the last one above: a fast machine runs all of this in one, and the same at is the same ask)
+  await new Promise((r) => setTimeout(r, 2));
   H.store["kit.task.jump"] = { to: "t2", host: null, id: 240, tab: "th", at: Date.now() }; H.runs = [];
   M.tasks.backToCard();
   assert.equal(H.store["kit.office.open"].id, 240); assert.ok(H.store["kit.office.open"].at > 0); assert.deepEqual(H.runs, [["tab.select", { id: "th" }]]);

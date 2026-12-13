@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 17:43:18 +0800
+Subject: [PATCH 64/64] test: closing a working agent: the window has a layout
+ document, only dialogs count; docs/commands.md regenerated
+
+Task: 386
+---
+ docs/commands.md | 8 +++++---
+ src/window.rs    | 4 +++-
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/docs/commands.md b/docs/commands.md
+index b5b0f3a..aa0a9b5 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -77,7 +77,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
+ 
+ ## `tab.close`
+ 
+-Close a tab and end its terminals.
++Close a tab and end its terminals (asks first when an agent in it is working, unless confirmed).
+ 
+ | Argument | Required |
+ |---|---|
+@@ -118,11 +118,12 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
+ 
+ ## `pane.close`
+ 
+-Close a pane and end its terminal.
++Close a pane and end its terminal (asks first when its agent is working, unless confirmed).
+ 
+ | Argument | Required |
+ |---|---|
+ | `pane` | no |
++| `confirmed` | no |
+ 
+ ## `terminal.open`
+ 
+@@ -181,11 +182,12 @@ Show a terminal with its own icon in the lists, in place of its program's: an .s
+ 
+ ## `terminal.kill`
+ 
+-End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules.
++End a terminal and its sub-agents (asks first when one is working, unless confirmed). Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules.
+ 
+ | Argument | Required |
+ |---|---|
+ | `terminal` | yes |
++| `confirmed` | no |
+ 
+ ## `space.select`
+ 
+diff --git a/src/window.rs b/src/window.rs
+index 9c0007e..a885f94 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -8494,13 +8494,15 @@ export default class Probe extends View {
+         }));
+         cx.update(|window, cx| view.update(cx, |this, cx| {
+             this.model.add_space("sp1", "", "/tmp", crate::model::Tab::new("tb1", "", "p1", "t1"));
++            this.documents.entry(String::new()).or_default().available = true;
+             this.model.add_tab("sp1", crate::model::Tab::new("tb2", "", "p2", "t2"));
+             this.sync(window, cx);
+             for t in ["t1", "t2"] {
+                 this.live.insert(t.into(), json!({ "address": t }));
+                 this.model.agents.insert(t.into(), crate::model::Agent { word: Some("working".into()), ..Default::default() });
+             }
+-            let asked = |this: &super::AppWindow| this.overlays.len();
++            // (a command that fails opens a toast: only the dialogs count)
++            let asked = |this: &super::AppWindow| this.overlays.iter().filter(|o| matches!(o.kind, super::OverlayKind::Dialog)).count();
+             for (n, (name, args)) in [("pane.close", json!({"pane": "p1"})), ("tab.close", json!({"id": "tb1"})), ("terminal.kill", json!({"terminal": "t1"}))].into_iter().enumerate() {
+                 this.run(name, args, window, cx);
+                 assert_eq!(asked(this), n + 1, "{name}");

@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 17:02:00 +0800
+Subject: [PATCH 62/64] window: closing a tab, pane or terminal whose agent is
+ working asks first
+
+Task: 386
+---
+ api/herdr.d.ts      |  4 +--
+ defaults/AGENTS.md  |  7 +++--
+ defaults/herdr.d.ts |  4 +--
+ src/commands.rs     |  6 ++--
+ src/window.rs       | 69 ++++++++++++++++++++++++++++++++++++++++++++-
+ 5 files changed, 79 insertions(+), 11 deletions(-)
+
+diff --git a/api/herdr.d.ts b/api/herdr.d.ts
+index dde4a9b..dd6f279 100644
+--- a/api/herdr.d.ts
++++ b/api/herdr.d.ts
+@@ -69,11 +69,11 @@ export function playSound(sound: string): null;
+  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
+  * space, selected tab and keyboard focus; background tabs are appended in creation order.
+  * With no space shown, a new space is shown even with focus: false.
+- * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?}, pane.zoom {pane?}, pane.rename {pane?, name},
++ * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?, confirmed?}, pane.zoom {pane?}, pane.rename {pane?, name},
+  *   pane.resize {direction, pane?, px?},
+  *   pane.focus {pane | terminal}, pane.go {direction}, pane.swap {pane?, direction | target}.
+  *   Pane menus get target { pane, terminal }.
+- * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down"}, terminal.kill {terminal},
++ * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down"}, terminal.kill {terminal, confirmed?},
+  *   terminal.keep {terminal, place?} (a running one without a pane, e.g. a sub-agent, gets one),
+  *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
+  *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 667e13e..1156d2b 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -815,7 +815,8 @@ The main ones:
+   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
+   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
+   in beside it like any tab), `tab.close {id?, confirmed?}` (closing the last tab
+-  closes its space and asks first unless confirmed),
++  closes its space and asks first unless confirmed; a person's click or key that
++  closes a tab, pane or terminal whose agent is working asks first too),
+   `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
+   `tab.select {index | id}`, `tab.next`, `tab.prev`,
+   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
+@@ -825,7 +826,7 @@ The main ones:
+   space shown, the new space is shown), for work the person looks at later;
+   such tabs go last in their space, in the order made. `focus` is a boolean.
+ - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?}` (a new
+-  terminal, or a mod pane), `pane.close {pane?}`,
++  terminal, or a mod pane), `pane.close {pane?, confirmed?}`,
+   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
+   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
+   again; `panes()[i].name`, kept with its tab), `pane.resize {direction, pane?, px?}` (moves
+@@ -854,7 +855,7 @@ The main ones:
+   children with a pane or `herdr.space` label.
+ - Terminals: `terminal.open {argv?, folder?, place?, name?}` (`folder` sets the
+   starting directory for tabs and right/down splits, with or without `argv`),
+-  `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
++  `terminal.kill {terminal, confirmed?}` (ends the sub-agent tree, stopping at children with a
+   pane or `herdr.space` label; core still applies parent-lifetime rules),
+   `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,
+   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index dde4a9b..dd6f279 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -69,11 +69,11 @@ export function playSound(sound: string): null;
+  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
+  * space, selected tab and keyboard focus; background tabs are appended in creation order.
+  * With no space shown, a new space is shown even with focus: false.
+- * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?}, pane.zoom {pane?}, pane.rename {pane?, name},
++ * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?, confirmed?}, pane.zoom {pane?}, pane.rename {pane?, name},
+  *   pane.resize {direction, pane?, px?},
+  *   pane.focus {pane | terminal}, pane.go {direction}, pane.swap {pane?, direction | target}.
+  *   Pane menus get target { pane, terminal }.
+- * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down"}, terminal.kill {terminal},
++ * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down"}, terminal.kill {terminal, confirmed?},
+  *   terminal.keep {terminal, place?} (a running one without a pane, e.g. a sub-agent, gets one),
+  *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
+  *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
+diff --git a/src/commands.rs b/src/commands.rs
+index 1153638..d953724 100644
+--- a/src/commands.rs
++++ b/src/commands.rs
+@@ -36,18 +36,18 @@ pub const COMMANDS: &[Command] = &[
+     cmd("space.move", &[req("id"), req("index")], "Move a space to a position (1 = first)."),
+     cmd("tab.new", &[opt("name"), opt("space"), opt("folder"), opt("argv"), opt("task"), opt("shell"), opt("mod"), opt("props"), opt("focus"), opt("icon")],
+         "Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task) in your shell that stays after it (shell: false runs argv by itself, and the tab closes when it exits), and its own icon (icon: an .svg or .png under the app's folder, as terminal.icon); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new)."),
+-    cmd("tab.close", &[opt("id"), opt("confirmed")], "Close a tab and end its terminals."),
++    cmd("tab.close", &[opt("id"), opt("confirmed")], "Close a tab and end its terminals (asks first when an agent in it is working, unless confirmed)."),
+     cmd("tab.rename", &[opt("id"), opt("name")], "Rename a tab (asks the person when no name; an empty name: called by its number again)."),
+     cmd("tab.move", &[opt("id"), opt("index"), opt("by")], "Move a tab (the active one if no id) to a position in its space (1 = first), or `by` places left (-) or right (+), wrapping."),
+     cmd("pane.split", &[req("direction"), opt("pane"), opt("argv"), opt("mod"), opt("props"), opt("share")], "Split a pane (default: the focused one) \"right\" or \"down\" with a new terminal, or with a mod (`mod`, its `props`; `share`: its part of the room, 0.1-0.9, default half) beside it."),
+-    cmd("pane.close", &[opt("pane")], "Close a pane and end its terminal."),
++    cmd("pane.close", &[opt("pane"), opt("confirmed")], "Close a pane and end its terminal (asks first when its agent is working, unless confirmed)."),
+     cmd("terminal.open", &[opt("argv"), opt("folder"), opt("place"), opt("name")], "Start a terminal: as a new tab (place \"tab\", default), or \"right\"/\"down\" of the focused pane."),
+     cmd("terminal.keep", &[req("terminal"), opt("place")], "Give a running terminal without a pane (a sub-agent) a pane: a new tab, or \"right\"/\"down\"."),
+     cmd("terminal.park", &[req("terminal")], "Take a terminal's pane away and disable core keep; it keeps running (a sub-agent shows under its parent again)."),
+     cmd("terminal.right_click", &[req("to"), opt("terminal")], "Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (Herdr's, the default). Shift+right-click is always the menu."),
+     cmd("terminal.pin", &[req("terminal"), req("pinned")], "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every Herdr client shows them, and end with it."),
+     cmd("terminal.icon", &[req("terminal"), req("icon")], "Show a terminal with its own icon in the lists, in place of its program's: an .svg or .png under the app's folder (e.g. one a mod wrote under data/), an empty icon goes back to the program's. Kept with the terminal (label herdr.icon), so every Herdr client shows it, and ends with it."),
+-    cmd("terminal.kill", &[req("terminal")], "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules."),
++    cmd("terminal.kill", &[req("terminal"), opt("confirmed")], "End a terminal and its sub-agents (asks first when one is working, unless confirmed). Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules."),
+     // What you see.
+     cmd("space.select", &[opt("index"), opt("id")], "Show a space (by position or id)."),
+     cmd("space.next", &[], "Show the next space."),
+diff --git a/src/window.rs b/src/window.rs
+index 45095e5..64462fe 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3201,6 +3201,24 @@ impl AppWindow {
+         }
+     }
+ 
++    /// A person's close that would end an agent (or its sub-agent) in the middle of a turn: asked first, unless confirmed.
++    /// True: asked. A script's goes through as before.
++    #[allow(clippy::too_many_arguments)]
++    fn ask_working(&mut self, addresses: Vec<String>, command: &str, mut args: Value, given: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
++        if !person || given.get("confirmed").and_then(Value::as_bool) == Some(true) {
++            return false;
++        }
++        let working: Vec<String> = kill_targets(addresses, &self.model, &self.live, |_| true).into_iter()
++            .filter(|a| self.live.contains_key(a) && self.model.agents.get(a).is_some_and(|x| x.word.as_deref() == Some("working")))
++            .collect();
++        if working.is_empty() {
++            return false;
++        }
++        args["confirmed"] = json!(true);
++        self.confirm("還在做事，要關掉嗎？", &format!("{} 這一輪還沒做完，關掉就停在這裡。", working.join("、")), command, args, window, cx);
++        true
++    }
++
+     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
+     fn kill_tree(&mut self, address: &str, cx: &mut Context<Self>) {
+         let doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live, |_| true);
+@@ -3508,6 +3526,11 @@ impl AppWindow {
+                     args["confirmed"] = a.get("confirmed").cloned().unwrap_or(Value::Null);
+                     return self.dispatch("space.close", &args, person, window, cx);
+                 }
++                let panes = self.model.tab(&id).map(|c| c.root.panes()).unwrap_or_default();
++                let addrs: Vec<String> = panes.iter().filter_map(|p| self.model.address_of(p)).collect();
++                if self.ask_working(addrs, name, json!({ "id": id }), a, person, window, cx) {
++                    return;
++                }
+                 let (addrs, _) = self.model.remove_tab(&id);
+                 self.close_terminals(addrs, cx);
+             }
+@@ -3585,9 +3608,12 @@ impl AppWindow {
+                 }
+                 if c.root.panes().len() == 1 {
+                     let id = c.id.clone();
+-                    return self.dispatch("tab.close", &json!({ "id": id }), person, window, cx);
++                    return self.dispatch("tab.close", &json!({ "id": id, "confirmed": a.get("confirmed") }), person, window, cx);
+                 }
+                 let addr = self.model.address_of(&pane);
++                if self.ask_working(addr.iter().cloned().collect(), name, json!({ "pane": pane }), a, person, window, cx) {
++                    return;
++                }
+                 self.model.remove_pane(&pane);
+                 self.close_terminals(addr.into_iter().collect(), cx);
+             }
+@@ -3728,6 +3754,9 @@ impl AppWindow {
+                 if !self.live.contains_key(t) {
+                     return self.fail(format!("no running terminal {t:?}"));
+                 }
++                if self.ask_working(vec![t.to_owned()], name, json!({ "terminal": t }), a, person, window, cx) {
++                    return;
++                }
+                 self.kill_tree(t, cx);
+             }
+             "terminal.peek" => {
+@@ -8449,6 +8478,44 @@ export default class Probe extends View {
+         }));
+     }
+ 
++    #[test]
++    fn closing_a_working_agent_asks_first() {
++        in_own_process("close_working_asks");
++    }
++
++    #[gpui::test]
++    fn close_working_asks(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("close_working_asks") {
++            return;
++        }
++        let (view, cx) = open_window(cx, "unused", "", json!({
++            "id": "root", "type": "block", "content": { "tab": "active" }
++        }));
++        cx.update(|window, cx| view.update(cx, |this, cx| {
++            this.model.add_space("sp1", "", "/tmp", crate::model::Tab::new("tb1", "", "p1", "t1"));
++            this.model.add_tab("sp1", crate::model::Tab::new("tb2", "", "p2", "t2"));
++            this.sync(window, cx);
++            for t in ["t1", "t2"] {
++                this.live.insert(t.into(), json!({ "address": t }));
++                this.model.agents.insert(t.into(), crate::model::Agent { word: Some("working".into()), ..Default::default() });
++            }
++            let asked = |this: &super::AppWindow| this.overlays.len();
++            for (n, (name, args)) in [("pane.close", json!({"pane": "p1"})), ("tab.close", json!({"id": "tb1"})), ("terminal.kill", json!({"terminal": "t1"}))].into_iter().enumerate() {
++                this.run(name, args, window, cx);
++                assert_eq!(asked(this), n + 1, "{name}");
++                assert!(this.model.tab("tb1").is_some() && this.closing_terminals.is_empty(), "{name}: nothing closed yet");
++            }
++            this.run("tab.close", json!({"id": "tb1", "confirmed": true}), window, cx);
++            assert!(this.model.tab("tb1").is_none(), "confirmed");
++            this.model.add_tab("sp1", crate::model::Tab::new("tb3", "", "p3", "t3"));
++            this.model.agents.get_mut("t2").unwrap().word = Some("idle".into());
++            this.run("pane.close", json!({"pane": "p2"}), window, cx);
++            assert!(this.model.tab("tb2").is_none(), "between turns: not asked");
++            assert_eq!(asked(this), 3);
++        }));
++    }
++
+     #[test]
+     fn a_second_rename_press_closes_the_prompt() {
+         in_own_process("rename_prompt_opens_once");

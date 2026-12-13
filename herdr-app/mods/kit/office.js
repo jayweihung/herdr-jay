@@ -1,5 +1,5 @@
 // 辦公室 (kit api 1.31): Herdr's one screen. The sidebar's lists are the office's left column (role "office-nav": 等你, 任務,
-// 頻道, 角色; kit mod 1.119, #283: two pages); 等你, 任務, a channel and a role show in one Kit tab among the terminals' (role "office";
+// 頻道, 沒在頻道的格; kit mod 1.119, #283: two pages); 等你, 任務, a channel and a role show in one Kit tab among the terminals' (role "office";
 // the page it shows: tasks.js PAGE, openPage; kit mod 1.111),
 // the task card opens on the right. A layout from before (Herdr's lists, an older kit's 格子｜辦公室 switch) is turned
 // once when the mod loads (oneScreen). Keys (keys.json) reach every shown kit copy; the Agents button's acts (main.js):
@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, props, shared, setShared, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, layout, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, readShared, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once } from "./common.js";
+import { AGENTS_MSG, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once } from "./common.js";
 import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
@@ -16,7 +16,6 @@ import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
-import { botIcon, pickBot } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
@@ -409,15 +408,10 @@ async function readRoles() {
   const due = [...by].filter(([m, tabs]) => { const r = ROLES_READ.get(m), key = tabs.sort().join(); if (r?.key === key && Date.now() - r.at < 600000) return false; ROLES_READ.set(m, { key, at: Date.now() }); return true; });
   return (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean);
 }
-// an agent's page in the Agents panel (its rules, skills, MCP, plugins); null: the list, to pick one from
-function openAgentDef(name) {
-  localSet("kit.agents.open", name ?? ""); setShared(AGENTS_SHOW, { name, at: Date.now() });
-  const n = find(layout(), NODES.agents);
-  if (!n || n.hidden) run("layout.toggle", { id: NODES.agents });
-}
 
 // the left column, as a chat app's: the office's name, 等你 and 任務, then 頻道 with each one's cells under it (kit mod
-// 1.127, #385), and 角色: the Agents panel's agents with the cells opened from each (was by machine); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
+// 1.127, #385), and 沒在頻道的格: the cells under no channel, flat (kit mod 1.130: 角色 grouped them all again, the
+// channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
 export class OfficeNav {
   init(_p, cx) { this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx)); }
   roles(cx) { cx.spawn(async (cx) => { if (await readRoles()) cx.notify(); }); }
@@ -469,17 +463,11 @@ export class OfficeNav {
         busy ? liveMark(t, "working", 10) : null));
       for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
     }
-    if (!D.ags.length) return root;
-    root.child(fold("role", "角色"));
-    if (folded.role) return root;
-    // the Agents panel's agents that have a cell open, by name; the cells opened without one last
-    const roles = new Map(), defs = readShared(AGENTS_DATA)?.agents ?? [];
-    for (const a of D.ags) { const r = roleOf(a.address); roles.set(r, [...(roles.get(r) ?? []), a]); }
-    for (const [r, list] of [...roles].sort(([a], [b]) => (a === null) - (b === null) || String(a).localeCompare(String(b)))) {
-      const bot = r && (defs.find((x) => x.name === r)?.bot ?? pickBot(r));
-      root.child(row(`kit-office-nav-agent-${r ?? ""}`, r ?? "還沒有角色", r ? botIcon(t, bot, S.icon) : glyph("·"), false, () => openAgentDef(r)));
-      for (const a of list) root.child(under(cell(`kit-office-nav-role-${a.address}`, a, at.has(a.address) ? tailOf(at.get(a.address).join(" · ")) : null)));
-    }
+    // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
+    const loose = D.ags.filter((a) => !at.has(a.address));
+    if (!loose.length) return root;
+    root.child(fold("loose", "沒在頻道的格"));
+    if (!folded.loose) for (const a of loose) root.child(cell(`kit-office-nav-loose-${a.address}`, a, null, true));
     return root;
   }
 }

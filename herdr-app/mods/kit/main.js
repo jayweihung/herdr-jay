@@ -15,7 +15,7 @@
 //   relaunch-ask     the window that asks once per kit change whether to close and resume agents         relaunch.js
 //   office-say       ⌘K's dialog: one line handed to the supervisor (kit office say)                        office.js
 //   office           a page of 辦公室 in its own tab (props.page: home, tasks, channel, role); the task card on the right  office.js
-//   office-nav       辦公室's left column (in place of the sidebar's lists): 首頁, 任務, 頻道, 角色           office.js
+//   office-nav       辦公室's left column (in place of the sidebar's lists): 首頁, 任務, 頻道, 沒在頻道的格    office.js
 //   guide            帶我走: the questions waiting for you, one at a time as a big card, in a dialog            office.js
 //   shot             a card's screenshot as big as a dialog (its thumbnail clicked)                         tasks.js
 //   office-toggle    an older kit's 格子｜辦公室 switch: draws nothing (the layout drops it when the mod loads)  office.js

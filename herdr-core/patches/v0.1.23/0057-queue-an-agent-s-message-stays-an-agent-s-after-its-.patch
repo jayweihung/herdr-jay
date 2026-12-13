@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 19:32:31 +0800
+Subject: [PATCH 57/57] queue: an agent's message stays an agent's after its
+ terminal closes
+
+A message held while root is in front was taken for an agent's by looking at its
+sender when it goes in. Sender closed, or restarted and not reported yet: it counted
+as a person's and went into root's terminal. Queued now keeps who sent it.
+
+Task: 394
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs        |  2 ++
+ crates/herdr-core/src/foreground.rs |  5 +++++
+ crates/herdr-core/src/queue.rs      | 30 ++++++++++++++++++++++++-----
+ crates/herdr-core/src/terminals.rs  |  3 +++
+ schema/hc.openrpc.json              |  4 ++++
+ 5 files changed, 39 insertions(+), 5 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index cc163f2..11e3881 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -607,6 +607,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         false => crate::queue::tier(&core.lock(), p.caller.as_deref(), id, &p.text, p.now, p.digest),
+     };
+     let from = p.caller.clone().filter(|c| !c.contains("ppid:"));
++    let agent = crate::queue::from_agent(&core.lock(), p.caller.as_deref(), id);
+     let told_parent = || {
+         let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) else { return };
+         let mut st = core.lock();
+@@ -631,6 +632,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             expires_ms,
+             tier,
+             from: from.clone(),
++            agent,
+             answered: false,
+         };
+         core.queue_send(id, entry);
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index c00ca98..2b20480 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -265,6 +265,11 @@ impl Core {
+     /// caller, attach, restart or ptrace this core; upgrade by moving root's terminals into a core of their own.
+     pub(crate) async fn refuse_root(&self, id: u32, caller: Option<&str>) -> Result<(), crate::rpc::RpcError> {
+         let agent = crate::queue::from_agent(&self.lock(), caller, id);
++        self.refuse_root_from(id, agent).await
++    }
++
++    /// `refuse_root`, whether an agent sends known already (what waited in the queue).
++    pub(crate) async fn refuse_root_from(&self, id: u32, agent: bool) -> Result<(), crate::rpc::RpcError> {
+         let pgid = if agent { self.foreground(id).await } else { -1 };
+         if pgid <= 0 || !root_guarded(server_euid(), agent, &group_euids(pgid)) {
+             return Ok(());
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 607cdda..9eecac6 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -46,6 +46,11 @@ pub(crate) fn from_agent(st: &State, caller: Option<&str>, to: u32) -> bool {
+     })
+ }
+ 
++/// Whether an agent sent `q`: known when it was queued, or (queued before `agent` was kept) its terminal says so now.
++fn by_agent(st: &State, q: &Queued, to: u32) -> bool {
++    q.agent || from_agent(st, q.from.as_deref(), to)
++}
++
+ /// Whether `text`'s tag names a task in `to`'s `task` label (`task=305,306`, set by kit when it takes a card): it
+ /// is about the work at hand. The one place core reads a label's meaning; elsewhere labels are opaque.
+ fn on_its_task(st: &State, to: u32, text: &str) -> bool {
+@@ -132,10 +137,9 @@ impl Core {
+                 let agent = {
+                     let st = self.lock();
+                     let queued = st.reg.terminals.get(&id).map(|t| t.queued.as_slice()).unwrap_or_default();
+-                    let mut from = queued.iter().filter(|q| keys.contains(&q.key)).map(|q| q.from.as_deref());
+-                    from.find(|f| from_agent(&st, *f, id)).flatten().map(String::from)
++                    queued.iter().any(|q| keys.contains(&q.key) && by_agent(&st, q, id))
+                 };
+-                if self.refuse_root(id, agent.as_deref()).await.is_err() {
++                if self.refuse_root_from(id, agent).await.is_err() {
+                     if root.insert(id) {
+                         due.extend(self.due(&root).into_iter().filter(|d| d.0 == id));
+                     }
+@@ -169,7 +173,7 @@ impl Core {
+             .iter()
+             .filter_map(|id| {
+                 let queued = &st.reg.terminals.get(id)?.queued;
+-                let agents = queued.iter().filter(|q| from_agent(&st, q.from.as_deref(), *id));
++                let agents = queued.iter().filter(|q| by_agent(&st, q, *id));
+                 Some((*id, agents.map(|q| q.key.clone()).collect()))
+             })
+             .collect();
+@@ -196,7 +200,7 @@ impl Core {
+                 Some(f) => {
+                     let text = format!("對方 agent 沒在跑，訊息先留著（{address} 沒收到，之後再送）：\n{}", q.text);
+                     let key = format!("stalled-{}-{}", q.at_ms, q.key);
+-                    (f, Queued { key, text, at_ms: now, tier: Some("stop".into()), from: None, ..q })
++                    (f, Queued { key, text, at_ms: now, tier: Some("stop".into()), from: None, agent: false, ..q })
+                 }
+                 None => (to, Queued { tier: None, ..q }),
+             };
+@@ -325,6 +329,7 @@ mod tests {
+             expires_ms: None,
+             tier: tier.map(String::from),
+             from: from.map(String::from),
++            agent: false,
+             answered: false,
+         }
+     }
+@@ -353,6 +358,21 @@ mod tests {
+         assert!(!holds(&st, to));
+     }
+ 
++    #[test]
++    fn an_agents_message_stays_an_agents_after_its_terminal_closed() {
++        let (mut st, from, to) = state(Some("working"));
++        let mut q = entry("a", "first", NOW, Some("stop"), Some(&address(from)));
++        assert!(by_agent(&st, &q, to), "queued before `agent` was kept: its terminal says so");
++        q.agent = from_agent(&st, q.from.as_deref(), to);
++        set(&mut st, from, None); // restarted: not reported again yet
++        assert!(!from_agent(&st, q.from.as_deref(), to));
++        assert!(by_agent(&st, &q, to), "still held while root is in front");
++        st.reg.terminals.remove(&from);
++        assert!(by_agent(&st, &q, to));
++        let person = entry("b", "hi", NOW, None, None);
++        assert!(!by_agent(&st, &person, to), "a person's or a script's goes in");
++    }
++
+     #[test]
+     fn now_goes_in_at_once() {
+         let (st, from, to) = state(Some("working"));
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 313346b..7315eb3 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -192,6 +192,9 @@ pub struct Queued {
+     /// Who sent it (`t3`, `box/t3`; none from outside a terminal): `digest` ones from one sender fold together.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub from: Option<String>,
++    /// An agent sent it, as known when it was queued: its terminal may be gone, or not report again yet, by the time it goes in.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub agent: bool,
+     /// Its `[#channel #N]` tag names a task already answered on the card (`hc unqueue --answered N`): it goes in
+     /// headed （任務上已回）.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 4e207d0..297ccda 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1010,6 +1010,10 @@
+       "Queued": {
+         "description": "A send waiting for the program to stop working, then the turn it started.",
+         "properties": {
++          "agent": {
++            "description": "An agent sent it, as known when it was queued: its terminal may be gone, or not report again yet, by the time it goes in.",
++            "type": "boolean"
++          },
+           "answered": {
+             "description": "Its `[#channel #N]` tag names a task already answered on the card (`hc unqueue --answered N`): it goes in\nheaded （任務上已回）.",
+             "type": "boolean"

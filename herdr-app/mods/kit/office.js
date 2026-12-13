@@ -1238,7 +1238,7 @@ export class Office extends Agents {
         // kit mod 1.115: a web address is this step's own button, 打開 (the browser, outside Herdr: the dialog stays); kit's
         // check finds it done by itself. A page (a path) is 看說明頁 as everywhere (pressed in a window, the window goes)
         .when(Boolean(s.open?.url), (el) => el.child(h_flex().gap(8).items_center()
-          .child(btn(t, S.small, `kit-office-step-open-${key}-${i}`, "打開", { small: true, kind: "primary", on: (cx) => { openPageTab(s.open, p.host ?? null, {}); STEP_OPENED.add(`${key}-${i}`); cx.notify(); } }))
+          .child(btn(t, S.small, `kit-office-step-open-${key}-${i}`, "打開", { small: true, kind: "primary", on: (cx) => { openPageTab(s.open, p.host ?? null, {}); STEP_OPENED.add(`${key}-${i}`); recheck(p); cx.notify(); } }))
           .child(div().text_size(S.small).text_color(t.muted).child("在瀏覽器開"))))
         .when(Boolean(s.open?.url) && Boolean(p.check) && STEP_OPENED.has(`${key}-${i}`), (el) => el.child(div().text_size(S.small).text_color(t.muted).child("做好了 kit 會自己發現")))
         .when(Boolean(s.open) && !s.open?.url, (el) => el.child(pagesRow(t, S.small, `kit-office-step-open-${key}-${i}`, [s.open], p.host ?? null, {}))))));
@@ -1859,6 +1859,14 @@ export class Office extends Agents {
 // Order: the ones to sign first, the newest on top (kit mod 1.124, #390: he looks for the one just asked), then 擋住上線
 // (blocking), then the oldest. Opened from 找我的's 帶我走（N）, 首頁's 等你答 / 輪到你, and the toast.
 const STEP_OPENED = new Set();   // kit mod 1.115: a step's web address opened here (its 做好了 kit 會自己發現)
+// kit mod 1.138 (#433): after 打開, kit checks it every 5 s for 5 minutes (kit pending recheck), not at its next patrol;
+// one at a time a question. An older kit says no: its patrol still finds it
+const RECHECKING = new Set();
+function recheck(p) {
+  if (!p.check || RECHECKING.has(askKey(p))) return;
+  RECHECKING.add(askKey(p));
+  kit(["pending", "recheck", p.id, "--for", "300"], 330000, p.host ?? null).catch(() => {}).finally(() => RECHECKING.delete(askKey(p)));
+}
 export const GUIDE_AT = "kit.guide.at";   // { key }: the question 帶我走 showed last: opened again, it goes on there (kit mod 1.115)
 export const GUIDE = "kit.guide.go";   // { key, f, at }: the question to show (askKey; null: the first), f: the list 看清單 opens
 const guided = { id: null, live: 0 };   // the open dialog's overlay id (module code is shared by copies): one at a time; live: its last step (one closed without close() doesn't block the next)

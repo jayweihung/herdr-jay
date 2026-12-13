@@ -528,9 +528,14 @@ export function dayText(at, now = Date.now()) {
 // a line's time: 剛剛, N 分鐘前 within the hour, else its clock (23:41); its day is on the day's line
 export function talkTime(at, now = Date.now()) {
   if (at == null) return "";
-  if (now - at < 3600000) return agoText(at, now);
-  const d = new Date(at), p = (x) => String(x).padStart(2, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return now - at < 3600000 ? agoText(at, now) : clockText(at);
+}
+export const clockText = (at) => { const d = new Date(at), p = (x) => String(x).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
+// kit mod 1.130 (#295 行動 10): a line's replies folded under it in the phone's words (herdr-mobile web/kit.js): ↳ N 則回覆 ·
+// who (the first 3, each once) · 最後 HH:MM
+export function repliesLine(replies, nameOf) {
+  const last = replies.at(-1)?.at;
+  return `↳ ${replies.length} 則回覆 · ${[...new Set(replies.map(nameOf))].slice(0, 3).join("、")}${last != null ? ` · 最後 ${clockText(last)}` : ""}`;
 }
 // the last line you saw on each channel ({ channel: id }), this screen's (localStorage): where 以下是新訊息 goes
 const SEEN = "kit.office.seen";
@@ -1607,7 +1612,15 @@ export class Office extends Agents {
               .child(div().flex_none().text_size(S.small).text_color(t.dim).child(talkTime(latest.at, D.now))))
             .child(div().truncate().text_size(S.small).text_color(t.muted).child(`${who(latest).name}：${latest.text.replace(/^\[[^\]]*\]\s*/, "").split("\n")[0]}`))));
         if (!task && open.has(id)) { add(div().pl(44).child(row(q, false))); answers(it.replies); }
-      } else { add(row(it.m, it.same)); answers(it.replies); }
+      } else {
+        // kit mod 1.130 (#295 行動 10): its replies folded under it, as on the phone; a click shows them
+        add(row(it.m, it.same));
+        const rid = `kit-office-replies-${it.m.id}`;
+        if (it.replies.length && !open.has(rid)) add(div().id(rid).pl(pad).pr(S.pad).py(2).flex_none().truncate().text_size(S.small).text_color(t.muted).cursor_pointer()
+          .hover((st) => st.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { flip(rid); cx.notify(); })
+          .child(repliesLine(it.replies, (r) => who(r).name)));
+        else answers(it.replies);
+      }
     }
     const typing = this.typing(t, S, D, v.ch);
     if (typing) add(typing);

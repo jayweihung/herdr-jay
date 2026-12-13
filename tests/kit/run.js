@@ -3055,6 +3055,15 @@ test("頻道 talk (kit api 1.44): the lead in the page's head, the box asks ther
   assert.ok(!H.ids.includes("kit-office-ch-tasks") && H.ids.indexOf("kit-office-chan-talk") < H.ids.indexOf("kit-office-chan-side"), "kit mod 1.120: wide, the tasks on the right (no 任務 N button)");
   assert.doesNotMatch(out, /正在做…/, "nobody at work: no line");
   H.agents[0].status = "working"; assert.match(render(w), /ci 正在做…/, "under the talk, as 正在輸入: who is at work now (kit mod 1.48)"); H.agents[0].status = "idle";
+  // kit mod 1.130 (#295 行動 10): the answers folded under their question in the phone's words; a click shows them
+  { const { repliesLine, clockText } = M.office, hm = (ms) => clockText(Math.floor(ms / 1000) * 1000);
+    assert.match(out, new RegExp(`CI 為什麼紅？\n↳ 1 則回覆 · ci · 最後 ${hm(now - 20 * MIN)}\n`)); assert.match(out, new RegExp(`↳ 1 則回覆 · ci · 最後 ${hm(now - 4 * MIN)}\n`));
+    assert.doesNotMatch(out, /flaky test|我看一下/, "folded: not shown");
+    const at = new Date(2026, 11, 13, 9, 5).getTime(), rs = ["a", "b", "a", "c", "d"].map((who, i) => ({ who, at: at + i * MIN }));
+    assert.equal(repliesLine(rs, (r) => r.who), "↳ 5 則回覆 · a、b、c · 最後 09:09", "who: the first 3, each once; the last one's clock");
+    assert.equal(repliesLine([{ who: "你", at: null }], (r) => r.who), "↳ 1 則回覆 · 你", "no time: no 最後");
+    H.clicks["kit-office-replies-1"]({}, cx); H.clicks["kit-office-replies-3"]({}, cx); out = render(w);
+    assert.ok(!H.ids.includes("kit-office-replies-1"), "opened: the answers in its place, as on the phone"); }
   assert.ok(out.indexOf("CI 為什麼紅？") < out.indexOf("flaky test") && out.indexOf("flaky test") < out.indexOf("那 Windows 呢？"), "each answer under its question");
   assert.match(out, /jay\n[^\n]+\nCI 為什麼紅？\n/); assert.doesNotMatch(out, /CI 為什麼紅？\n等 ci 回/, "answered");
   // (the text is made before its row here, so its strings come first)

@@ -788,9 +788,9 @@ local function cx_item(item, started)
   return { timestamp = iso(os.time()), type = "event_msg", payload = { type = "item_completed", item = item,
     started_at_ms = started or (os.time() - 2) * 1000, completed_at_ms = os.time() * 1000 } }
 end
-local function cx_exec(id, script, cwd, parsed)
+local function cx_exec(id, script, cwd, parsed, started)
   return cx_item({ type = "CommandExecution", id = id, command = { "/bin/zsh", "-lc", script }, cwd = "file://" .. cwd:gsub(" ", "%%20"),
-    parsed_cmd = parsed or { { type = "unknown", cmd = script } }, status = "completed", exit_code = 0 })
+    parsed_cmd = parsed or { { type = "unknown", cmd = script } }, status = "completed", exit_code = 0 }, started)
 end
 
 test("snap ids", function()
@@ -864,8 +864,9 @@ test("codex log", function()
   write(o, "one\n")
   write(HOME .. "/.cache/nvim-jay/snap/exec-9f-01/" .. vim.fn.sha256(o), "one\n")
   vim.uv.sleep(1100) -- the command starts after the patch's second
+  local t1 = os.time() -- when the command started: before it wrote, not when the log line came (a busy CI: seconds later)
   write(o, "one\ntwo\n")
-  append(log, { cx_exec("exec-9f-01", "echo two >> " .. o, work) })
+  append(log, { cx_exec("exec-9f-01", "echo two >> " .. o, work, nil, t1 * 1000) })
   it = T.scan_other(s)
   check("codex: a shell command: the file it named, the hook's copy (exec-<uuid>) as the base", it and it.path == o
     and vim.deep_equal(it.before, { "one" }), it)

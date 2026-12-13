@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 11:59:15 +0800
+Subject: [PATCH 58/61] sidebar: a kept terminal that ended goes from its pane,
+ shown or not
+
+A pane not on screen is closed by reconcile's lookup of terminals the
+listing no longer has. A kept terminal stays listed after its program
+exits (state finished), so it was never looked up and its pane stayed in
+the sidebar with its last title. Finished counts as gone for that lookup;
+checked_closed still closes only on exited or killed.
+
+Task: 374
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/window.rs | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index b1bc8e0..75a4bca 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2662,7 +2662,7 @@ impl AppWindow {
+             return false;
+         }
+         let missing = self.model.tabs().flat_map(|c| c.root.terminals()).chain(self.chrome.terminals())
+-            .filter_map(|n| n.terminal().filter(|a| !self.live.contains_key(*a) && !self.just_born(a)).map(|a| (n.id.clone(), a.to_owned())))
++            .filter_map(|n| n.terminal().filter(|a| gone(self.live.get(*a)) && !self.just_born(a)).map(|a| (n.id.clone(), a.to_owned())))
+             .collect::<Vec<_>>();
+         if !missing.is_empty() && !self.checking_closed {
+             self.check_closed(missing, window, cx);
+@@ -6535,6 +6535,12 @@ fn changed_asset_paths(home: &std::path::Path, changed: &[std::path::PathBuf]) -
+     paths.into_iter().collect()
+ }
+ 
++/// A pane's terminal to look up for closing: not listed, or listed as finished (a
++/// kept terminal stays listed after its program ends; `checked_closed` decides).
++fn gone(record: Option<&Value>) -> bool {
++    record.is_none_or(|r| r["state"] == "finished")
++}
++
+ fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::update::CoreInfo) {
+     if core.error.as_ref().is_some_and(|error| dismissed.as_ref() != Some(error)) || (!core.updating && core.error.is_none()) {
+         *dismissed = None;
+@@ -8278,6 +8284,13 @@ export default class TestSettings extends Settings {
+         }));
+     }
+ 
++    #[test]
++    fn a_finished_kept_terminal_is_looked_up_for_closing() {
++        assert!(super::gone(None));
++        assert!(super::gone(Some(&json!({"state": "finished", "reason": "exited"}))));
++        assert!(!super::gone(Some(&json!({"state": "live"}))));
++    }
++
+     #[test]
+     fn a_new_vm_loads_the_open_popup_again() {
+         in_own_process("new_vm_keeps_popup");

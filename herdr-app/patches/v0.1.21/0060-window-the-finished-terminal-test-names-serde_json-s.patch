@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 12:19:33 +0800
+Subject: [PATCH 60/61] window: the finished-terminal test names serde_json's
+ json! (the test module doesn't import it)
+
+Task: 374
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/window.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index c75979d..0f273cc 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -8288,8 +8288,8 @@ export default class TestSettings extends Settings {
+     #[test]
+     fn a_finished_kept_terminal_is_looked_up_for_closing() {
+         assert!(super::gone(None));
+-        assert!(super::gone(Some(&json!({"state": "finished", "reason": "exited"}))));
+-        assert!(!super::gone(Some(&json!({"state": "live"}))));
++        assert!(super::gone(Some(&serde_json::json!({"state": "finished", "reason": "exited"}))));
++        assert!(!super::gone(Some(&serde_json::json!({"state": "live"}))));
+     }
+ 
+     #[test]

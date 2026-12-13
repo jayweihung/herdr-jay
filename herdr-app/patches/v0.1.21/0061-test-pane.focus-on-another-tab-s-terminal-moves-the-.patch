@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 12:50:34 +0800
+Subject: [PATCH 61/61] test: pane.focus on another tab's terminal moves the
+ agents' focused to it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+#376 (a role row in kit's 辦公室 stayed lit on the agent focused before):
+a mod reading agents() sees the focused agent change after pane.focus
+switches tabs, so the App's side is right. The cause was in the kit mod
+(a draw stopped past its time kept its memo of Herdr's lists; kit mod
+1.122 in herdr-jay).
+
+Task: 376
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/window.rs | 42 ++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/src/window.rs b/src/window.rs
+index 0f273cc..45095e5 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -8329,6 +8329,48 @@ export default class TestSettings extends Settings {
+         assert_eq!(view.update(cx, |this, _| this.copies.values().filter(|c| c.root.is_some()).count()), 2, "the block and the popup");
+     }
+ 
++    #[test]
++    fn focusing_another_tabs_terminal_moves_the_agents_focus() {
++        in_own_process("focus_moves_agents");
++    }
++
++    /// #376: a mod's row calls `pane.focus` on an agent in another tab of the
++    /// same space; the agents mods read say that one is focused now.
++    #[gpui::test]
++    fn focus_moves_agents(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("focus_moves_agents") {
++            return;
++        }
++        let probe = r#"
++import { View } from "gpui-kit";
++import { agents, setShared } from "herdr";
++export default class Probe extends View {
++  render() { setShared("probe.focused", agents().filter(a => a.focused).map(a => a.address)); return null; }
++}
++"#;
++        let (view, cx) = open_window(cx, "probe", probe, json!({
++            "id": "root", "type": "row", "children": [
++                { "id": "nav", "type": "block", "content": { "mod": "probe" } },
++                { "id": "main", "type": "block", "content": { "tab": "active" } }
++            ]
++        }));
++        cx.update(|window, cx| view.update(cx, |this, cx| {
++            this.model.add_space("sp1", "", "/tmp", crate::model::Tab::new("tb1", "", "p1", "t1"));
++            this.model.add_tab_unselected("sp1", crate::model::Tab::new("tb2", "", "p2", "t2"));
++            for a in ["t1", "t2"] {
++                this.model.set_word(a, Some("idle".into()), None, false);
++            }
++            this.sync(window, cx);
++        }));
++        cx.run_until_parked();
++        assert_eq!(crate::mods::shared("probe.focused"), Some(json!(["t1"])));
++        cx.update(|window, cx| view.update(cx, |this, cx| this.run("pane.focus", json!({ "terminal": "t2" }), window, cx)));
++        cx.run_until_parked();
++        assert_eq!(view.update(cx, |this, _| this.model.focused_pane()), Some("p2".into()), "the tab switched");
++        assert_eq!(crate::mods::shared("probe.focused"), Some(json!(["t2"])), "and the agents say so");
++    }
++
+     #[test]
+     fn showing_the_tab_again_gives_its_pane_the_keyboard() {
+         in_own_process("tab_shown_again");

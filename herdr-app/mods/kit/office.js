@@ -443,9 +443,10 @@ export class OfficeNav {
     const tailOf = (text) => div().flex_none().max_w(130).truncate().font_family(mono()).text_size(S.meta).text_color(t.muted).child(text);
     // a cell: a round face with its status dot (a chat app's presence), its name, its address after it, grey and mono: the
     // name truncates first. The same cell under two channels is two rows (id) going to the one terminal
-    const cell = (id, a, tail = null) => {
+    // byRole (#385): under a channel a cell is named by its role (the Agents panel's agent), its tab's name only without one
+    const cell = (id, a, tail = null, byRole = false) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
-      const name = D.names[a.address] ?? a.title, label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
+      const name = (byRole && roleOf(a.address)) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       const face = div().relative().size(S.icon).flex_none().child(avatar(t, S.icon, { program: a.program, name: label }))
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
@@ -466,7 +467,7 @@ export class OfficeNav {
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
       root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
-      for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x))));
+      for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
     }
     if (!D.ags.length) return root;
     root.child(fold("role", "角色"));

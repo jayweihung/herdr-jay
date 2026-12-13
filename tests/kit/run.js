@@ -7342,7 +7342,7 @@ test("kit mod 1.122 (#376): a draw Herdr stops past its time (no finally runs) l
   await nav.close(cx);
 });
 
-test("kit mod 1.127 (#385): the left column by channels: each one's cells, and 角色: the Agents panel's agents with the cells opened from each", async (M) => {
+test("kit mod 1.127, 1.128 (#385): the left column by channels: each one's cells, and 角色: the Agents panel's agents with the cells opened from each", async (M) => {
   fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
   H.answer = tabKit(H.answer, (on) => (on ? [{ tab: "t5", agent: "reviewer", live: true }] : [{ tab: "t1", agent: "boss", live: true }, { tab: "t2", agent: "boss", live: true }, { tab: "t3", agent: null, live: true }]));
   H.spaces = [{ id: "s1", name: "mac", active: true, tabs: ["boss", "herdr app", "root 以外"].map((name, i) => ({ id: `tb${i + 1}`, name, named: true, active: i === 1 })).concat([{ id: "tb4", name: "Claude Code" }]) },
@@ -7362,6 +7362,7 @@ test("kit mod 1.127 (#385): the left column by channels: each one's cells, and �
   const out = render(nav);
   assert.doesNotMatch(out, /02:00|主機|\nmac\n/, "no name: its address, not a line handed to it; not by machine");
   assert.match(out.split("角色\n")[1], /herdr · qt-app/, "角色: a cell's channels");
+  assert.match(out.split("角色\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
   assert.deepEqual(rows().slice(0, 2), ["fold-ch", "fold-role"]); H.clicks["kit-office-nav-fold-ch"]({}, cx);
   H.runs = []; render(nav); H.clicks["kit-office-nav-in-qt-app-srv/t5"]({}, cx);

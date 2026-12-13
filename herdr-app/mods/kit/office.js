@@ -1127,7 +1127,7 @@ export class Office extends Agents {
       .child(div().flex_1().min_w(0).text_size(S.small).text_color(t.foreground).child(`${p.in ? `到 ${p.in} ` : ""}打：${p.say}`))
       .child(btn(t, S.small, `kit-office-say-copy-${key}`, "複製", { small: true, kind: "outline", on: (cx) => copyOn(p.say)({}, cx) })));
     // #180: the page it points to (a design draft, a 說明頁), one press away
-    if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null)));
+    if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null, {})));
     if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`));
     const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
       : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
@@ -1157,10 +1157,10 @@ export class Office extends Agents {
         // kit mod 1.115: a web address is this step's own button, 打開 (the browser, outside Herdr: the dialog stays); kit's
         // check finds it done by itself. A page (a path) is 看說明頁 as everywhere (pressed in a window, the window goes)
         .when(Boolean(s.open?.url), (el) => el.child(h_flex().gap(8).items_center()
-          .child(btn(t, S.small, `kit-office-step-open-${key}-${i}`, "打開", { small: true, kind: "primary", on: (cx) => { openPageTab(s.open, p.host ?? null); STEP_OPENED.add(`${key}-${i}`); cx.notify(); } }))
+          .child(btn(t, S.small, `kit-office-step-open-${key}-${i}`, "打開", { small: true, kind: "primary", on: (cx) => { openPageTab(s.open, p.host ?? null, {}); STEP_OPENED.add(`${key}-${i}`); cx.notify(); } }))
           .child(div().text_size(S.small).text_color(t.muted).child("在瀏覽器開"))))
         .when(Boolean(s.open?.url) && Boolean(p.check) && STEP_OPENED.has(`${key}-${i}`), (el) => el.child(div().text_size(S.small).text_color(t.muted).child("做好了 kit 會自己發現")))
-        .when(Boolean(s.open) && !s.open?.url, (el) => el.child(pagesRow(t, S.small, `kit-office-step-open-${key}-${i}`, [s.open], p.host ?? null))))));
+        .when(Boolean(s.open) && !s.open?.url, (el) => el.child(pagesRow(t, S.small, `kit-office-step-open-${key}-${i}`, [s.open], p.host ?? null, {}))))));
     return box;
   }
   // kit's check after 做好了: 檢查中…（what it checks）; ✓ the check (when), green; ✗ why, red, and 再檢查一次 (做好了 again)
@@ -1676,7 +1676,7 @@ export class Office extends Agents {
         .child(cardView(t, z, x, shown, null, null, D.now,   // no box of its own: the bar at the bottom says on it (kit mod 1.103)
           { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk,
             // kit mod 1.119 (#295): a page opens beside this pane with ‹ 回到 任務 #N; 正在做 #M opens that one here
-            from: { pane: props()?.pane ?? null, id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null })));
+            from: { id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null })));
   }
 
   // 主管早報 (畫面 1-1's right): kit keeps no report the supervisor wrote yet, so this says what the counts above don't:

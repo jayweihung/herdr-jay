@@ -156,9 +156,16 @@ export function saidBy(thread, acts) {
 }
 // #180 (jay 21:5x: 有一個按鈕讓我看設計稿): a page a question or card points to, in an agent-page tab of its own on its
 // tab; one already open for that folder takes it (the new copy closes itself) and shows that tab
-// kit mod 1.119 (#295 從任務打開說明頁): from (the 辦公室 pane and its open task: { pane, id, title }): beside the task, not
-// in a tab of its own, with 「‹ 回到 任務 #N 標題」 on top (agent-page's back); its press closes the page and the task is as
-// it was, where it was scrolled
+// kit mod 1.119 (#295 從任務打開說明頁): from { id, title } (its open task) or {} (another list in 辦公室): beside 辦公室,
+// with 「‹ 回到 …」 on top (agent-page's back); its press closes the page and 辦公室 is as it was, where it was scrolled
+// kit mod 1.123 (#386): 辦公室's pane is looked up (hereOffice): Herdr tells a mod its own pane only from pane.split, and
+// 辦公室 is a tab, so props().pane was never there and every page opened in a tab with no way back. Such a tab (from a window,
+// a pane's header) has the line too: back to the tab it was opened from
+const hereTab = () => (spaces() ?? []).find((s) => s.active)?.tabs?.find((tb) => tb.active) ?? null;
+export function hereOffice() {
+  const tab = hereTab()?.id;
+  return (tab && (panes() ?? []).find((p) => p.tab === tab && p.mod === "kit" && !p.terminal)?.pane) || null;
+}
 export function openPageTab(pg, host = null, from = null) {
   if (pg.url) {   // a web address: the system's browser (as the trend mod opens links)
     const p = window()?.platform;
@@ -167,10 +174,17 @@ export function openPageTab(pg, host = null, from = null) {
   }
   const { dir, file, machine, term } = pageAt(pg, host);
   setShared(`agent-page/${dir}/tab`, file);
-  const where = machine ? { machine, term } : {};
-  if (from?.pane) return run("pane.split", { direction: "right", pane: from.pane, mod: "agent-page", share: 0.5,
-    props: { dir, ...where, beside: from.pane, back: `回到 任務 #${from.id}${from.title ? ` ${from.title.length > 24 ? `${from.title.slice(0, 23)}…` : from.title}` : ""}` } });
-  run("tab.new", { name: (pg.title ?? file.replace(/\.html?$/i, "")).slice(0, 30), mod: "agent-page", props: { dir, ...(machine ? { machine, term } : {}) } });
+  const where = { dir, ...(machine ? { machine, term } : {}), page: file };
+  const tab = hereTab(), office = from ? hereOffice() : null;
+  if (office) {
+    // one page beside 辦公室 at a time: the one open there goes first
+    for (const p of panes() ?? []) if (p.tab === tab.id && p.mod === "agent-page") run("pane.close", { pane: p.pane });
+    const title = from.title ? ` ${from.title.length > 24 ? `${from.title.slice(0, 23)}…` : from.title}` : "";
+    return run("pane.split", { direction: "right", pane: office, mod: "agent-page", share: 0.5,
+      props: { ...where, beside: office, back: from.id ? `回到 任務 #${from.id}${title}` : "回到 辦公室" } });
+  }
+  run("tab.new", { name: (pg.title ?? file.replace(/\.html?$/i, "")).slice(0, 30), mod: "agent-page",
+    props: { ...where, ...(tab ? { backTab: tab.id, back: `回到 ${tab.name || "原本的分頁"}` } : {}) } });
 }
 // a 看說明頁 button per page (its title, cut), quiet outlines that wrap
 export function pagesRow(t, z, id, pages, host = null, from = null) {

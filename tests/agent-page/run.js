@@ -29,7 +29,7 @@ globalThis.__stubs = {
   View: class {}, div: () => el, v_flex: () => el, h_flex: () => el, TextView: { html: (_id, h) => { H.strings.push(h.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")); return el; } },
   theme: () => H.theme ?? new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
   settings: () => H.settings ?? { ui_font_size: 13 }, appHome: () => H.home,
-  props: () => H.props, panes: () => H.panes, run: (name, args) => { H.runs.push([name, args]); }, notify: (n) => { H.notes.push(n); },
+  props: () => H.props, panes: () => H.panes, spaces: () => H.spaces ?? [], run: (name, args) => { H.runs.push([name, args]); }, notify: (n) => { H.notes.push(n); },
   shared: (k) => H.shared[k], setShared: (k, v) => { H.shared[k] = v; },
   nextWebEvent: () => new Promise((resolve) => { H.event = resolve; }),
   watchFolder: (dir) => new Promise((resolve, reject) => { H.watching.push(dir); H.wake = resolve; H.fail = reject; }),
@@ -347,6 +347,27 @@ test("opened again while one is open: the new copy closes itself and gives the k
   assert.deepEqual(H.runs, [["pane.close", { pane: "pN" }], ["pane.focus", { pane: "pA" }]]);
   assert.equal(H.shared["agent-page/t63"], "pM");
   assert.deepEqual(H.watching, []);
+});
+
+test("#386: opened from a task: shown there though the dir's own is open elsewhere, whose claim stays; 「‹ 回到 …」 closes it, the task focused; a page not in the folder is said", async (V) => {
+  const f = world({ props: { dir: "t63", beside: "pK", pane: "pN", back: "回到 任務 #9", page: "1213-1603-a.html" }, shared: { "agent-page/t63": "pM", "agent-page/t63/tab": "1213-1603-a.html" },
+    panes: [{ pane: "pM", terminal: null, mod: "agent-page", tab: "tb2" }, { pane: "pK", terminal: null, mod: "kit", tab: "tb1" }, { pane: "pN", terminal: null, mod: "agent-page", tab: "tb1" }] });
+  write(f, "1213-1603-a.html");
+  let v = await open(V);
+  assert.deepEqual(H.runs, [["pane.focus", { pane: "pK" }]]); assert.equal(H.shared["agent-page/t63"], "pM"); assert.equal(v.tab, "1213-1603-a.html");
+  let out = render(v); assert.match(out, /‹ 回到 任務 #9/); assert.doesNotMatch(out, /找不到這一頁/);
+  H.runs = []; await open(V); assert.deepEqual(H.runs, [], "made again for the same pane: the keyboard stays where it is");
+  v.goBack(); assert.deepEqual(H.runs, [["pane.close", { pane: "pN" }], ["pane.focus", { pane: "pK" }]]);
+  rmSync(join(f, "1213-1603-a.html")); v = await open(V); assert.match(render(v), /找不到這一頁：1213-1603-a/);
+});
+test("#386: in a tab of its own: 「‹ 回到 …」 shows the tab it was opened from and closes this one; that tab gone: only closed", async (V) => {
+  world({ props: { dir: "t63", back: "回到 任務", backTab: "tb1" }, panes: [{ pane: "pN", terminal: null, mod: "agent-page", tab: "tb3" }] });
+  const v = await open(V);
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "tb1" }, { id: "tb3", active: true }] }];
+  H.runs = []; v.goBack(); assert.deepEqual(H.runs, [["tab.select", { id: "tb1" }], ["tab.close", { id: "tb3" }]]);
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "tb2" }, { id: "tb3", active: true }] }];
+  H.runs = []; v.goBack(); assert.deepEqual(H.runs, [["tab.close", { id: "tb3" }]]);
+  H.spaces = null;
 });
 
 test("the one it remembers was closed: the new copy takes over", async (V) => {

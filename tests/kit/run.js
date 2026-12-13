@@ -2006,7 +2006,7 @@ test("說明頁 (#180, kit e410398): a question's and a card's pages, checked; �
   H.runs = []; H.store = {};
   M.tasks.openPageTab({ path: P, title: "設計稿", machine: null }, "srv");
   assert.equal(H.store["agent-page/srv_a1/tab"], "20261208-1950-設計稿.html", "that page's tab picked");
-  assert.deepEqual(H.runs, [["tab.new", { name: "設計稿", mod: "agent-page", props: { dir: "srv_a1", machine: "srv", term: "a1" } }]]);
+  assert.deepEqual(H.runs, [["tab.new", { name: "設計稿", mod: "agent-page", props: { dir: "srv_a1", machine: "srv", term: "a1", page: "20261208-1950-設計稿.html" } }]]);
   H.runs = []; H.calls = [];
   M.tasks.openPageTab({ path: null, url: "https://example.com/a", title: "稿", machine: null });
   assert.deepEqual(H.runs, [], "a web address: no agent-page tab");
@@ -7165,16 +7165,20 @@ test("kit mod 1.119 (#295 從任務打開說明頁): a page opened from a task i
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   H.strings = []; H.clicks = {};
   M.tasks.cardView(t, 13, { key: "here#9", id: 9, title: "kit Rust 第 1 步，一個很長很長很長的標題要截掉", tabs: [], agents: [] }, { data: { meets: [], thread: [], acts: [], pages } }, null, null, Date.now(),
-    { plain: true, talk: false, from: { pane: "pK", id: 9, title: "kit Rust 第 1 步，一個很長很長很長的標題要截掉" } });
+    { plain: true, talk: false, from: { id: 9, title: "kit Rust 第 1 步，一個很長很長很長的標題要截掉" } });
+  // as Herdr has it: 辦公室 is a tab's kit pane, its props say no pane (kit mod 1.123, #386); a page is open beside it already
+  const was = [H.spaces, H.panes];
+  H.spaces = [{ id: "s1", name: "a", active: true, tabs: [{ id: "tb1", name: "任務", active: true }, { id: "tb2", name: "2" }] }];
+  H.panes = [{ pane: "pZ", terminal: null, mod: "agent-page", tab: "tb2" }, { pane: "pK", terminal: null, mod: "kit", tab: "tb1" }, { pane: "pOld", terminal: null, mod: "agent-page", tab: "tb1" }];
   H.runs = []; H.clicks["kit-task-page-here#9-0"]({}, cx);
-  assert.deepEqual(H.runs, [["pane.split", { direction: "right", pane: "pK", mod: "agent-page", share: 0.5, props: { dir: "a1", beside: "pK", back: `回到 任務 #9 ${"kit Rust 第 1 步，一個很長很長很長的標題要截掉".slice(0, 23)}…` } }]]);
+  assert.deepEqual(H.runs, [["pane.close", { pane: "pOld" }], ["pane.split", { direction: "right", pane: "pK", mod: "agent-page", share: 0.5, props: { dir: "a1", page: "20261208-1950-設計稿.html", beside: "pK", back: `回到 任務 #9 ${"kit Rust 第 1 步，一個很長很長很長的標題要截掉".slice(0, 23)}…` } }]]);
   assert.equal(H.store["agent-page/a1/tab"], "20261208-1950-設計稿.html", "that page's tab");
-  // the task's own window (no 辦公室 pane): a tab of its own, as before
-  H.runs = []; M.tasks.openPageTab(pages[0], null); assert.equal(H.runs[0][0], "tab.new");
-  // 辦公室's card passes its own pane
-  const src = readFileSync(join(MOD, "office.js"), "utf8"); assert.match(src, /from: \{ pane: props\(\)\?\.pane/);
-  const ap = readFileSync(join(MODS, "agent-page", "main.js"), "utf8");
-  assert.match(ap, /id\("ap-back"\)/); assert.match(ap, /run\("pane\.close", \{ pane: this\.me \}\); this\.giveBack\(\)/, "agent-page: the back line closes the page, the keyboard back on the task");
+  // from another list in 辦公室 (等你): beside it too; from a window (no 辦公室 asked for): a tab of its own, its line back to this one
+  H.runs = []; M.tasks.openPageTab(pages[0], null, {}); assert.equal(H.runs.at(-1)[1].props.back, "回到 辦公室");
+  H.runs = []; M.tasks.openPageTab(pages[0], null);
+  assert.deepEqual(H.runs, [["tab.new", { name: "設計稿", mod: "agent-page", props: { dir: "a1", page: "20261208-1950-設計稿.html", backTab: "tb1", back: "回到 任務" } }]]);
+  [H.spaces, H.panes] = was;
+  const src = readFileSync(join(MOD, "office.js"), "utf8"); assert.doesNotMatch(src, /props\(\)\?\.pane/, "never the pane Herdr doesn't tell a tab's mod");
 });
 test("kit mod 1.119 (#295 要簽章的題): a question only a fingerprint answers (kit's sign, or real-/key-/secret-/dbw-/del-/money-/sec-) says where to press, finger by finger (no 送到手機 until kit has a command for it); again (notice.kit-ask, a new id) on its machine", async (M) => {
   fresh(); fakeKit({ api: "1.46" });

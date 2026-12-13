@@ -19,7 +19,7 @@
 // shared "agent-page/<dir>" the one that's open). Either way the keyboard goes back to the agent's pane.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { appHome, exec, nextWebEvent, notify, panes, props, run, settings, setShared, shared, theme, watchFolder, web, webCall, window } from "herdr";
+import { appHome, exec, nextWebEvent, notify, panes, props, run, settings, setShared, shared, spaces, theme, watchFolder, web, webCall, window } from "herdr";
 import * as fs from "fs/promises";
 
 const CELL = "page";
@@ -144,6 +144,9 @@ export default class AgentPage extends View {
     this.beside = p.beside;
     // opened from a task in Kit's 辦公室 (kit mod 1.119): 「‹ 回到 任務 #N 標題」 on top closes this pane, the task beside as it was
     this.back = typeof p.back === "string" && p.back.trim() ? p.back.trim().slice(0, 80) : null;
+    // opened in a tab of its own (kit mod 1.123): the line goes back to that tab and closes this one
+    this.backTab = typeof p.backTab === "string" ? p.backTab : null;
+    this.page = typeof p.page === "string" && isPage(p.page) ? p.page : null;   // the page it was opened for: said when it isn't there
     this.remote = p.machine ? { machine: String(p.machine), term: clean(p.term ?? String(p.dir ?? "").split("/").pop()) } : null;
     // The agent makes the folder (a mod may not write here); the mod's own folder is watched, which on macOS and
     // Windows includes everything under it.
@@ -159,7 +162,7 @@ export default class AgentPage extends View {
     this.status = null;
     this.alive = true;
     cx.spawn(async (cx) => {
-      if (this.duplicate()) {
+      if (!this.back && this.duplicate()) {   // opened from a task: shown where it was asked for, whatever is open elsewhere
         this.alive = false;
         run("pane.close", { pane: this.me });
         this.giveBack();
@@ -167,8 +170,10 @@ export default class AgentPage extends View {
       }
       // Only when this pane is new: a copy made again for the same pane (a machine's layout coming back from its
       // core rebuilds the copies of that space) neither claims nor moves the focus, or each focus would rebuild it.
-      if (!this.me || shared(`agent-page/${this.dir}`) !== this.me) {
-        if (this.me) setShared(`agent-page/${this.dir}`, this.me);
+      // One opened from a task isn't the dir's own (⎙ opens and closes that one): it claims a key of its own.
+      const claim = this.back ? "agent-page/back" : `agent-page/${this.dir}`;
+      if (!this.me || shared(claim) !== this.me) {
+        if (this.me) setShared(claim, this.me);
         this.giveBack();
       }
       if (this.remote) {
@@ -290,6 +295,14 @@ export default class AgentPage extends View {
     return w && typeof w.why === "string" && w.why.trim() ? w.why.trim() : null;
   }
 
+  // 「‹ 回到 …」: this pane closed and the one beside it focused; in a tab of its own: that tab shown, this one closed
+  goBack() {
+    if (!this.backTab) { run("pane.close", { pane: this.me }); this.giveBack(); return; }
+    const mine = (spaces() ?? []).find((s) => s.active)?.tabs?.find((tb) => tb.active)?.id;   // pressed: the tab shown is its own
+    if ((spaces() ?? []).some((s) => (s.tabs ?? []).some((tb) => tb.id === this.backTab))) run("tab.select", { id: this.backTab });
+    if (mine && mine !== this.backTab && panes().filter((x) => x.tab === mine).every((x) => x.mod === "agent-page")) run("tab.close", { id: mine });
+  }
+
   // pane.split focuses the new pane; the person was typing to the agent.
   giveBack() {
     if (this.beside && panes().some((x) => x.pane === this.beside)) run("pane.focus", { pane: this.beside });
@@ -307,6 +320,7 @@ export default class AgentPage extends View {
     try {
       order = JSON.parse(await fs.readFile(`${this.folder}/${ORDER}`, "utf8")).order;
     } catch {} // missing or broken: newest first
+    this.wasRead = true;
     this.names = arrange(names, Array.isArray(order) ? order : []);
     try {
       const s = await fs.readFile(`${this.folder}/${STATUS}`, "utf8");
@@ -325,6 +339,11 @@ export default class AgentPage extends View {
     // The same src never loads again: a page rewritten in place needs a reload.
     if (written && written === before) webCall(CELL, "reload");
     if (this.tab !== before) this.keepTab();
+  }
+
+  // the page it was opened for isn't in the folder (another machine's: once its list came): said, not only 進度 in its place
+  missing() {
+    return Boolean(this.page && this.wasRead && (!this.remote || this.listed) && !this.names.includes(this.page));
   }
 
   keepTab() {
@@ -367,9 +386,11 @@ export default class AgentPage extends View {
     return v_flex().id("agent-page").size_full().bg(t.surface).text_size(z).text_color(t.foreground)
       .when(Boolean(this.back), (el) => el.child(h_flex().id("ap-back").h(30).px(10).flex_none().items_center().border_b(1).border_color(t.border)
         .cursor_pointer().text_size(z).font_semibold().text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
-        .on_click(() => { run("pane.close", { pane: this.me }); this.giveBack(); }).child(div().min_w(0).truncate().child(`‹ ${this.back}`))))
+        .on_click(() => this.goBack()).child(div().min_w(0).truncate().child(`‹ ${this.back}`))))
       .child(bar)
       .when(changesOpen("agent-page", this.changes), (el) => el.child(changesBox(t, z, "agent-page", this.changes)))
+      .when(this.missing(), (el) => el.child(div().px(10).py(6).whitespace_normal().text_size(z - 1).text_color(t.blocked)
+        .child(`找不到這一頁：${title(this.page)}。檔案不在 ${this.folder}（刪了，或那一格換過位置）。`)))
       .when(Boolean(this.note && page), (el) => el.child(div().px(8).py(4).text_size(z - 1).text_color(t.muted).child(this.note)))
       .child(div().flex_1().min_h(0).child(body));
   }

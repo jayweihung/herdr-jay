@@ -2,7 +2,7 @@
 // and a pane's header (header.js). kit mod 1.135 (#427): the Agents panel's 關係 tab (the agents as cards, who talks
 // to whom, what needs a look), whose file this was, is gone; what it drew is in 辦公室.
 import { div } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { btn, canSignHere, NO_SIGN, signed, answeringNow, answeringWord, failedAnswer } from "./common.js";
 
 // waiting for you this long: Herdr's own Agents list shows it red (agents.js waitingNow)
@@ -10,6 +10,10 @@ export const LONG_WAIT = 10 * 60000;
 export const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
 // a pending you answer in one click (kit pending answer, kit api 1.27): an owner's OK, not 放行 (decided in the Kit panel)
 export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
+// a waiting item's text, and under it its buttons (answerRow): a task card's other questions (tasks.js cardView)
+export function answerBox(t, z, p, text, onAnswer, opts = {}) {
+  return v_flex().flex_1().min_w(0).gap(opts.roomy ? 6 : 3).child(div().child(text)).child(answerRow(t, z, p, onAnswer, opts).flex_wrap());
+}
 // its buttons in one row (a pane's header puts them beside the question: header.js). roomy: 辦公室's (kit mod 1.112: 26
 // tall; the choice that says 建議 solid, the others bordered)
 // 你自己決定 only where the agent can decide: a 要你做 (only you can: a key, a password, typing in that cell) has none,

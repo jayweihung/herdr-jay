@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:01:51 +0800
+Subject: [PATCH 58/58] core: refusing a root terminal says the kit command to
+ ask it on a card
+
+Task: 377
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/foreground.rs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index 2b20480..56fddbf 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -277,7 +277,10 @@ impl Core {
+         Err(crate::rpc::RpcError::new(
+             "refused",
+             format!("{}：這一格跑的是 root 的程式，別格不能對它打字或送檔", crate::terminals::address(id)),
+-            "要 root 做事請寫在卡上，由站長在 root 那格親口說",
++            format!(
++                "要 root 做事請寫在卡上：kit task act <卡號> \"<要它做什麼>\" --agent {}，由站長在 root 那格親口說",
++                crate::terminals::address(id)
++            ),
+         ))
+     }
+ 

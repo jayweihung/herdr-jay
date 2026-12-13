@@ -9,8 +9,8 @@
 // PowerShell). said: once per stop, only for agents done and not looked at; subs: every SUBS_MS while an agent
 // works, once more when it stops. Nothing is guessed: a said file older than the stop says nothing (no hook there,
 // or not Claude Code).
-import { exec, hc, readTextFile, shared as hostShared, setShared as hostSetShared } from "herdr";
-import { isWindows, slash, readShared, writeShared, once, forget, homeDir } from "./common.js";
+import { exec, hc, readTextFile } from "herdr";
+import { isWindows, slash, readShared, writeShared, once, forget, homeDir, shared as hostShared, setShared as hostSetShared } from "./common.js";
 // kit mod 1.118: each key read once per tick (the Agents button's, common.js held: SUBS was read 3 times, BG twice); a
 // write forgets what was read of that key
 const shared = (k) => once(`s:${k}`, () => hostShared(k)), setShared = (k, v) => { forget(`s:${k}`); return hostSetShared(k, v); };

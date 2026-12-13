@@ -6,10 +6,10 @@
 // (data/kit/bots/v<BOT_VERSION>/<animal>[-<color>].svg), shown only once it is there (Herdr remembers an image it
 // asked for and didn't find). In an agent's page it is LiveBot: drawn live, it says hello (turns its head, blinks).
 import { View, div, image } from "gpui-kit";
-import { appHome, readTextFile, writeTextFile, setShared } from "herdr";
+import { appHome, readTextFile, writeTextFile } from "herdr";
 import { ANIMALS, COLORS, botScene } from "./bot-models.js";
 import { zdogPolygons, polygonsView } from "./bot-paint.js";
-import { spin } from "./common.js";
+import { spin, setShared } from "./common.js";
 
 // how the logos look: a new version writes every SVG again (the file name has it)
 export const BOT_VERSION = 2;

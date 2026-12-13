@@ -25,10 +25,10 @@
 // What it computes (the bar, the numbers, the tips) is in context.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, theme, hc, shared as hostShared, setShared as hostSetShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
+import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
-  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS } from "./common.js";
+  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
@@ -544,7 +544,8 @@ export class Header {
     this.keep = null;
   }
 
-  me() { const id = props()?.pane ?? this.paneId; return panes().find((p) => p.pane === id); }   // (props once, not once a pane: kit mod 1.130)
+  // (kit mod 1.132: its pane as props said at init: Herdr gives a copy its props once, a pane's header is that pane's)
+  me() { return panes().find((p) => p.pane === this.paneId); }
   tick(cx) { headerTick(this.paneId, cx); }
 
   // [context 35% 139k/400k]: like the Kit chip, one width whatever it says (the header never moves); yellow from
@@ -741,7 +742,9 @@ export class Header {
     const asks = mine.filter((q) => whoOf(q, who) === addr);
     const m = more ? shared(AGENTS_MSG) : null, said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
     const asking = asks.length > 0 || Boolean(said);
-    const rw = p.terminal ? relaunchWords((shared(RELAUNCH) ?? {})[p.terminal], { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
+    // (kit mod 1.132: Herdr's window state only when there is a relaunch to say something about)
+    const re = p.terminal ? (shared(RELAUNCH) ?? {})[p.terminal] : null;
+    const rw = re ? relaunchWords(re, { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
     const ctxOn = agent && apiState(placeOf(p).machine)?.ok !== false, rl = rw && (more || rw.level === "bad") ? rw : null;   // off: only 接不回
     // the status in a small box of one width (a red "!" for Needs you, a dot when done, else nothing): the header never moves
     const status = div().flex_none().w(16).h(22).flex().items_center().justify_center()

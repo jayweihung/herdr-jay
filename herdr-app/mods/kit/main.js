@@ -24,14 +24,14 @@
 // that says so. Where it all sits in a layout: layout.js; what every part shares: common.js.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { props, theme } from "herdr";
+import { props } from "herdr";
 import { Repo } from "./repo.js";
 import { AgentPopup } from "./agent.js";
 import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
 import { OfficeSay, Office, OfficeNav, OfficeToggle, Guide, officeKeys, oneScreen } from "./office.js";
-import { fs, held } from "./common.js";
+import { fs, held, drawing, theme } from "./common.js";
 import { TaskPart, ShotPart } from "./tasks.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
@@ -67,7 +67,8 @@ export default class Kit extends View {
     return this.part.init(p, cx);
   }
 
-  render(cx) { return held(() => this.part.render(cx)); }   // kit mod 1.115: Herdr's lists and settings asked once per draw
+  // kit mod 1.115: Herdr's lists and settings asked once per draw; 1.132: once per frame, for every copy (common.js drawing)
+  render(cx) { return drawing(this, () => held(() => this.part.render(cx))); }
 
   async close(cx) { await this.part?.close?.(cx); }
 }

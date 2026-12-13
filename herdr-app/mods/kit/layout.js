@@ -1,8 +1,8 @@
 // Where the kit mod sits in a layout: two buttons in the tab bar (Agents, Kit), their panels beside the work area, kit's
 // header on every pane, 辦公室's left column in place of the sidebar's lists (tasks.js officeTree).
 // placed() makes that from any layout with a tab bar; layoutNeeds() says whether the current one still has to be changed (the repository panel's 放進上排 / 更新版面, repo.js); moveIntoBar() does it.
-import { run, layout, shared, window } from "herdr";
-import { NODES, liveEditors, find } from "./common.js";
+import { run, window } from "herdr";
+import { NODES, liveEditors, find, layout, shared } from "./common.js";
 import { officeTree, NAV } from "./tasks.js";
 
 export const SHIPPED = ["main", "terminals", "win98"]; // Herdr's own layouts: read-only, so they are cloned first

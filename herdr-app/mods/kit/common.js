@@ -3,7 +3,7 @@
 // editors). See main.js for the parts.
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, TextView, EditorState } from "gpui-base";
-import { exec, home, notify, settings, shared, setShared, theme, window, readTextFile, appHome, agents, terminals, hc } from "herdr";
+import { exec, home, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents, terminals, hc } from "herdr";
 import { readFile } from "fs/promises";
 import { toolOf, sendArgs, compactStep, changeOfArgs, syncKinds, reloadTargets, reloadLine, reloadKey, RELOAD_TEXT, ruleText, pluginHooks, removedBy, reloadPlan, KIND_NAME } from "./context.js";
 import { offerRelaunch, agentName } from "./relaunch.js";
@@ -12,6 +12,30 @@ import { offerRelaunch, agentName } from "./relaunch.js";
 // Big shared values (kit.machines, kit.events, kit.data, kit.steps) read on every render cost the App a copy each time
 // (mod_costs: MB per second). Their writers also put a tiny "<key>#rev"; a reader gets the whole value only when that
 // changed, else the copy it read last. Callers must not mutate what they get (spread it, as they all do).
+// kit mod 1.132 (#273: the Agents button still asked Herdr 22 times a second, the focused pane's header 16): the keys only
+// this mod writes (kit.*, reload/<address>, Herdr's Agents list's agents.busy and agents.waiting) are kept here as
+// written or last read, for every copy (they share this module): every part of the mod imports shared and setShared
+// from here, not from Herdr, so a write is seen at once, and the next read asks Herdr nothing. Read from Herdr again
+// after OWN_MS anyway: another mod or an older copy of this one (a reload: one module per version) may have written
+// one. Keys other mods write too (kit.place.ask: gerrit, trend; kit.office.open: another CI mod; compact/<address>: Herdr's
+// agents mod) and every other key are asked each time, as before. Callers don't change what they get (they spread it).
+const OWN_MS = 5000, NOT_OWN = new Set(["kit.place.ask", "kit.office.open"]), OWN = new Map();   // key -> { v, at }
+const ownKey = (k) => typeof k === "string" && !NOT_OWN.has(k) && (k.startsWith("kit.") || k.startsWith("reload/") || k === "agents.busy" || k === "agents.waiting");
+export function shared(k) {
+  if (!ownKey(k)) return hostShared(k);
+  const e = OWN.get(k), now = Date.now();
+  if (e && now - e.at < OWN_MS && now >= e.at) return e.v;
+  const v = hostShared(k);
+  OWN.set(k, { v, at: now });
+  return v;
+}
+export function setShared(k, v) {
+  const r = hostSetShared(k, v);
+  if (ownKey(k)) OWN.set(k, { v: v ?? null, at: Date.now() });
+  return r;
+}
+// what was kept of k (none: of every key, and home): read from Herdr next time (tests that change Herdr's state by hand)
+export function forgetOwn(k) { if (k == null) { OWN.clear(); HOME = null; PLATFORM = null; } else { OWN.delete(k); OWN.delete(`${k}#rev`); } }
 const REV = (k) => `${k}#rev`, MEMO = new Map();
 export function readShared(k) {
   const r = once(`s:${REV(k)}`, () => shared(REV(k))), m = MEMO.get(k);   // kit mod 1.118: its #rev once per tick too (held)
@@ -38,8 +62,39 @@ let HELD = null, HELD_AT = 0;
 const HELD_MS = 100;
 const memo = () => (HELD && Date.now() - HELD_AT < HELD_MS ? HELD : (HELD = null));
 export function held(fn) { if (memo()) return fn(); HELD = new Map(); HELD_AT = Date.now(); try { return fn(); } finally { HELD = null; } }
-export const once = (k, get) => { const m = memo(); if (!m) return get(); if (!m.has(k)) m.set(k, get()); return m.get(k); };
+export const once = (k, get) => { const m = memo(); if (!m) return framed(k, get); if (!m.has(k)) m.set(k, framed(k, get)); return m.get(k); };
 export const forget = (k) => { HELD?.delete(k); };
+// kit mod 1.132 (#273): Herdr draws the shown copies one after another in one frame (after a shared write, every one of
+// them: each header, 辦公室, the Agents button…), and what its lists and theme say doesn't change within it: the first
+// copy's answer serves the others drawn in that frame. A frame is over at the mod's next promise job (Herdr runs them
+// after the frame, and after every timer, click or await), when a copy draws again, or after FRAME_MS. Herdr draws a
+// copy again when a list it read changes: each copy still asks Herdr itself once for each list (ASKED), so it hears of
+// every change as before.
+const FRAMED = new Set(["theme", "layout", "panes", "spaces", "agents", "terminals", "settings"]), FRAME_MS = 100;
+let FRAME = null, DRAW = null;   // { at, drawn: Set of copies, memo: key -> answer }; the copy drawing now
+const ASKED = new WeakMap();     // copy -> the lists it asked Herdr for itself
+export function drawing(copy, fn) {
+  const now = Date.now();
+  if (!FRAME || FRAME.drawn.has(copy) || now - FRAME.at > FRAME_MS || now < FRAME.at) {
+    const f = FRAME = { at: now, drawn: new Set(), memo: new Map() };
+    Promise.resolve().then(() => { if (FRAME === f) FRAME = null; });
+  }
+  FRAME.drawn.add(copy); DRAW = copy;
+  try { return fn(); } finally { DRAW = null; }
+}
+export function endFrame() { FRAME = null; }   // (tests: Herdr's lists changed by hand between two draws)
+function framed(k, get) {
+  const f = FRAME, c = DRAW;
+  if (!f || !c || !FRAMED.has(k) || Date.now() - f.at > FRAME_MS) return get();
+  let asked = ASKED.get(c);
+  if (!asked) ASKED.set(c, (asked = new Set()));
+  if (f.memo.has(k) && asked.has(k)) return f.memo.get(k);
+  const v = get();
+  f.memo.set(k, v); asked.add(k);
+  return v;
+}
+export function theme() { return framed("theme", hostTheme); }
+export function layout() { return framed("layout", hostLayout); }
 // kit mod 1.131 (#273): a shared key read once per draw or tick (held), and a write that forgets what was read of it,
 // whichever file wrote it (office.js, tasks.js, agents.js and machines.js use these for shared and setShared; here: the
 // answers' and kit.busy keys)
@@ -180,13 +235,17 @@ export function tint(c, a) {
   const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(c ?? ""));
   return m ? `#${m[1]}${Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0")}` : c;
 }
-export const isWindows = () => once("window", window)?.platform === "windows";
+// kit mod 1.132: the platform once for good (it doesn't change; window() is null only while Herdr checks a mod)
+let PLATFORM = null;
+export const isWindows = () => (PLATFORM ??= window()?.platform ?? null) === "windows";
 export const mono = () => once("settings", settings).font_family || (isWindows() ? "Consolas" : "Menlo");
 export const stop = (_e, cx) => cx.stop_propagation();
 export const slash = (p) => String(p ?? "").replace(/\\/g, "/");
 // a folder with ~ for this computer's home (other machines' paths stay as they are)
 // kit mod 1.130 (#273): home() once per tick or draw too (a header round asked it twice for every space)
-export const homeDir = () => once("home", home);
+// kit mod 1.132: once for good (Herdr's home doesn't change while it runs)
+let HOME = null;
+export const homeDir = () => (HOME ??= home());
 export const shortDir = (d) => { const h = slash(homeDir()), p = slash(d); return p && h && (p + "/").startsWith(h + "/") ? "~" + p.slice(h.length) : p; };
 // kit's own messages, without the "kit: " / "kit：" in front of each line
 export const clean = (s) => String(s).split("\n").map((l) => l.replace(/^kit[:：]\s?/, "")).join("\n").trim();

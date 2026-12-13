@@ -23,6 +23,15 @@ const H = (globalThis.__H = {
   texts: [], strings: [], panes: [], spaces: [], tasks: [], clicks: {}, tips: {}, lastId: null, files: null, writes: [],
   machines: [], hcAnswer: null, reads: [], clipboard: [], drags: [], afters: [], writeFail: null, colors: {},
 });
+// kit mod 1.132: the mod keeps the keys only it writes (common.js OWN), Herdr's home and the platform: a test that
+// changes H.store (a key, or all of it), H.home or H.window by hand makes it read them from Herdr again
+const forgetOwn = (k) => globalThis.__kitMod?.common?.forgetOwn?.(k);
+const ownStore = (o) => new Proxy(o, { set(t, k, v) { t[k] = v; forgetOwn(k); return true; }, deleteProperty(t, k) { delete t[k]; forgetOwn(k); return true; } });
+{ let store = ownStore(H.store), home = H.home;
+  Object.defineProperty(H, "store", { enumerable: true, get: () => store, set: (o) => { store = ownStore(o); forgetOwn(); } });
+  Object.defineProperty(H, "home", { enumerable: true, get: () => home, set: (v) => { home = v; forgetOwn(); } });
+  let win = H.window;
+  Object.defineProperty(H, "window", { enumerable: true, get: () => win, set: (v) => { win = v; forgetOwn(); } }); }
 // H.counts = {} to count Herdr's calls (each copies its answer into the script: Herdr's mod_costs): panes, spaces, agents,
 // terminals, shared:<key>, set:<key>
 const count = (k) => { if (H.counts) H.counts[k] = (H.counts[k] ?? 0) + 1; };
@@ -202,7 +211,9 @@ function view(M, props) {
   if (props?.role === "office") LIVE.push(v);
   return v;
 }
-function render(v) { H.texts = []; H.strings = []; H.clicks = {}; H.ids = []; H.tips = {}; v.render(cx); return [...H.texts, ...H.strings].join("\n"); }
+// (kit mod 1.132: each render a frame of its own, as a test changes Herdr's lists by hand between two; H.sameFrame: the
+// copies drawn in one frame, as Herdr does after a shared write)
+function render(v) { if (!H.sameFrame) globalThis.__kitMod?.common.endFrame(); H.texts = []; H.strings = []; H.clicks = {}; H.ids = []; H.tips = {}; v.render(cx); return [...H.texts, ...H.strings].join("\n"); }
 const ids = (v) => { render(v); return H.ids; };
 // (kit mod 1.131: 辦公室's tick looks at shared keys after a draw, or every 2 s; Herdr draws every shown mod after a shared
 // write, which these tests make by hand: as if it had drawn. The 1.131 test ticks without it)
@@ -2186,9 +2197,9 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   assert.equal(H.calls.length, 0, "render asks nothing");
   H.clicks["kit-task-chip-p1"]({}, cx);
   assert.deepEqual(H.overlays.at(-1), { kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host: null, id: 3 }, width: 420, height: 0.7 });
-  H.props = { role: "header", pane: "p2", terminal: "t2" };
+  H.props = { role: "header", pane: "p2", terminal: "t2" }; head.part.paneId = "p2";   // (kit mod 1.132: a header is its pane's for good, as Herdr gives props once: the same copy made another pane's)
   assert.match(render(head), /#4（私人）\n在做/);
-  H.props = { role: "header", pane: "p3", terminal: "box/t1" };
+  H.props = { role: "header", pane: "p3", terminal: "box/t1" }; head.part.paneId = "p3";
   assert.match(render(head), /#7 別台的/, "another machine's pane: that machine's tasks");
   H.clicks["kit-task-chip-p3"]({}, cx);
   assert.equal(H.overlays.at(-1).props.host, "box");
@@ -2211,7 +2222,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   H.clicks["kit-task-close"]({}, cx);
   assert.deepEqual(H.closed, ["o7"]);
   // 開成任務: there without a hover; ⌘K's dialog, told where it came from
-  H.props = { role: "header", pane: "p2", terminal: "t2" };
+  H.props = { role: "header", pane: "p2", terminal: "t2" }; head.part.paneId = "p2";
   H.store["kit.machines.v1"] = rows("1.31", []);
   head.part.hovered = false; render(head);
   H.clicks["kit-newtask-p2"]({}, cx);
@@ -2226,7 +2237,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   assert.deepEqual(H.closed, ["o8"]);
   assert.deepEqual(H.overlays.at(-1).props, { role: "task", host: null, id: 9, msg: { ok: true, text: "開了任務 #9；已請那格跑 kit task take 9" } });
   H.store["kit.machines.v1"] = rows("1.31", [card({ id: 9, title: "-修 CI 紅燈", state: "new" })]);
-  H.props = { role: "header", pane: "p2", terminal: "t2" };
+  H.props = { role: "header", pane: "p2", terminal: "t2" }; head.part.paneId = "p2";
   assert.match(render(head), /#9 -修 CI 紅燈\n新的/, "the new one shows before its tab takes it");
   // hc can't reach it: said, in red
   H.hcAnswer = () => ({ code: 1, stdout: "", stderr: "no such terminal" });
@@ -7484,7 +7495,9 @@ async function costSim(M, { seconds = 60, log = false } = {}) {
   H.panes = [...local, ...far, { pane: "pk", mod: "kit", tab: "tk", terminal: null }];
   H.spaces = [{ id: "s1", name: "main", active: true, tabs: [{ id: "tk", name: "等你", active: true }, ...local.map((p, i) => ({ id: p.tab, name: p.terminal, active: i < 2 }))] },
     { id: "s2", name: "win", machine: "win-build", active: true, tabs: far.map((p, i) => ({ id: p.tab, name: p.terminal, active: i < 2 })) }];
-  H.agents = [...local, ...far].map((p) => ag(p.terminal, p.status, { pane: p.pane }));
+  local[0].focused = true;   // (kit mod 1.132: 站長's own pane, t1, has the focus: its header is the one measured at 16.5)
+  H.focused = { space: "s1", tab: "tab1", pane: "p1", terminal: "t1", shown: "t1", agent: "t1", cwd: local[0].cwd };
+  H.agents = [...local, ...far].map((p) => ag(p.terminal, p.status, { pane: p.pane, focused: Boolean(p.focused) }));
   H.terminals = H.agents.map((a) => ({ address: a.address, status: a.status, status_ms: now - 60000, turn: 3 }));
   H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] };
   M.common.writeShared("kit.machines.v1", { done: true, at: now, seq: 1, pendAt: now, pendHereAt: now, rows: [
@@ -7495,6 +7508,7 @@ async function costSim(M, { seconds = 60, log = false } = {}) {
   const make = (name, props) => { const before = timers.length; H.props = props; const c = { name, props, counter: {}, keys: {}, renders: 0, phase: {} }; c.v = view(M, props); c.timers = timers.slice(before).map((f) => ({ f, due: Date.now() + f.ms })); copies.push(c); return c; };
   for (const p of [far[0], ...local, ...far.slice(1)]) make(`header ${p.terminal}`, { role: "header", pane: p.pane, terminal: p.terminal });
   make("office home", { role: "office", page: "home" }); make("office-nav", { role: "office-nav" });
+  make("agents-toggle", { role: "agents-toggle" });   // (kit mod 1.132: the Agents button, measured at 22.3)
   await settle();
   const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
   const phase = (c, k, n0) => { c.phase[k] = (c.phase[k] ?? 0) + sum(c.counter) - n0; };
@@ -7509,7 +7523,7 @@ async function costSim(M, { seconds = 60, log = false } = {}) {
       const before = JSON.stringify(H.store);
       for (const c of copies) for (const t of c.timers) if (Date.now() >= t.due) { t.due += t.f.ms; await as(c, t.f.ms, () => t.f(cx)); }
       const changed = JSON.stringify(H.store) !== before;
-      if (changed || sinceDraw >= 1000) { if (sinceDraw >= 1000) sinceDraw = 0; for (const c of copies) draw(c); }
+      if (changed || sinceDraw >= 1000) { if (sinceDraw >= 1000) sinceDraw = 0; H.sameFrame = true; try { for (const c of copies) draw(c); } finally { H.sameFrame = false; } }
     }
   };
   await run(20000);
@@ -7548,8 +7562,57 @@ test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on a
   await w.close?.(cx);
 });
 
+// ---------- kit mod 1.132 (#273 行動 10): the Agents button (22.3 calls a second measured) and the focused pane's header (16.5) ----------
+test("kit mod 1.132 (#273 行動 10): kit's own keys kept for every copy, one frame's lists for every copy drawn in it: the Agents button and the focused pane's header ask Herdr less", async (M) => {
+  const r = await costSim(M);
+  const total = Math.round(Object.entries(r).filter(([k]) => k !== "lead").reduce((a, [, v]) => a + v.calls, 0) * 10) / 10;
+  console.log(`      agents-toggle: ${r["agents-toggle"].calls}/s, header t1 (focused): ${r["header t1"].calls}/s, the lead: ${r["header win-build/t7"].calls}/s, all 13 copies: ${total}/s`);
+  // before 1.132 (the same minute): the Agents button 16.6, the focused pane's header 14.2, the lead 25.8, all 13 copies 182.8
+  assert.ok(r["agents-toggle"].calls <= 8, "the Agents button");
+  assert.ok(r["header t1"].calls <= 3, "the focused pane's header: Herdr's menu pick and its compact key a draw (theme and panes: the frame's)");
+  assert.ok(r["header win-build/t7"].calls <= 14, "the lead"); assert.ok(total <= 45, "every copy");
+
+  // the keys only kit writes: read once, a write seen by every copy without asking; another writer's after OWN_MS
+  fresh();
+  const raw = { "kit.who.v1": { a: 1 }, "kit.place.ask": [], "compact/t1": null };
+  H.store = raw; H.all = {};
+  assert.deepEqual(M.common.shared("kit.who.v1"), { a: 1 }); M.common.shared("kit.who.v1");
+  assert.equal(H.all.shared, 1, "read once");
+  M.common.setShared("kit.who.v1", { a: 2 });
+  assert.deepEqual(M.common.shared("kit.who.v1"), { a: 2 }, "a write seen at once"); assert.equal(H.all.shared, 1, "without asking Herdr");
+  raw["kit.who.v1"] = { a: 3 };   // another mod (or an older copy of this one) wrote it
+  assert.deepEqual(M.common.shared("kit.who.v1"), { a: 2 });
+  skew += 5000;
+  assert.deepEqual(M.common.shared("kit.who.v1"), { a: 3 }, "read again after OWN_MS"); assert.equal(H.all.shared, 2);
+  for (const k of ["kit.place.ask", "kit.place.ask", "compact/t1", "compact/t1", "layout"]) M.common.shared(k);
+  assert.equal(H.all.shared, 7, "keys other mods write (gerrit's and trend's kit.place.ask, the agents mod's compact/…) and Herdr's: asked each time");
+  H.all = null;
+
+  // one frame: what Herdr's lists and theme said, for every copy drawn in it; each copy asked Herdr itself once (Herdr
+  // draws it again when a list it read changes)
+  fresh();
+  H.panes = [{ pane: "p1", terminal: "t1", tab: "tab1", cwd: "/x", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" },
+    { pane: "p2", terminal: "t2", tab: "tab1", cwd: "/y", status: "idle", program: { agent: true, name: "Claude Code" }, app: "claude-code" }];
+  const a = view(M, { role: "header", pane: "p1", terminal: "t1" }), b = view(M, { role: "header", pane: "p2", terminal: "t2" });
+  await settle();
+  const frame = (...vs) => { H.sameFrame = true; try { return vs.map((v) => render(v)); } finally { H.sameFrame = false; } };
+  H.all = {}; M.common.endFrame(); frame(a, b);
+  assert.deepEqual([H.all.panes, H.all.theme], [2, 2], "each copy's first draw: it asks itself");
+  await settle(); H.all = {}; frame(a, b);
+  assert.deepEqual([H.all.panes, H.all.theme], [1, 1], "the next frame: the first copy asks, the other draws from its answer");
+  await settle();
+  H.panes = H.panes.map((p) => (p.pane === "p1" ? { ...p, cwd: "/z" } : p));
+  H.all = {}; const [outB, outA] = frame(b, a);
+  assert.equal(H.all.panes, 1); assert.match(outA, /\/z/, "a frame over (the mod's next promise job): Herdr's lists asked again");
+  assert.doesNotMatch(outB, /\/z/);
+  H.all = {}; render(a); render(a); assert.equal(H.all.panes, 2, "a copy drawn again: another frame");
+  H.all = null;
+  await a.close?.(cx); await b.close?.(cx);
+});
+
 // ---------- run ----------
 const M = await loadMod();
+globalThis.__kitMod = M;
 let fail = 0;
 // KIT_TEST=<regex>: only the tests whose name matches (and no real kit)
 const only = process.env.KIT_TEST ? new RegExp(process.env.KIT_TEST) : null;

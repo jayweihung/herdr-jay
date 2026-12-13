@@ -9,8 +9,8 @@
 //   { at, k: "start" | "gone", a }     a appeared (its status then in v) / went away
 //   { at, k: "down" | "up", m }        machine m (Herdr's name for it) went offline / came back
 // It also keeps since when each machine is offline (machines in the shared state: name -> { down, since }).
-import { shared, setShared, agents as hostAgents, terminals as hostTerminals, machines } from "herdr";
-import { NOTE, localGet, localSet, readShared, writeShared, once } from "./common.js";
+import { agents as hostAgents, terminals as hostTerminals, machines } from "herdr";
+import { NOTE, localGet, localSet, readShared, writeShared, once, shared, setShared } from "./common.js";
 // kit mod 1.118: read once per tick (the Agents button's 2 s tick reads them for what agents said too: common.js held)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 

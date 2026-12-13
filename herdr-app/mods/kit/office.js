@@ -1036,6 +1036,8 @@ export class Office extends Agents {
     const l = guideOrder(D.asks.filter((p) => p.sign), D.now), list = some && l.length > 4 ? l.slice(0, 3) : l;
     if (!l.length) return;
     box.child(band(t, S, "kit-office-sign", "要你簽", { n: l.length, color: t.accent }));
+    // kit mod 1.126: where to press, once for all of them (each said it: two questions filled the page)
+    if (!canSignHere()) box.child(div().px(14).py(8).border_b(1).border_color(t.border).child(this.signPath(t, S, "all")));
     for (const p of list) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
     if (list.length < l.length) box.child(div().px(14).py(6).child(btn(t, S.small, "kit-office-sign-more", `還有 ${l.length - list.length} 題要你簽 ›`, { small: true, kind: "outline", on: () => goView({ v: "home" }) })));
   }
@@ -1116,7 +1118,7 @@ export class Office extends Agents {
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
-    const head = questionHead(t, S, { text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
+    const head = questionHead(t, S, { text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30,
       // a click on the card (not its buttons, which keep their click) puts the keyboard here, on this question
@@ -1126,12 +1128,12 @@ export class Office extends Agents {
   // ok: one green line, the steps folded; fail: red, why, 再檢查一次), the words to type, its pages, 按了之後 (kit 0.32.34's
   // then) -> { body: [elements], buttons }. away(): a button that goes elsewhere (帶我走 closes). kit mod 1.119 (#295 要簽章的題):
   // one to sign that this computer can't: where to press it, finger by finger, and 送到手機 (the notice again)
-  askBits(t, S, p, key, who) {
+  askBits(t, S, p, key, who, path = true) {   // path false: 要你簽 said where to sign on top (signBox)
     const steps = p.steps?.length ? p.steps : null, ck = p.check_result, done = ck?.state === "ok", body = [];
     const again = (p.choices ?? []).find((c) => c === "做好了") ?? p.choices?.[0] ?? null;
     const go = (label, id, on) => btn(t, S.small, id, label, { small: true, kind: "outline", on: (cx) => { on(cx); this.away?.(); } });
     const phone = signed(p) && !canSignHere();
-    if (phone) body.push(this.signPath(t, S, p, key));
+    if (phone && path) body.push(this.signPath(t, S, key));
     if (steps && !done) body.push(this.stepsBox(t, S, p, key, 0));
     if (ck) body.push(this.checkLine(t, S, p, key, again, 0));
     // kit api 1.55: the words to type, and where (a permission only you can give); #171 行動 16: a 複製 beside it
@@ -1149,7 +1151,7 @@ export class Office extends Agents {
     return { body, buttons };
   }
   // 要簽章 (#295 §3): where to press, in the order the fingers go, and that the phone was told already
-  signPath(t, S, p, key) {
+  signPath(t, S, key) {
     return v_flex().id(`kit-office-sign-path-${key}`).gap(2)
       .child(div().text_size(S.small).text_color(t.foreground).child(NO_SIGN))
       .child(div().text_size(S.small).text_color(t.muted).child("手機應該已經跳通知，點通知直接到這題"));

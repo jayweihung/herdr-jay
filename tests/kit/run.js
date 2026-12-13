@@ -5130,7 +5130,7 @@ test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channe
   H.store["kit.office.view"] = { tasks: { v: "tasks", ch: "herdr" } };
   const w = view(M, { role: "office", page: "tasks" }); await settle();
   let out = render(w);
-  assert.match(out, /要你簽\n2\n第1題\n#qt-app · #276 紙上交易測試 · 要簽章[^]*第2題\n/, "on top, the newest first, its channel and task under it");
+  assert.match(out, /要你簽\n2\n(?:要簽章：[^\n]*\n手機應該[^\n]*\n)?第1題\n#qt-app · #276 紙上交易測試 · 要簽章[^]*第2題\n/, "on top, the newest first, its channel and task under it");
   assert.ok(out.indexOf("要你簽") < out.indexOf("#5\n別的") && !out.slice(0, out.indexOf("#5\n別的")).includes("擋住的"), "before the tasks; only the ones to sign");
   assert.doesNotMatch(out, /#276\n/, "#herdr's tasks only: #276 itself is not listed");
   H.store["kit.machines.v1"] = rows([1, 2, 3, 4, 5].map(sg)); await settle(); out = render(w);
@@ -7223,11 +7223,11 @@ test("kit mod 1.119 (#295 要簽章的題): a question only a fingerprint answer
   assert.deepEqual(["real-1", "key-a", "secret-x", "dbw-1", "del-2", "money-3", "sec-4", "accept-1", "keyword"].map((id) => M.common.signed({ id })), [true, true, true, true, true, true, true, false, false]);
   assert.equal(M.common.signed({ id: "x", sign: true }), true);
   H.store["kit.sign.here"] = { ok: false, at: Date.now() };   // this Mac has no key (the Macs now: signing is on the phone)
-  H.store["kit.machines.v1"] = guideRows(M, [gq("real-buy", 5, { sign: true, task: 7 }), gq("key-rotate", 50)]);
+  H.store["kit.machines.v1"] = guideRows(M, [gq("real-buy", 5, { sign: true, task: 7 }), gq("key-rotate", 50, { sign: true })]);
   H.layout = { id: "root", children: [NAV_BLOCK] };
   const w = view(M, { role: "office" }); await settle();
   let out = render(w);
-  assert.equal(out.match(/要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋\n手機應該已經跳通知，點通知直接到這題/g)?.length, 2, "both: the path, and that the phone was told");
+  assert.equal(out.match(/要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋\n手機應該已經跳通知，點通知直接到這題/g)?.length, 1, "once on top of 要你簽, not in each question (kit mod 1.126)");
   assert.ok(!H.clicks["kit-graph-answer-real-buy-0"] && !H.clicks["kit-graph-answer-key-rotate-0"], "no answer buttons that can't sign here");
   assert.ok(!H.clicks["kit-office-phone-real-buy"], "no 送到手機: the mod does not write kit's notice (waits for a kit command)");
   // 帶我走 the same

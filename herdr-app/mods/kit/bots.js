@@ -102,21 +102,22 @@ export async function botFile(b) {
   try { await ensure(b, true); return `${DIR}/${fileName(b, true)}`; } catch { return null; }
 }
 // what the logo's SVG is up to; the first ask writes it when it isn't there
-export function botStatus(b) {
-  const k = fileName(b), s = state.get(k);
+export function botStatus(b, tight = false) {
+  const k = fileName(b, tight), s = state.get(k);
   if (s) return s;
   state.set(k, "checking");
-  ensure(b).then(() => state.set(k, "ready"), (e) => { state.set(k, "failed"); failText = `logo 存不進 ${DIR}：${e?.message ?? e}`; })
+  ensure(b, tight).then(() => state.set(k, "ready"), (e) => { state.set(k, "failed"); failText = `logo 存不進 ${DIR}：${e?.message ?? e}`; })
     .finally(bump);
   return "checking";
 }
 // why a logo couldn't be written, or null
 export const botProblem = () => failText;
 
-// the logo, size px square: its SVG once it's there; a placeholder (turning while it's written) until then
-export function botIcon(t, b, size) {
-  const s = botStatus(b);
-  if (s === "ready") return image(`${DIR}/${fileName(b)}`).size(size).flex_none();
+// the logo, size px square: its SVG once it's there; a placeholder (turning while it's written) until then. tight: the
+// square just around the drawing (botSvg's), for a small icon in a list next to the programs' icons
+export function botIcon(t, b, size, tight = false) {
+  const s = botStatus(b, tight);
+  if (s === "ready") return image(`${DIR}/${fileName(b, tight)}`).size(size).flex_none();
   const box = div().size(size).flex_none().rounded(size / 4).bg(t.raised).flex().items_center().justify_center();
   return s === "failed" ? box.text_color(t.dim).text_size(size / 2.6).child("?") : box.child(spin(Math.max(10, size / 3), t.dim));
 }

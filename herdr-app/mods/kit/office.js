@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_MSG, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { AGENTS_DATA, AGENTS_MSG, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
 import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
@@ -16,6 +16,7 @@ import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
+import { pickBot, botIcon } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
@@ -441,7 +442,10 @@ export class OfficeNav {
     const cell = (id, a, tail = null, byRole = false) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
       const name = (byRole && roleOf(a.address)) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
-      const face = div().relative().size(S.icon).flex_none().child(avatar(t, S.icon, { program: a.program, name: label }))
+      // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
+      // its program's icon); shortcut: no role, or the Agents list not read yet: the program's icon
+      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === roleOf(a.address));
+      const face = div().relative().size(S.icon).flex_none().child(def ? botIcon(t, def.bot ?? pickBot(def.name), S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);

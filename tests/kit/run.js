@@ -75,7 +75,7 @@ globalThis.__fsStub = {
 };
 globalThis.__stubs = {
   PathBuilder: { fill: () => pathB(), stroke: (w) => { const b = pathB(); b.width(w); return b; } },
-  View: class {}, div: () => el, svg: () => el, image: () => el, v_flex: () => el, h_flex: () => el,
+  View: class {}, div: () => el, svg: () => el, image: (p) => { H.images?.push(p); return el; }, v_flex: () => el, h_flex: () => el,   // H.images = [] to record the pictures drawn
   InputState: { new: inputState }, Input: { new: () => el }, Editor: { new: () => el }, EditorState: { new: inputState },
   TextareaState: { new: inputState }, Textarea: { new: () => el },
   // a scroll area's place (H.scroll: offset y, content and viewport heights a test sets); scroll_to_item recorded in H.scrolledTo
@@ -7460,6 +7460,11 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   assert.doesNotMatch(out, /02:00|主機|\nmac\n|角色/, "no name: its address, not a line handed to it; not by machine; no 角色 section");
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
   assert.match(out.split("沒在頻道的格\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
+  // kit mod 1.134: a cell's face is its role's logo (the Agents panel's), not its program's icon; a role with no agent here: the program's
+  H.store["kit.agents.data.v1"] = { agents: [{ name: "boss", bot: { animal: "fox", color: null } }] };
+  render(nav); for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); H.images = []; render(nav);
+  assert.deepEqual([...new Set(H.images)], [`data/kit/bots/v${M.bots.BOT_VERSION}/fox.icon.svg`], "boss (t1, t2): its bot, small (the .icon one); reviewer, no agent here: no logo");
+  delete H.images;
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
   assert.deepEqual(rows(), ["fold-ch", "fold-loose", "loose-t1", "loose-t3"], "頻道 folded: the loose cells stay"); H.clicks["kit-office-nav-fold-ch"]({}, cx);
   H.clicks["kit-office-nav-fold-loose"]({}, cx); assert.deepEqual(rows().slice(-2), ["in-qt-app-srv/t5", "fold-loose"], "folded: its title only"); H.clicks["kit-office-nav-fold-loose"]({}, cx);

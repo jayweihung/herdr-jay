@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:34:06 +0800
+Subject: [PATCH 67/67] core: --token and --api-key values are masked in
+ peer-writes.log too
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs       | 15 +++++++++++++--
+ crates/herdr-core/src/remote/tests.rs |  4 ++++
+ docs/machines.md                      |  2 +-
+ 3 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 2113104..e4ef3db 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -885,8 +885,19 @@ pub fn log_write(core: &Core, name: &str, method: &str, params: &Value) {
+ 
+ /// `text` with what follows a secret's name masked (`token=***`, `Authorization***`).
+ fn redact(text: &str) -> String {
+-    // A flag (`--password`, ` -p` as its own word) takes its value after a space, `=` or nothing (`-pxxx`).
+-    const NAMES: &[&str] = &["authorization", "token=", "key=", "password=", "secret=", "bearer ", "--password", " -p"];
++    // A flag (`--password`, `--token`, `--api-key`, ` -p` as its own word) takes its value after a space, `=` or nothing (`-pxxx`).
++    const NAMES: &[&str] = &[
++        "authorization",
++        "token=",
++        "key=",
++        "password=",
++        "secret=",
++        "bearer ",
++        "--password",
++        "--token",
++        "--api-key",
++        " -p",
++    ];
+     let lower = text.to_ascii_lowercase(); // same byte offsets
+     let (mut out, mut at) = (String::new(), 0);
+     while let Some((mut start, name)) =
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index ebfe3f8..9d6a02d 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -615,6 +615,10 @@ fn secrets_in_a_logged_write_are_masked() {
+     assert_eq!(redact("mysql -phunter2 db"), "mysql -p*** db");
+     assert_eq!(redact("curl -H \"x: Bearer abc\" u"), "curl -H \"x: Bearer ***\" u");
+     assert_eq!(redact("nothing here, ssh-p x"), "nothing here, ssh-p x");
++    assert_eq!(redact("gh --token ghp_abc api"), "gh --token *** api");
++    assert_eq!(redact("gh --token=ghp_abc api"), "gh --token=*** api");
++    assert_eq!(redact("x --api-key sk-123 y"), "x --api-key *** y");
++    assert_eq!(redact("x --API-KEY=sk-123 y"), "x --API-KEY=*** y");
+ }
+ 
+ #[tokio::test]
+diff --git a/docs/machines.md b/docs/machines.md
+index 0ee9f1a..f0d7695 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -180,7 +180,7 @@ From 2027-01-15 an unset machine gets `send`.
+ Every write a peer makes here adds a line to `peer-writes.log` in the session's
+ [state folder](security.md#state-and-endpoints) (mode 600): when, which machine, the call,
+ and the first 200 characters of what it ran or touched. Values after `Authorization`, `Bearer`,
+-`token=`, `key=`, `password=`, `secret=` and password flags (long, or a lone dash p) are masked
++`token=`, `key=`, `password=`, `secret=`, password, token and api-key flags (long, or a lone dash p) are masked
+ before the line is written. Keys typed with `hc keys` are logged as typed, so a password typed into
+ a terminal here from another machine lands in the log; the file is the owner's only.
+ 

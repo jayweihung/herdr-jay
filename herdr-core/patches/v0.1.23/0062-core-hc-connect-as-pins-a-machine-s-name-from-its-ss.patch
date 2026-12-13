@@ -1,0 +1,526 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:04:19 +0800
+Subject: [PATCH 62/67] core: hc connect --as pins a machine's name from its
+ ssh key's forced command
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api/types.rs        |  4 ++
+ crates/herdr-core/src/cli.rs              | 45 +++++++++++--
+ crates/herdr-core/src/cli/tests.rs        | 11 +++
+ crates/herdr-core/src/machines.rs         | 43 ++++++++++--
+ crates/herdr-core/src/platform/mod.rs     |  1 +
+ crates/herdr-core/src/platform/unix.rs    | 25 +++++++
+ crates/herdr-core/src/platform/windows.rs |  7 ++
+ crates/herdr-core/src/remote.rs           | 12 +++-
+ crates/herdr-core/src/server.rs           | 81 ++++++++++++++++++++---
+ crates/herdr-core/tests/remote.rs         | 47 +++++++++++++
+ docs/commands.md                          |  1 +
+ schema/hc.openrpc.json                    | 12 ++++
+ 12 files changed, 267 insertions(+), 22 deletions(-)
+
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index fe75386..5b85d6c 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -107,6 +107,10 @@ pub struct HelloParams {
+     pub core: Option<CoreInfo>,
+     /// What that core calls this one (`rohan`), so news about `t7` reaches it as `rohan/t7`.
+     pub calls_you: Option<String>,
++    /// Its name here, pinned by `hc connect --as` in the forced command of the ssh key it logged in with: taken
++    /// instead of `core.name`, and refused unless sshd started that `hc connect`.
++    #[serde(rename = "as")]
++    pub as_name: Option<String>,
+     /// Features supported by a core dialing in, including relaying size notifications.
+     #[serde(default)]
+     pub features: Vec<String>,
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 3ec6398..4423cd1 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -128,6 +128,13 @@ enum Cmd {
+         /// the same in sh, cmd and PowerShell).
+         #[arg(long)]
+         session: Option<String>,
++        /// For the forced command of the ssh key another machine's core logs
++        /// in with (authorized_keys: command="hc connect --as mac"): it is
++        /// mac here whatever it says, and the core checks that sshd ran
++        /// this. The session comes from the command ssh was asked to run.
++        /// Not on Windows yet.
++        #[arg(long = "as", value_name = "NAME")]
++        as_name: Option<String>,
+     },
+     #[command(hide = true)]
+     Serve,
+@@ -572,7 +579,13 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             }
+             Out { json: r, human: String::new() }
+         }
+-        Cmd::Connect { session } => {
++        Cmd::Connect { session, as_name } => {
++            if let Some(name) = &as_name {
++                crate::addr::check_name(name)?;
++            }
++            // A forced command runs instead of what ssh was asked to run: the session is in that.
++            let asked = || std::env::var("SSH_ORIGINAL_COMMAND").ok().and_then(|l| crate::machines::asked_session(&l));
++            let session = session.or_else(|| as_name.as_ref().and_then(|_| asked()));
+             let paths = match session {
+                 Some(s) => {
+                     // SAFETY: no other thread runs yet; a core this starts inherits it.
+@@ -581,7 +594,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+                 }
+                 None => paths,
+             };
+-            connect(&paths)?;
++            connect(&paths, as_name)?;
+             return Ok(None);
+         }
+         Cmd::Events(p) => {
+@@ -768,13 +781,14 @@ fn follow_events(paths: &Paths, params: Value, json: bool) -> Result<(), RpcErro
+ }
+ 
+ /// Copies bytes between stdin/stdout and the core: plain or framed, untouched.
+-fn connect(paths: &Paths) -> Result<(), RpcError> {
++fn connect(paths: &Paths, as_name: Option<String>) -> Result<(), RpcError> {
+     let stream = crate::platform::connect_for_app(paths)?;
+     let mut to_core = stream.try_clone().map_err(|e| RpcError::internal(e.to_string()))?;
+     let owed = std::sync::Arc::new(std::sync::Mutex::new(Owed::default()));
+     let input = owed.clone();
+     std::thread::spawn(move || {
+-        forward(&mut std::io::BufReader::new(&mut *crate::platform::console::stdin()), &mut to_core, &input);
++        let mut stdin = crate::platform::console::stdin();
++        forward(&mut std::io::BufReader::new(&mut *stdin), &mut to_core, &input, as_name.as_deref());
+         let mut owed = input.lock().unwrap();
+         owed.input_done = true;
+         // A pipe can't half-close, so on Windows the core never sees this end:
+@@ -817,7 +831,12 @@ struct Owed {
+ }
+ 
+ /// Forwards the caller's input, counting the plain-mode lines the core answers.
+-fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed: &std::sync::Mutex<Owed>) {
++fn forward(
++    from: &mut impl std::io::BufRead,
++    to: &mut impl std::io::Write,
++    owed: &std::sync::Mutex<Owed>,
++    as_name: Option<&str>,
++) {
+     let mut line = Vec::new();
+     loop {
+         line.clear();
+@@ -828,6 +847,7 @@ fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed:
+         if line.last() != Some(&b'\n') {
+             line.push(b'\n');
+         }
++        let line = pinned(std::mem::take(&mut line), as_name);
+         let (answered, last) = plain_line(&line);
+         {
+             let mut owed = owed.lock().unwrap();
+@@ -843,6 +863,21 @@ fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed:
+     }
+ }
+ 
++/// A core's hello says the name `--as` pinned (`as`), and only then one.
++fn pinned(line: Vec<u8>, as_name: Option<&str>) -> Vec<u8> {
++    let Ok(mut request) = serde_json::from_slice::<Value>(&line) else { return line };
++    if request["method"] != "hello" || !request["params"]["core"].is_object() {
++        return line;
++    }
++    let params = request["params"].as_object_mut().expect("core is in params");
++    match as_name {
++        Some(name) => params.insert("as".into(), name.into()),
++        None if params.contains_key("as") => params.remove("as"),
++        None => return line,
++    };
++    format!("{request}\n").into_bytes()
++}
++
+ /// Whether the core answers this plain-mode line, and whether plain mode ends after it.
+ fn plain_line(line: &[u8]) -> (bool, bool) {
+     let text = String::from_utf8_lossy(line);
+diff --git a/crates/herdr-core/src/cli/tests.rs b/crates/herdr-core/src/cli/tests.rs
+index ce6ae9f..8c853df 100644
+--- a/crates/herdr-core/src/cli/tests.rs
++++ b/crates/herdr-core/src/cli/tests.rs
+@@ -157,6 +157,17 @@ fn labels_need_a_key() {
+     assert_eq!(to(&p)["labels"], json!({"gone": ""}), "an empty value removes it");
+ }
+ 
++#[test]
++fn connect_as_pins_the_name_in_a_cores_hello_only() {
++    let said = |line: &str, as_name| -> Value { serde_json::from_slice(&pinned(line.into(), as_name)).unwrap() };
++    let core = r#"{"id":1,"method":"hello","params":{"framed":true,"core":{"id":"c1","name":"evil"},"as":"home"}}"#;
++    assert_eq!(said(core, Some("mac"))["params"]["as"], "mac", "--as wins over what it says");
++    assert!(said(core, None)["params"].get("as").is_none(), "without --as, no pinned name");
++    let app = r#"{"id":1,"method":"hello","params":{"framed":true}}"#;
++    assert_eq!(pinned(app.into(), Some("mac")), app.as_bytes(), "not a core: as it came");
++    assert_eq!(pinned(b"not json\n".to_vec(), Some("mac")), b"not json\n");
++}
++
+ #[test]
+ fn connect_counts_the_plain_lines_the_core_answers() {
+     for (line, answered, last) in [
+diff --git a/crates/herdr-core/src/machines.rs b/crates/herdr-core/src/machines.rs
+index 6b2ed03..c7c558e 100644
+--- a/crates/herdr-core/src/machines.rs
++++ b/crates/herdr-core/src/machines.rs
+@@ -268,7 +268,18 @@ fn pipe(
+     session: Option<&str>,
+     windows: bool,
+ ) -> Result<tokio::process::Command, RpcError> {
+-    let remote = if windows {
++    let remote = connect_line(session, windows);
++    let options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=4"];
++    let mut cmd = tokio::process::Command::from(to.command(paths, &options, &remote)?);
++    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
++    cmd.kill_on_drop(true);
++    Ok(cmd)
++}
++
++/// The line ssh runs there: `herdr-core connect` in `session`. A key's forced command (`hc connect --as`) runs
++/// instead, and finds the session in it (SSH_ORIGINAL_COMMAND).
++fn connect_line(session: Option<&str>, windows: bool) -> String {
++    if windows {
+         let session = session.map(|s| format!(" --session {s}")).unwrap_or_default();
+         format!(
+             "cmd /d /c \"if exist {WINDOWS_HC} ({WINDOWS_HC} connect{session}) else (echo {NOT_HERE} 1>&2 & exit /b 127)\""
+@@ -278,12 +289,21 @@ fn pipe(
+         format!(
+             "sh -c 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; {session}exec \"$p\" connect'"
+         )
+-    };
+-    let options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=4"];
+-    let mut cmd = tokio::process::Command::from(to.command(paths, &options, &remote)?);
+-    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+-    cmd.kill_on_drop(true);
+-    Ok(cmd)
++    }
++}
++
++/// The session a dialing core asked for in the line it gave ssh (`connect_line`).
++pub fn asked_session(line: &str) -> Option<String> {
++    let mut words = line.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '\'' | '"'));
++    while let Some(word) = words.next() {
++        let session = match word.strip_prefix("HC_SESSION=") {
++            Some(s) => s,
++            None if word == "--session" => words.find(|w| !w.is_empty()).unwrap_or_default(),
++            None => continue,
++        };
++        return Some(session.to_string()).filter(|s| !s.is_empty());
++    }
++    None
+ }
+ 
+ /// What the pipe's line says when there is no hc there.
+@@ -683,6 +703,15 @@ mod tests {
+         assert_eq!(default_name("t14!", |_| false), None);
+     }
+ 
++    #[test]
++    fn a_forced_command_finds_the_session_in_the_line_ssh_was_given() {
++        for windows in [false, true] {
++            assert_eq!(asked_session(&connect_line(Some("s1"), windows)).as_deref(), Some("s1"), "{windows}");
++            assert_eq!(asked_session(&connect_line(None, windows)), None, "{windows}");
++        }
++        assert_eq!(asked_session(""), None);
++    }
++
+     #[test]
+     fn a_windows_box_gets_one_line_cmd_and_powershell_read_alike() {
+         let paths = crate::paths::Paths::from_env().unwrap();
+diff --git a/crates/herdr-core/src/platform/mod.rs b/crates/herdr-core/src/platform/mod.rs
+index 8f9fdda..462b58f 100644
+--- a/crates/herdr-core/src/platform/mod.rs
++++ b/crates/herdr-core/src/platform/mod.rs
+@@ -96,6 +96,7 @@ const CORE_INPUTS: &[&str] = &[
+     "HC_SSH",
+     "HC_STARTED_MS",
+     "HC_STITCH_MS",
++    "HC_TEST_SSHD",         // a debug core only (`server::under_sshd`)
+     "HC_TEST_TRUST_CALLER", // a debug core only (`server::own_caller`)
+ ];
+ 
+diff --git a/crates/herdr-core/src/platform/unix.rs b/crates/herdr-core/src/platform/unix.rs
+index da08ae8..c65a656 100644
+--- a/crates/herdr-core/src/platform/unix.rs
++++ b/crates/herdr-core/src/platform/unix.rs
+@@ -337,6 +337,31 @@ pub fn parent_pid() -> u32 {
+     std::os::unix::process::parent_id()
+ }
+ 
++/// A process's parent, owner's uid and short name (what `ps -o comm` shows), readable for any user's process.
++#[cfg(target_os = "linux")]
++pub fn process_owner(pid: u32) -> Option<(u32, u32, String)> {
++    use std::os::unix::fs::MetadataExt;
++    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
++    let (name, rest) = stat.split_once(" (")?.1.rsplit_once(") ")?;
++    let parent = rest.split_ascii_whitespace().nth(1)?.parse().ok()?;
++    // /proc/<pid> belongs to the process's effective uid.
++    let uid = std::fs::metadata(format!("/proc/{pid}")).ok()?.uid();
++    Some((parent, uid, name.into()))
++}
++
++#[cfg(target_os = "macos")]
++pub fn process_owner(pid: u32) -> Option<(u32, u32, String)> {
++    // The short info, unlike the full one, is open to other users' processes (root's sshd).
++    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
++    let size = std::mem::size_of_val(&info) as i32;
++    let len = unsafe { libc::proc_pidinfo(pid as i32, libc::PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
++    if len != size {
++        return None;
++    }
++    let name = unsafe { std::ffi::CStr::from_ptr(info.pbsi_comm.as_ptr()) };
++    Some((info.pbsi_ppid, info.pbsi_uid, name.to_string_lossy().into_owned()))
++}
++
+ pub fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+     status.signal()
+ }
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index d2cf2d2..4c5671a 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -678,6 +678,13 @@ fn job_kills_on_close() -> bool {
+     }
+ }
+ 
++/// shortcut: not read on Windows yet (sshd.exe runs as SYSTEM; whether its children can be told apart from a
++/// program faking the name is unchecked), so `hc connect --as` is refused there. Upgrade with a check run on
++/// win-build against its OpenSSH service.
++pub fn process_owner(_pid: u32) -> Option<(u32, u32, String)> {
++    None
++}
++
+ pub fn parent_pid() -> u32 {
+     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+     unsafe {
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 0275e61..d5e8b73 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -746,8 +746,16 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+         }
+     });
+     let mut st = core.lock();
+-    // Its name must mean it alone here; else it goes by its id.
+-    let name = crate::addr::clean_name(name);
++    // Its name must mean it alone here; else it goes by its id. One its ssh key pinned (`as`, checked by the
++    // server) takes the name back from a peer that only said it.
++    let pinned = hello["as"].as_str();
++    let name = crate::addr::clean_name(pinned.unwrap_or(name));
++    if pinned.is_some() {
++        st.peers
++            .iter_mut()
++            .filter(|(other, p)| *other != id && p.name == name)
++            .for_each(|(other, p)| p.name = other.clone());
++    }
+     let taken = name == core.info.name
+         || st.machines.iter().any(|m| m.name == name)
+         || st.peers.iter().any(|(other, p)| other != id && p.name == name);
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 50aa09b..60dfa46 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -524,7 +524,7 @@ async fn handle(
+     };
+     if method == "hello"
+         && request["params"]["core"].is_object()
+-        && let Err(e) = joins_from_outside(core, pid)
++        && let Err(e) = joins_from_outside(core, pid, request["params"]["as"].as_str())
+     {
+         return reply(rpc::response(request["id"].clone(), Err(e)));
+     }
+@@ -606,20 +606,66 @@ fn roots(core: &Core) -> std::collections::HashMap<u32, u32> {
+ 
+ /// A core dialing in runs its `hc connect` under sshd (or the command its machine was added with), outside every
+ /// terminal here. A program in one saying hello as a core would pass for another machine, and name callers as
+-/// that machine's.
+-fn joins_from_outside(core: &Core, client: Client) -> Result<(), RpcError> {
+-    let Some((pid, born)) = client else { return Ok(()) };
+-    match terminal_of(&roots(core), pid, born) {
+-        Some(id) => Err(RpcError::new(
++/// that machine's. A name it brings (`as`, from `hc connect --as` in its ssh key's forced command) counts only when
++/// sshd ran that `hc connect`.
++fn joins_from_outside(core: &Core, client: Client, as_name: Option<&str>) -> Result<(), RpcError> {
++    let Some((pid, born)) = client else {
++        return match as_name {
++            Some(_) => Err(not_sshd("the system doesn't say which program connected")),
++            None => Ok(()),
++        };
++    };
++    if let Some(id) = terminal_of(&roots(core), pid, born) {
++        return Err(RpcError::new(
+             "denied",
+             format!(
+                 "{} is a terminal here: a program in it can't join as another machine",
+                 crate::terminals::address(id)
+             ),
+             "machines join over ssh (hc machine add on the other machine)",
+-        )),
+-        None => Ok(()),
++        ));
++    }
++    match as_name {
++        Some(_) if !under_sshd(pid) => Err(not_sshd("sshd didn't start it")),
++        _ => Ok(()),
++    }
++}
++
++fn not_sshd(why: &str) -> RpcError {
++    RpcError::new(
++        "denied",
++        format!("hc connect --as is for an ssh key's forced command: {why}"),
++        if cfg!(windows) {
++            "not on Windows yet: drop --as there"
++        } else {
++            "put it in authorized_keys: command=\"hc connect --as <name>\""
++        },
++    )
++}
++
++/// Whether root's sshd is among `pid`'s parents: only it starts a forced command for a login.
++fn under_sshd(pid: u32) -> bool {
++    // Tests have no sshd; a release build never listens to this.
++    if cfg!(debug_assertions) && std::env::var_os("HC_TEST_SSHD").is_some() {
++        return true;
+     }
++    sshd_above(pid, platform::process_owner)
++}
++
++/// `owner`: a process's parent, uid and name. A name is its process's own to set, so only a root process named
++/// sshd (`sshd-session` since OpenSSH 9.8) counts.
++fn sshd_above(mut pid: u32, owner: impl Fn(u32) -> Option<(u32, u32, String)>) -> bool {
++    for _ in 0..64 {
++        let Some((parent, uid, name)) = owner(pid) else { return false };
++        if uid == 0 && matches!(name.as_str(), "sshd" | "sshd-session") {
++            return true;
++        }
++        if parent == 0 || parent == pid {
++            return false;
++        }
++        pid = parent;
++    }
++    false
+ }
+ 
+ /// Who `client`, saying it is terminal `said` here (none: another machine's), is; none when it is.
+@@ -692,6 +738,25 @@ mod tests {
+         let _ = child.wait();
+     }
+ 
++    #[test]
++    fn only_a_root_sshd_above_counts() {
++        type Procs = &'static [(u32, u32, u32, &'static str)];
++        let tree = |procs: Procs| move |pid| procs.iter().find(|p| p.0 == pid).map(|p| (p.1, p.2, p.3.to_string()));
++        // hc connect <- sh <- sshd-session (jay) <- sshd-session (root)
++        assert!(sshd_above(
++            9,
++            tree(&[(9, 8, 501, "hc"), (8, 7, 501, "sh"), (7, 6, 501, "sshd-session"), (6, 5, 0, "sshd-session")])
++        ));
++        assert!(sshd_above(9, tree(&[(9, 8, 501, "hc"), (8, 1, 0, "sshd"), (1, 0, 0, "launchd")])));
++        // a program of jay's naming itself sshd, under init
++        assert!(!sshd_above(9, tree(&[(9, 8, 501, "hc"), (8, 1, 501, "sshd"), (1, 0, 0, "systemd")])));
++        assert!(!sshd_above(9, tree(&[(9, 8, 501, "hc"), (8, 1, 0, "cron"), (1, 0, 0, "init")])));
++        assert!(!sshd_above(9, tree(&[(9, 8, 501, "hc")])), "a parent it can't read");
++        assert!(!sshd_above(9, tree(&[(9, 9, 501, "hc")])), "a loop ends");
++        #[cfg(unix)]
++        assert_eq!(platform::process_owner(std::process::id()).expect("its own process").0, platform::parent_pid());
++    }
++
+     #[test]
+     fn a_disk_under_another_machine_id_is_a_new_machine_without_the_old_ones_life() {
+         let dir = std::env::temp_dir().join(format!("hc-identity-{}", platform::random_hex()));
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 774a697..d319795 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -39,6 +39,53 @@ fn recording_ssh(local: &Session, remote: &Session) -> (String, std::path::PathB
+     (ssh.display().to_string(), line_pid)
+ }
+ 
++/// ssh to `remote` with a key whose forced command is `hc connect --as <name>`: what ssh was asked to run is
++/// only in SSH_ORIGINAL_COMMAND.
++fn forced_ssh(local: &Session, remote: &Session, name: &str) -> (String, String) {
++    let ssh = local.root.join(format!("forced-ssh-{name}"));
++    let r = remote.root.display();
++    std::fs::write(
++        &ssh,
++        format!(
++            "#!/bin/sh\nshift\nexec env -i HOME={r} PATH=/usr/bin:/bin SSH_ORIGINAL_COMMAND=\"$*\" \\
++         XDG_RUNTIME_DIR={r}/run XDG_STATE_HOME={r}/state XDG_CONFIG_HOME={r}/config {BIN} connect --as {name}\n"
++        ),
++    )
++    .unwrap();
++    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
++    ("HC_SSH".into(), ssh.display().to_string())
++}
++
++fn peer_names(s: &Session) -> Vec<String> {
++    let peers = std::fs::read(s.root.join("state/herdr-core/test/peers.json")).unwrap_or_default();
++    let peers: Value = serde_json::from_slice(&peers).unwrap_or_default();
++    peers.as_object().into_iter().flatten().map(|(_, p)| p["name"].as_str().unwrap().to_string()).collect()
++}
++
++#[test]
++fn a_key_pinned_to_a_name_is_that_machine_whatever_its_core_says() {
++    let mut rohan = Session::new();
++    rohan.env.push(("HC_TEST_SSHD".into(), "1".into())); // stands in for sshd above its hc connect
++    rohan.json(&["server", "status"]);
++    let mut s = Session::new();
++    s.env.push(forced_ssh(&s, &rohan, "desk"));
++    s.json(&["machine", "add", "rohan", "--session", "test"]);
++    wait_until("joined as desk, its session from the line ssh was given", || peer_names(&rohan) == ["desk"]);
++    assert_ne!(s.json(&["server", "status"])["core"]["name"], "desk");
++
++    // Without sshd above it, --as is refused: the line stays down.
++    let other = Session::new();
++    other.json(&["server", "status"]);
++    let mut s2 = Session::new();
++    s2.env.push(forced_ssh(&s2, &other, "desk"));
++    s2.json(&["machine", "add", "rohan", "--session", "test"]);
++    wait_until("refused", || {
++        let m = &s2.json(&["machine", "ls"])["machines"][0];
++        m["state"] == "unreachable" && m["why"].as_str().unwrap_or_default().contains("sshd didn't start it")
++    });
++    assert!(peer_names(&other).is_empty());
++}
++
+ #[test]
+ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
+     use std::time::{Duration, Instant};
+diff --git a/docs/commands.md b/docs/commands.md
+index a462313..029b527 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -105,6 +105,7 @@ Usage: hc connect [OPTIONS]
+ Options:
+       --json               JSON output even in a terminal
+       --session <SESSION>  The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
++      --as <NAME>          For the forced command of the ssh key another machine's core logs in with (authorized_keys: command="hc connect --as mac"): it is mac here whatever it says, and the core checks that sshd ran this. The session comes from the command ssh was asked to run. Not on Windows yet
+   -h, --help               Print help
+ ```
+ 
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 297ccda..c9637e5 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -2228,6 +2228,18 @@
+       "name": "hello",
+       "paramStructure": "by-name",
+       "params": [
++        {
++          "description": "Its name here, pinned by `hc connect --as` in the forced command of the ssh key it logged in with: taken\ninstead of `core.name`, and refused unless sshd started that `hc connect`.",
++          "name": "as",
++          "required": false,
++          "schema": {
++            "description": "Its name here, pinned by `hc connect --as` in the forced command of the ssh key it logged in with: taken\ninstead of `core.name`, and refused unless sshd started that `hc connect`.",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
+         {
+           "description": "What that core calls this one (`rohan`), so news about `t7` reaches it as `rohan/t7`.",
+           "name": "calls_you",

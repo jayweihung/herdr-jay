@@ -1,0 +1,357 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:08:41 +0800
+Subject: [PATCH 63/67] core: peers.<name>.allow = send keeps a machine to
+ messages and reads; its writes are logged
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/config.rs       |  30 +++++++
+ crates/herdr-core/src/remote.rs       | 113 ++++++++++++++++++++++++++
+ crates/herdr-core/src/remote/tests.rs |  52 ++++++++++++
+ crates/herdr-core/src/server.rs       |  14 ++++
+ crates/herdr-core/tests/remote.rs     |  52 ++++++++++++
+ 5 files changed, 261 insertions(+)
+
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index d806e71..ea2bb51 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -38,6 +38,22 @@ pub struct Config {
+     /// timeout on top), and to send anything at all before its line is
+     /// given up and dialed again (default 30).
+     pub machine_timeout: Option<f64>,
++    /// What each machine that dials in (by its name here) may do: `[peers.mac]` then `allow = "send"`.
++    #[serde(default)]
++    pub peers: std::collections::BTreeMap<String, PeerSettings>,
++}
++
++#[derive(Deserialize, Default)]
++pub struct PeerSettings {
++    /// `"write"`: also run programs, write files and type into terminals here. `"send"`: send, read and list only.
++    pub allow: Option<Allow>,
++}
++
++#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
++#[serde(rename_all = "lowercase")]
++pub enum Allow {
++    Send,
++    Write,
+ }
+ 
+ fn seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {
+@@ -73,6 +89,13 @@ impl Config {
+         std::time::Duration::from_secs_f64(self.machine_timeout.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(30.0))
+     }
+ 
++    /// What machine `name` may do here. Not set: write, as before there was a setting.
++    /// shortcut: a machine nobody set keeps write only while people move to pinned names (`hc connect --as`);
++    /// from 2027-01-15 it becomes send (#297 opens that change).
++    pub fn allow(&self, name: &str) -> Allow {
++        self.peers.get(name).and_then(|p| p.allow).unwrap_or(Allow::Write)
++    }
++
+     pub fn history_bytes(&self) -> usize {
+         (self.history_mb.unwrap_or(5.0).max(0.0) * 1024.0 * 1024.0) as usize
+     }
+@@ -144,6 +167,13 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_machine_nobody_set_may_write_for_now() {
++        let c: Config = toml::from_str("[peers.mac]\nallow = \"send\"\n[peers.home]\nallow = \"write\"").unwrap();
++        assert_eq!((c.allow("mac"), c.allow("home"), c.allow("svc-gpu")), (Allow::Send, Allow::Write, Allow::Write));
++        assert!(toml::from_str::<Config>("[peers.mac]\nallow = \"all\"").is_err(), "a typo is an error, not write");
++    }
++
+     #[test]
+     fn detach_keys_are_ctrl_chords_only() {
+         assert_eq!(Config::default().detach_key().unwrap(), DetachKey { byte: 0x1c, code: 92 });
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index d5e8b73..f597722 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -662,6 +662,8 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+         }
+         return;
+     }
++    // Calls back are send-level already (`calls_back`); a machine set to send is held to it all the same.
++    let allowed = allowed.and_then(|id| self::allowed(&core, &m.name, method).map(|()| id).map_err(|e| e.message));
+     let result = match allowed {
+         Err(why) => {
+             // method and asked come from there: quoted, so a newline can't forge log lines
+@@ -792,6 +794,117 @@ pub fn is_peer(core: &Core, conn: &Arc<Conn>) -> bool {
+     core.lock().peer_lines.values().any(|(k, _)| *k == key)
+ }
+ 
++/// What the core that dialed in on `conn` is called here.
++pub fn peer_name(core: &Core, conn: &Arc<Conn>) -> Option<String> {
++    let key = conn_key(conn);
++    let st = core.lock();
++    let (id, _) = st.peer_lines.iter().find(|(_, (k, _))| *k == key)?;
++    st.peers.get(id).map(|p| p.name.clone())
++}
++
++/// What a machine allowed only `send` may call: messages, reads, lists, and the calls between cores that
++/// carry them. The rest (running a program, writing a file, typing, changing this core) needs `write`.
++const SEND_LEVEL: &[&str] = &[
++    "hello",
++    "server.status",
++    "rpc.discover",
++    "templates.list",
++    "terminal.list",
++    "terminal.relations",
++    "terminal.get",
++    "terminal.read",
++    "terminal.attach",
++    "terminal.wait",
++    "terminal.send",
++    "terminal.unqueue",
++    "terminal.put",
++    "terminal.put_begin",
++    "terminal.put_chunk",
++    "terminal.put_finish",
++    "terminal.put_abort",
++    "file.read",
++    "doc.get",
++    "events.subscribe",
++    "machine.list",
++    "$/orphaned",
++];
++
++/// Whether machine `name` may make this call here (`[peers.<name>] allow` in config.toml). A config that
++/// doesn't read allows only what `send` does.
++pub fn allowed(core: &Core, name: &str, method: &str) -> Result<(), RpcError> {
++    if SEND_LEVEL.contains(&method) {
++        return Ok(());
++    }
++    let path = core.paths.config.display();
++    match crate::config::load(&core.paths.config).map(|c| c.allow(name)) {
++        Ok(crate::config::Allow::Write) => Ok(()),
++        Ok(crate::config::Allow::Send) => Err(RpcError::new(
++            "denied",
++            format!("{name} may only send and read here ({method} needs write; peers.{name}.allow is \"send\")"),
++            format!(
++                "to let {name} run programs, write files and type here: [peers.{name}] allow = \"write\" in {path}"
++            ),
++        )),
++        Err(e) => Err(RpcError::new("denied", format!("{name} may only send and read here: {}", e.message), e.hint)),
++    }
++}
++
++/// Whether what the core on `conn` types into a terminal here (an attached stream) is dropped.
++pub fn typing_denied(core: &Core, conn: &Arc<Conn>) -> bool {
++    peer_name(core, conn).is_some_and(|name| allowed(core, &name, "terminal.keys").is_err())
++}
++
++/// One line per write another machine made here (`peer-writes.log` in the state folder, the owner's only):
++/// when, which machine, the call, and what it ran or wrote to, cut at 200 characters, secrets masked.
++/// shortcut: the file only grows, and typing on an attached stream isn't in it; rotate it or log attaches
++/// once it gets used.
++pub fn log_write(core: &Core, name: &str, method: &str, params: &Value) {
++    if SEND_LEVEL.contains(&method) {
++        return;
++    }
++    let argv =
++        params["argv"].as_array().map(|a| a.iter().map(|w| w.as_str().unwrap_or("?")).collect::<Vec<_>>().join(" "));
++    let what = match (params["line"].as_str(), argv, params["path"].as_str(), params["terminal"].as_str()) {
++        (Some(line), ..) => line.to_string(),
++        (_, Some(argv), ..) => argv,
++        (_, _, Some(path), _) => path.to_string(),
++        (.., Some(t)) => format!("{t} {}", params["keys"]),
++        _ => params.to_string(),
++    };
++    let what: String = redact(&what).chars().take(200).collect();
++    let line = format!("{} {name} {method} {what:?}\n", now_ms());
++    let mut open = std::fs::OpenOptions::new();
++    open.create(true).append(true);
++    #[cfg(unix)]
++    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
++    if let Err(e) = open.open(core.paths.state.join("peer-writes.log")).and_then(|mut f| f.write_all(line.as_bytes())) {
++        let _ = writeln!(io::stderr(), "core: cannot log {name}'s {method}: {e}");
++    }
++}
++
++/// `text` with what follows a secret's name masked (`token=***`, `Authorization***`).
++fn redact(text: &str) -> String {
++    const NAMES: &[&str] = &["authorization", "token=", "key=", "password=", "secret="];
++    let lower = text.to_ascii_lowercase(); // same byte offsets
++    let (mut out, mut at) = (String::new(), 0);
++    while let Some((start, name)) =
++        NAMES.iter().filter_map(|n| lower[at..].find(n).map(|i| (at + i + n.len(), *n))).min_by_key(|(i, _)| *i)
++    {
++        // A header's value runs to the end of its line or quote; a key=value's to a space or a separator.
++        let ends = |c: char| match name {
++            "authorization" => matches!(c, '\n' | '\'' | '"'),
++            _ => c.is_whitespace() || matches!(c, '\'' | '"' | '&' | ';' | ','),
++        };
++        let end = text[start..].find(ends).map_or(text.len(), |e| start + e);
++        out.push_str(&text[at..start]);
++        if end > start {
++            out.push_str("***");
++        }
++        at = end;
++    }
++    out + &text[at..]
++}
++
+ pub fn peer_left(core: &Core, conn: &Arc<Conn>) {
+     let key = conn_key(conn);
+     core.lock().peer_lines.retain(|_, (k, line)| {
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index e716e68..b35742c 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -602,3 +602,55 @@ fn reach_lets_a_machine_call_the_terminals_named_there_directly() {
+     assert_eq!(calls_back("away", Some(&open), "terminal.send", None, Some(4), &[]), only_parents);
+     assert_eq!(calls_back("away", Some(&open), "terminal.send", Some(6), Some(6), &[]), Ok(6));
+ }
++
++#[test]
++fn secrets_in_a_logged_write_are_masked() {
++    assert_eq!(
++        redact("curl -H 'Authorization: Bearer abc' 'x?token=t0k&api_key=k3y' PASSWORD=pw secret= done"),
++        "curl -H 'Authorization***' 'x?token=***&api_key=***' PASSWORD=*** secret= done"
++    );
++    assert_eq!(redact("nothing here"), "nothing here");
++}
++
++#[tokio::test]
++async fn a_machine_allowed_send_may_not_write_and_writes_are_logged_for_the_owner_only() {
++    let root = std::path::PathBuf::from(format!("/var/tmp/hc-allow-{}", crate::platform::random_hex()));
++    let paths = Paths {
++        socket: root.join("core.sock"),
++        holder_socket: root.join("holder.sock"),
++        state: root.clone(),
++        config: root.join("config.toml"),
++    };
++    paths.create_dirs().unwrap();
++    std::fs::write(&paths.config, "[peers.desk]\nallow = \"send\"\n").unwrap();
++    let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
++    for method in ["machine.exec", "file.write", "file.edit", "terminal.keys", "terminal.run", "machine.add"] {
++        let e = allowed(&core, "desk", method).unwrap_err();
++        assert_eq!(e.kind, "denied", "{method}");
++        assert!(e.message.contains("desk") && e.message.contains("peers.desk.allow"), "{}", e.message);
++        assert!(e.hint.contains("allow = \"write\""), "{}", e.hint);
++    }
++    for method in ["terminal.send", "terminal.read", "terminal.list", "file.read", "events.subscribe"] {
++        assert!(allowed(&core, "desk", method).is_ok(), "{method}");
++    }
++    assert!(allowed(&core, "home", "machine.exec").is_ok(), "not set: write, for now");
++    std::fs::write(&core.paths.config, "[peers.desk]\nallow = \"everything\"\n").unwrap();
++    assert!(allowed(&core, "home", "machine.exec").is_err(), "a config that doesn't read gives send only");
++    assert!(allowed(&core, "home", "terminal.send").is_ok());
++
++    log_write(&core, "home", "machine.exec", &json!({"line": "deploy --token=t0k\nfake line", "argv": ["x"]}));
++    log_write(&core, "home", "file.write", &json!({"path": "/tmp/a", "content": "password=pw"}));
++    log_write(&core, "home", "terminal.send", &json!({"terminal": "t1", "text": "hi"}));
++    let log = std::fs::read_to_string(core.paths.state.join("peer-writes.log")).unwrap();
++    let lines: Vec<&str> = log.lines().collect();
++    assert_eq!(lines.len(), 2, "sends aren't writes: {log}");
++    assert!(lines[0].ends_with(r#"home machine.exec "deploy --token=***\nfake line""#), "{log}");
++    assert!(lines[1].ends_with(r#"home file.write "/tmp/a""#), "{log}");
++    #[cfg(unix)]
++    {
++        use std::os::unix::fs::PermissionsExt;
++        let mode = std::fs::metadata(core.paths.state.join("peer-writes.log")).unwrap().permissions().mode();
++        assert_eq!(mode & 0o777, 0o600);
++    }
++    std::fs::remove_dir_all(&root).unwrap();
++}
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 60dfa46..dd06ee2 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -371,6 +371,13 @@ async fn read_frames(core: &Arc<Core>, conn: &Arc<Conn>, read: &mut Reader, pid:
+     let mut execs = Execs::default();
+     let mut sends = Sends::default();
+     while let Some((channel, kind, payload)) = wire::read_frame(read).await? {
++        // Typing from a machine allowed only send goes nowhere, here or relayed on.
++        if channel != 0
++            && matches!(kind, wire::DATA | wire::AUTOMATIC_INPUT)
++            && crate::remote::typing_denied(core, conn)
++        {
++            continue;
++        }
+         if channel != 0 && crate::remote::relay_in(core, conn, channel, kind, &payload) {
+             continue;
+         }
+@@ -529,6 +536,13 @@ async fn handle(
+         return reply(rpc::response(request["id"].clone(), Err(e)));
+     }
+     let call = api::Call { core, conn, plain };
++    // Another machine's core: what it may do here is set per machine; its writes are logged.
++    if let Some(name) = conn.and_then(|conn| crate::remote::peer_name(core, conn)) {
++        if let Err(e) = crate::remote::allowed(core, &name, method) {
++            return reply(rpc::response(request["id"].clone(), Err(e)));
++        }
++        crate::remote::log_write(core, &name, method, &request["params"]);
++    }
+     let peer = conn.is_some_and(|conn| crate::remote::is_peer(core, conn));
+     let params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
+     let send = (method == "terminal.send").then(|| params.clone());
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index d319795..0ad67b0 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -86,6 +86,58 @@ fn a_key_pinned_to_a_name_is_that_machine_whatever_its_core_says() {
+     assert!(peer_names(&other).is_empty());
+ }
+ 
++#[test]
++fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing() {
++    let mut rohan = Session::new();
++    rohan.env.extend([("HC_TEST_SSHD", "1"), ("HC_QUIET_MS", "0")].map(|(k, v)| (k.into(), v.into())));
++    let config = rohan.root.join("config/herdr-core/config.toml");
++    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
++    std::fs::write(&config, "[peers.desk]\nallow = \"send\"\n").unwrap();
++    let t = run(&rohan, &["sh", "-c", "while read -r l; do echo \"got:$l\"; done"]);
++    std::fs::write(rohan.root.join("note.txt"), "readable\n").unwrap();
++    let mut s = Session::new();
++    s.env.push(forced_ssh(&s, &rohan, "desk"));
++    s.json(&["machine", "add", "rohan", "--session", "test"]);
++    let note = rohan.root.join("note.txt").display().to_string();
++    let denied = |args: &[&str]| {
++        let (_, e) = s.err(&[&["--json"], args].concat());
++        assert_eq!(e["error"]["kind"], "denied", "{args:?}: {e}");
++        assert!(e["error"]["message"].as_str().unwrap().contains("peers.desk.allow"), "{e}");
++    };
++    denied(&["exec", "--on", "rohan", "touch ran"]);
++    denied(&["run", "--bg", "--on", "rohan", "touch", "ran"]);
++    let w = s.hc_input(&["--json", "file", "write", "--on", "rohan", &note], b"overwritten");
++    assert!(!w.status.success(), "file write went through");
++    denied(&["keys", &format!("rohan/{t}"), "x", "enter"]);
++    assert!(!rohan.root.join("ran").exists());
++    assert_eq!(std::fs::read_to_string(&note).unwrap(), "readable\n");
++    // reads, lists and sends go
++    assert_eq!(String::from_utf8_lossy(&s.hc(&["file", "read", "--on", "rohan", &note]).stdout), "readable\n");
++    assert!(s.json(&["ls"])["terminals"].to_string().contains(&format!("rohan/{t}")));
++    s.json(&["send", "--force", &format!("rohan/{t}"), "hello"]);
++    wait_until("the send", || text(&rohan, &t).contains("got:hello"));
++    // typing on an attached stream goes nowhere
++    let mut viewer = Viewer::attach(&s, &format!("rohan/{t}"), 80, 24, json!({}));
++    viewer.typed(b"typed\r");
++    std::thread::sleep(std::time::Duration::from_millis(300));
++    assert!(!text(&rohan, &t).contains("got:typed"), "{}", text(&rohan, &t));
++    drop(viewer);
++
++    // allowed write (or no setting, for now): it runs, and each write is logged for the owner only, secrets masked
++    std::fs::write(&config, "[peers.desk]\nallow = \"write\"\n").unwrap();
++    s.hc(&["exec", "--on", "rohan", "touch ran; echo token=t0k > /dev/null"]);
++    assert!(rohan.root.join("ran").exists());
++    std::fs::remove_file(&config).unwrap();
++    s.json(&["keys", &format!("rohan/{t}"), "y", "enter"]);
++    wait_until("the keys", || text(&rohan, &t).contains("got:y"));
++    let log = rohan.root.join("state/herdr-core/test/peer-writes.log");
++    let written = std::fs::read_to_string(&log).unwrap();
++    assert!(written.contains(r#"desk machine.exec "touch ran; echo token=*** > /dev/null""#), "{written}");
++    assert!(written.contains("desk terminal.keys") && !written.contains("t0k"), "{written}");
++    use std::os::unix::fs::PermissionsExt;
++    assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
++}
++
+ #[test]
+ fn remote_sends_outlive_a_draft_but_not_a_lost_or_frozen_line() {
+     use std::time::{Duration, Instant};

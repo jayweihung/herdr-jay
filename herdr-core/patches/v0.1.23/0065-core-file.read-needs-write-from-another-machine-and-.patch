@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:16:12 +0800
+Subject: [PATCH 65/67] core: file.read needs write from another machine, and
+ password flags are masked in its log
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/config.rs       |  2 +-
+ crates/herdr-core/src/help.txt        |  4 ++--
+ crates/herdr-core/src/remote.rs       | 18 +++++++++++-------
+ crates/herdr-core/src/remote/tests.rs | 13 ++++++++++---
+ crates/herdr-core/tests/remote.rs     |  7 +++++--
+ docs/commands.md                      |  4 ++--
+ docs/machines.md                      | 19 +++++++++++++------
+ docs/security.md                      |  5 ++++-
+ 8 files changed, 48 insertions(+), 24 deletions(-)
+
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index ea2bb51..7f34b0b 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -45,7 +45,7 @@ pub struct Config {
+ 
+ #[derive(Deserialize, Default)]
+ pub struct PeerSettings {
+-    /// `"write"`: also run programs, write files and type into terminals here. `"send"`: send, read and list only.
++    /// `"write"`: also run programs, read and write files (any path) and type into terminals here. `"send"`: send, list and watch terminals only.
+     pub allow: Option<Allow>,
+ }
+ 
+diff --git a/crates/herdr-core/src/help.txt b/crates/herdr-core/src/help.txt
+index a3b83ce..d09443c 100644
+--- a/crates/herdr-core/src/help.txt
++++ b/crates/herdr-core/src/help.txt
+@@ -58,8 +58,8 @@ on its own (no notes to parent agents, no <hc> tags on messages).
+ shell = ["nu"] overrides the shell for new terminals and keep recovery.
+ draft_wait = 60: seconds a draft holds sends and notes after your last key;
+ 0 keeps only the quiet pause. Changes apply to the next delivery.
+-[peers.box] allow = "send": machine box may send and read here, not run,
+-write files or type ("write"; unset is write until 2027-01-15).
++[peers.box] allow = "send": machine box may send and watch here, not run,
++read or write files, or type ("write"; unset is write until 2027-01-15).
+ 
+ Examples
+   hc run --on vps "cd app && npm test"     like ssh, in a terminal that stays
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index f597722..2a1446f 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -822,8 +822,8 @@ const SEND_LEVEL: &[&str] = &[
+     "terminal.put_chunk",
+     "terminal.put_finish",
+     "terminal.put_abort",
+-    "file.read",
+-    "doc.get",
++    // not file.read: it takes any path, so ~/.ssh and saved tokens would be a send away (write needs it)
++    "doc.get", // the core's named documents, never a path
+     "events.subscribe",
+     "machine.list",
+     "$/orphaned",
+@@ -840,12 +840,12 @@ pub fn allowed(core: &Core, name: &str, method: &str) -> Result<(), RpcError> {
+         Ok(crate::config::Allow::Write) => Ok(()),
+         Ok(crate::config::Allow::Send) => Err(RpcError::new(
+             "denied",
+-            format!("{name} may only send and read here ({method} needs write; peers.{name}.allow is \"send\")"),
++            format!("{name} may only send and watch here ({method} needs write; peers.{name}.allow is \"send\")"),
+             format!(
+-                "to let {name} run programs, write files and type here: [peers.{name}] allow = \"write\" in {path}"
++                "to let {name} run programs, read and write files and type here: [peers.{name}] allow = \"write\" in {path}"
+             ),
+         )),
+-        Err(e) => Err(RpcError::new("denied", format!("{name} may only send and read here: {}", e.message), e.hint)),
++        Err(e) => Err(RpcError::new("denied", format!("{name} may only send and watch here: {}", e.message), e.hint)),
+     }
+ }
+ 
+@@ -884,12 +884,16 @@ pub fn log_write(core: &Core, name: &str, method: &str, params: &Value) {
+ 
+ /// `text` with what follows a secret's name masked (`token=***`, `Authorization***`).
+ fn redact(text: &str) -> String {
+-    const NAMES: &[&str] = &["authorization", "token=", "key=", "password=", "secret="];
++    // A flag (`--password`, ` -p` as its own word) takes its value after a space, `=` or nothing (`-pxxx`).
++    const NAMES: &[&str] = &["authorization", "token=", "key=", "password=", "secret=", "bearer ", "--password", " -p"];
+     let lower = text.to_ascii_lowercase(); // same byte offsets
+     let (mut out, mut at) = (String::new(), 0);
+-    while let Some((start, name)) =
++    while let Some((mut start, name)) =
+         NAMES.iter().filter_map(|n| lower[at..].find(n).map(|i| (at + i + n.len(), *n))).min_by_key(|(i, _)| *i)
+     {
++        if name.trim_start().starts_with('-') {
++            start = text.len() - text[start..].trim_start_matches([' ', '=']).len();
++        }
+         // A header's value runs to the end of its line or quote; a key=value's to a space or a separator.
+         let ends = |c: char| match name {
+             "authorization" => matches!(c, '\n' | '\'' | '"'),
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index b35742c..ebfe3f8 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -609,7 +609,12 @@ fn secrets_in_a_logged_write_are_masked() {
+         redact("curl -H 'Authorization: Bearer abc' 'x?token=t0k&api_key=k3y' PASSWORD=pw secret= done"),
+         "curl -H 'Authorization***' 'x?token=***&api_key=***' PASSWORD=*** secret= done"
+     );
+-    assert_eq!(redact("nothing here"), "nothing here");
++    assert_eq!(redact("mysql --password hunter2 db"), "mysql --password *** db");
++    assert_eq!(redact("mysql --password=hunter2 db"), "mysql --password=*** db");
++    assert_eq!(redact("mysql -p hunter2 db"), "mysql -p *** db");
++    assert_eq!(redact("mysql -phunter2 db"), "mysql -p*** db");
++    assert_eq!(redact("curl -H \"x: Bearer abc\" u"), "curl -H \"x: Bearer ***\" u");
++    assert_eq!(redact("nothing here, ssh-p x"), "nothing here, ssh-p x");
+ }
+ 
+ #[tokio::test]
+@@ -624,13 +629,15 @@ async fn a_machine_allowed_send_may_not_write_and_writes_are_logged_for_the_owne
+     paths.create_dirs().unwrap();
+     std::fs::write(&paths.config, "[peers.desk]\nallow = \"send\"\n").unwrap();
+     let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
+-    for method in ["machine.exec", "file.write", "file.edit", "terminal.keys", "terminal.run", "machine.add"] {
++    for method in
++        ["machine.exec", "file.write", "file.edit", "file.read", "terminal.keys", "terminal.run", "machine.add"]
++    {
+         let e = allowed(&core, "desk", method).unwrap_err();
+         assert_eq!(e.kind, "denied", "{method}");
+         assert!(e.message.contains("desk") && e.message.contains("peers.desk.allow"), "{}", e.message);
+         assert!(e.hint.contains("allow = \"write\""), "{}", e.hint);
+     }
+-    for method in ["terminal.send", "terminal.read", "terminal.list", "file.read", "events.subscribe"] {
++    for method in ["terminal.send", "terminal.read", "terminal.list", "doc.get", "events.subscribe"] {
+         assert!(allowed(&core, "desk", method).is_ok(), "{method}");
+     }
+     assert!(allowed(&core, "home", "machine.exec").is_ok(), "not set: write, for now");
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 0ad67b0..1b2822b 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -103,6 +103,7 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+         let (_, e) = s.err(&[&["--json"], args].concat());
+         assert_eq!(e["error"]["kind"], "denied", "{args:?}: {e}");
+         assert!(e["error"]["message"].as_str().unwrap().contains("peers.desk.allow"), "{e}");
++        assert!(e["error"]["hint"].as_str().unwrap().contains("[peers.desk] allow = \"write\""), "{e}");
+     };
+     denied(&["exec", "--on", "rohan", "touch ran"]);
+     denied(&["run", "--bg", "--on", "rohan", "touch", "ran"]);
+@@ -111,8 +112,9 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     denied(&["keys", &format!("rohan/{t}"), "x", "enter"]);
+     assert!(!rohan.root.join("ran").exists());
+     assert_eq!(std::fs::read_to_string(&note).unwrap(), "readable\n");
+-    // reads, lists and sends go
+-    assert_eq!(String::from_utf8_lossy(&s.hc(&["file", "read", "--on", "rohan", &note]).stdout), "readable\n");
++    // a file read takes any path (~/.ssh too), so it needs write
++    denied(&["file", "read", "--on", "rohan", &note]);
++    // screens, lists and sends go
+     assert!(s.json(&["ls"])["terminals"].to_string().contains(&format!("rohan/{t}")));
+     s.json(&["send", "--force", &format!("rohan/{t}"), "hello"]);
+     wait_until("the send", || text(&rohan, &t).contains("got:hello"));
+@@ -127,6 +129,7 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     std::fs::write(&config, "[peers.desk]\nallow = \"write\"\n").unwrap();
+     s.hc(&["exec", "--on", "rohan", "touch ran; echo token=t0k > /dev/null"]);
+     assert!(rohan.root.join("ran").exists());
++    assert_eq!(String::from_utf8_lossy(&s.hc(&["file", "read", "--on", "rohan", &note]).stdout), "readable\n");
+     std::fs::remove_file(&config).unwrap();
+     s.json(&["keys", &format!("rohan/{t}"), "y", "enter"]);
+     wait_until("the keys", || text(&rohan, &t).contains("got:y"));
+diff --git a/docs/commands.md b/docs/commands.md
+index e66ac8e..cbe6d92 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -68,8 +68,8 @@ on its own (no notes to parent agents, no <hc> tags on messages).
+ shell = ["nu"] overrides the shell for new terminals and keep recovery.
+ draft_wait = 60: seconds a draft holds sends and notes after your last key;
+ 0 keeps only the quiet pause. Changes apply to the next delivery.
+-[peers.box] allow = "send": machine box may send and read here, not run,
+-write files or type ("write"; unset is write until 2027-01-15).
++[peers.box] allow = "send": machine box may send and watch here, not run,
++read or write files, or type ("write"; unset is write until 2027-01-15).
+ 
+ Examples
+   hc run --on vps "cd app && npm test"     like ssh, in a terminal that stays
+diff --git a/docs/machines.md b/docs/machines.md
+index cf0f67d..75c1709 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -157,16 +157,18 @@ which holds up everything else on its connection and gives up after `machine_tim
+ 
+ A machine connected to this one (its core dialed in, or this core dialed it) is a peer.
+ By default a peer may do everything a local client may.
+-Keep one to messages and reads in `~/.config/herdr-core/config.toml`:
++Keep one to messages and watching in `~/.config/herdr-core/config.toml`:
+ 
+ ```toml
+ [peers.box]
+ allow = "send" # or "write"
+ ```
+ 
+-- `send`: `hc send`, reading and listing terminals, files and docs, attaching to watch, and `hc put`.
+-- `write`: also `hc exec` and `hc run`, `hc file write` and `edit`, keys and typing into terminals,
+-  and changes to terminals and machines.
++- `send`: `hc send`, listing terminals and reading what they show, attaching to watch,
++  `hc doc get` and `hc put`.
++- `write`: also `hc exec` and `hc run`, `hc file read`, `write` and `edit`, keys and typing into terminals,
++  and changes to terminals and machines. `hc file read` is here because it takes any path,
++  `~/.ssh` and saved tokens included.
+ 
+ A call `send` doesn't cover fails with `denied`, naming the machine and the setting that opens it.
+ Typing from an attached stream is dropped. The setting is read on every call, so it applies without a restart.
+@@ -175,8 +177,9 @@ From 2027-01-15 an unset machine gets `send`.
+ 
+ Every write a peer makes here adds a line to `peer-writes.log` in the session's
+ [state folder](security.md#state-and-endpoints) (mode 600): when, which machine, the call,
+-and the first 200 characters of what it ran or wrote to. Values after `Authorization`,
+-`token=`, `key=`, `password=` and `secret=` are masked before the line is written.
++and the first 200 characters of what it ran or touched. Values after `Authorization`, `Bearer`,
++`token=`, `key=`, `password=`, `secret=` and password flags (long, or a lone dash p) are masked
++before the line is written.
+ 
+ ### Pin a machine's name to its SSH key
+ 
+@@ -193,6 +196,10 @@ the dialing core says and renames any other peer holding it. The session comes f
+ the command the other side asked for (`SSH_ORIGINAL_COMMAND`). That key can then only connect:
+ `hc machine add`'s install and update need another way in. Not on Windows yet.
+ 
++`--as` proves only that the connection came through sshd, not which key it used. Any key here
++without a forced command gives a shell, and a shell can run `hc connect --as` with any name.
++So for a machine you keep to `send`, every key it can log in here with must carry a forced command.
++
+ A program in a terminal here can never join as another machine, with or without `--as`.
+ 
+ ## When something goes wrong
+diff --git a/docs/security.md b/docs/security.md
+index a9c58cd..2ade47c 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -59,11 +59,14 @@ Forgetting a machine removes the connection here, not its remote programs or sta
+ See [machines](machines.md).
+ 
+ The other direction is set per machine: `[peers.<name>] allow = "send"` keeps a connected
+-machine to messages and reads here; `"write"` also lets it run programs, write files and type.
++machine to messages and watching terminals here; `"write"` also lets it run programs, read and write
++files (any path, so `~/.ssh` too) and type.
+ An unset machine keeps `write` for now; from 2027-01-15 it gets `send`.
+ Its writes are logged in `peer-writes.log` in the state folder, owner-only, secrets masked.
+ A peer's name comes from its hello unless an SSH forced command pins it (`hc connect --as <name>`,
+ checked against sshd among the caller's ancestors; not on Windows yet).
++That proves the connection came through sshd, not which key it used: every key a restricted
++machine can log in here with must carry a forced command, or it can claim any name.
+ A program in a local terminal can't join as a peer.
+ See [what another machine may do here](machines.md#what-another-machine-may-do-here).
+ 

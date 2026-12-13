@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:18:59 +0800
+Subject: [PATCH 66/67] core: docs say send holds only for a pinned name and
+ that typed keys are logged as typed
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs | 1 +
+ docs/machines.md                | 5 ++++-
+ docs/security.md                | 1 +
+ 3 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 2a1446f..2113104 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -850,6 +850,7 @@ pub fn allowed(core: &Core, name: &str, method: &str) -> Result<(), RpcError> {
+ }
+ 
+ /// Whether what the core on `conn` types into a terminal here (an attached stream) is dropped.
++/// shortcut: a peer's attached typing reads config.toml once per frame; cache it by mtime if attaches get busy.
+ pub fn typing_denied(core: &Core, conn: &Arc<Conn>) -> bool {
+     peer_name(core, conn).is_some_and(|name| allowed(core, &name, "terminal.keys").is_err())
+ }
+diff --git a/docs/machines.md b/docs/machines.md
+index 75c1709..0ee9f1a 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -173,13 +173,16 @@ allow = "send" # or "write"
+ A call `send` doesn't cover fails with `denied`, naming the machine and the setting that opens it.
+ Typing from an attached stream is dropped. The setting is read on every call, so it applies without a restart.
+ A machine nobody set keeps `write` for now, while people move to pinned names (below).
++`send` holds only for a pinned name: a machine whose name isn't pinned can reconnect under
++another name, and that name is a machine nobody set.
+ From 2027-01-15 an unset machine gets `send`.
+ 
+ Every write a peer makes here adds a line to `peer-writes.log` in the session's
+ [state folder](security.md#state-and-endpoints) (mode 600): when, which machine, the call,
+ and the first 200 characters of what it ran or touched. Values after `Authorization`, `Bearer`,
+ `token=`, `key=`, `password=`, `secret=` and password flags (long, or a lone dash p) are masked
+-before the line is written.
++before the line is written. Keys typed with `hc keys` are logged as typed, so a password typed into
++a terminal here from another machine lands in the log; the file is the owner's only.
+ 
+ ### Pin a machine's name to its SSH key
+ 
+diff --git a/docs/security.md b/docs/security.md
+index 2ade47c..563d48f 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -67,6 +67,7 @@ A peer's name comes from its hello unless an SSH forced command pins it (`hc con
+ checked against sshd among the caller's ancestors; not on Windows yet).
+ That proves the connection came through sshd, not which key it used: every key a restricted
+ machine can log in here with must carry a forced command, or it can claim any name.
++Until a name is pinned, `send` doesn't hold: the machine can reconnect under a name nobody set.
+ A program in a local terminal can't join as a peer.
+ See [what another machine may do here](machines.md#what-another-machine-may-do-here).
+ 

@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:58:24 +0800
+Subject: [PATCH 61/67] core: a program in a terminal here can't say hello as
+ another machine's core
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/server.rs | 39 ++++++++++++++++++++++++++++-----
+ crates/herdr-core/tests/m6.rs   | 17 ++++++++++++++
+ 2 files changed, 50 insertions(+), 6 deletions(-)
+
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 7f171ac..50aa09b 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -522,6 +522,12 @@ async fn handle(
+         let err = RpcError::invalid_request("missing method");
+         return reply(rpc::response(request["id"].clone(), Err(err)));
+     };
++    if method == "hello"
++        && request["params"]["core"].is_object()
++        && let Err(e) = joins_from_outside(core, pid)
++    {
++        return reply(rpc::response(request["id"].clone(), Err(e)));
++    }
+     let call = api::Call { core, conn, plain };
+     let peer = conn.is_some_and(|conn| crate::remote::is_peer(core, conn));
+     let params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
+@@ -569,8 +575,8 @@ fn started(pid: u32) -> u64 {
+ /// dialed never come through here). Else the OS says who connected (`client`): the terminal whose program it is or
+ /// descends from, or the program that ran it (`ppid:…`, as hc says outside a terminal).
+ /// shortcut: no pid (the OS wouldn't say) keeps the claim; macOS can't read another user's process (`sudo hc`),
+-/// which then counts as outside; any local program can say hello as a peer and name callers as one. Upgrade by
+-/// having the platform report the terminal from its own process tree, and peers prove who they are.
++/// which then counts as outside; a local program outside every terminal can still say hello as a peer and name
++/// callers as one. Upgrade by having the platform report the terminal from its own process tree.
+ fn own_caller(core: &Core, client: Client, peer: bool, mut params: Value) -> Value {
+     let Some(claimed) = params["caller"].as_str() else { return params };
+     let said = match crate::addr::local(claimed, &core.info.id, &core.info.name) {
+@@ -586,15 +592,36 @@ fn own_caller(core: &Core, client: Client, peer: bool, mut params: Value) -> Val
+     if cfg!(debug_assertions) && std::env::var_os("HC_TEST_TRUST_CALLER").is_some() {
+         return params;
+     }
+-    let st = core.lock();
+-    let roots = st.reg.terminals.values().filter(|t| t.is_live()).filter_map(|t| Some((t.pid?, t.id()))).collect();
+-    drop(st);
+-    if let Some(real) = true_caller(&roots, said, client) {
++    if let Some(real) = true_caller(&roots(core), said, client) {
+         params["caller"] = real.into();
+     }
+     params
+ }
+ 
++/// Live terminals here, by their program's pid.
++fn roots(core: &Core) -> std::collections::HashMap<u32, u32> {
++    let st = core.lock();
++    st.reg.terminals.values().filter(|t| t.is_live()).filter_map(|t| Some((t.pid?, t.id()))).collect()
++}
++
++/// A core dialing in runs its `hc connect` under sshd (or the command its machine was added with), outside every
++/// terminal here. A program in one saying hello as a core would pass for another machine, and name callers as
++/// that machine's.
++fn joins_from_outside(core: &Core, client: Client) -> Result<(), RpcError> {
++    let Some((pid, born)) = client else { return Ok(()) };
++    match terminal_of(&roots(core), pid, born) {
++        Some(id) => Err(RpcError::new(
++            "denied",
++            format!(
++                "{} is a terminal here: a program in it can't join as another machine",
++                crate::terminals::address(id)
++            ),
++            "machines join over ssh (hc machine add on the other machine)",
++        )),
++        None => Ok(()),
++    }
++}
++
+ /// Who `client`, saying it is terminal `said` here (none: another machine's), is; none when it is.
+ fn true_caller(roots: &std::collections::HashMap<u32, u32>, said: Option<u32>, client: (u32, u64)) -> Option<String> {
+     let (pid, born) = client;
+diff --git a/crates/herdr-core/tests/m6.rs b/crates/herdr-core/tests/m6.rs
+index f7e4cf1..f63594f 100644
+--- a/crates/herdr-core/tests/m6.rs
++++ b/crates/herdr-core/tests/m6.rs
+@@ -402,6 +402,23 @@ fn a_sender_is_the_terminal_hc_runs_in_and_a_message_cannot_forge_a_tag() {
+     wait_until("outside every terminal: no tag", || line("got:outside afar"));
+ }
+ 
++#[test]
++fn a_program_in_a_terminal_can_not_join_as_another_machine() {
++    let s = session();
++    let hello =
++        json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"core": {"id": "f00d", "name": "rohan"}}});
++    let out = s.root.join("joined");
++    let (bin, out_) = (s.bin.display(), out.display());
++    let body = format!("printf '%s\\n' '{hello}' | {bin} connect > {out_}.part; mv {out_}.part {out_}; sleep 100");
++    let t = run(&s, &[], &body);
++    wait_until("its answer", || out.exists());
++    let answer: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
++    assert_eq!(answer["error"]["data"]["kind"], "denied", "{answer}");
++    assert!(answer["error"]["message"].as_str().unwrap().contains(&t), "{answer}");
++    // Outside every terminal (sshd runs a peer's hc connect), the same hello goes through.
++    assert_eq!(s.connect().call(1, "hello", hello["params"].clone())["result"]["framed"], false);
++}
++
+ #[test]
+ fn notes_off_means_plain_messages_too() {
+     // `notes = false`: nothing hc adds on its own, tags included.

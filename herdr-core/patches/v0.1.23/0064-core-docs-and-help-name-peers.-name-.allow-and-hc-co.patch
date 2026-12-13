@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 23:10:46 +0800
+Subject: [PATCH 64/67] core: docs and help name peers.<name>.allow and hc
+ connect --as
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/help.txt |  2 ++
+ docs/commands.md               |  2 ++
+ docs/machines.md               | 42 ++++++++++++++++++++++++++++++++++
+ docs/security.md               |  9 ++++++++
+ 4 files changed, 55 insertions(+)
+
+diff --git a/crates/herdr-core/src/help.txt b/crates/herdr-core/src/help.txt
+index c5deda3..a3b83ce 100644
+--- a/crates/herdr-core/src/help.txt
++++ b/crates/herdr-core/src/help.txt
+@@ -58,6 +58,8 @@ on its own (no notes to parent agents, no <hc> tags on messages).
+ shell = ["nu"] overrides the shell for new terminals and keep recovery.
+ draft_wait = 60: seconds a draft holds sends and notes after your last key;
+ 0 keeps only the quiet pause. Changes apply to the next delivery.
++[peers.box] allow = "send": machine box may send and read here, not run,
++write files or type ("write"; unset is write until 2027-01-15).
+ 
+ Examples
+   hc run --on vps "cd app && npm test"     like ssh, in a terminal that stays
+diff --git a/docs/commands.md b/docs/commands.md
+index 029b527..e66ac8e 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -68,6 +68,8 @@ on its own (no notes to parent agents, no <hc> tags on messages).
+ shell = ["nu"] overrides the shell for new terminals and keep recovery.
+ draft_wait = 60: seconds a draft holds sends and notes after your last key;
+ 0 keeps only the quiet pause. Changes apply to the next delivery.
++[peers.box] allow = "send": machine box may send and read here, not run,
++write files or type ("write"; unset is write until 2027-01-15).
+ 
+ Examples
+   hc run --on vps "cd app && npm test"     like ssh, in a terminal that stays
+diff --git a/docs/machines.md b/docs/machines.md
+index 5cb6a2c..cf0f67d 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -153,6 +153,48 @@ It travels in small pieces, so typing and other calls to that machine keep going
+ and it takes as long as the link needs. A machine with an hc older than this one gets the file in one piece,
+ which holds up everything else on its connection and gives up after `machine_timeout`.
+ 
++## What another machine may do here
++
++A machine connected to this one (its core dialed in, or this core dialed it) is a peer.
++By default a peer may do everything a local client may.
++Keep one to messages and reads in `~/.config/herdr-core/config.toml`:
++
++```toml
++[peers.box]
++allow = "send" # or "write"
++```
++
++- `send`: `hc send`, reading and listing terminals, files and docs, attaching to watch, and `hc put`.
++- `write`: also `hc exec` and `hc run`, `hc file write` and `edit`, keys and typing into terminals,
++  and changes to terminals and machines.
++
++A call `send` doesn't cover fails with `denied`, naming the machine and the setting that opens it.
++Typing from an attached stream is dropped. The setting is read on every call, so it applies without a restart.
++A machine nobody set keeps `write` for now, while people move to pinned names (below).
++From 2027-01-15 an unset machine gets `send`.
++
++Every write a peer makes here adds a line to `peer-writes.log` in the session's
++[state folder](security.md#state-and-endpoints) (mode 600): when, which machine, the call,
++and the first 200 characters of what it ran or wrote to. Values after `Authorization`,
++`token=`, `key=`, `password=` and `secret=` are masked before the line is written.
++
++### Pin a machine's name to its SSH key
++
++A peer names itself in its hello, so a machine allowed `send` could claim another's name.
++Give each machine its own SSH key and pin its name with a forced command in
++`~/.ssh/authorized_keys` here:
++
++```text
++command="hc connect --as box" ssh-ed25519 AAAA... box
++```
++
++Core accepts `--as` only when sshd is among the caller's ancestors. It uses that name whatever
++the dialing core says and renames any other peer holding it. The session comes from
++the command the other side asked for (`SSH_ORIGINAL_COMMAND`). That key can then only connect:
++`hc machine add`'s install and update need another way in. Not on Windows yet.
++
++A program in a terminal here can never join as another machine, with or without `--as`.
++
+ ## When something goes wrong
+ 
+ - Check `hc machine ls` first. It shows the connection state, the last observed hc version and the git tree that hc was built from (`tree`, also in `hc server status`; `+dirty`: built with uncommitted changes).
+diff --git a/docs/security.md b/docs/security.md
+index a178311..a9c58cd 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -58,6 +58,15 @@ Machine installation or update copies executable code there and restarts that se
+ Forgetting a machine removes the connection here, not its remote programs or state.
+ See [machines](machines.md).
+ 
++The other direction is set per machine: `[peers.<name>] allow = "send"` keeps a connected
++machine to messages and reads here; `"write"` also lets it run programs, write files and type.
++An unset machine keeps `write` for now; from 2027-01-15 it gets `send`.
++Its writes are logged in `peer-writes.log` in the state folder, owner-only, secrets masked.
++A peer's name comes from its hello unless an SSH forced command pins it (`hc connect --as <name>`,
++checked against sshd among the caller's ancestors; not on Windows yet).
++A program in a local terminal can't join as a peer.
++See [what another machine may do here](machines.md#what-another-machine-may-do-here).
++
+ ## State and endpoints
+ 
+ | Item | Default |

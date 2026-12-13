@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 13:38:11 +0800
-Subject: [PATCH 52/67] hc send --digest takes --key and --ttl: a newer one
+Subject: [PATCH 52/71] hc send --digest takes --key and --ttl: a newer one
  under its key replaces it, unqueue --key takes it back
 
 kit sends a wake as a digest; with no key it could not be taken back when the action was done or re-pointed,

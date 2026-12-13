@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 01:11:50 +0800
+Subject: [PATCH 68/71] core: a key pinned to the name of a machine this core
+ dials, from that machine's core id, keeps the name; what a pinned peer may do
+ goes by the pinned name
+
+Both ways stay (CI calls both): the dialed-back line is that machine, so peers.<name> applies to it.
+Only the name or only the id matching: it goes by its id as before, but its rights still go by the pinned
+name, so a key pinned to a send machine never falls back to write.
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs   | 14 ++++++++++---
+ crates/herdr-core/tests/remote.rs | 33 +++++++++++++++++++++++++++++++
+ 2 files changed, 44 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index e4ef3db..5e72cb2 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -726,6 +726,10 @@ pub struct Peer {
+     /// What it must hear and couldn't yet (notes for its terminals), oldest first.
+     #[serde(default)]
+     pub outbox: Vec<Value>,
++    /// The name its ssh key pinned (`hc connect --as`) when it last joined: what it may do here goes by this name
++    /// even when it goes by its id (the name was another's), so a key pinned to a `send` machine never falls to write.
++    #[serde(default)]
++    pub pinned: Option<String>,
+ }
+ 
+ fn save_peers(core: &Core, st: &State) {
+@@ -758,10 +762,13 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+             .filter(|(other, p)| *other != id && p.name == name)
+             .for_each(|(other, p)| p.name = other.clone());
+     }
++    // A machine this core dials by the same name is that machine dialing back when both its key pinned the name
++    // and its id is the one seen there: it keeps the name (CI calls both ways). Only one of the two: its id.
+     let taken = name == core.info.name
+-        || st.machines.iter().any(|m| m.name == name)
++        || st.machines.iter().any(|m| m.name == name && !(pinned.is_some() && m.id == id))
+         || st.peers.iter().any(|(other, p)| other != id && p.name == name);
+     let peer = st.peers.entry(id.into()).or_default();
++    peer.pinned = pinned.map(|_| name.clone());
+     peer.name = if taken { id.into() } else { name };
+     peer.calls_me = hello["calls_you"].as_str().unwrap_or(&core.info.name).into();
+     for message in std::mem::take(&mut peer.outbox) {
+@@ -794,12 +801,13 @@ pub fn is_peer(core: &Core, conn: &Arc<Conn>) -> bool {
+     core.lock().peer_lines.values().any(|(k, _)| *k == key)
+ }
+ 
+-/// What the core that dialed in on `conn` is called here.
++/// The name what the core that dialed in on `conn` may do here goes by: the one its key pinned, else what it is
++/// called here.
+ pub fn peer_name(core: &Core, conn: &Arc<Conn>) -> Option<String> {
+     let key = conn_key(conn);
+     let st = core.lock();
+     let (id, _) = st.peer_lines.iter().find(|(_, (k, _))| *k == key)?;
+-    st.peers.get(id).map(|p| p.name.clone())
++    st.peers.get(id).map(|p| p.pinned.clone().unwrap_or_else(|| p.name.clone()))
+ }
+ 
+ /// What a machine allowed only `send` may call: messages, reads, lists, and the calls between cores that
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 1b2822b..ac56a01 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -86,6 +86,39 @@ fn a_key_pinned_to_a_name_is_that_machine_whatever_its_core_says() {
+     assert!(peer_names(&other).is_empty());
+ }
+ 
++#[test]
++fn a_key_pinned_to_the_name_of_a_machine_dialed_from_here_with_its_id_is_that_machine_dialing_back() {
++    let mut rohan = Session::new();
++    let mut s = Session::new();
++    rohan.env.push(("HC_TEST_SSHD".into(), "1".into()));
++    rohan.env.push(fake_ssh(&rohan, &[("desk", &s)]));
++    s.env.push(forced_ssh(&s, &rohan, "desk"));
++    let s_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
++    rohan.json(&["machine", "add", "desk"]);
++    wait_until("rohan has seen desk's id", || rohan.json(&["machine", "ls"])["machines"][0]["id"] == s_id.as_str());
++    // both ways at once (CI calls both): the pinned name and the id agree, so it keeps the name
++    s.json(&["machine", "add", "rohan", "--session", "test"]);
++    wait_until("desk dialing back is desk", || peer_names(&rohan) == ["desk"]);
++
++    // the same pinned name from another core: not that machine, so it goes by its id
++    let mut o = Session::new();
++    o.env.push(forced_ssh(&o, &rohan, "desk"));
++    let o_id = o.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
++    o.json(&["machine", "add", "rohan", "--session", "test"]);
++    wait_until("the other one by its id", || peer_names(&rohan).contains(&o_id));
++    assert!(peer_names(&rohan).contains(&"desk".to_string()), "{:?}", peer_names(&rohan));
++    // what it may do still goes by the pinned name: desk is send, so its id doesn't make it write
++    let config = rohan.root.join("config/herdr-core/config.toml");
++    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
++    std::fs::write(&config, "[peers.desk]\nallow = \"send\"\n").unwrap();
++    for (who, c) in [("the other one", &o), ("desk", &s)] {
++        let (_, e) = c.err(&["--json", "exec", "--on", "rohan", "touch ran"]);
++        assert_eq!(e["error"]["kind"], "denied", "{who}: {e}");
++        assert!(e["error"]["message"].as_str().unwrap().contains("peers.desk.allow"), "{who}: {e}");
++    }
++    assert!(!rohan.root.join("ran").exists());
++}
++
+ #[test]
+ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing() {
+     let mut rohan = Session::new();

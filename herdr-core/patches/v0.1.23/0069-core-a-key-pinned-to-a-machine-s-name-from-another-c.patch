@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 01:16:53 +0800
+Subject: [PATCH 69/71] core: a key pinned to a machine's name from another
+ core is logged for the owner (peer-writes.log: both ids); file read denied to
+ it too in the test
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs   | 15 +++++++++++++++
+ crates/herdr-core/tests/remote.rs | 18 +++++++++++++++---
+ 2 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 5e72cb2..12a4699 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -764,6 +764,16 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+     }
+     // A machine this core dials by the same name is that machine dialing back when both its key pinned the name
+     // and its id is the one seen there: it keeps the name (CI calls both ways). Only one of the two: its id.
++    // A key pinned to the name of a machine here from another core: someone may be using its key; the owner can look it up.
++    if let Some(m) = st.machines.iter().find(|m| pinned.is_some() && m.name == name && m.id != id) {
++        let seen = if m.id.is_empty() { "not seen yet".to_string() } else { m.id.clone() };
++        peer_log(
++            core,
++            &name,
++            "pinned-other-id",
++            &format!("joined from core {id}; the machine {name} here is core {seen}"),
++        );
++    }
+     let taken = name == core.info.name
+         || st.machines.iter().any(|m| m.name == name && !(pinned.is_some() && m.id == id))
+         || st.peers.iter().any(|(other, p)| other != id && p.name == name);
+@@ -881,6 +891,11 @@ pub fn log_write(core: &Core, name: &str, method: &str, params: &Value) {
+         _ => params.to_string(),
+     };
+     let what: String = redact(&what).chars().take(200).collect();
++    peer_log(core, name, method, &what);
++}
++
++/// One line in `peer-writes.log`: when, which machine, what, and about what.
++fn peer_log(core: &Core, name: &str, method: &str, what: &str) {
+     let line = format!("{} {name} {method} {what:?}\n", now_ms());
+     let mut open = std::fs::OpenOptions::new();
+     open.create(true).append(true);
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index ac56a01..4df35ba 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -111,12 +111,24 @@ fn a_key_pinned_to_the_name_of_a_machine_dialed_from_here_with_its_id_is_that_ma
+     let config = rohan.root.join("config/herdr-core/config.toml");
+     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+     std::fs::write(&config, "[peers.desk]\nallow = \"send\"\n").unwrap();
++    let note = rohan.root.join("note.txt");
++    std::fs::write(&note, "readable\n").unwrap();
++    let note = note.display().to_string();
+     for (who, c) in [("the other one", &o), ("desk", &s)] {
+-        let (_, e) = c.err(&["--json", "exec", "--on", "rohan", "touch ran"]);
+-        assert_eq!(e["error"]["kind"], "denied", "{who}: {e}");
+-        assert!(e["error"]["message"].as_str().unwrap().contains("peers.desk.allow"), "{who}: {e}");
++        for args in [&["exec", "--on", "rohan", "touch ran"][..], &["file", "read", "--on", "rohan", &note]] {
++            let (_, e) = c.err(&[&["--json"], args].concat());
++            assert_eq!(e["error"]["kind"], "denied", "{who} {args:?}: {e}");
++            assert!(e["error"]["message"].as_str().unwrap().contains("peers.desk.allow"), "{who} {args:?}: {e}");
++        }
+     }
+     assert!(!rohan.root.join("ran").exists());
++    // the other core's join under desk's name is in the owner's log: its id and desk's
++    let log = std::fs::read_to_string(rohan.root.join("state/herdr-core/test/peer-writes.log")).unwrap_or_default();
++    assert!(
++        log.lines().any(|l| l.contains(" desk pinned-other-id ") && l.contains(&o_id) && l.contains(&s_id)),
++        "{log}"
++    );
++    assert!(!log.lines().any(|l| l.contains("pinned-other-id") && l.contains(&format!("from core {s_id}"))), "{log}");
+ }
+ 
+ #[test]

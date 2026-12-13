@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 01:34:01 +0800
+Subject: [PATCH 70/71] core: a key pinned to a name takes it back from a peer
+ that only said it, not from the machine this core dials by that name with its
+ id
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 12a4699..a941aaa 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -756,10 +756,12 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+     // server) takes the name back from a peer that only said it.
+     let pinned = hello["as"].as_str();
+     let name = crate::addr::clean_name(pinned.unwrap_or(name));
++    // (Not from the machine this core dials by that name, its id the one seen there: that one is the name's own.)
+     if pinned.is_some() {
++        let own = st.machines.iter().find(|m| m.name == name && !m.id.is_empty()).map(|m| m.id.clone());
+         st.peers
+             .iter_mut()
+-            .filter(|(other, p)| *other != id && p.name == name)
++            .filter(|(other, p)| *other != id && p.name == name && own.as_deref() != Some(other.as_str()))
+             .for_each(|(other, p)| p.name = other.clone());
+     }
+     // A machine this core dials by the same name is that machine dialing back when both its key pinned the name

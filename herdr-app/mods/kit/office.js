@@ -614,7 +614,7 @@ export class Office extends Agents {
     if (FORGET.has(this.kind)) this.forgetAgain(cx);   // (every tick: a card open only; another tab picked doesn't draw a page not shown)
     if (look && this.kind === "home") this.typeBoxes(cx);
     if (look) this.sayBox(cx);
-    if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); }
+    if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); this.stickyDay(cx); }
     this.lateDraw(cx, look);
   }
   // kit mod 1.114: drawn again when a loading page's first second is over (its skeleton), a card's read is a second
@@ -850,14 +850,14 @@ export class Office extends Agents {
     const root = v_flex().id("kit-office-root").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground)
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys))
-      .on_mouse_move(() => { this.touchedAt = Date.now(); })   // kit mod 1.108: 首頁's card stays while you are here
+      .on_mouse_move((_e, cx) => { this.touchedAt = Date.now(); if (this.kind === "channel") this.stickySoon(cx); })   // kit mod 1.108: 首頁's card stays while you are here (1.131: the scrollbar dragged, stickyDay)
       .on_key_down((e, cx) => { this.touchedAt = Date.now(); if (this.askKey(e, cx)) return; if (e.key === "escape" && this.membersOpen) { this.membersOpen = false; cx.notify(); cx.stop_propagation(); return; } if (e.key === "escape" && this.taskOpen) { this.closeCard(cx); cx.stop_propagation(); } });
     // kit mod 1.109: an answer pressed here is said where it was pressed (afterBox), not again at the top
     const mine = (msg?.label === "回答" && msg.ok !== false && this.after && msg.at >= this.after.pressAt && msg.at - this.after.pressAt < 130000) || this.onItem(msg);
     const head = (el) => el.child(this.topBar(t, S, D, v)).when(v.v === "channel" && Boolean(this.membersOpen), (e2) => e2.child(this.memberList(t, S, D, v.ch))).when(["任務", "回答", "收回", "知道了"].includes(msg?.label) && !mine, (e2) => e2.child(this.message(t, z, msg)));
     // kit mod 1.110: a channel's talk is its own scroll area, a row each child, held by talkScroll (kept at the newest)
     const chat = v.v === "channel" && D.talk && Boolean(v.ch) && v.ch !== NONE && Boolean(this.talkScroll);
-    const scroll = (id, inner) => (chat ? inner.id(id).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.talkScroll) : v_flex().id(id).flex_1().min_h(0).overflow_y_scrollbar().child(inner));
+    const scroll = (id, inner) => (chat ? this.talkArea(t, S, inner.id(id).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.talkScroll)) : v_flex().id(id).flex_1().min_h(0).overflow_y_scrollbar().child(inner));
     const bar = (el) => el.when(chat && this.talkNew > 0, (e2) => e2.child(this.newBar(t, S)));
     if (chat) return this.chanLayout(t, z, S, D, v, x, head(root), (el) => bar(el.child(scroll("kit-office-body", page()))));
     if (!split) return root.child(h_flex().flex_1().min_h(0).items_start()
@@ -1541,8 +1541,12 @@ export class Office extends Agents {
     const tk = this.talk?.ch === v.ch ? this.talk : null, lead = leadOf(D, v.ch), leadName = lead ? D.names[lead] ?? lead : null;
     const msgs = tk?.list ?? [];
     let n = 0;
-    const add = (e) => { box.child(e); n++; };
-    this.talkLast = null;
+    // kit mod 1.131 (#295 行動 11): each row's height kept (Herdr says it after layout, in window px), for the day line held
+    // at the top while you scroll (stickyDay)
+    if (this.rowsCh !== v.ch) { this.rowsCh = v.ch; this.rowH = []; this.stuckDay = null; }
+    const zoom = Number(once("settings", settings)?.zoom) || 1, hs = this.rowH, days = [];
+    const add = (e) => { const i = n; box.child(v_flex().id(`kit-office-talk-row-${i}`).flex_none().on_size_change((size) => { hs[i] = size.height / zoom; }).child(e)); n++; };
+    this.talkLast = null; this.talkDays = days;
     if (!tk || (tk.loading && !tk.list)) return this.waitFor(t, box, tk?.at ?? this.bornAt, 4);   // kit mod 1.114: a skeleton after a second
     if (!lead) add(this.quiet(t, S, "這個頻道還沒有負責的人（請主管指定一格）"));
     if (tk.error) add(div().px(S.pad).text_size(S.small).text_color(t.ansi1).child(`讀不到對話：${tk.error}`));
@@ -1595,7 +1599,7 @@ export class Office extends Agents {
     // kit mod 1.120: the whole channel whatever task is open on the right (1.98 showed only its lines), so it keeps its place
     const items = this.talkModel(v.ch, msgs);
     for (const it of items) {
-      if (it.k === "day") add(dateLine(t, S, dayText(it.at, D.now)));   // kit mod 1.119: components.js
+      if (it.k === "day") { days.push({ i: n, words: dayText(it.at, D.now) }); add(dateLine(t, S, days.at(-1).words)); }   // kit mod 1.119: components.js
       else if (it.k === "new") add(dateLine(t, S, "以下是新訊息", true));
       else if (it.k === "notes") {
         // kit's own lines: one grey line (the time, what; a run: N 則通知), a click opens each in full
@@ -1664,6 +1668,34 @@ export class Office extends Agents {
     if (end) { if (last !== this.talkSeen || this.talkNew) { this.talkSeen = last; this.talkNew = 0; seenSet(ch, last); cx.notify(); } return; }
     const i = list.findIndex((m) => m.id === this.talkSeen), k = i < 0 ? 0 : list.length - 1 - i;
     if (k !== this.talkNew) { this.talkNew = k; cx.notify(); }
+  }
+  // kit mod 1.131 (#295 行動 11, as the phone's): once the talk's first day line has scrolled past the top, the day you are
+  // reading in stays there over the talk. Where each day line is comes from the rows' heights (talkBox, after layout) and
+  // the 4 px between rows; looked at on the 400 ms tick (the scrollbar dragged), and just after a wheel or a pointer move
+  // over the talk (stickySoon). Herdr isn't asked anything; drawn again only when the day shown changes
+  stickyDay(cx) {
+    const h = this.talkScroll, days = this.talkDays, hs = this.rowH ?? [];
+    let day = null;
+    if (h && days?.length && this.talkDrawn != null && this.talkDrawn === this.talk?.ch) {
+      let y = 0;
+      try { y = h.offset().y; } catch {}
+      for (let i = 0, j = 0, top = 0; j < days.length; i++) {
+        if (i === days[j].i) { if (top >= y) break; day = days[j].words; j++; }
+        top += (hs[i] ?? 0) + 4;
+      }
+    }
+    if (day !== this.stuckDay) { this.stuckDay = day; cx.notify(); }
+  }
+  stickySoon(cx) {
+    if (this.stickyWait || !this.talkDays?.length) return;
+    this.stickyWait = true;
+    try { cx.timer.after(50, (cx2) => { this.stickyWait = false; this.stickyDay(cx2); }); } catch { this.stickyWait = false; }
+  }
+  // the talk's scroll area, and the day held over its top (stickyDay)
+  talkArea(t, S, el) {
+    const day = this.stuckDay;
+    return v_flex().id("kit-office-talk-area").relative().flex_1().min_h(0).on_scroll_wheel((_e, cx) => this.stickySoon(cx)).child(el)
+      .when(Boolean(day), (a) => a.child(div().absolute().top(0).left(0).right(10).bg(t.surface).child(dateLine(t, S, day))));
   }
   toNewest(cx) {
     const tk = this.talk, last = tk?.list?.at(-1)?.id;

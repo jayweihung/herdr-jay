@@ -43,6 +43,7 @@ const el = new Proxy(function () {}, {
       if (String(k) === "on_key_down") (H.keyDowns ??= {})[H.lastId] = args[0];   // to type on an element by its id
       if ((String(k) === "border_color" || String(k) === "bg") && H.lastId) (H.colors[H.lastId] ??= {})[String(k)] ??= args[0];   // an element's own colors, by its id (children without one come later)
       if (String(k) === "w" && H.lastId && H.widths) H.widths[H.lastId] ??= args[0];   // an element's own width, by its id (H.widths = {} to record)
+      if (String(k) === "on_size_change" || String(k) === "on_scroll_wheel") ((H.handlers ??= {})[String(k)] ??= {})[H.lastId] = args[0];   // kit mod 1.131: Herdr's layout and wheel, by the element's id
       if (String(k) === "on_drag") H.drags.push([H.lastId, ...args]);   // a newer Herdr: what the element carries when dragged
       if (String(k) === "spin") H.spinCount = (H.spinCount ?? 0) + 1;   // a native spinner drawn (kit mod 1.117)
       return el;
@@ -74,7 +75,7 @@ globalThis.__stubs = {
   TextView: { markdown: (id, md) => { H.texts.push(unescape(md)); return { selectable: () => el }; } },
   // H.theme: a test's own (kit mod 1.112's tests name each color "#<its name>" to see which one a part takes)
   theme: () => H.theme ?? new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
-  settings: () => ({}), window: () => H.window, home: () => H.home,
+  settings: () => H.settings ?? {}, window: () => H.window, home: () => H.home,
   exec: async (cmd, args, opts) => {
     H.calls.push({ argv: [cmd, ...(args ?? [])], on: opts?.on ?? null });
     H.timeouts.push(opts?.timeout);
@@ -6766,6 +6767,59 @@ test("kit mod 1.110 (#264): the channel reads like a chat app: the newest at the
   H.scroll = null; H.scrolledTo = null; localStorage.removeItem("kit.office.seen");
   await w.close(cx);
 });
+// ---------- kit mod 1.131 (#295 行動 11): the day line held at the top of a channel's talk ----------
+test("kit mod 1.131 (#295 行動 11, as the phone's): scrolled past the talk's first day line, the day being read stays over the talk's top (from the rows' heights, zoom taken out); the tick, a wheel or a pointer move looks again; drawn only when the day changes", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const MIN = 60000, HOUR = 60 * MIN, now = Date.now(), sec = (ms) => Math.floor(ms / 1000), mid = new Date(now); mid.setHours(0, 0, 0, 0);
+  const T0 = mid.getTime(), today = (ms) => Math.max(T0 + 60000, now - ms);
+  const talk = [
+    { id: 1, from: "t7", at: sec(T0 - 50 * HOUR), text: "前天的話", reply_to: null },
+    { id: 2, from: "t7", at: sec(T0 - 2 * HOUR), text: "昨天的話", reply_to: null },
+    { id: 3, from: "t7", at: sec(T0 - 2 * HOUR + 30 * MIN), text: "昨天的第二句", reply_to: null },
+    { id: 4, from: null, at: sec(today(MIN)), text: "今天的話", reply_to: null }];
+  const base = H.answer;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    return a[0] === "channel" && a[1] === "show" ? { code: 0, stdout: JSON.stringify(talk), stderr: "" } : base(argv, on); };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [],
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["srv/t7"], configured: true, lead: "lead-agent", lead_tab: "t7" }]) }] };
+  H.spaces = [{ id: "s2", name: "srv", machine: "srv", tabs: [{ id: "tab2", name: "ci 設計", named: true }] }];
+  H.agents = [{ address: "srv/t7", tab: "tab2", space_name: "srv", status: "idle", title: "ci" }];
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
+  localStorage.setItem("kit.office.seen", JSON.stringify({ herdr: 4 }));
+  H.scroll = { y: 0, content: 2000, view: 300 }; H.handlers = {};
+  const w = view(M, { role: "office", page: "channel" }); await settle();
+  let out = render(w);
+  const days = w.part.talkDays, n = w.part.talkLast + 1;
+  assert.deepEqual(days.map((d) => d.words.replace(/^\d+\/\d+$/, "N/N")), ["N/N", "昨天", "今天"], "the talk's day lines, each at its row");
+  // Herdr lays the rows out: 40 px each at zoom 1.5 (window px: 60)
+  H.settings = { zoom: 1.5 }; render(w);
+  for (let i = 0; i < n; i++) H.handlers.on_size_change[`kit-office-talk-row-${i}`]({ width: 600, height: 60 });
+  const top = (j) => days[j].i * 44, count = (o, s) => o.split("\n").filter((x) => x === s).length;
+  let notes = 0; const cx2 = { ...cx, notify() { notes++; } };
+  // at the top: the first day line is on screen itself, nothing held
+  w.part.stickyDay(cx2); assert.equal(w.part.stuckDay, null); assert.equal(count(render(w), "昨天"), 1); assert.equal(notes, 0);
+  // past the first day line: that day held over the top (its words twice: held and in the talk)
+  H.scroll.y = top(0) + 1; w.part.stickyDay(cx2); assert.equal(w.part.stuckDay, days[0].words); assert.equal(notes, 1);
+  w.part.stickyDay(cx2); assert.equal(notes, 1, "the same day: not drawn again");
+  out = render(w); assert.equal(count(out, days[0].words), 2);
+  // into yesterday, just above today's line, then today's
+  H.scroll.y = top(1) + 10; w.part.stickyDay(cx2); assert.equal(w.part.stuckDay, "昨天");
+  H.scroll.y = top(2) - 1; w.part.stickyDay(cx2); assert.equal(w.part.stuckDay, "昨天", "today's line still under the top");
+  H.scroll.y = top(2) + 1; w.part.stickyDay(cx2); assert.equal(w.part.stuckDay, "今天"); assert.equal(notes, 3);
+  out = render(w); assert.equal(count(out, "今天"), 2); assert.equal(count(out, "昨天"), 1);
+  // a wheel over the talk: looked at again just after (the scroll ran), once however many came
+  H.afters = []; H.scroll.y = 0;
+  H.handlers.on_scroll_wheel["kit-office-talk-area"]({ delta: { x: 0, y: 30 } }, cx2); H.handlers.on_scroll_wheel["kit-office-talk-area"]({ delta: { x: 0, y: 30 } }, cx2);
+  assert.equal(H.afters.length, 1); H.afters.shift()(cx2); assert.equal(w.part.stuckDay, null, "back at the top: none held");
+  // the scrollbar dragged (no wheel): the 400 ms tick sees it
+  H.scroll.y = top(1) + 1; await tick(); assert.equal(w.part.stuckDay, "昨天");
+  // a row grew (a line opened): the day lines below move with it
+  H.handlers.on_size_change["kit-office-talk-row-0"]({ width: 600, height: 60 + 1.5 * 400 }); w.part.stickyDay(cx2);
+  assert.equal(w.part.stuckDay, days[0].words, "yesterday's line now 400 px lower: still the first day");
+  H.scroll = null; H.settings = null; H.afters = []; localStorage.removeItem("kit.office.seen"); H.answer = base;
+  await w.close(cx);
+});
 // ---------- kit mod 1.111 (#253): one Kit tab; 卡片 lets a closed card go; 決定 once; 帶我走 shows its card ----------
 test("kit mod 1.111 (#253): the left column turns one Kit tab (selected, renamed, the older Kit tabs closed; none: made once); the pane follows the page; 卡片 drops its card (tab left, pressed again, reload), ‹ 任務; 回到 #N gives that page back", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
@@ -7479,7 +7533,7 @@ test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on a
   assert.equal(r.lead, "p7", "the first header made leads (win-build/t7: the one measured)");
   assert.ok(r["header win-build/t7"].calls <= 28, "the lead header: every header's 1.5 s work");
   for (const k of ["t1", "t6", "win-build/t8", "win-build/t10"]) assert.ok(r[`header ${k}`].calls <= 13, `header ${k}: its draws`);
-  assert.ok(r["office home"].calls <= 24, "首頁"); assert.ok(r["office-nav"].calls <= 11, "the column");
+  assert.ok(r["office home"].calls <= 24, "首頁"); assert.ok(r["office-nav"].calls <= 12, "the column (its draws: unchanged by 1.131)");
   // 首頁's 400 ms tick: shared keys only after a draw, or 2 s after it last looked
   fresh(); fakeKit({ api: "1.69" });
   const t0 = timers.length, w = view(M, { role: "office", page: "home" }), mine = timers.slice(t0).filter((f) => f.ms === 400);

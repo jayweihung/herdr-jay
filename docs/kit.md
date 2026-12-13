@@ -109,7 +109,7 @@ hand, these are the blocks:
 | its tab-bar button / Kit 按鈕 | `{ "mod": "kit", "props": { "role": "repo-toggle" } }` |
 | Agents panel | `{ "mod": "kit", "props": { "role": "agents" } }` |
 | its tab-bar button / Agents 按鈕 | `{ "mod": "kit", "props": { "role": "agents-toggle" } }` |
-| 辦公室's left column / 辦公室左欄 | `{ "mod": "kit", "props": { "role": "office-nav" } }` (in the sidebar, in place of Herdr's `spaces` and `agents` lists; 首頁, 任務, 頻道, 角色) |
+| 辦公室's left column / 辦公室左欄 | `{ "mod": "kit", "props": { "role": "office-nav" } }` (in the sidebar, in place of Herdr's `spaces` and `agents` lists; 等你, 任務, 頻道 with each one's cells, 角色: the Agents panel's agents with the cells opened from each) |
 | every pane's header / 每個窗格的標題列 | in the tab block: `"pane": { "header": { "content": { "mod": "kit", "props": { "role": "header" } } } }` |
 
 The roles' older names still work (`panel` = `repo`, `toggle` = `repo-toggle`, `pane` = `agent`, the popup). A role

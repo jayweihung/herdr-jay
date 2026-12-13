@@ -2402,10 +2402,11 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.match(out, /^辦公室\n等\n等你\n任\n任務\n/, "the office's name; 等你 first, then 任務, no numbers");
   assert.ok(!ids(nav).includes("kit-office-nav-mine"), "no 找我的 (it is 等你)"); assert.doesNotMatch(out, /首頁|找我的/);
   for (const x of ["任務", "herdr", "qt-app", "還沒分", "主管", "ci"]) assert.ok(out.includes(x), x);
-  { const r = out.slice(out.indexOf("角色")); assert.ok(r.includes("\nt3\n") && r.includes("\nsrv/t7\n"), "a role's address with its name, another machine's machine/tab (kit mod 1.48)"); }
+  assert.match(out, /\nqt-app\n[^#]*\nt3\n/, "kit mod 1.127 (#385): a channel's cells under it, with their address");
+  assert.match(out, /\nherdr\n[^#]*\nsrv\/t7\n/, "another machine's machine/tab (kit mod 1.48)");
   assert.ok(out.indexOf("herdr") < out.indexOf("qt-app") && out.indexOf("qt-app") < out.indexOf("還沒分"), "channels by name, 還沒分 last");
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
-  assert.doesNotMatch(render(nav), /qt-app/, "頻道 folded"); H.clicks["kit-office-nav-fold-ch"]({}, cx);
+  render(nav); assert.ok(!H.ids.includes("kit-office-nav-ch-qt-app"), "頻道 folded"); H.clicks["kit-office-nav-fold-ch"]({}, cx);
   // 等你 (its tab: role office, no page or page home)
   H.store["kit.office.open"] = null; H.layout = { id: "root", children: [{ id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } } }] };
   H.props = { role: "office" };
@@ -2551,7 +2552,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.deepEqual(kitCalls("office").map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["office", "say", "--json", "--channel", "herdr", "--", "誰來看"]], "an older kit: to the supervisor, in that channel");
   assert.doesNotMatch(out, /負責：|對話/, "an older kit: no lead, no talk");
   // a role in the left column: its terminal; a member: its page (what it does, what it asks, its tasks)
-  H.runs = []; render(nav); H.clicks["kit-office-nav-role-srv/t7"]({}, cx);
+  H.runs = []; render(nav); H.clicks["kit-office-nav-in-herdr-srv/t7"]({}, cx);
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "srv/t7" }]]);
   render(wc); H.clicks["kit-office-member-srv/t7"]({}, cx);
   const wr = view(M, { role: "office", page: "role" }); await settle();
@@ -7339,6 +7340,35 @@ test("kit mod 1.122 (#376): a draw Herdr stops past its time (no finally runs) l
   assert.deepEqual(lit(), ["t2"], "lit where the focus is now");
   H.theme = null;
   await nav.close(cx);
+});
+
+test("kit mod 1.127 (#385): the left column by channels: each one's cells, and 角色: the Agents panel's agents with the cells opened from each", async (M) => {
+  fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
+  H.answer = tabKit(H.answer, (on) => (on ? [{ tab: "t5", agent: "reviewer", live: true }] : [{ tab: "t1", agent: "boss", live: true }, { tab: "t2", agent: "boss", live: true }, { tab: "t3", agent: null, live: true }]));
+  H.spaces = [{ id: "s1", name: "mac", active: true, tabs: ["boss", "herdr app", "root 以外"].map((name, i) => ({ id: `tb${i + 1}`, name, named: true, active: i === 1 })).concat([{ id: "tb4", name: "Claude Code" }]) },
+    { id: "s2", name: "主機", machine: "srv", tabs: [{ id: "tb5", name: "reviewer", named: true }] }];
+  H.agents = [["t1", "tb1", "mac", "boss"], ["t2", "tb2", "mac", "x"], ["t3", "tb3", "mac", "x"], ["t4", "tb4", "mac", "02:00 [#qt-app #294] 等的時間到了"], ["srv/t5", "tb5", "主機", "x"]]
+    .map(([address, tab, space_name, title]) => ({ address, tab, space_name, title, status: "done", focused: address === "t2" }));
+  const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: M.machines.tasksOf([{ id: 1, title: "x", state: "doing", channel: "herdr", tabs: ["t2"], agents: [], at: now }]),
+      channels: M.machines.channelsOf([ch("herdr", ["box/t2", "srv/t5", "gone"]), ch("qt-app", ["t4", "srv/t5"]), ch("empty", [])]), office: { boss: "boss", tab: "t1" } },
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: [] }] };
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|fold|role|agent)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
+  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t5",
+    "fold-role", "agent-boss", "role-t1", "role-t2", "agent-reviewer", "role-srv/t5", "agent-", "role-t3", "role-t4"],
+    "this computer's own machine/tab is its tab; the same cell under two channels; one not here and a channel with nobody: no row; the cells opened without an agent last");
+  const out = render(nav);
+  assert.doesNotMatch(out, /02:00|主機|\nmac\n/, "no name: its address, not a line handed to it; not by machine");
+  assert.match(out.split("角色\n")[1], /herdr · qt-app/, "角色: a cell's channels");
+  H.clicks["kit-office-nav-fold-ch"]({}, cx);
+  assert.deepEqual(rows().slice(0, 2), ["fold-ch", "fold-role"]); H.clicks["kit-office-nav-fold-ch"]({}, cx);
+  H.runs = []; render(nav); H.clicks["kit-office-nav-in-qt-app-srv/t5"]({}, cx);
+  assert.deepEqual(H.runs, [["pane.focus", { terminal: "srv/t5" }]]);
+  H.runs = []; render(nav); H.clicks["kit-office-nav-agent-boss"]({}, cx);
+  assert.equal(H.store["kit.agents.show"].name, "boss"); assert.deepEqual(H.runs, [["layout.toggle", { id: "kit-agents-panel" }]], "its page in the Agents panel");
+  await nav.close?.(cx);
 });
 
 // ---------- run ----------

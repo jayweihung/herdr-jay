@@ -1,0 +1,203 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 18:37:07 +0800
+Subject: [PATCH 56/56] queue: what root in front refuses no longer holds up
+ the rest
+
+An agent's message queued before root came to the front is refused at every
+try, and all that wait go in as one: 10 of them kept 259 of kit's notices
+from a root agent for 3 days (12/10 to 12/13). It stays held, as before;
+the others go in without it.
+
+Task: 394
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/queue.rs | 78 ++++++++++++++++++++++++++--------
+ 1 file changed, 60 insertions(+), 18 deletions(-)
+
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 91ddb7e..607cdda 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -5,6 +5,7 @@
+ use crate::input::agent_in_front;
+ use crate::runtime::{Core, State, now_ms};
+ use crate::terminals::{Queued, Terminal, parse_id};
++use std::collections::{HashMap, HashSet};
+ use std::sync::Arc;
+ use std::time::Duration;
+ 
+@@ -124,7 +125,9 @@ impl Core {
+     pub async fn send_queued(self: Arc<Self>) {
+         loop {
+             let changed = self.changed.notified();
+-            for (id, keys, text, force) in self.due() {
++            let mut root = HashSet::new(); // root in front: an agent's stay held there, the rest go in without them
++            let mut due = self.due(&root);
++            while let Some((id, keys, text, force)) = due.pop() {
+                 // An agent's, held while root came to the front, stays held (see refuse_root).
+                 let agent = {
+                     let st = self.lock();
+@@ -133,6 +136,9 @@ impl Core {
+                     from.find(|f| from_agent(&st, *f, id)).flatten().map(String::from)
+                 };
+                 if self.refuse_root(id, agent.as_deref()).await.is_err() {
++                    if root.insert(id) {
++                        due.extend(self.due(&root).into_iter().filter(|d| d.0 == id));
++                    }
+                     continue;
+                 }
+                 // Typed like any send (waits for a person's draft); a refusal leaves it queued for the next change.
+@@ -155,15 +161,24 @@ impl Core {
+         }
+     }
+ 
+-    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl.
+-    fn due(&self) -> Vec<(u32, Vec<String>, String, bool)> {
++    /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl; none an
++    /// agent sent for the terminals in `root`.
++    fn due(&self, root: &HashSet<u32>) -> Vec<(u32, Vec<String>, String, bool)> {
+         let mut st = self.lock();
++        let refused: HashMap<u32, Vec<String>> = root
++            .iter()
++            .filter_map(|id| {
++                let queued = &st.reg.terminals.get(id)?.queued;
++                let agents = queued.iter().filter(|q| from_agent(&st, q.from.as_deref(), *id));
++                Some((*id, agents.map(|q| q.key.clone()).collect()))
++            })
++            .collect();
+         let now = now_ms();
+         let mut due = Vec::new();
+         let mut touched = Vec::new();
+         let mut back = Vec::new();
+         for (id, t) in st.reg.terminals.iter_mut().filter(|(_, t)| !t.queued.is_empty()) {
+-            let (dropped, next, stalled) = next_due(t, now);
++            let (dropped, next, stalled) = next_due(t, now, refused.get(id).map_or(&[], Vec::as_slice));
+             if dropped {
+                 touched.push(*id);
+             }
+@@ -204,7 +219,9 @@ type Due = (Vec<String>, String, bool);
+ /// go in together, one turn (one each, a busy agent got the last of several an hour late); a command (`/…`) alone.
+ /// Held ones waiting past `HOLD_CAP` go in while it works, without the rest; with no agent in front then (it
+ /// ended, a reboot: 11 waited 8 hours on 12/10, then all went in at once), they are taken out for their senders.
+-fn next_due(t: &mut Terminal, now: u64) -> (bool, Option<Due>, Vec<Queued>) {
++/// The keys in `refused` wait on without holding up the rest (10 an agent sent kept 259 of kit's from a root agent
++/// for 3 days, 12/13).
++fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due>, Vec<Queued>) {
+     let word = t.status.as_ref().map(|s| s.state.as_str());
+     let busy = matches!(word, Some("working" | "blocked"));
+     let before = t.queued.len();
+@@ -225,8 +242,9 @@ fn next_due(t: &mut Terminal, now: u64) -> (bool, Option<Due>, Vec<Queued>) {
+         (stalled, t.queued) = all.into_iter().partition(late);
+     }
+     let dropped = t.queued.len() != before;
+-    let overdue = word == Some("working") && t.queued.iter().any(late);
+-    let waits = |q: &Queued| q.state == "queued" && (!overdue || q.tier.is_some());
++    let open = |q: &Queued| !refused.contains(&q.key);
++    let overdue = word == Some("working") && t.queued.iter().any(|q| late(q) && open(q));
++    let waits = |q: &Queued| q.state == "queued" && open(q) && (!overdue || q.tier.is_some());
+     if t.state != "live" || (busy && !overdue) || t.queued.iter().any(|q| q.state == "sent") {
+         return (dropped, None, stalled);
+     }
+@@ -323,12 +341,12 @@ mod tests {
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+         t.queued.push(entry("a", "first", NOW - 1000, tier, Some(&caller)));
+         t.queued.push(entry("b", "second", NOW - 500, tier, Some("box/t3")));
+-        assert_eq!(next_due(t, NOW).1, None, "nothing while it works");
++        assert_eq!(next_due(t, NOW, &[]).1, None, "nothing while it works");
+ 
+         set(&mut st, to, Some("done"));
+         assert!(!holds(&st, to), "done: a new one goes in now");
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+-        let (keys, text, _) = next_due(t, NOW).1.expect("due once done");
++        let (keys, text, _) = next_due(t, NOW, &[]).1.expect("due once done");
+         assert_eq!(keys, ["a", "b"]);
+         assert_eq!(text, "first\n\nsecond", "one paste, in the order they came");
+         set(&mut st, to, Some("idle"));
+@@ -391,13 +409,13 @@ mod tests {
+         t.queued.push(entry("compact", "/compact", 0, None, None)); // --queue: never typed in while it works
+         t.queued.push(entry("m1", "old", NOW - HOLD_CAP + 1, Some("stop"), None));
+         t.queued.push(entry("m2", "newer", NOW - 1000, Some("digest"), None));
+-        assert_eq!(next_due(t, NOW).1, None, "none waited 15 minutes yet");
+-        let (keys, text, _) = next_due(t, NOW + 1).1.expect("the cap");
++        assert_eq!(next_due(t, NOW, &[]).1, None, "none waited 15 minutes yet");
++        let (keys, text, _) = next_due(t, NOW + 1, &[]).1.expect("the cap");
+         assert_eq!((keys, text.as_str()), (vec!["m1".to_string(), "m2".to_string()], "（15 分鐘前送的）old\n\nnewer"));
+ 
+         set(&mut st, to, Some("blocked"));
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+-        assert_eq!(next_due(t, NOW + 1).1, None, "blocked: typing would answer its dialog");
++        assert_eq!(next_due(t, NOW + 1, &[]).1, None, "blocked: typing would answer its dialog");
+     }
+ 
+     #[test]
+@@ -409,12 +427,36 @@ mod tests {
+         t.queued.push(entry("compact", "/compact", 0, None, None));
+         t.queued.push(entry("m1", "old", NOW - HOLD_CAP, Some("stop"), Some("t1")));
+         t.queued.push(entry("m2", "newer", NOW - 1000, Some("stop"), Some("t1")));
+-        let (dropped, next, stalled) = next_due(t, NOW);
++        let (dropped, next, stalled) = next_due(t, NOW, &[]);
+         assert!(dropped && next.is_none(), "nothing typed into what is left in front");
+         assert_eq!(stalled.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["m1"]);
+         assert_eq!(t.queued.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["compact", "m2"]);
+     }
+ 
++    #[test]
++    fn what_root_in_front_refuses_waits_on_without_holding_up_the_rest() {
++        let refused = ["a".to_string()];
++        let (mut st, _, to) = state(Some("done"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.queued.push(entry("a", "an agent's", 0, None, Some("box/t3")));
++        t.queued.push(entry("b", "kit's", NOW - 1000, None, None));
++        assert_eq!(next_due(t, NOW, &[]).1.unwrap().0, ["a", "b"], "nothing refused: together");
++        let (dropped, next, _) = next_due(t, NOW, &refused);
++        assert!(!dropped, "it stays");
++        assert_eq!(next, Some((vec!["b".into()], "kit's".into(), false)));
++        t.queued.retain(|q| q.key == "a");
++        assert_eq!(next_due(t, NOW, &refused).1, None, "alone: nothing goes in");
++
++        // Late and refused, it doesn't make the rest go in while it works either.
++        set(&mut st, to, Some("working"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.queued = vec![
++            entry("a", "an agent's", 0, Some("stop"), Some("box/t3")),
++            entry("c", "new", NOW, Some("digest"), None),
++        ];
++        assert_eq!(next_due(t, NOW, &refused).1, None);
++    }
++
+     #[test]
+     fn a_message_tagged_with_the_task_it_works_on_goes_in_now() {
+         let (mut st, from, to) = state(Some("working"));
+@@ -439,10 +481,10 @@ mod tests {
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+         t.queued.push(entry("a", "fresh", NOW - 2 * min + 1, Some("stop"), None));
+         t.queued.push(entry("b", "late", NOW - 2 * min - 59_000, Some("stop"), None));
+-        assert_eq!(next_due(t, NOW).1.unwrap().1, "fresh\n\n（2 分鐘前送的）late", "minutes rounded down");
++        assert_eq!(next_due(t, NOW, &[]).1.unwrap().1, "fresh\n\n（2 分鐘前送的）late", "minutes rounded down");
+ 
+         t.queued.push(entry("c", "older", NOW - 10 * min, Some("digest"), Some("t2")));
+-        let (_, text, _) = next_due(t, NOW).1.unwrap();
++        let (_, text, _) = next_due(t, NOW, &[]).1.unwrap();
+         assert_eq!(
+             text,
+             "（這段時間收到 3 則，最舊 10 分鐘前）\nfresh\n\n（2 分鐘前送的）late\n\n（10 分鐘前送的）older"
+@@ -454,15 +496,15 @@ mod tests {
+         for k in ["x", "y", "z"] {
+             t.queued.push(entry(k, k, NOW - 3 * min, Some("stop"), None));
+         }
+-        assert!(next_due(t, NOW).1.unwrap().1.starts_with("（3 分鐘前送的）x"), "3 short waits: no summary");
++        assert!(next_due(t, NOW, &[]).1.unwrap().1.starts_with("（3 分鐘前送的）x"), "3 short waits: no summary");
+         let mut compact = entry("compact", "/compact", NOW - 4 * min, None, None);
+         compact.state = "sent".into();
+         compact.turn = Some(4);
+         t.turn = 5; // its turn ended
+         t.queued.insert(0, compact);
+-        let (_, text, _) = next_due(t, NOW).1.unwrap();
++        let (_, text, _) = next_due(t, NOW, &[]).1.unwrap();
+         assert!(text.starts_with("（這段時間收到 3 則，最舊 3 分鐘前）\n（3 分鐘前送的）x\n\n"), "{text}");
+-        assert!(!next_due(t, NOW).1.unwrap().1.starts_with("（這段"), "summed up once, for that compact");
++        assert!(!next_due(t, NOW, &[]).1.unwrap().1.starts_with("（這段"), "summed up once, for that compact");
+     }
+ 
+     #[test]

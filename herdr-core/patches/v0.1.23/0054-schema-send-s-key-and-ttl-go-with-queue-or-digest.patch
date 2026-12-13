@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 14:01:29 +0800
+Subject: [PATCH 54/54] schema: send's key and ttl go with queue or digest
+
+Task: 377
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ schema/hc.openrpc.json | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 4651542..4e207d0 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3459,11 +3459,11 @@
+           }
+         },
+         {
+-          "description": "With queue: queuing the same key again replaces the earlier one (default: send).",
++          "description": "With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back\n(default: send).",
+           "name": "key",
+           "required": false,
+           "schema": {
+-            "description": "With queue: queuing the same key again replaces the earlier one (default: send).",
++            "description": "With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back\n(default: send).",
+             "type": [
+               "string",
+               "null"
+@@ -3520,11 +3520,11 @@
+           }
+         },
+         {
+-          "description": "With queue: drop it if it is still not typed in after this many seconds.",
++          "description": "With queue or digest: drop it if it is still not typed in after this many seconds.",
+           "name": "ttl",
+           "required": false,
+           "schema": {
+-            "description": "With queue: drop it if it is still not typed in after this many seconds.",
++            "description": "With queue or digest: drop it if it is still not typed in after this many seconds.",
+             "format": "double",
+             "type": [
+               "number",

@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 13:38:11 +0800
+Subject: [PATCH 52/54] hc send --digest takes --key and --ttl: a newer one
+ under its key replaces it, unqueue --key takes it back
+
+kit sends a wake as a digest; with no key it could not be taken back when the action was done or re-pointed,
+and the same event queued twice came in twice (#377).
+
+Task: 377
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs       |  8 +++++++-
+ crates/herdr-core/src/api/types.rs |  9 +++++----
+ crates/herdr-core/tests/queue.rs   | 29 +++++++++++++++++++++++++++++
+ docs/commands.md                   |  4 ++--
+ 4 files changed, 43 insertions(+), 7 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index e04d6e2..70c1786 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -574,6 +574,9 @@ async fn terminal_unqueue(core: Ctx<'_>, p: UnqueueParams) -> Result<UnqueueResu
+ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcError> {
+     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
+     let ttl = seconds(p.ttl)?;
++    if (p.key.is_some() || ttl.is_some()) && !p.queue && !p.digest {
++        return Err(RpcError::invalid_params("--key and --ttl go with --queue or --digest"));
++    }
+     let id = resolve(core, &p.terminal)?;
+     core.refuse_root(id, p.caller.as_deref()).await?; // before any hold or queue: it would go in unseen later
+     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+@@ -626,7 +629,10 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+     }
+     if tier.is_some() && crate::queue::holds(&core.lock(), id) {
+         told_parent();
+-        return Ok(queued(own_key(), p.force, None));
++        // a digest with --key: a newer one replaces it, and its sender can take it back (a wake no longer wanted)
++        let key = p.key.clone().filter(|_| p.digest).unwrap_or_else(own_key);
++        let expires_ms = ttl.filter(|_| p.digest).map(|d| now_ms().saturating_add(d.as_millis() as u64));
++        return Ok(queued(key, p.force, expires_ms));
+     }
+     let sent = match core.send(id, &text, p.force, only_if.as_deref()).await {
+         // It is asking its person something: typing would answer that, refusing loses the message (the sender
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 4cbac7a..fe75386 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -545,12 +545,13 @@ pub struct SendParams {
+     #[arg(long, conflicts_with_all = ["wait", "only_if"])]
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub queue: bool,
+-    /// With queue: queuing the same key again replaces the earlier one (default: send).
+-    #[arg(long, requires = "queue")]
++    /// With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back
++    /// (default: send).
++    #[arg(long)]
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub key: Option<String>,
+-    /// With queue: drop it if it is still not typed in after this many seconds.
+-    #[arg(long, requires = "queue", value_parser = cli_seconds)]
++    /// With queue or digest: drop it if it is still not typed in after this many seconds.
++    #[arg(long, value_parser = cli_seconds)]
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub ttl: Option<f64>,
+     /// With wait: seconds before it checks in (default: config, else 180).
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index 7a1a1ed..efa4d6c 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -149,3 +149,32 @@ fn an_agents_message_to_a_working_agent_waits_for_its_turn_and_a_persons_goes_in
+     assert!(at("one") < at("two") && at("two") < at("settled"), "{text}");
+     wait_until("none held", || get(&s, &t).get("held").is_none());
+ }
++
++#[test]
++fn a_digest_with_a_key_is_held_once_per_key_and_its_sender_can_take_it_back() {
++    let s = session();
++    // Named claude: an agent in front, so a digest to it waits while it works.
++    let claude = s.root.join("claude");
++    std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
++    let t = s.json(&["run", "--bg", claude.to_str().unwrap(), "-c", &script(&s, "r state=working; sleep 100")])["address"]
++        .as_str()
++        .unwrap()
++        .to_string();
++    wait_until("working", || get(&s, &t)["status"]["state"] == "working");
++    wait_until("claude in front", || {
++        get(&s, &t)["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("claude"))
++    });
++
++    // A wake sent again (the same event): the newer one replaces it, not a second notice.
++    assert_eq!(s.json(&["send", "--digest", "--key", "task:7:event", "--ttl", "600", &t, "old wake"])["queued"], true);
++    assert_eq!(s.json(&["send", "--digest", "--key", "task:7:event", &t, "new wake"])["queued"], true);
++    let q = get(&s, &t)["queued"].clone();
++    assert_eq!(q.as_array().map(Vec::len), Some(1), "one per key: {q}");
++    assert_eq!(q[0]["text"], "new wake", "{q}");
++    // The action was done meanwhile: its sender takes the wake back before it ever goes in.
++    assert_eq!(s.json(&["unqueue", &t, "--key", "task:7:event"])["dropped"], 1);
++    assert!(get(&s, &t).get("queued").is_none());
++    // --key alone, with nothing that waits, is refused rather than ignored.
++    let (_, e) = s.err(&["--json", "send", "--key", "k", &t, "now"]);
++    assert!(e.to_string().contains("--queue or --digest"), "{e}");
++}
+diff --git a/docs/commands.md b/docs/commands.md
+index 9949c7b..a462313 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -645,8 +645,8 @@ Options:
+       --now                Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to end (all waiting ones go in together; typed anyway after 15 minutes, or handed back to the sender if no agent runs there any more); others' messages always go in now
+       --digest             A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices waiting next to each other go in as one block (（整理 N 則通知）)
+       --queue              Don't type now: hold it until the program stops working, then type it (one per --key)
+-      --key <KEY>          With queue: queuing the same key again replaces the earlier one (default: send)
+-      --ttl <TTL>          With queue: drop it if it is still not typed in after this many seconds
++      --key <KEY>          With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back (default: send)
++      --ttl <TTL>          With queue or digest: drop it if it is still not typed in after this many seconds
+       --timeout <TIMEOUT>  With wait: seconds before it checks in (default: config, else 180)
+   -h, --help               Print help
+ ```

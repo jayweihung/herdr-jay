@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 13:49:18 +0800
+Subject: [PATCH 53/54] fmt: queue test
+
+Task: 377
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/queue.rs | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index efa4d6c..d28d536 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -156,10 +156,11 @@ fn a_digest_with_a_key_is_held_once_per_key_and_its_sender_can_take_it_back() {
+     // Named claude: an agent in front, so a digest to it waits while it works.
+     let claude = s.root.join("claude");
+     std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
+-    let t = s.json(&["run", "--bg", claude.to_str().unwrap(), "-c", &script(&s, "r state=working; sleep 100")])["address"]
+-        .as_str()
+-        .unwrap()
+-        .to_string();
++    let t =
++        s.json(&["run", "--bg", claude.to_str().unwrap(), "-c", &script(&s, "r state=working; sleep 100")])["address"]
++            .as_str()
++            .unwrap()
++            .to_string();
+     wait_until("working", || get(&s, &t)["status"]["state"] == "working");
+     wait_until("claude in front", || {
+         get(&s, &t)["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("claude"))

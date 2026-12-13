@@ -88,7 +88,10 @@ const fileName = (b, tight = false) => `${b.animal}${b.color ? `-${b.color}` : "
 // file name -> "checking" | "ready" | "failed"
 const state = new Map();
 let failText = null;
-const bump = () => setShared(BOTS_TICK, Date.now());
+// a new value every time: Herdr redraws only when the value changes, and two logos ready in the same ms (one that needs no
+// writing, as boss's bear, settles at once) left the second drawn as a placeholder (#426)
+let bumps = 0;
+const bump = () => setShared(BOTS_TICK, `${Date.now()}.${++bumps}`);
 
 // its SVG is written (again when what is there isn't this version's drawing)
 async function ensure(b, tight = false) {

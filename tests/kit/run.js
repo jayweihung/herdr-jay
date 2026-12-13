@@ -6871,9 +6871,16 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
   assert.match(out.split("沒在頻道的格\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
   // kit mod 1.134: a cell's face is its role's logo (the Agents panel's), not its program's icon; a role with no agent here: the program's
-  H.store["kit.agents.data.v1"] = { agents: [{ name: "boss", bot: { animal: "fox", color: null } }] };
-  render(nav); for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); H.images = []; render(nav);
-  assert.deepEqual([...new Set(H.images)], [`data/kit/bots/v${M.bots.BOT_VERSION}/fox.icon.svg`], "boss (t1, t2): its bot, small (the .icon one); reviewer, no agent here: no logo");
+  H.store["kit.agents.data.v1"] = { agents: [{ name: "boss", bot: { animal: "fox", color: "amber" } }] };
+  // #426: until its logo is written, its program's icon (boss's Claude), not a turning placeholder
+  H.agents[0].program = { key: "claude", icon: "icons/claude.svg", tint: false }; H.images = [];
+  render(nav); assert.ok(H.images.includes("icons/claude.svg"), "t1 (boss): Claude's icon while the logo is written");
+  // #426: two logos ready in the same ms: the second still a new value (Herdr redraws only on a change)
+  const now0 = Date.now, tickAfter = async (b) => { M.bots.botStatus(b, true); for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); return H.store["kit.bots.tick"]; };
+  Date.now = () => 1797184000000;
+  try { assert.notEqual(await tickAfter({ animal: "bear", color: "sky" }), await tickAfter({ animal: "bear", color: "teal" })); } finally { Date.now = now0; }
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r)); H.images = []; render(nav);
+  assert.deepEqual([...new Set(H.images)], [`data/kit/bots/v${M.bots.BOT_VERSION}/fox-amber.icon.svg`], "boss (t1, t2): its bot, small (the .icon one); reviewer, no agent here: no logo");
   delete H.images;
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
   assert.deepEqual(rows(), ["fold-ch", "fold-loose", "loose-t1", "loose-t3"], "頻道 folded: the loose cells stay"); H.clicks["kit-office-nav-fold-ch"]({}, cx);

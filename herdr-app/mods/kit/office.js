@@ -16,7 +16,7 @@ import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
-import { pickBot, botIcon } from "./bots.js";
+import { pickBot, botIcon, botStatus } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
@@ -443,9 +443,10 @@ export class OfficeNav {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
       const name = (byRole && roleOf(a.address)) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
-      // its program's icon); shortcut: no role, or the Agents list not read yet: the program's icon
-      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === roleOf(a.address));
-      const face = div().relative().size(S.icon).flex_none().child(def ? botIcon(t, def.bot ?? pickBot(def.name), S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
+      // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
+      // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
+      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === roleOf(a.address)), bot = def && (def.bot ?? pickBot(def.name));
+      const face = div().relative().size(S.icon).flex_none().child(bot && botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);

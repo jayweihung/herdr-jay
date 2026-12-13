@@ -31,9 +31,14 @@ export function writeShared(k, v) {
 // kit mod 1.115: while one render or tick runs, each of Herdr's lists (or a shared key) is asked once: every call copies the
 // whole answer into the script (mod_costs counts each). held(fn) runs fn with that memo (only its part that runs at once:
 // what an await continues reads Herdr again); once(key, get) reads through it; forget(key) after a write to it
-let HELD = null;
-export function held(fn) { if (HELD) return fn(); HELD = new Map(); try { return fn(); } finally { HELD = null; } }
-export const once = (k, get) => { if (!HELD) return get(); if (!HELD.has(k)) HELD.set(k, get()); return HELD.get(k); };
+// kit mod 1.122 (#376): Herdr stops a draw past its time (50 ms) without running finally, which kept that draw's memo for
+// good: every later draw read its lists (角色 lit the agent focused then, whatever was clicked). A memo older than
+// HELD_MS (longer than a draw may run, shorter than the quickest tick) is not this run's: dropped
+let HELD = null, HELD_AT = 0;
+const HELD_MS = 100;
+const memo = () => (HELD && Date.now() - HELD_AT < HELD_MS ? HELD : (HELD = null));
+export function held(fn) { if (memo()) return fn(); HELD = new Map(); HELD_AT = Date.now(); try { return fn(); } finally { HELD = null; } }
+export const once = (k, get) => { const m = memo(); if (!m) return get(); if (!m.has(k)) m.set(k, get()); return m.get(k); };
 export const forget = (k) => { HELD?.delete(k); };
 export const DATA = "kit.data.v2";             // the repository's data ({ at: 0 } = out of date: the panel loads it again)
 export const LOAD = "kit.load";                // { seq, at, done } the repository's load in progress; only the newest is kept

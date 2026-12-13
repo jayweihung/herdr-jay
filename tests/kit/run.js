@@ -7277,6 +7277,27 @@ test("kit mod 1.120 (#295 §4 頻道頁, as Slack's): the talk on the left opene
   H.scroll = null; H.scrolledTo = null; H.textColors = null; H.widths = null; H.theme = null; localStorage.removeItem("kit.office.seen");
   await w.close(cx);
 });
+test("kit mod 1.122 (#376): a draw Herdr stops past its time (no finally runs) leaves no lists behind: 角色 lights the agent focused now, not the one then", async (M) => {
+  fresh(); fakeKit({ api: "1.31" });
+  const { runInNewContext } = await import("node:vm");
+  H.spaces = [{ id: "s1", name: "mac", active: true, tabs: [{ id: "tb1", active: true }, { id: "tb2" }] }];
+  const ags = (on) => [{ address: "t1", tab: "tb1", space_name: "mac", status: "working", focused: on === "t1" }, { address: "t2", tab: "tb2", space_name: "mac", status: "done", focused: on === "t2" }];
+  const nav = view(M, { role: "office-nav" }); await settle();
+  // lit: the row's own background is the theme's selected (a face's status dot is drawn under the row before it)
+  H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : k === "selected" ? "#5e1ec7" : "#334455") });
+  const lit = () => { H.colors = {}; render(nav); return ["t1", "t2"].filter((a) => H.colors[`kit-office-nav-role-${a}`]?.bg === "#5e1ec7"); };
+  H.agents = ags("t1");
+  assert.deepEqual(lit(), ["t1"]);
+  // a draw that ran out of time after reading Herdr's lists: node's vm timeout, like QuickJS's interrupt, skips finally
+  Object.defineProperty(H, "terminals", { configurable: true, get() { for (;;); } });
+  try { assert.throws(() => runInNewContext("draw()", { draw: () => render(nav) }, { timeout: 50 }), { code: "ERR_SCRIPT_EXECUTION_TIMEOUT" }); }
+  finally { Object.defineProperty(H, "terminals", { configurable: true, writable: true, enumerable: true, value: null }); }
+  // another role clicked: Herdr says t2 is focused now; the next draw comes later
+  H.agents = ags("t2"); skew += 1000;
+  assert.deepEqual(lit(), ["t2"], "lit where the focus is now");
+  H.theme = null;
+  await nav.close(cx);
+});
 
 // ---------- run ----------
 const M = await loadMod();

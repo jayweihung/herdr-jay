@@ -704,19 +704,22 @@ export class Repo {
   unsentAuto(t, z, d) {
     const items = d.items ?? [], dirty = d.dirty ?? [], lines = this.lines ?? {};
     const bads = dirty.filter((x) => checkBad(d, x.name)), checking = dirty.some((x) => (shared(PUSH_CHECK) ?? {})[x.name]?.busy);
+    // #377 (jay 12/14 pressed 現在送 under 等你放行 and got only 「commit 失敗」): files the hook holds go only by 放行並送出
+    const asks = asksFrom(shared(ALLOW_ASK)), dirOf = (n) => slash((d.sources ?? []).find((s) => s.name === n)?.dir ?? "").replace(/\/+$/, "");
+    const heldOf = (n) => asks.find((g) => dirOf(n) && slash(g.repo).replace(/\/+$/, "") === dirOf(n));
     const color = bads.length ? t.ansi1 : t.working;
     const box = v_flex().flex_none().mb(8).p(10).gap(6).rounded(8).bg(t.raised).border_1().border_color(dirty.length ? color : t.border);
     if (dirty.length) box.child(h_flex().gap(5).items_center().font_semibold().text_color(color)
       .child(bads.length ? "有改動送不出去：kit check 擋下了" : "有改動還沒送出")
       .when(checking && !bads.length, (el) => el.child(spin(z - 3, t.muted)).child(div().font_normal().text_size(z - 2).text_color(t.muted).child("檢查能不能送…"))));
     for (const x of dirty) {
-      const c = checkBad(d, x.name), ln = lines[x.name], going = ln?.kind === "run";
+      const c = checkBad(d, x.name), ln = lines[x.name], going = ln?.kind === "run", held = heldOf(x.name);
       const names = items.filter((i) => i.changed && i.src === x.name).map((i) => i.name);
       const what = [names.length ? names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 樣` : "") : "", x.agents ? `agent ${x.agents} 個` : ""].filter(Boolean).join("、");
       box.child(v_flex().gap(3)
         .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).text_size(z - 1).text_color(t.foreground).child(textBlock(`unsent-${x.name}`, `${x.name}：${x.items + x.agents} 個改動，${c ? "kit check 擋下了，改好才會送出" : "沒問題的會自動送出"}`)))
-          .child(btn(t, z, `push-now-${x.name}`, going ? "送出中…" : "現在送", { small: true, kind: "primary", off: going || ln?.kind === "stalled", on: (cx) => this.sendNow(x.name, cx) })))
+          .child(div().flex_1().min_w(0).text_size(z - 1).text_color(t.foreground).child(textBlock(`unsent-${x.name}`, `${x.name}：${x.items + x.agents} 個改動，${held ? `送出被擋，${held.files.length} 個檔案等你放行（按上面的「放行並送出」）` : c ? "kit check 擋下了，改好才會送出" : "沒問題的會自動送出"}`)))
+          .when(!held, (el) => el.child(btn(t, z, `push-now-${x.name}`, going ? "送出中…" : "現在送", { small: true, kind: "primary", off: going || ln?.kind === "stalled", on: (cx) => this.sendNow(x.name, cx) }))))
         .when(Boolean(what), (el) => el.child(div().text_size(z - 2).text_color(t.muted).child(textBlock(`unsent-what-${x.name}`, what))))
         .when(Boolean(c), (el) => el.child(div().p(6).rounded(6).bg(t.background).font_family(mono()).text_size(z - 2).text_color(t.ansi1).child(textBlock(`unsent-bad-${x.name}`, squeeze(c.text)))))
         .when(Boolean(ln), (el) => el.child(this.pushLine(t, z, x.name, ln, false))));

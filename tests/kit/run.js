@@ -5066,6 +5066,8 @@ test("放行並送出 (kit mod 1.105, kit api 1.62): one press approves as befor
   H.files = { "/Users/amy/.config/agentkit-dev/ask.txt": ask };
   const v = view(M, { role: "repo" }); await settle(); await tick(); await settle();
   assert.match(render(v), /等你放行：mine 送出被擋，1 個檔案/);
+  // #377: held, 現在送 can only fail (「commit 失敗」): the row points at 放行並送出 instead
+  assert.match(render(v), /mine：1 個改動，送出被擋，1 個檔案等你放行/); assert.ok(!H.clicks["push-now-mine"], "held: no 現在送");
   H.clicks["allow-yes-mine"]({}, cx); await settle(); await settle();
   assert.equal(H.files["/Users/amy/.config/agentkit-dev/allow.txt"], `${b1} skills/x/run\n`, "approved as before");
   assert.deepEqual(kitCalls("pending").map((c) => c.argv.slice(1)), [["pending", "done", "allow-mine"]]);

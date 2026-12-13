@@ -5144,6 +5144,19 @@ test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channe
   await h.close(cx);
 });
 
+test("kit mod 1.125 (#390): a question of a card not among the tasks listed still says its card's name and channel (kit's task_title, task_channel), and no id in front of it", async (M) => {
+  const now = Date.now(), q = { kind: "owner", id: "key-x", what: "key-x：要你簽：產一把金鑰", since: now, choices: ["可以"], task: 282, task_title: "舊的卡", task_channel: "qt-app" };
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const rows = (p) => ({ done: true, at: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [], pending: M.machines.pendingOf([p]), tasks: [] }] });
+  H.store["kit.machines.v1"] = rows({ ...q, sign: true });
+  const h = view(M, { role: "office" }); await settle();
+  assert.match(render(h), /\n產一把金鑰\n#qt-app · #282 舊的卡 · 要簽章/, "to sign: its channel and card under it");
+  H.store["kit.machines.v1"] = rows(q); await settle();
+  const out = render(h);
+  assert.ok(out.includes("舊的卡") && !out.includes("頻道不明") && !out.includes("key-x："), "by channel: under its own, named");
+  await h.close(cx);
+});
+
 // ---------- kit mod 1.106 (#256): 帶我走, 有一件要你做, the Dock's number ----------
 const guideRows = (M, pending, more = []) => ({ done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [
   { key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending, tasks: M.machines.tasksOf([{ id: 7, title: "上線 web", channel: "herdr", state: "doing", agents: [], tabs: [], since: 1, at: 1, private: false, acts: [{ k: 1, text: "a" }] }]) },
@@ -5901,8 +5914,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: null },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你" }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你" }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

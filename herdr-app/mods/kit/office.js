@@ -170,12 +170,13 @@ const chOf = (x) => x.channel ?? NONE;
 const chName = (ch) => (ch === NONE ? NONE : `# ${ch}`);
 // kit mod 1.117 (站長: 「這標題是卡還是行動？沒有編號」「沒有頻道」「一般會看到哪個頻道、哪張卡」): what a question (its task) or
 // a kit office mine item (its card, this computer's) is about: { id, host, x: the card in D.tasks (null: done, or kit
-// status didn't list it), ch: its channel (kit office mine's for one not listed, else 頻道不明) }; no card: null
+// status didn't list it), ch: its channel (the question's or kit office mine's for one not listed, else 頻道不明), title:
+// its name (the question's for one not listed) }; no card: null
 const NOCARD = "沒有任務", UNKNOWN = "頻道不明";
-const cardOf = (D, id, host = null, ch = null) => {
+const cardOf = (D, id, host = null, ch = null, title = null) => {
   if (!id) return null;
   const x = D.tasks.find((y) => y.id === id && sameHost(y.host, host)) ?? null;
-  return { id, host: host ?? null, x, ch: x ? chOf(x) : ch ?? UNKNOWN };
+  return { id, host: host ?? null, x, ch: x ? chOf(x) : ch ?? UNKNOWN, title: x?.title ?? title };
 };
 const cut = (s, n = 60) => { const cs = [...String(s ?? "")]; return cs.length > n ? `${cs.slice(0, n - 1).join("")}…` : cs.join(""); };
 // kit mod 1.117 (站長: 「給人看的」): a kit office mine line in plain words, not the patrol's own sentence -> { head, detail,
@@ -210,7 +211,7 @@ export function mineGroups(D, asks, items) {
     cd[k].push(v); g.n++;
     for (const o of [g, cd]) { o.blocking ||= blocking; o.oldest = Math.min(o.oldest, at ?? D.now); }
   };
-  for (const p of asks) put(cardOf(D, p.task, p.host), "asks", p, p.since, Boolean(p.blocking));
+  for (const p of asks) put(cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle), "asks", p, p.since, Boolean(p.blocking));
   for (const i of items) put(cardOf(D, i.card, null, i.channel), "items", i, i.at, false);
   return [...chs.values()].sort((a, b) => Number(b.blocking) - Number(a.blocking) || Number(a.ch === NOCARD) - Number(b.ch === NOCARD) || a.oldest - b.oldest)
     .map((g) => ({ ...g, cards: [...g.cards.values()].sort(order).map((cd) => ({ ...cd, asks: guideOrder(cd.asks, D.now),
@@ -1113,8 +1114,8 @@ export class Office extends Agents {
     const hk = `${p.host ?? ""}|${key}`, picked = this.pick?.key === hk, cs = picked ? this.askChoices(p) : [], armed = picked ? this.pick.armed : null;
     const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
-    const c = card ? cardOf(D, p.task, p.host) : null;
-    const meta = [c && card === "ch" && c.x?.channel ? `#${c.x.channel}` : null, c ? `#${c.id}${c.x?.title ? ` ${cut(c.x.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
+    const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const head = questionHead(t, S, { text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30,
@@ -1289,7 +1290,7 @@ export class Office extends Agents {
       .when(Boolean(c.x), (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(c.x, cx)))
       .when(named, (el) => el.child(chanDot(t, `${id}-dot`, c.ch)).child(grey(`#${c.ch}`).font_medium()).child(grey("·")))
       .child(grey(`#${c.id}`).font_family(mono()))
-      .child(div().flex_1().min_w(0).truncate().text_size(S.name).font_medium().text_color(t.foreground).child(c.x?.title ?? ""))
+      .child(div().flex_1().min_w(0).truncate().text_size(S.name).font_medium().text_color(t.foreground).child(c.title ?? ""))
       .when(c.x?.steps?.length > 0, (el) => el.child(stepDots(t, S, `${id}-steps`, c.x.steps, red)));
   }
   // 找我的's three levels (kit mod 1.117, as Linear, GitHub, Slack): a channel head (its dot, #channel muted 12 500, how

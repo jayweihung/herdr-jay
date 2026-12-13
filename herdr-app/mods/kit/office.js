@@ -553,7 +553,7 @@ function seenSet(ch, id) { const o = seenAll(); if (o[ch] === id) return; o[ch] 
 export const TALKS = new Map();
 export class Office extends Agents {
   init(p, cx) {
-    this.office = true;   // Agents' timer: none of 關係's work (agents.js)
+    this.office = true;   // Agents' 2 s tick only checks kit api: no event log (the Agents button keeps it), no kit agents --json (agents.js)
     super.init(p, cx);
     this.tab = "rel"; this.view = "tasks";
     this.handOff = true;   // an agent dropped on a space while this waits too: the Agents button places it (place.js)

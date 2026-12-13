@@ -1701,8 +1701,10 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
       : { code: hs, stdout: hs ? "" : "MEUCIQ==\n", stderr: hs ? "canceled\n" : "" };
     const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "pending" && a[1] === "sign-message") return { code: 0, stdout: `${JSON.stringify({ message: MSG, at: 1765000000, host: "mac1" })}\n`, stderr: "" };
+    if (a[0] === "pending" && a[1] === "answer") atAnswer = render(v);   // what the panel showed while kit there took it
     return kitAnswer(argv);
   };
+  let atAnswer = null;
   H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
   H.agents = [ag("t9", "idle")]; H.terminals = [{ address: "t9", status_ms: Date.now() - 60000 }];
   H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.35",
@@ -1712,7 +1714,12 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   const v = view(M, { role: "agents" }); render(v); await settle();
   assert.match(render(v), /要按指紋/);
   H.calls = [];
-  H.clicks["kit-graph-answer-buy-0"]({}, cx); await settle();
+  H.clicks["kit-graph-answer-buy-0"]({}, cx);
+  // kit mod 1.121 (#379): the pressed answer says 請按指紋… at once, the other greyed; signed, 送出中… while kit takes it
+  const pressed = render(v);
+  assert.match(pressed, /請按指紋…/); assert.doesNotMatch(pressed, /送出中…/); assert.ok(!H.clicks["kit-graph-answer-buy-0"] && !H.clicks["kit-graph-answer-buy-1"], "both greyed");
+  await settle();
+  assert.match(atAnswer, /送出中…/); assert.doesNotMatch(atAnswer, /請按指紋…/);
   const sh = H.calls.filter((c) => c.argv[0] === "sh" && /herdr-sign/.test(c.argv[2]));
   assert.deepEqual(sh.map((c) => [c.on, c.argv.slice(4)]), [[null, ["host"]], [null, ["sign", MSG]]], "signed here, the message as kit built it");
   const c = kitCalls("pending").map((x) => [x.on, x.argv.slice(5)]), at = c[0]?.[1][3];
@@ -2909,7 +2916,9 @@ test("#198 要你做 as steps (kit mod 1.90): a number a step, 複製指令 and 
   assert.match(out, /檢查中…（Mac 上的公鑰跟手機那把一樣）/); assert.match(out, /指紋一樣才打 y\n檢查中…/, "checking: no 做好了 under the steps");
   put({ state: "fail", at: now, why: "還沒寫進去：/etc/herdr/decision-sign.pub 不存在" }); out = render(wm);
   assert.match(out, /✗ 還沒寫進去：\/etc\/herdr\/decision-sign.pub 不存在\n再檢查一次/, "fail: why, red, 再檢查一次"); assert.match(out, /1\n手機 設定/, "the steps stay");
-  const n = ran.length; H.clicks["kit-office-check-again-pin"]({}, cx); await settle(); assert.equal(ran.length, n + 1); assert.equal(ran.at(-1).at(-1), "做好了");
+  const n = ran.length; H.clicks["kit-office-check-again-pin"]({}, cx);
+  assert.match(render(wm), /送出中…/, "kit mod 1.121 (#379): pressed, 再檢查一次 says 送出中… till kit is back"); assert.ok(!H.clicks["kit-office-check-again-pin"], "and can't be pressed again meanwhile");
+  await settle(); assert.equal(ran.length, n + 1); assert.equal(ran.at(-1).at(-1), "做好了");
   wm.part.answered?.clear?.();
   const at = new Date(2026, 11, 9, 1, 10).getTime();
   put({ state: "ok", at }); out = render(wm);

@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { theme, run, shared, setShared, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, layout, agents as hostAgents, terminals as hostTerminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, giveAnswer, setFailed, clean, held, once } from "./common.js";
+import { AGENTS_DATA, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -162,14 +162,14 @@ const gotIt = (p, text, until = null) => { if (!p.check) markAnswered(p, text, u
 const early = (p) => !p.check && !p.sign;
 // start: the message shown at once (請按指紋…), else the last one cleared
 function answering(p, text, ttl, cx, work, start = null) {
-  const mine = takeAnswer(p, text, ttl);
+  const mine = takeAnswer(p, text, ttl, Boolean(p.sign));
   if (!mine) return;
   if (early(p)) markAnswered(p, text);
   setFailed(p, null);   // kit mod 1.114: pressed again, its red line goes
   setShared(AGENTS_MSG, start); cx.notify();
   cx.spawn(async (cx) => {
     let ok = false;
-    try { ok = (await work()) !== false; }
+    try { ok = (await work(mine, cx)) !== false; }
     catch (e) { setShared(AGENTS_MSG, { ok: false, label: "回答", text: `沒送出：${e?.message ?? e}`, at: Date.now() }); }
     // kit mod 1.114: not taken: kit's words on that question (red, with 重試), not only at the top
     finally { if (!ok && early(p)) unmarkAnswered(askKey(p)); if (!ok) setFailed(p, { text, why: shared(AGENTS_MSG)?.text ?? "" }); giveAnswer(p, mine); refreshPending(cx); cx.notify(); }
@@ -177,8 +177,9 @@ function answering(p, text, ttl, cx, work, start = null) {
 }
 export function answerPending(_owner, p, text, cx) {
   if (p.sign)   // kit api 1.35: a fingerprint here first (signAnswer), nothing sent without it
-    return answering(p, text, 2 * 60000 + SIGN_WAIT, cx, async () => {
-      const r = await signAnswer(p, text, p.host ?? null);
+    return answering(p, text, 2 * 60000 + SIGN_WAIT, cx, async (mine, cx) => {
+      // kit mod 1.121 (#379): pressed, the button says 請按指紋…; signed, 送出中… while kit there takes it
+      const r = await signAnswer(p, text, p.host ?? null, () => { signedAnswer(p, mine); setShared(AGENTS_MSG, { ok: true, plain: true, label: "回答", text: "按過指紋，送出中…", at: Date.now() }); cx.notify(); });
       if (r.ok) gotIt(p, text);
       setShared(AGENTS_MSG, { ...r, plain: true, label: "回答", at: Date.now() });
     }, { ok: true, plain: true, label: "回答", text: "請按指紋…", at: Date.now() });

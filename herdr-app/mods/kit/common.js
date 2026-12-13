@@ -425,14 +425,18 @@ export function answeredNow(now = Date.now()) {
 export const ANSWERING = "kit.answering";
 const answering = (v) => Boolean(v) && v.build === BUILD && Date.now() - (v.at ?? 0) < (v.ttl ?? 0);
 export function answeringNow(p) { const v = (shared(ANSWERING) ?? {})[askKey(p)]; return answering(v) ? v.text : null; }
-export function takeAnswer(p, text, ttl) {
+export function takeAnswer(p, text, ttl, sign = false) {
   if (answeringNow(p) != null) return null;
   const id = `${Date.now()}-${Math.random()}`, all = {};
   for (const [k, v] of Object.entries(shared(ANSWERING) ?? {})) if (answering(v)) all[k] = v;
-  all[askKey(p)] = { text, at: Date.now(), ttl, id, build: BUILD };
+  all[askKey(p)] = { text, at: Date.now(), ttl, id, build: BUILD, ...(sign ? { sign: true } : {}) };
   setShared(ANSWERING, all);
   return id;
 }
+// kit mod 1.121 (#379 站長: 按下去不知道有沒有在處理): what the pressed answer says while on its way, every copy: a --sign
+// one 請按指紋… until it is signed (signedAnswer), then 送出中…
+export const answeringWord = (p) => ((shared(ANSWERING) ?? {})[askKey(p)]?.sign ? "請按指紋…" : "送出中…");
+export function signedAnswer(p, id) { const all = { ...(shared(ANSWERING) ?? {}) }, k = askKey(p); if (all[k]?.id === id && all[k].sign) { all[k] = { ...all[k], sign: false }; setShared(ANSWERING, all); } }
 // kit mod 1.114 (ui-feel: a failure marked on that item, with 重試): an answer kit didn't take, per question, every copy:
 // "<host>|<id>" -> { text, why, at }; gone once answered or pressed again, or after a minute
 export const ANSWER_FAIL = "kit.answer.fail";
@@ -472,7 +476,7 @@ export function canSignHere() {
 const SIGN_SH = 'PATH="$HOME/.local/bin:$PATH"; command -v herdr-sign >/dev/null 2>&1 || exit 127; [ -f "$HOME/.config/herdr-app/sign/key.blob" ] || exit 126;'
   + ' [ "$1" = host ] && exec hostname -s; printf %s "$2" | herdr-sign sign';
 export const SIGN_WAIT = 120000;   // how long the fingerprint may take
-export async function signAnswer(p, text, machine = null) {
+export async function signAnswer(p, text, machine = null, onSigned = null) {   // onSigned: once the fingerprint was pressed
   if (isWindows()) return { ok: false, text: NO_SIGN };
   const sh = (...a) => exec("sh", ["-c", SIGN_SH, "sh", ...a], { timeout: SIGN_WAIT }).catch((e) => ({ code: -1, stderr: String(e?.message ?? e) }));
   const h = await sh("host"), host = String(h.stdout ?? "").trim();
@@ -484,6 +488,7 @@ export async function signAnswer(p, text, machine = null) {
   if (m.error || typeof m.data.message !== "string") return { ok: false, text: m.error?.message ?? "kit pending sign-message 的輸出讀不懂（那台 kit 要 0.28.1）" };
   const s = await sh("sign", m.data.message), sig = String(s.stdout ?? "").trim();
   if (s.code !== 0 || !sig) return { ok: false, text: `沒簽成（指紋取消或失敗），回答沒送出${s.stderr ? `：${clean(s.stderr)}` : ""}` };
+  onSigned?.();
   const r = await kit(["pending", "answer", p.id, "--sig", sig, ...(p.from ? ["--from", "desktop"] : []), ...tail], 60000, machine);
   return r.code === 0 ? { ok: true, text: `已回答（按過指紋）：${text}` } : { ok: false, text: kitJson(r, "kit pending answer").error?.message ?? `失敗（${r.code}）` };
 }

@@ -25,7 +25,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run } from "herdr";
-import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN, signed, answeringNow, failedAnswer } from "./common.js";
+import { stop, icon, spin, btn, copyOnRight, shortDir, canSignHere, NO_SIGN, signed, answeringNow, answeringWord, failedAnswer } from "./common.js";
 import { shortSpan } from "./names.js";
 import { noteView, limitOf, whenText } from "./context.js";
 import { saidNow, subsNow, STEPS, asks } from "./said.js";
@@ -602,7 +602,7 @@ export const selfOk = (p) => !/^要你(做|親口)/.test(String(p?.what ?? ""));
 // kit mod 1.103 (#251): greyed only while this question's own answer is on its way (not behind a kit sync or another
 // question); the one pressed says 送出中… (common.js takeAnswer)
 export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
-  const row = h_flex().gap(roomy ? 8 : 4).items_center(), sending = answeringNow(p), off = sending != null, say = (c, label) => (sending === c ? "送出中…" : label);
+  const row = h_flex().gap(roomy ? 8 : 4).items_center(), sending = answeringNow(p), off = sending != null, say = (c, label) => (sending === c ? answeringWord(p) : label);
   if (signed(p) && !canSignHere()) return row.child(div().text_size(z - 2).text_color(t.muted).child(NO_SIGN));
   if (signed(p)) row.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(z - 2.5).text_color(t.muted).child("要按指紋"));
   // roomy (辦公室; kit mod 1.119, #295 §3 題目, the phone's): the recommended answer solid (one that says 建議, else the

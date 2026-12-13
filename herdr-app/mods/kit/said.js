@@ -1,4 +1,5 @@
-// What the agents' Claude Code hook (nvim-jay's reply hook, on the agent's machine) keeps for the 關係 tab (graph.js):
+// What the agents' Claude Code hook (nvim-jay's reply hook, on the agent's machine) keeps, for Herdr's own Agents list
+// (agents.busy here, agents.waiting: agents.js; kit mod 1.135, #427: the 關係 tab that drew it too is gone):
 //   ~/.cache/nvim-jay/said/<terminal id>  { at, text }   what it said when it stopped: the last line of its last words
 //                                                         that asks something (？ or ?), else their last line
 //   ~/.cache/nvim-jay/subs/<terminal id>  { at, list }   its sub-agents (SubagentStart / SubagentStop and every stop):

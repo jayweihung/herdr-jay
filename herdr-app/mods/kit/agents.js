@@ -20,23 +20,21 @@
 // Each agent has a logo (bots.js): a cute animal-robot head, `bot: <animal>` or `bot: <animal> <color>` in its file's
 // frontmatter (written here, not by kit; kit keeps the line and kit push sends it), or one its name picks. In the list
 // a still picture; in its page drawn live (it says hello).
-// Two tabs: 定義 (the above) and 關係 (graph.js): the agents running now and who talks to whom, as a drawing or a
-// timeline (timeline.js, from the event log events.js that the Agents button keeps while Herdr runs), or the task
-// cards of every machine (tasks.js: kit task show / say on the card's machine; kit office say / patrol on this one).
+// kit mod 1.135 (#427, 站長: 關係「根本沒用」, 辦公室 shows who does what, the tasks and who waits for you): one page, no
+// 關係 tab. The Agents button's timers still keep the event log, what agents said, who waits (Herdr's own Agents list,
+// 辦公室) and the machines' pending; 辦公室 (office.js, an Agents) still opens, reads and says on task cards here.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
-import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, settings, panes, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, CTX, NOTE, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, LIMIT_SENT, DATA, PUSH_CHECK, KIT_TAB, checkLine, OUTDATED, outdatedLine, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, hc } from "herdr";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
-import { graphData, graphView, edgeList, alertsView, legendView, layoutOf, nudgeText, LONG_WAIT } from "./graph.js";
-import { logTick, eventLog, downMachines } from "./events.js";
-import { SAID, SUBS, BG, STEPS, saidTick, saidNow, asks } from "./said.js";
-import { timelineView, timelineHeight, SPANS } from "./timeline.js";
-import { sidebarNames } from "./names.js";
-import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending, taskRows, officeRow } from "./machines.js";
-import { tasksView, showTask, sayTask, sayOffice, refreshWho, loadShots } from "./tasks.js";
+import { LONG_WAIT } from "./graph.js";
+import { logTick } from "./events.js";
+import { SAID, BG, saidTick, saidNow, asks } from "./said.js";
+import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
+import { showTask, sayTask, refreshWho, loadShots } from "./tasks.js";
 // kit mod 1.118: read once per tick or draw (common.js held)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 
@@ -63,23 +61,9 @@ const botOf = (a) => a.bot ?? pickBot(a.name);
 // foreground pid, else its own) is that pid. hc get on that machine's agents, the same folder first; each answer kept
 // WHO_TTL in shared WHO ("host|pid" -> { address, at }; none found too: asked again then)
 export const WHO = "kit.who.v1";
-export const AGENTS_SIG = "kit.agents.sig";
-// a change on this computer that 送出 can't send (kit check stopped it; the Kit panel asked by itself, repo.js): one
-// line in 關係 per source, as long as the changed files are the ones it asked about
-export function pushStuck(data, checks) {
-  return Object.entries(checks ?? {}).filter(([src, c]) => {
-    const x = (data?.dirty ?? []).find((y) => y.name === src);
-    return x && c && !c.busy && c.ok === false && c.sig === x.sig;
-  }).map(([src, c]) => ({ kind: "kit", what: `Kit：${checkLine(src, c.bad)}，到 Kit 面板改好再送出`, where: "這台", since: c.at ?? null, panel: "repo" }));
-}   // every agent's status and focus, set when it changes (every mod re-renders)
+export const AGENTS_SIG = "kit.agents.sig";   // every agent's status and focus, set when it changes (every mod re-renders)
 let whoBusy = false;
 export const whoOf = (p, known = shared(WHO)) => (p?.pid || p?.up?.length ? (known ?? {})[`${p.host ?? ""}|${p.pid ?? p.up[0]}`]?.address || null : null);
-// a sign line this computer already signed (kit list --json's sign, kit api 1.8: its approved commit for that name is
-// the one waiting): the serial, else null. The account there just hasn't synced yet.
-export function signedHere(p, sign) {
-  if (p?.kind !== "sign" || !p.head || !Array.isArray(sign?.approved)) return null;
-  return sign.approved.some((a) => a?.name === p.name && a?.commit === p.head) ? (sign.serial ?? "?") : null;
-}
 function whoTick(cx) {
   if (whoBusy) return;
   const known = shared(WHO) ?? {};
@@ -247,15 +231,15 @@ export class Agents {
         this.drawn = false; this.looked = now;
         try { takeAsks(this, cx); } catch {}
         // an agent's status or focus changed (you looked at one, it stopped, it started): Herdr doesn't re-render mods
-        // for that, so the 關係 drawing (its own tick: 2 s) and Herdr's Agents list (agents.waiting: 5 s) lagged behind
-        // what you just did. Seen here within 400 ms: a shared key every mod re-renders on, and the list's key at once.
+        // for that, so 辦公室 and Herdr's Agents list (agents.waiting: 5 s) lagged behind what you just did. Seen here
+        // within 400 ms: a shared key every mod re-renders on, and the list's key at once.
         try {
           const now = (agents() ?? []).map((a) => `${a.address}:${a.status}:${a.focused ? 1 : 0}`).join("|");
           if (now === sig) return;
           sig = now; setShared(AGENTS_SIG, now); publishWaiting();
         } catch {}
       }));
-      // the 關係 timeline's log; background work of done agents for Herdr's Agents list (agents.busy), and what they
+      // the event log (events.js); background work of done agents for Herdr's Agents list (agents.busy), and what they
       // said, while Herdr runs
       cx.timer.every(2000, (cx) => held(() => {
         try { logTick(); } catch {}
@@ -273,29 +257,16 @@ export class Agents {
     this.adding = {};      // kind -> the "加上…" list is unfolded
     this.edit = null;      // { path, orig, dirty, err } while its file is open; this.code is the editor
     this.tool = localGet("kit.agents.tool") || "claude";
-    this.tab = props()?.big || localGet("kit.agents.tab") === "rel" ? "rel" : "defs";   // 定義 | 關係
-    // 關係: the shown space, or every space (放大's window: its own last click first, then the panel's when it opened)
-    this.scope = (localGet("kit.agents.scope") ?? props()?.scope) === "all" ? "all" : "space";
-    this.sel = localGet("kit.agents.sel") || null;   // 關係: the selected card (an address)
-    this.view = ["time", "tasks"].includes(localGet("kit.agents.view")) ? localGet("kit.agents.view") : "graph";   // 關係: 圖 | 時間軸 | 任務
-    this.span = SPANS.some(([k]) => k === localGet("kit.agents.span")) ? localGet("kit.agents.span") : "1h";
     this.mine = null;      // the id of the action this window started in kit.busy (shared with Kit: one kit action at a time)
-    this.taskInput(); this.officeInput();   // 任務's boxes: an InputState can't be made while it draws
     dropStaleBusy();
     // first whether kit is new enough (kit api), then kit agents --json; again when it is older than STALE
     const stale = () => !this.data || Date.now() - (this.data.at ?? 0) > STALE;
     const tick = (cx) => {
       refreshWho();   // kit mod 1.110: who is who by Herdr's names now (a tab renamed: the next tick)
-      // 等你簽 / 等站長同意: kit status on every machine and root's report (the 各機器 load), every 10 minutes
-      if (this.tab === "rel" && machinesDue()) { try { loadMachines(cx); } catch {} }
-      // kit mod 1.113: a page of 辦公室 (office.js) draws none of 關係 nor the agents' list: the Agents button's timers keep the
+      // kit mod 1.113: a page of 辦公室 (office.js) draws none of the agents' list: the Agents button's timers keep the
       // log, what they said and who waits (each copy did it again, every 2 s, hidden ones too), and it redraws itself
       if (this.office) { if (!apiKnown(null)) checkApi(null, cx); return; }
       try { logTick(); } catch {}
-      if (this.tab === "rel") cx.notify();   // its "3 分前" move on
-      // 做完等你看: what each agent said when it stopped; each one's sub-agents (said.js)
-      if (this.tab === "rel") { try { saidTick(agents(), terminals(), cx); } catch {} }
-      if (this.tab === "rel") whoTick(cx);
       const a = apiKnown(null);
       if (!a) return checkApi(null, cx);
       if (a.ok && (this.first || stale()) && !this.busy && !this.loading) this.refresh(cx);
@@ -453,17 +424,12 @@ export class Agents {
   render(_cx) {
     if (this.role === "agents-toggle") return this.renderToggle();
     const want = shared(AGENTS_SHOW);   // kit mod 1.127: an agent pressed in 辦公室's left column; not over a file being edited
-    if (want?.at > (this.shownAt ?? BORN) && !this.edit) { this.shownAt = want.at; this.open = want.name; this.tab = "defs"; this.adding = {}; this.liveBot(); }
+    if (want?.at > (this.shownAt ?? BORN) && !this.edit) { this.shownAt = want.at; this.open = want.name; this.adding = {}; this.liveBot(); }
     const t = theme(), z = fs(), d = this.data, msg = shared(AGENTS_MSG);
     const root = v_flex().id("kit-agents-root").size_full().bg(t.surface).text_size(z).text_color(t.foreground);
     const a = this.open && (d?.agents ?? []).find((x) => x.name === this.open);
     root.child(this.header(t, z, d, a));
     if (!a && changesOpen()) root.child(changesBox(t, z, "kit-agents-changes").mt(8));
-    if (!a && !this.edit) root.child(this.tabs(t, z));
-    if (!a && !this.edit && this.tab === "rel") {   // 關係 says its own news too (提醒它回 went out or didn't)
-      if (msg && ["提醒", "傳話", "回答", "任務"].includes(msg.label)) root.child(this.message(t, z, msg));
-      return root.child(this.relations(t, z));
-    }
     const api = apiState(null);
     if (api?.kind && !api.ok) return root.child(apiCard(t, z, api, null, "agents"));
     if (msg) root.child(this.message(t, z, msg));
@@ -490,136 +456,10 @@ export class Agents {
       .when(!overlay && Boolean(find(layout(), PANEL)), (el) => el.child(btn(t, z, "hide", "✕", { small: true, on: () => run("layout.hide", { id: PANEL }) })));
   }
 
-  tabs(t, z) {
-    const tab = (id, label) => div().id(`kit-agents-tab-${id}`).px(10).py(5).text_size(z - 1).cursor_pointer()
-      .border_b_2().border_color(this.tab === id ? t.accent : t.surface).text_color(this.tab === id ? t.foreground : t.muted)
-      .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
-      .on_click((_e, cx) => { this.tab = id; localSet("kit.agents.tab", id); cx.notify(); }).child(label);
-    return h_flex().flex_none().px(6).gap(2).border_b(1).border_color(t.border).child(tab("defs", "定義")).child(tab("rel", "關係"));
-  }
-
-  // 關係: the agents running in the shown space (or all), who talks to whom (graph.js)
-  relations(t, z) {
-    const f = focused(), shownSpace = f?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null, now = Date.now();
-    // waiting for the owner's OK: each pending's agent (its pid's terminal, whoTick), on the card and in the line
-    const sign = readShared(DATA)?.sign;
-    const known = shared(WHO), pending = pendingRows(machinesData()?.rows).map((p) => ({ ...p, who: whoOf(p, known), signed: signedHere(p, sign) }));   // (WHO once: kit mod 1.115)
-    const owner = {};
-    for (const p of pending) if (p.kind === "owner" && p.who) owner[p.who] = { since: p.since, what: p.what, here: Boolean(p.here) };
-    pending.push(...pushStuck(readShared(DATA), shared(PUSH_CHECK)));
-    const ol = outdatedLine(shared(OUTDATED)); if (ol) pending.push(ol);   // collected skills whose author has a newer one, or is gone
-    const ags = agents(), g = graphData({ agents: ags, terms: terminals(), names: sidebarNames(ags, panes(), spaces()), space: this.scope === "space" ? shownSpace : null, ctx: shared(CTX), notes: shared(NOTE), log: eventLog(), down: downMachines(), said: shared(SAID), subs: shared(SUBS), bg: shared(BG), steps: readShared(STEPS), owner, limitSent: shared(LIMIT_SENT), now });
-    // (no cards yet, right after a start: the kept one stays until they come)
-    if (this.sel && g.nodes.length && !g.nodes.some((n) => n.address === this.sel)) this.sel = null;
-    const scope = (id, label) => btn(t, z, `kit-graph-scope-${id}`, label, { tiny: true, kind: this.scope === id ? "primary" : undefined,
-      on: (cx) => { this.scope = id; localSet("kit.agents.scope", id); cx.notify(); } });
-    const pick = (key, field, id, label) => btn(t, z, `kit-graph-${field}-${id}`, label, { tiny: true, kind: this[field] === id ? "primary" : undefined,
-      on: (cx) => { this[field] = id; localSet(key, id); cx.notify(); } });
-    const spName = (spaces() ?? []).find((s) => s.id === shownSpace)?.name;
-    const select = (a, cx) => { this.sel = a; localSet("kit.agents.sel", a ?? ""); this.view = "graph"; localSet("kit.agents.view", "graph"); cx.notify(); };
-    const body = v_flex().id("kit-graph-body").flex_1().min_h(0).overflow_y_scrollbar()
-      .on_size_change((size, cx) => {   // the drawing and the timeline fill the panel's width
-        const w = Math.round(size.width / (Number(settings()?.zoom) || 1));
-        if (w !== this.width) { this.width = w; cx.notify(); }
-      })
-      .child(h_flex().px(10).py(6).gap(6).items_center()
-        .child(scope("space", spName ? `這個 space（${spName}）` : "這個 space")).child(scope("all", "全部 space"))
-        .child(div().flex_1())
-        .child(pick("kit.agents.view", "view", "graph", "圖")).child(pick("kit.agents.view", "view", "time", "時間軸"))
-        .child(pick("kit.agents.view", "view", "tasks", "任務"))
-        // a bigger look: the same tab in its own window, most of the screen (not from that window itself)
-        .when(!props()?.big, (el) => el.child(btn(t, z, "kit-graph-big", "放大", { tiny: true,
-          on: () => openOverlay({ mod: "kit", props: { role: "agents", big: true, scope: this.scope }, kind: "window", key: "kit-agents-big", width: 0.9, height: 0.85 }) }))))
-      .child(alertsView(t, z, g, now, select, { nudged: this.nudged, onNudge: (w, cx) => this.nudge(g, w, cx), pending,
-        // the owner's answer: kit records it and sends it to the agent that asked, on the machine it waits on
-        onAnswer: (p, text, cx) => this.answer(p, text, cx),
-        // the Kit panel, shown if it was hidden (never hidden by a click here)
-        onPanel: (panel) => {
-          if (panel === "machines" || panel === "skill") setShared(KIT_TAB, panel);   // the panel shows that tab (各機器, 技能)
-          const n = find(layout(), NODES.repo); if (!n || n.hidden) run("layout.toggle", { id: NODES.repo });
-        } }) ?? div());
-    if (this.view === "tasks") return body.child(this.tasksBody(t, z, now));
-    if (this.view === "time") {
-      const span = SPANS.find(([k]) => k === this.span) ?? SPANS[1];
-      return body
-        .child(h_flex().px(10).pb(4).gap(6).items_center().child(div().text_size(z - 2.5).text_color(t.dim).child("最近"))
-          .children(SPANS.map(([k, , label]) => pick("kit.agents.span", "span", k, label))))
-        .child(div().id("kit-timeline-scroll").flex_none().w_full().h(timelineHeight(g.nodes.length) + 12).px(10).overflow_x_scrollbar().child(timelineView(t, z, g.nodes, eventLog(), span[1], now, this.width ?? 0)))
-        .child(div().px(12).py(6).text_size(z - 2.5).text_color(t.dim)
-          .child("色條是狀態（工作中、等你、做完、閒著），箭頭是一次傳話，白點是寫了進度（游標停上去看）。只有 Herdr 開著時記得到，留一天。"));
-    }
-    return body
-      .child(legendView(t, z))
-      .child(div().id("kit-graph-scroll").flex_none().w_full().h(layoutOf(g.cols, this.width ?? 0).h + 12).overflow_x_scrollbar()
-        .child(graphView(t, z, g, this.sel, { now, width: this.width ?? 0, onSelect: (a, cx) => { this.sel = a; localSet("kit.agents.sel", a ?? ""); cx.notify(); } })))
-      .child(edgeList(t, z, g, this.sel, now))
-      .when(Boolean(this.sel), (el) => el.child(this.dmBox(t, z, g)));
-  }
-
+  // 辦公室 (office.js) answers its questions and opens, reads and says on its task cards through these
   answer(p, text, cx) { answerPending(this, p, text, cx); }
 
-  // 任務 (tasks.js): here in 關係, and in 辦公室 (office.js), whose rows also answer their questions and whose open task
-  // is drawn beside the list, not under its row (answers)
-  tasksBody(t, z, now, answers = false) {
-    const d = machinesData();
-    return tasksView(t, z, taskRows(d?.rows), { loading: !d?.done, open: this.taskOpen, shown: this.taskShown, input: this.taskInput(),
-      onToggle: (x, cx) => this.toggleTask(x, cx), onSay: (x, cx) => this.sayTask(x, cx),
-      office: officeRow(d?.rows), officeInput: this.officeInput(), onOffice: (cx) => this.sayOffice(cx), now,
-      ...(answers ? { asks: pendingRows(d?.rows), onAnswer: (p, text, cx) => this.answer(p, text, cx), inline: false } : {}) });
-  }
-
-  // 傳話: what you type goes straight into the picked agent's terminal (hc send; core queues it for one that is
-  // waiting on a dialog). No HC_TERMINAL_ID here, so it reaches the agent as the owner's words, not another agent's.
-  dmInput() {
-    if (!this.dm) { this.dm = InputState.new({ placeholder: "傳話給它，Enter 送出" }); this.dm.on("submit", (_e, cx) => this.sendDm(cx)); }
-    return this.dm;
-  }
-  dmBox(t, z, g) {
-    const who = g.nodes.find((n) => n.address === this.sel)?.name ?? this.sel;
-    return h_flex().px(12).pb(10).gap(6).items_center()
-      .child(Input.new(this.dmInput()).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
-      .child(btn(t, z, "kit-dm-send", `傳給 ${who}`, { small: true, kind: "primary", on: (cx) => this.sendDm(cx) }));
-  }
-  sendDm(cx) {
-    const to = this.sel, text = this.dmInput().value().trim();
-    if (!to || !text) return;
-    this.dmInput().set_value("");
-    cx.spawn(async (cx) => {
-      let r;
-      try { r = await hc(["send", "--json", to, text]); } catch (e) { r = { code: 1, stderr: String(e?.message ?? e) }; }
-      if (r?.code === 0) setShared(AGENTS_MSG, { ok: true, label: "傳話", text: `已傳給 ${to}`, at: Date.now() });
-      else {
-        setShared(AGENTS_MSG, { ok: false, label: "傳話", text: `沒送出：${String(r?.stderr || r?.stdout || r?.code).trim()}`, at: Date.now() });
-        if (!this.dmInput().value()) this.dmInput().set_value(text);   // given back to send again
-      }
-      cx.notify();
-    });
-    cx.notify();
-  }
-
-  // 任務: a card opens in place (its talk read again from its machine), one at a time; what you say goes on it
-  taskInput() {
-    if (!this.taskIn) { this.taskIn = InputState.new({ placeholder: "在任務上說一句…" }); this.taskIn.on("submit", (_e, cx) => this.taskOpen && this.sayTask(this.taskOpenTask, cx)); }
-    return this.taskIn;
-  }
-  // 交給主管: a line to this computer's supervisor (kit office say makes it a task); given back when it didn't go
-  officeInput() {
-    if (!this.officeIn) { this.officeIn = InputState.new({ placeholder: "丟一句話給主管…" }); this.officeIn.on("submit", (_e, cx) => this.sayOffice(cx)); }
-    return this.officeIn;
-  }
-  sayOffice(cx) {
-    const text = this.officeInput().value().trim();
-    if (!text) return;
-    this.officeInput().set_value("");
-    cx.spawn(async (cx) => {
-      const r = await sayOffice(text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));
-      setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
-      if (!r.kept) { if (!this.officeInput().value()) this.officeInput().set_value(text); }
-      else refreshPending(cx);   // the new task in the list
-      cx.notify();
-    });
-    cx.notify();
-  }
+  // a card opens (its talk read again from its machine), one at a time; what you say goes on it
   toggleTask(x, cx) {
     if (this.taskOpen === x.key) { this.taskOpen = null; cx.notify(); return; }
     this.taskOpen = x.key; this.taskOpenTask = x;
@@ -647,7 +487,7 @@ export class Agents {
     cx.notify();
   }
   // box: the one typed in (辦公室's bar at the bottom while a card is open, kit mod 1.103)
-  sayTask(x, cx, box = this.taskInput()) {
+  sayTask(x, cx, box) {
     const text = box.value().trim();
     if (!x || !text) return;
     box.set_value(""); this.sendFail = null;
@@ -658,34 +498,6 @@ export class Agents {
       setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
       if (!r.kept) { if (!box.value()) box.set_value(text); }   // given back to send again
       else { if (this.taskOpen === x.key) this.loadTask(x, cx); refreshPending(cx); }   // its card and the list's last line
-      cx.notify();
-    });
-    cx.notify();
-  }
-
-  // 提醒它回: typed into the agent that stopped without answering, only while it is idle (never into one at work or
-  // waiting on a dialog); once per message (this.nudged); a failure is said in the panel
-  nudge(g, w, cx) {
-    this.nudged ??= new Set();
-    const key = `${w.from}>${w.to}@${w.at}`;
-    if (this.nudged.has(key)) return;
-    this.nudged.add(key);
-    const who = g.nodes.find((n) => n.address === w.to)?.name ?? w.to;
-    // hc send, not run(): run() takes the app's commands only. No HC_TERMINAL_ID here, so herdr-core neither tags it
-    // as an agent's message nor counts it as a line in the graph.
-    // the answer comes later: only the cx that cx.spawn hands over may be used then
-    const fail = (why) => { this.nudged.delete(key); setShared(AGENTS_MSG, { ok: false, label: "提醒", text: `提醒沒送出（${who} 可能又在忙了）：${why}`, at: Date.now() }); };
-    cx.spawn(async (cx) => {
-      try {
-        // only while it sits stopped: idle, or done (stopped, not looked at yet: what a silent one usually is). hc's
-        // --if takes idle or working only, so done is let through on a second try that names it. Never while it
-        // works (that would queue) or is blocked (hc refuses that anyway).
-        const text = nudgeText(g, w), says = (r) => String(r?.stderr || r?.stdout || r?.code).trim();
-        let r = await hc(["send", "--if", "idle", "--json", w.to, text]);
-        if (r && r.code !== 0 && /status_mismatch/.test(says(r)) && /\bis done\b/.test(says(r))) r = await hc(["send", "--json", w.to, text]);
-        if (r && r.code !== 0) fail(says(r));
-        else setShared(AGENTS_MSG, { ok: true, label: "提醒", text: `已提醒 ${who} 回覆，等它回`, at: Date.now() });
-      } catch (e) { fail(e?.message ?? e); }
       cx.notify();
     });
     cx.notify();

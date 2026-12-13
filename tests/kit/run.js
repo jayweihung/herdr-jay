@@ -146,7 +146,7 @@ async function loadMod() {
   const at = (f) => import(pathToFileURL(join(dir, f)).href);
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
-    events: await at("events.js"), timeline: await at("timeline.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
+    events: await at("events.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
     relaunch: await at("relaunch.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), components: await at("components.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
@@ -182,7 +182,7 @@ function fresh() {
   H.layoutNames = null; H.focused = null; H.theme = null; H.disk = null; H.fsCalls = []; M.tasks.SHOTS.clear();   // kit mod 1.114: the screenshots fetched
   delete globalThis.__stubs.nextDrop;   // an older Herdr: no drag API
   timers.length = 0; skew = 0;
-  for (const k of ["kit.agents.open", "kit.agents.sel"]) localStorage.removeItem(k);   // what the last test left open
+  for (const k of ["kit.agents.open"]) localStorage.removeItem(k);   // what the last test left open
 }
 // a fake kit, answering as kit 0.3.0 does (kit's README, "給程式讀的介面"): argv after the program -> answer.
 // api: what kit api prints (null: an older kit, "kit: 沒有這個指令：api"); missing: no kit anywhere (exec can't start
@@ -1276,19 +1276,6 @@ test("agents: kit api first; ok: kit agents --json; too old: the card, no kit ag
   assert.equal(kitCalls("agents").length, 0);
   assert.match(render(v), /kit self-update/);
 });
-// the 關係 tab (graph.js): agents running now and who talks to whom
-const AGS = [
-  { address: "t1", space: "s1", space_name: "web", tab_name: "前端", app: "claude-code", status: "working", program: { key: "claude" } },
-  { address: "t2", space: "s1", space_name: "web", tab_name: "review", app: "omp", status: "idle", program: { key: "omp" } },
-  { address: "box/t7", space: "s1", space_name: "web", tab_name: "server", app: "codex", status: "blocked", program: { key: "codex" } },
-  { address: "t9", space: "s2", space_name: "other", tab_name: "docs", app: null, status: "idle", program: { key: "agent" } },
-];
-const TERMS = [
-  { address: "t1", sent: [{ to: "t2", count: 4, last_ms: 1000, text: "看一下 parser" }, { to: "box/t7", count: 1, last_ms: 500, text: "deploy?" }] },
-  { address: "t2", sent: [{ to: "t1", count: 1, last_ms: 2000, text: "好了" }, { to: "t9", count: 2, last_ms: 900, text: "docs" }] },
-  { address: "box/t7", parent: "t1", created_ms: 100 },
-  { address: "t3", sent: [{ to: "t1", count: 1, last_ms: 1, text: "a shell" }] },
-];
 test("角色 (#86): a Claude in front with no status (a resumed big conversation, Herdr lists no agent) still listed, said 沒回報狀態; a shell, another machine's, a listed one: not", (M) => {
   fresh();
   const claude = { key: "claude", name: "Claude Code", icon: "c.svg" };
@@ -1305,381 +1292,30 @@ test("角色 (#86): a Claude in front with no status (a resumed big conversation
   const D = M.office.officeData();
   assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t9", "t3"], "角色: each under its own space (t2 in 全域 after t1), one with no space at the end");
 });
-test("關係: a column per space as the Agents list groups them, its names (sidebarNames); lines between shown agents, the rest listed; CLI and model from the header's ask", (M) => {
-  const { graphData, modelOf, cliOf, agoText } = M.graph;
-  const ctx = { "|/w|t1": { model: "claude-opus-5-5" }, "|/w|t2": { model: "anthropic/claude-sonnet-5-5" }, "box|/srv|box/t7": { model: "gpt-5.5-codex" } };
-  const notes = { "|/w|t1": { text: "改 parser；下一步跑測試\n第二行", at: 2000 } };
-  const g = graphData({ agents: AGS, terms: TERMS, space: "s1", ctx, notes, now: 2001000 });
-  assert.deepEqual(g.cols.map((c) => [c.space, c.machine, c.nodes.map((n) => n.address)]), [["web", null, ["t1", "t2", "box/t7"]]], "a mix of machines: no machine in the title");
-  const all = graphData({ agents: AGS.map((a) => a.address === "box/t7" ? { ...a, space: "s3", space_name: "srv" } : a), terms: TERMS, space: null });
-  assert.deepEqual(all.cols.map((c) => [c.space, c.machine]), [["web", null], ["srv", "box"], ["other", null]], "the list's order");
-  assert.equal(graphData({ agents: AGS, terms: TERMS, space: "s1", names: { t1: "laptop" } }).nodes[0].name, "laptop", "the list's name first");
-  const n1 = g.nodes[0];
-  assert.deepEqual([n1.name, n1.cli, n1.model, n1.note], ["前端", "claude", "Opus 5.5", "改 parser；下一步跑測試"]);
-  assert.deepEqual(g.nodes.map((n) => [n.cli, n.model]), [["claude", "Opus 5.5"], ["omp", "Sonnet 5.5"], ["codex", "gpt-5.5-codex"]]);
-  const e = (x) => `${x.from}>${x.to}:${x.kind}${x.both ? ":both" : ""}`;
-  assert.deepEqual(g.edges.map(e), ["t1>t2:send:both", "t1>box/t7:send", "t2>t1:send:both", "t1>box/t7:parent"]);
-  assert.deepEqual(g.outside.map(e), ["t2>t9:send", "t3>t1:send"], "the other space's agent, a terminal that isn't an agent");
-  assert.equal(graphData({ agents: AGS, terms: TERMS, space: null }).nodes.length, 4, "every space");
-  assert.equal(cliOf(null, "agent"), "?");
-  assert.equal(modelOf("claude-haiku-5-5-20261001"), "Haiku 5.5");
-  assert.deepEqual([agoText(1000, 1000), agoText(0, 5 * 60000), agoText(0, 3 * 3600000)], ["剛剛", "5 分前", "3 小時前"]);
-});
-test("關係: lines leave the facing side, loop out on the right in one column, arrowheads point at the receiver", (M) => {
-  const { curveOf, arrowOf, layoutOf, COL_W, NODE_H } = M.graph;
-  const { at, w } = layoutOf([{ nodes: [{ address: "a" }, { address: "b" }] }, { nodes: [{ address: "c" }] }]);
-  const ac = curveOf(at.a, at.c), ca = curveOf(at.c, at.a), ab = curveOf(at.a, at.b);
-  assert.equal(ac.a[0], at.a.x + COL_W, "to the right: from a's right side");
-  assert.equal(ac.b[0], at.c.x, "into c's left side");
-  assert.equal(ca.b[0], at.a.x + COL_W, "back: into a's right side");
-  assert.ok(ab.c1[0] > at.a.x + COL_W && ab.mid[0] < w, "one column: out on the right, inside the drawing");
-  assert.notEqual(curveOf(at.a, at.c, true).a[1], ac.a[1], "both ways: apart");
-  // past a column: around the card on the way (along the gap between rows), not over it
-  const three = layoutOf([{ nodes: [{ address: "a" }] }, { nodes: [{ address: "m" }] }, { nodes: [{ address: "z" }] }]).at;
-  const far = curveOf(three.a, three.z), m = three.m;
-  assert.ok(far.via && far.via.length === 4, "corners");
-  const hits = [far.a, ...far.via, far.b].slice(1).some((pt, i, all) => {
-    const from = [far.a, ...far.via][i], [x0, x1] = [Math.min(from[0], pt[0]), Math.max(from[0], pt[0])], [y0, y1] = [Math.min(from[1], pt[1]), Math.max(from[1], pt[1])];
-    return x1 > m.x && x0 < m.x + m.w && y1 > m.y && y0 < m.y + NODE_H;
-  });
-  assert.ok(!hits, "no stretch crosses the middle card");
-  assert.ok(far.mid[0] > m.x && far.mid[0] < m.x + m.w && (far.mid[1] > m.y + NODE_H || far.mid[1] < m.y), "the label under or over it");
-  // a narrow panel: the columns go on below in bands that fit it (nothing to scroll sideways), lines between bands
-  // go around the cards too
-  const cols3 = [{ nodes: [{ address: "a" }, { address: "b" }] }, { nodes: [{ address: "m" }] }, { nodes: [{ address: "z" }] }];
-  const narrow = layoutOf(cols3, 420);
-  assert.ok(narrow.w <= 420, `fits: ${narrow.w}`);
-  assert.deepEqual(["a", "b", "m", "z"].map((k) => narrow.at[k].band), [0, 0, 1, 2]);
-  assert.ok(narrow.at.m.y > narrow.at.b.y + NODE_H && narrow.heads[1].y > narrow.at.b.y + NODE_H, "the next column's title under the last card");
-  const mid = layoutOf(cols3, 700);
-  assert.deepEqual(["a", "m", "z"].map((k) => mid.at[k].band), [0, 0, 1]);
-  const cross = curveOf(mid.at.m, mid.at.z);
-  assert.ok(cross.via, "between bands: around");
-  assert.equal(layoutOf(cols3, 0).heads.length, 3);
-  // a wide panel (the 放大 window): the room left goes into the gaps, not one end; never past GAP_MAX; still fits
-  const wide = layoutOf(cols3, 1800), { GAP_X: GX, GAP_MAX } = M.graph;
-  assert.ok(wide.gx > GX && wide.gx <= GAP_MAX && wide.w <= 1800, `wide gaps ${wide.gx} ${wide.w}`);
-  assert.equal(wide.at.z.x - wide.at.m.x, wide.cw + wide.gx);
-  assert.ok(wide.at.b.y - wide.at.a.y > NODE_H + 24, "rows apart too");
-  assert.equal(layoutOf(cols3, 900).gx >= GX, true);
-  const [tip, l, r] = arrowOf([0, 0], [10, 0]);
-  assert.deepEqual(tip, [10, 0]);
-  assert.ok(l[0] < 10 && r[0] < 10 && l[1] * r[1] < 0, "behind the tip, one on each side");
-  // a line's words: sized for the zoom, never on top of another's; too wide for the gap: the count only
-  const { labelSpots, GAP_X } = M.graph;
-  const two = [{ mid: [300, 100], text: "3 次 · 2 小時前", short: "3 次" }, { mid: [310, 102], text: "26 次 · 5 分前", short: "26 次" }];
-  for (const z of [12, 14, 16, 20, 26]) {
-    const [p, q] = labelSpots(two, z);
-    assert.ok(!(p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h), `zoom ${z}: apart`);
-    for (const r of [p, q]) {
-      assert.ok(r.w <= GAP_X - 20 || r.text === two.find((x) => x.mid === r.mid).short, `zoom ${z}: fits the gap or short`);
-      assert.ok(Math.abs(r.x + r.w / 2 - r.mid[0]) < 1, `zoom ${z}: centered on its line`);
-    }
-  }
-  assert.equal(labelSpots(two, 12)[0].text, "3 次 · 2 小時前", "small: the whole words");
-  assert.equal(labelSpots(two, 26)[0].text, "3 次", "big: the count");
-  assert.ok(labelSpots(two, 26)[0].w > labelSpots([{ mid: [0, 0], text: "3 次" }], 12)[0].w, "wider when zoomed in");
-});
-test("關係 tab: the cards and lines drawn, a click says one card's lines in words, the scope and the tab remembered", async (M) => {
-  fresh(); fakeKit(); localStorage.removeItem("kit.agent-events");
-  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }, { id: "s2", name: "other", tabs: [] }];
-  H.agents = AGS; H.terminals = TERMS;
-  const v = view(M, { role: "agents" }); await settle();
-  render(v); H.clicks["kit-agents-tab-rel"]({}, cx);
-  pathOps.length = 0;
-  let out = render(v);
-  assert.match(out, /這個 space（web）/);
-  for (const s of ["前端", "review", "server", "box", "web", "claude", "4 次"]) assert.ok(out.includes(s), s);
-  assert.ok(!out.includes("docs"), "another space's agent: not drawn");
-  assert.equal(pathOps.length, 8, "4 lines, each a stroke and its arrowhead");
-  assert.ok(pathOps.some((ops) => ops.some(([k]) => k === "dash_array")), "who started whom: dashed");
-  H.clicks["kit-graph-t2"]({ click_count: 1 }, cx);
-  assert.deepEqual(H.runs.at(-1), ["pane.focus", { terminal: "t2" }], "one click: to its pane, like the Agents list");
-  out = render(v);
-  assert.match(out, /→ 傳給 前端（t1） · 1 次/);
-  assert.match(out, /→ 傳給 t9（不在這裡） · 2 次/);
-  assert.match(out, /最後一則：好了/);
-  // 傳話: the picked agent gets what you type (hc send --json; core queues it for a blocked one)
-  assert.ok(H.clicks["kit-dm-send"], "a 傳話 box under the picked agent");
-  H.calls = []; v.part.dm.set_value("看一下 log"); H.clicks["kit-dm-send"]({}, cx); await settle();
-  assert.deepEqual(H.calls.find((c) => c.argv[1] === "send")?.argv, ["hc", "send", "--json", "t2", "看一下 log"]);
-  assert.match(render(v), /已傳給 t2/);
-  assert.equal(v.part.dm.value(), "", "the box empties once sent");
-  H.calls = []; H.clicks["kit-dm-send"]({}, cx); await settle();
-  assert.equal(H.calls.length, 0, "nothing typed: nothing sent");
-  H.clicks["kit-graph"]({}, cx);
-  // 提醒它回 from the panel: hc send --if idle (not run(): that takes the app's commands only), said on top
-  H.agents = [ag("t1", "idle", { tab_name: "問" }), ag("t2", "idle", { tab_name: "答" })];
-  H.terminals = [{ address: "t1", sent: [{ to: "t2", count: 1, last_ms: Date.now() - 600000, text: "看一下" }], status_ms: Date.now() - 590000 },
-    { address: "t2", status_ms: Date.now() - 300000 }];
-  out = render(v);
-  const nudge = Object.keys(H.clicks).find((k) => k.startsWith("kit-graph-nudge-"));
-  assert.ok(nudge, "a 提醒它回 button");
-  H.calls = [];
-  H.clicks[nudge]({}, cx); await settle();
-  const sendCall = H.calls.find((c) => c.argv[1] === "send");
-  assert.deepEqual(sendCall?.argv.slice(0, 6), ["hc", "send", "--if", "idle", "--json", "t2"]);
-  assert.match(sendCall.argv[6], /^\[Herdr 提醒\] 你還沒回 問 傳給你的訊息（開頭：「看一下」）/);
-  out = render(v);
-  assert.match(out, /已提醒 答 回覆，等它回/);
-  assert.match(out, /已提醒/);
-  // done (stopped, not looked at): hc's --if knows idle only, so it is sent again without it; working: not sent
-  {
-    const was = H.hcAnswer;
-    for (const [i, [state, sends, said]] of [["done", 2, /已提醒 答 回覆/], ["working", 1, /提醒沒送出（答 可能又在忙了）：.*is working, not idle/]].entries()) {
-      // a new message each time (提醒它回 goes once per message)
-      H.terminals = [{ address: "t1", sent: [{ to: "t2", count: 1, last_ms: Date.now() - 500000 + i, text: "看一下" }], status_ms: Date.now() - 490000 }, { address: "t2", status_ms: Date.now() - 300000 }];
-      H.hcAnswer = (a) => (a[0] === "send" && a[1] === "--if" ? { code: 1, stdout: `{"error":{"kind":"status_mismatch","message":"t2 is ${state}, not idle"}}`, stderr: "" } : a[0] === "send" ? { code: 0, stdout: "{}", stderr: "" } : null);
-      H.calls = [];
-      render(v);
-      const k = Object.keys(H.clicks).find((x) => x.startsWith("kit-graph-nudge-"));
-      H.clicks[k]({}, cx); await settle();
-      const sends2 = H.calls.filter((c) => c.argv[1] === "send");
-      assert.equal(sends2.length, sends, state);
-      if (sends === 2) assert.deepEqual(sends2[1].argv.slice(0, 4), ["hc", "send", "--json", "t2"]);
-      assert.match(render(v), said, state);
-    }
-    H.hcAnswer = was;
-  }
-  H.agents = AGS; H.terminals = TERMS;
-  assert.ok(!/最後一則：好了/.test(render(v)), "a click on the empty part: nothing selected");
-  H.clicks["kit-graph-scope-all"]({}, cx);
-  assert.ok(render(v).includes("docs"));
-  const again = view(M, { role: "agents" }); await settle();
-  assert.ok(render(again).includes("docs"), "the tab and the scope kept");
-  localStorage.removeItem("kit.agents.tab"); localStorage.removeItem("kit.agents.scope"); localStorage.removeItem("kit.agent-events");
-});
 const ag = (address, status, extra = {}) => ({ address, space: "s1", tab_name: address, app: "claude-code", status, program: { key: "claude" }, ...extra });
-test("關係: who waits for whom: still on it, no answer, needs you; chains to the end, loops; a reply ends the wait", (M) => {
-  const { graphData } = M.graph;
-  const msg = (to, at) => ({ to, count: 1, last_ms: at, text: "x" });
-  // a asked b (b stopped after it: no answer); c asked d (d works on it); e asked f, f asked g, g needs you
-  const agents = ["a:idle", "b:idle", "c:idle", "d:working", "e:idle", "f:idle", "g:blocked", "h:idle"].map((x) => ag(...x.split(":")));
-  const terms = [
-    { address: "a", sent: [msg("b", 1000)] }, { address: "b", status_ms: 9000 },
-    { address: "c", sent: [msg("d", 1000)] }, { address: "d", status_ms: 500 },
-    { address: "e", sent: [msg("f", 1000)] }, { address: "f", sent: [msg("g", 2000)], status_ms: 2100 }, { address: "g", status_ms: 5000 },
-    { address: "h", sent: [msg("a", 900)] },   // h asked a before a asked b: h waits for a, a for b
-  ];
-  const g = graphData({ agents, terms, space: null, now: 60000 });
-  const w = (from, to) => g.waits.find((x) => x.from === from && x.to === to)?.state;
-  assert.deepEqual([w("a", "b"), w("c", "d"), w("e", "f"), w("f", "g"), w("h", "a")], ["silent", "working", "working", "blocked", "working"]);
-  assert.deepEqual(g.chains.map((c) => [c.path.join(">"), c.why]), [["h>a>b", "silent"], ["e>f>g", "blocked"]]);
-  // b answers a: no wait any more
-  const answered = graphData({ agents, terms: [...terms.filter((r) => r.address !== "b"), { address: "b", sent: [msg("a", 9500)], status_ms: 9600 }], space: null, now: 60000 });
-  assert.equal(answered.waits.some((x) => x.from === "a" && x.to === "b"), false);
-  // a message that says it wants no answer: nobody waits
-  for (const text of ["收到，不用再回。", "[FYI] deploy done", "報告如下（不必回）"]) {
-    const fyi = terms.map((r) => (r.address === "a" ? { ...r, sent: [{ ...msg("b", 1000), text }] } : r));
-    assert.equal(graphData({ agents, terms: fyi, space: null, now: 60000 }).waits.some((x) => x.from === "a" && x.to === "b"), false, text);
-  }
-  assert.equal(M.graph.noReply("你要回我嗎"), false);
-  // 提醒它回: on a no-answer line, typed into the one that stopped, only while idle, once
-  {
-    fresh();
-    const th = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
-    const alerts = (o) => { H.texts = []; H.strings = []; H.clicks = {}; M.graph.alertsView(th, 13, g, 60000, null, o); return [...H.texts, ...H.strings].join("\n"); };
-    const sent = [];
-    let out = alerts({ onNudge: (w) => sent.push(w) });
-    assert.match(out, /提醒它回/);
-    H.clicks["kit-graph-nudge-chain-h-a-b"]({}, cx);
-    assert.deepEqual(sent.map((w) => `${w.from}>${w.to}`), ["a>b"], "the chain's last link");
-    assert.match(M.graph.nudgeText(g, sent[0]), /^\[Herdr 提醒\] 你還沒回 a 傳給你的訊息（開頭：「x」）。要回就用 hc send/);
-    assert.ok(!M.graph.nudgeText(g, sent[0]).includes("<hc"), "no tag: not taken for an agent's message");
-    out = alerts({ onNudge: () => {}, nudged: new Set([`a>b@1000`]) });
-    assert.match(out, /已提醒/);
-    assert.ok(!/提醒它回/.test(alerts({})), "no button without onNudge");
-  }
-  // Herdr's list kept b's status_ms from before; the log knows b stopped after the message
-  const stale = terms.map((r) => (r.address === "b" ? { ...r, status_ms: 10 } : r));
-  assert.equal(graphData({ agents, terms: stale, space: null, now: 60000 }).waits.find((x) => x.from === "a").state, "working", "without the log: can't tell");
-  assert.equal(graphData({ agents, terms: stale, space: null, now: 60000, log: [{ at: 9000, k: "status", a: "b", v: "idle" }] }).waits.find((x) => x.from === "a").state, "silent");
-  // a question and its answer: the one who answered waits for nothing; asking again waits again
-  const qa = [{ address: "p", sent: [{ to: "q", count: 1, last_ms: 1000 }], status_ms: 20000 }, { address: "q", sent: [{ to: "p", count: 1, last_ms: 9000 }], status_ms: 9500 }];
-  const pq = [ag("p", "idle"), ag("q", "idle")];
-  assert.deepEqual(graphData({ agents: pq, terms: qa, space: null }).waits, [], "answered: nobody waits");
-  qa[0].sent[0] = { to: "q", count: 2, last_ms: 21000 };
-  assert.deepEqual(graphData({ agents: pq, terms: qa, space: null }).waits.map((x) => `${x.from}>${x.to}`), ["p>q"], "asked again");
-  // a got its answer some other way: it worked again after b stopped (or messaged someone), so it isn't waiting
-  // (b answered on its own screen, a read it there and told c)
-  {
-    const worked = [{ at: 12000, k: "status", a: "a", v: "working" }, { at: 15000, k: "status", a: "a", v: "idle" }];
-    assert.equal(graphData({ agents, terms, log: worked, space: null, now: 60000 }).waits.some((x) => x.from === "a" && x.to === "b"), false, "worked after b stopped");
-    const finished = terms.map((r) => (r.address === "a" ? { ...r, status_ms: 12000 } : r));
-    assert.equal(graphData({ agents, terms: finished, space: null, now: 60000 }).waits.find((x) => x.from === "a" && x.to === "b")?.state, "silent", "only finished the turn it sent in, after b stopped: still waits");
-    const told = terms.map((r) => (r.address === "a" ? { ...r, sent: [msg("b", 1000), msg("zz", 12000)] } : r));
-    assert.equal(graphData({ agents, terms: told, space: null, now: 60000 }).waits.some((x) => x.from === "a" && x.to === "b"), false, "messaged someone (even off this list) after b stopped");
-    // b worked on other things later (stopped again at 30000): what counts is its first stop after a's message
-    const later = terms.map((r) => (r.address === "b" ? { ...r, status_ms: 30000 } : r.address === "a" ? { ...r, sent: [msg("b", 1000), msg("zz", 12000)] } : r));
-    const blog = [{ at: 9000, k: "status", a: "b", v: "idle" }, { at: 20000, k: "status", a: "b", v: "working" }, { at: 30000, k: "status", a: "b", v: "idle" }];
-    assert.equal(graphData({ agents, terms: later, log: blog, space: null, now: 60000 }).waits.some((x) => x.from === "a" && x.to === "b"), false, "moved on after b's first stop");
-    assert.equal(graphData({ agents, terms: later.map((r) => (r.address === "a" ? { ...r, sent: [msg("b", 1000)] } : r)), log: blog, space: null, now: 60000 }).waits.find((x) => x.from === "a" && x.to === "b")?.state, "silent", "didn't move on: still waits");
-    // a was still working when b stopped and went on for minutes: it had b's answer on b's screen
-    const busy = terms.map((r) => (r.address === "a" ? { ...r, status_ms: 9000 + 5 * 60000 } : r));
-    assert.equal(graphData({ agents, terms: busy, space: null, now: 600000 }).waits.some((x) => x.from === "a" && x.to === "b"), false, "kept working past b's stop");
-    const brief = terms.map((r) => (r.address === "a" ? { ...r, status_ms: 9000 + 20000 } : r));
-    assert.equal(graphData({ agents, terms: brief, space: null, now: 600000 }).waits.find((x) => x.from === "a" && x.to === "b")?.state, "silent", "stopped 20 s after b: still waits");
-    const early = terms.map((r) => (r.address === "a" ? { ...r, status_ms: 9000 } : r));
-    assert.equal(graphData({ agents, terms: early, space: null, now: 60000 }).waits.find((x) => x.from === "a" && x.to === "b")?.state, "silent", "stopped the same moment as b: still waits");
-  }
-  // a sent, but works on something else now: not waiting
-  assert.equal(graphData({ agents: agents.map((x) => (x.address === "a" ? { ...x, status: "working" } : x)), terms, space: null }).waits.some((x) => x.from === "a"), false);
-  // x and y wait for each other
-  const loop = graphData({ agents: [ag("x", "idle"), ag("y", "idle")], terms: [{ address: "x", sent: [msg("y", 1000)], status_ms: 3000 }, { address: "y", sent: [msg("x", 1000)], status_ms: 3000 }], space: null });
-  assert.deepEqual(loop.waits.length, 0, "the same moment both ways: each answered the other");
-  const loop2 = graphData({ agents: [ag("x", "idle"), ag("y", "idle"), ag("z", "idle")],
-    terms: [{ address: "x", sent: [msg("y", 1000)], status_ms: 5000 }, { address: "y", sent: [msg("z", 1100)], status_ms: 5000 }, { address: "z", sent: [msg("x", 1200)], status_ms: 5000 }], space: null });
-  assert.deepEqual(loop2.chains.map((c) => c.why), ["loop"], "one loop, shown once");
-});
-test("關係: two agents working at once in one folder (or one inside the other); home folders, worktrees, other machines don't count", (M) => {
-  const { clashesOf } = M.graph;
-  const n = (address, cwd, status = "working", machine = "") => ({ address, cwd, status, machine });
-  assert.deepEqual(clashesOf([n("a", "/w/app"), n("b", "/w/app/src"), n("c", "/w/app-wt"), n("d", "/w/app", "idle")]), [{ nodes: ["a", "b"], dir: "/w/app" }]);
-  assert.deepEqual(clashesOf([n("a", "/Users/amy"), n("b", "/Users/amy"), n("c", "C:\\Users\\amy\\"), n("d", "c:/users/amy")]), [], "home");
-  assert.deepEqual(clashesOf([n("a", "/srv/x"), n("b", "/srv/x", "working", "box")]), [], "another machine");
-  assert.deepEqual(clashesOf([n("a", "C:\\w\\App"), n("b", "c:/w/app/lib")]).map((c) => c.nodes), [["a", "b"]], "Windows paths");
-});
-test("關係: waiting for you warms up then goes red (with what it waits for); stopped long ago and nobody waits: 可以關了; an offline machine greys out", (M) => {
-  const { graphData, cardState, spanText } = M.graph;
-  const MIN = 60000, now = 100 * MIN;
-  const agents = [ag("t1", "blocked"), ag("t2", "blocked"), ag("t3", "blocked"), ag("t4", "idle"), ag("t5", "done"), ag("t6", "idle"),
-    ag("t7", "idle"), ag("box/t8", "idle"), ag("t9", "idle", { focused: true })];
-  const terms = [
-    { address: "t1", status_ms: now - 1 * MIN, report: { kind: "permission" } }, { address: "t2", status_ms: now - 5 * MIN, report: { kind: "question", msg: "answer: 要選 A 還是 B？ (A · B)" } },
-    { address: "t3", status_ms: now - 15 * MIN }, { address: "t4", status_ms: now - 40 * MIN }, { address: "t5", status_ms: now - 45 * MIN },
-    { address: "t6", status_ms: now - 50 * MIN }, { address: "t7", status_ms: now - 50 * MIN, sent: [{ to: "t6", count: 1, last_ms: now - 60 * MIN }] },
-    { address: "box/t8", status_ms: now - 90 * MIN }, { address: "t9", status_ms: now - 90 * MIN },
-  ];
-  const g = graphData({ agents, terms, space: null, down: { box: now - 3 * MIN }, now });
-  const st = (a) => cardState(g, g.nodes.find((n) => n.address === a), now);
-  assert.deepEqual([st("t1").text, st("t1").warm], ["等你允許 1 分", false]);
-  assert.deepEqual([st("t2").text, st("t2").warm, st("t2").hot], ["在問你 5 分", true, false]);
-  assert.deepEqual([st("t3").text, st("t3").hot], ["等你 15 分", true]);
-  assert.deepEqual(g.longWaits.map((x) => x.address), ["t3"]);
-  assert.deepEqual(g.idle.map((x) => x.address), ["t4", "t7"], "t5: done, not looked at yet (news, not 可以關了); t6: someone waits for it (t7 asked); t8: offline; t9: you're on it");
-  assert.deepEqual(g.done.map((x) => x.address), ["t5"]);
-  assert.equal(st("t5").text, "做完 · 等你看");
-  // context: from the pane header's kit context; 80 % or more: said
-  const ctx = { "|/w|t1": { pct: 54 }, "|/w|t2": { pct: 85 }, "|/w|t3": { pct: 97.4 } };
-  const gc = graphData({ agents, terms, space: null, ctx, now });
-  assert.deepEqual(gc.full, [{ address: "t2", pct: 85 }, { address: "t3", pct: 97 }]);
-  assert.equal(gc.nodes[0].pct, 54);
-  {
-    const th = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
-    H.texts = []; H.strings = []; M.graph.alertsView(th, 13, gc, now);
-    assert.ok(H.strings.includes("›"), "a line with an agent to go to ends with ›");
-    const out = [...H.texts, ...H.strings].filter((x) => x !== "›").join("\n");
-    assert.match(out, /做完等你看：t5/);
-    // waiting for you: a line each from the start, on top, with what it asks; red past 10 minutes
-    assert.match(out, /^t1 等你允許 1 分\nt2 在問你 5 分：「要選 A 還是 B？ \(A · B\)」\nt3 等你處理已經 15 分/);
-    assert.match(out, /t3 的 context 用了 97%，快滿了：先請它寫 HANDOFF\.md/);
-    assert.ok(!/t1 的 context/.test(out), "54 %: nothing");
-  }
-  assert.equal(st("t4").text, "閒置 40 分 · 可以關了");
-  assert.equal(st("box/t8").text, "連不到");
-  assert.equal(g.nodes.find((n) => n.address === "box/t8").down, now - 3 * MIN);
-  const g2 = graphData({ agents: [ag("box/t8", "idle", { space: "s9", space_name: "srv" })], terms, space: null, down: { box: now - 3 * MIN }, now });
-  assert.deepEqual([g2.cols[0].machine, g2.cols[0].down], ["box", now - 3 * MIN], "a space on an offline machine");
-  assert.deepEqual([spanText(30000), spanText(90 * MIN), spanText(50 * 3600000)], ["30 秒", "1 小時", "2 天"]);
-});
-test("關係 colors: colored all over only where it is your turn; 停了沒回 has its own color; one folder is a frame only; the legend says so", (M) => {
-  const { graphData, graphView, legendView, tint, stuckColor } = M.graph;
-  const th = { raised: "#101010", selected: "#202020", border: "#303030", accent: "#0000aa", muted: "#404040", dim: "#505050", foreground: "#eeeeee",
-    surface: "#111111", blocked: "#ff8800", done: "#3366ff", working: "#dddd00", ansi1: "#ff0000", ansi5: "#cc00cc", unknown: "#666666", hover: "#121212" };
-  const now = 3600000;
-  const agents = [ag("bl", "blocked"), ag("dn", "done"), ag("w1", "working"), ag("w2", "working"), ag("a", "idle"), ag("b", "idle"), ag("old", "blocked")];
-  const terms = [{ address: "bl", status_ms: now - 30000 }, { address: "dn", status_ms: now - 5000 }, { address: "w1", cwd: "/p/x" }, { address: "w2", cwd: "/p/x" },
-    { address: "a", sent: [{ to: "b", count: 1, last_ms: 1000, text: "x" }], status_ms: 1200 }, { address: "b", status_ms: 9000 }, { address: "old", status_ms: now - 11 * 60000 }];
-  const g = graphData({ agents, terms, space: null, now });
-  H.colors = {};
-  graphView(th, 13, g, null, { now, width: 900 });
-  const c = (a) => H.colors[`kit-graph-${a}`] ?? {};
-  assert.deepEqual([c("bl").border_color, c("bl").bg], [th.blocked, tint(th.raised, th.blocked)], "waiting for you: orange all over");
-  assert.deepEqual([c("old").border_color, c("old").bg], [th.ansi1, tint(th.raised, th.ansi1, 0.4)], "waiting too long: red all over, deep");
-  // a theme where blocked and ansi1 are one red (atom-one-dark): the wash still tells them apart
-  {
-    const same = { ...th, blocked: "#e06c75", ansi1: "#e06c75" };
-    H.colors = {}; graphView(same, 13, g, null, { now, width: 900 });
-    assert.notEqual(H.colors["kit-graph-bl"].bg, H.colors["kit-graph-old"].bg, "one red: 等你處理 light, 等太久 deep");
-    H.colors = {}; graphView(th, 13, g, null, { now, width: 900 });
-  }
-  assert.deepEqual([c("dn").border_color, c("dn").bg], [th.done, tint(th.raised, th.done)], "done for you to look: blue all over");
-  assert.equal(stuckColor(th), th.ansi5);
-  for (const x of ["a", "b"]) assert.deepEqual([c(x).border_color, c(x).bg], [th.ansi5, tint(th.raised, th.ansi5)], `停了沒回: magenta all over (${x})`);
-  for (const x of ["w1", "w2"]) assert.deepEqual([c(x).border_color, c(x).bg], [th.working, th.raised], `one folder: a frame, no wash (${x})`);
-  // at work: a breathing frame of its own (not on cards that are your turn, not on idle ones)
-  assert.equal(H.colors["kit-graph-busy-w1"]?.border_color, th.working, "working: the breathing frame");
-  for (const x of ["bl", "dn", "a", "b", "old"]) assert.ok(!H.colors[`kit-graph-busy-${x}`], `no breathing frame on ${x}`);
-  assert.deepEqual([M.graph.isBusy({ status: "done", background: "make test" }), M.graph.isBusy({ status: "working", down: 5 }), M.graph.isBusy({ status: "idle" })], [true, false, false]);
-  assert.equal(stuckColor({ ansi1: "#ff0000" }), "#ff0000", "a theme without ansi5: red");
-  // the mouse over a card: brighter in its own color, the frame's color unchanged (no hover border color at all)
-  const { bgOf } = M.graph;
-  assert.equal(bgOf(th, th.ansi1, true, false), tint(th.raised, th.ansi1));
-  assert.equal(bgOf(th, th.ansi1, true, false, true), tint(tint(th.raised, th.ansi1), th.ansi1, 0.12));
-  assert.equal(bgOf(th, null, true, false, true), tint(th.raised, th.foreground, 0.06));
-  assert.equal(bgOf(th, th.ansi1, true, true), tint(th.raised, th.ansi1, 0.26), "selected: still its color, stronger");
-  // the theme's selected is see-through (#ffffff17): the mouse over a selected card never makes it solid white
-  const see = { ...th, raised: "#2c313a", foreground: "#eeeeef", selected: "#ffffff17" };
-  assert.equal(bgOf(see, null, false, true), "#ffffff17");
-  assert.equal(bgOf(see, null, false, true, true), tint("#2c313a", "#eeeeef", 0.12), "selected + mouse: a bit brighter, not white");
-  assert.equal(bgOf(see, see.ansi1 ?? "#e06c75", false, true, true), tint("#2c313a", "#eeeeef", 0.12), "a frame only (at work): the same");
-  assert.equal(tint("#ffffff17", "#eeeeef", 0.5), "#ffffff17", "tint leaves a see-through color alone");
-  assert.doesNotMatch(readFileSync(join(MOD, "graph.js"), "utf8"), /hover\(\(s\) => s\.border_color/, "hover never changes a frame's color");
-  H.strings = [];
-  legendView(th, 13);
-  assert.deepEqual(H.strings.filter((x) => x !== "整張上色＝輪到你："), ["等你處理", "等太久", "做完等你看", "停了沒回／互等"]);
-});
-test("關係: 等站長同意 finds its agent by the pid kit pending keeps (hc get there): that card colored, the line names it and goes to it", async (M) => {
-  const { graphData, cardState, graphView, alertsView, tint } = M.graph;
-  const MIN = 60000, now = 100 * MIN;
-  const agents = [ag("srv/t1p", "done"), ag("srv/t31", "done"), ag("t9", "idle")];
-  const terms = [{ address: "srv/t1p", status_ms: now - 52 * MIN }, { address: "srv/t31", status_ms: now - 52 * MIN }, { address: "t9", status_ms: now - 50 * MIN }];
-  const g = graphData({ agents, terms, space: null, owner: { "srv/t1p": { since: now - 51 * MIN, what: "要你同意：升 kit" } }, now });
-  const st = (a) => cardState(g, g.nodes.find((n) => n.address === a), now);
-  assert.deepEqual([st("srv/t1p").text, st("srv/t1p").color, st("srv/t1p").you, st("srv/t1p").hot], ["等站長同意 51 分", "ansi1", true, true], "51 minutes: red all over");
-  const g1 = graphData({ agents, terms, space: null, owner: { "srv/t1p": { since: now - MIN } }, now });
-  assert.equal(cardState(g1, g1.nodes[0], now).color, "blocked", "a minute: waiting-for-you color");
-  assert.equal(st("srv/t31").text, "做完 · 等你看", "the other one in the same folder: as before");
-  assert.ok(!g.idle.some((x) => x.address === "srv/t1p"), "waiting for the owner is never 可以關了");
-  const th = { raised: "#101010", selected: "#202020", border: "#303030", accent: "#0000aa", muted: "#404040", dim: "#505050", foreground: "#eeeeee",
-    surface: "#111111", blocked: "#ff8800", done: "#3366ff", working: "#dddd00", ansi1: "#ff0000", ansi5: "#cc00cc", unknown: "#666666", hover: "#121212" };
-  H.colors = {}; graphView(th, 13, g, null, { now, width: 900 });
-  assert.deepEqual([H.colors["kit-graph-srv/t1p"]?.border_color, H.colors["kit-graph-srv/t1p"]?.bg], [th.ansi1, tint(th.raised, th.ansi1, 0.4)]);
-  let went = null;
-  H.texts = []; H.strings = []; H.clicks = {};
-  alertsView(th, 13, g, now, (a) => { went = a; }, { pending: [{ kind: "owner", what: "要你同意：升 kit", since: now - 51 * MIN, where: "srv", who: "srv/t1p" }] });
-  assert.match([...H.texts, ...H.strings].join("\n"), /等站長同意：升 kit（srv\/t1p · srv，等了 51 分）/);
-  assert.equal(H.colors["kit-graph-alert-pending-0"]?.border_color ?? th.ansi1, th.ansi1);
-  H.clicks["kit-graph-alert-pending-0"]({}, cx); assert.equal(went, "srv/t1p", "a click goes to its card");
-  // this computer's own kit pending: it waits for you, not a box's owner (card and line)
-  const gh = graphData({ agents, terms, space: null, owner: { t9: { since: now - 2 * MIN, what: "要你同意：build", here: true } }, now });
-  assert.deepEqual([cardState(gh, gh.nodes.find((n) => n.address === "t9"), now).text, cardState(gh, gh.nodes.find((n) => n.address === "t9"), now).color], ["等你同意 2 分", "blocked"]);
-  H.texts = []; H.strings = [];
-  alertsView(th, 13, gh, now, () => {}, { pending: [{ kind: "owner", what: "要你同意：build", since: now - 2 * MIN, where: "這台電腦", who: "t9", here: true }] });
-  assert.match([...H.texts, ...H.strings].join("\n"), /等你同意：build（t9 · 這台電腦，等了 2 分）/);
-  // the panel: kit status's pending (pid 4374 on srv) -> hc get on srv's agents -> the one whose program is 4374
-  fresh(); fakeKit();
-  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
-  H.agents = agents; H.terminals = terms.map((x) => ({ ...x, cwd: "/home/u/q" }));
-  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok",
-    pending: [{ kind: "owner", id: "k", what: "要你同意：升 kit", since: Date.now() - 51 * MIN, machine: "q", dir: "/home/u/q", pid: 4374 }] }] };
-  H.hcAnswer = (a) => (a[0] === "get" ? { code: 0, stdout: JSON.stringify({ pid: 1, foreground: { pid: a[1] === "srv/t1p" ? 4374 : 77 } }), stderr: "" } : null);
-  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
-  const v = view(M, { role: "agents" }); await settle(); await tick(); await settle();
-  const out = render(v);
-  assert.match(out, /等站長同意：升 kit（srv\/t1p · srv，等了 51 分）/);
-  assert.match(out, /等站長同意 51 分/, "on its card");
+// kit mod 1.135 (#427): 關係 is gone; who waits for the owner is in Herdr's own Agents list (agents.waiting) and 辦公室
+test("agents.waiting: 等站長同意 finds its agent by the pid kit pending keeps (hc get there); run with sudo, by the terminal's own process above it", async (M) => {
+  const MIN = 60000;
+  const waits = async (pending, get) => {
+    fresh(); fakeKit();
+    H.agents = [ag("srv/t1p", "done"), ag("srv/t31", "done"), ag("t9", "idle")];
+    H.terminals = ["srv/t1p", "srv/t31", "t9"].map((address) => ({ address, status_ms: Date.now() - 52 * MIN, cwd: "/home/u/q" }));
+    H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok", pending: [pending] }] };
+    H.hcAnswer = (a) => (a[0] === "get" ? { code: 0, stdout: JSON.stringify(get(a[1])), stderr: "" } : null);
+    view(M, { role: "agents-toggle" }); await settle();
+    for (let i = 0; i < 3; i++) { await tick(); await settle(); }
+    return H.store["agents.waiting"] ?? {};
+  };
+  // kit status's pending (pid 4374 on srv) -> hc get on srv's agents -> the one whose program is 4374
+  let w = await waits({ kind: "owner", id: "k", what: "要你同意：升 kit", since: Date.now() - 51 * MIN, machine: "q", dir: "/home/u/q", pid: 4374 },
+    (a) => ({ pid: 1, foreground: { pid: a === "srv/t1p" ? 4374 : 77 } }));
+  assert.deepEqual([w["srv/t1p"]?.hot, w["srv/t1p"]?.why, w["srv/t31"]], [true, "要你同意：升 kit", undefined], "51 minutes: red; the other one in the same folder: not it");
   // run with sudo (root's service): its claude isn't the terminal's program, but the terminal's shell is above it (up)
-  fresh(); fakeKit();
-  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
-  H.agents = agents; H.terminals = terms.map((x) => ({ ...x, cwd: "/home/u/q" }));
-  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok",
-    pending: [{ kind: "owner", id: "r", what: "要你同意：root 升 kit", since: Date.now() - 5 * MIN, machine: "q", dir: "/root", pid: 9001, up: [9001, 9000, 555, 1] }] }] };
-  H.hcAnswer = (a) => (a[0] === "get" ? { code: 0, stdout: JSON.stringify({ pid: a[1] === "srv/t1p" ? 555 : 77 }), stderr: "" } : null);
-  const v2 = view(M, { role: "agents" }); await settle(); await tick(); await settle();
-  assert.match(render(v2), /等站長同意：root 升 kit（srv\/t1p · srv，等了 5 分）/, "found by the terminal's own process above it");
+  w = await waits({ kind: "owner", id: "r", what: "要你同意：root 升 kit", since: Date.now() - 5 * MIN, machine: "q", dir: "/root", pid: 9001, up: [9001, 9000, 555, 1] },
+    (a) => ({ pid: a === "srv/t1p" ? 555 : 77 }));
+  assert.deepEqual([w["srv/t1p"]?.hot, w["srv/t1p"]?.why], [false, "要你同意：root 升 kit"], "found by the terminal's own process above it");
 });
-test("關係: 等你同意 with choices (kit api 1.27) answers in one click there (kit pending answer); an older kit or a report file: no buttons", async (M) => {
+test("kit pending's choices (kit api 1.27): answered in one click there (kit pending answer); an older kit or a report file: no buttons", async (M) => {
   const { pendingOf, pendingRows } = M.machines;
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x" }])[0].choices, [], "an older kit: none");
@@ -1689,30 +1325,13 @@ test("關係: 等你同意 with choices (kit api 1.27) answers in one click ther
   assert.equal(pendingOf(Array.from({ length: 27 }, (_, i) => ({ kind: "owner", id: `m${i}`, what: "x" }))).length, 27, "27 open: all 27");
   const rows = (api, more = {}) => [{ key: "r", machine: "srv", state: "ok", api, ...more, pending: [{ kind: "owner", id: "a", what: "x", choices: [] }] }];
   assert.deepEqual([rows("1.27"), rows("1.26"), rows("1.100"), rows("1.27", { reported: true })].map((r) => pendingRows(r)[0].answer), [true, false, true, false]);
-  fresh(); fakeKit();
-  H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
-  H.agents = [ag("t9", "idle")]; H.terminals = [{ address: "t9", status_ms: Date.now() - 60000 }];
-  const own = (id, choices) => [{ kind: "owner", id, what: `要你同意：${id}`, since: Date.now() - 60000, machine: "q", choices }];
-  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [
-    { key: "m:srv", machine: "srv", state: "ok", api: "1.27", pending: [...own("up", ["升", "先不要"]), ...own("allow-lib", ["放行"]), { kind: "sign", name: "lib", what: "等核准" },
-      { kind: "owner", id: "key", what: "要你做：換一把新 key", since: Date.now() - 60000, machine: "q", choices: ["我去換"] }] },
-    { key: "here", machine: null, here: true, state: "ok", api: "1.26", pending: own("old", ["好"]) }] };
-  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
-  const v = view(M, { role: "agents" }); await settle();
-  render(v);
-  const answers = Object.keys(H.clicks).filter((k) => k.startsWith("kit-graph-answer-")).sort();
-  assert.deepEqual(answers, ["kit-graph-answer-key-0", "kit-graph-answer-up-0", "kit-graph-answer-up-1", "kit-graph-answer-up-self"], "only the 1.27 owner item, not 放行, a signature or an older kit; a 要你做 has no 你自己決定");
-  H.calls = [];
-  H.clicks["kit-graph-answer-up-1"]({}, cx); await settle();
-  const c = kitCalls("pending");
-  assert.deepEqual(c.map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [["srv", ["pending", "answer", "up", "--json", "--", "先不要"]]]);
-  assert.match(render(v), /已回答：先不要/);
-  assert.ok(!H.clicks["kit-graph-answer-up-0"], "answered: gone from the list before kit's next read (kit mod 1.100)");
-  H.calls = []; H.store["kit.answered"] = {}; render(v);
-  H.clicks["kit-graph-answer-up-self"]({}, cx); await settle();
-  assert.deepEqual(kitCalls("pending")[0]?.argv.slice(-6), ["pending", "answer", "up", "--json", "--", "照 decide-yourself 規則自己決定，做完說一聲"]);
+  // the buttons (辦公室, a pane's header): an owner's OK at kit api 1.27, not 放行, a signature or an older kit; a 要你做 has no 你自己決定
+  const own = (id, what = `要你同意：${id}`) => ({ kind: "owner", id, what, since: Date.now() - 60000, machine: "q", choices: ["好"] });
+  const p = pendingRows([{ key: "m:srv", machine: "srv", state: "ok", api: "1.27", pending: [own("up"), own("allow-lib"), { kind: "sign", name: "lib", what: "等核准" }, own("key", "要你做：換一把新 key")] },
+    { key: "here", machine: null, here: true, state: "ok", api: "1.26", pending: [own("old")] }]);
+  assert.deepEqual(p.filter(M.graph.answerable).map((x) => [x.id, M.graph.selfOk(x)]).sort(), [["key", false], ["up", true]]);
 });
-test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprint: kit there builds the message, herdr-sign signs it here, kit there takes it with the same --at / --host; no herdr-sign or key: nothing sent; Windows: no buttons", async (M) => {
+test("辦公室: an ask to sign (kit api 1.34's sign) is answered with a fingerprint: kit there builds the message, herdr-sign signs it here, kit there takes it with the same --at / --host; no herdr-sign or key: nothing sent; Windows: no buttons", async (M) => {
   const { pendingOf } = M.machines;
   assert.deepEqual([true, "yes", undefined].map((sign) => pendingOf([{ kind: "owner", id: "a", what: "x", sign }])[0].sign), [true, false, false]);
   fresh(); fakeKit();
@@ -1731,9 +1350,9 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   H.agents = [ag("t9", "idle")]; H.terminals = [{ address: "t9", status_ms: Date.now() - 60000 }];
   H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "m:srv", machine: "srv", state: "ok", api: "1.35",
     pending: [{ kind: "owner", id: "buy", what: "要你同意：買", since: Date.now() - 60000, machine: "q", choices: ["買", "不買"], sign: true }] }] };
-  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.scope", "all");
+  H.layout = { id: "root", children: [NAV_BLOCK] };
   // this Mac has herdr-sign and a key: the probe (sh -c "command -v herdr-sign && [ -f key.blob ]") answers 0
-  const v = view(M, { role: "agents" }); render(v); await settle();
+  const v = view(M, { role: "office", page: "mine" }); render(v); await settle();
   assert.match(render(v), /要按指紋/);
   H.calls = [];
   H.clicks["kit-graph-answer-buy-0"]({}, cx);
@@ -1748,7 +1367,7 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   assert.match(String(at), /^\d{10}$/);
   assert.deepEqual(c, [["srv", ["sign-message", "buy", "--at", at, "--host", "mac1", "--json", "--", "買"]],
     ["srv", ["answer", "buy", "--sig", "MEUCIQ==", "--at", at, "--host", "mac1", "--json", "--", "買"]]], "on the ask's machine, the same time and name");
-  assert.match(render(v), /已回答（按過指紋）：買/);
+  assert.match(render(v), /已答：買/);
   for (const [code, said] of [[127, /要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋/], [126, /herdr-sign init/], [1, /沒簽成/]]) {
     hs = code; H.calls = []; H.store["kit.answered"] = {};   // signed and answered above: gone from the list (kit mod 1.100)
     render(v); H.clicks["kit-graph-answer-buy-1"]({}, cx); await settle();
@@ -1764,7 +1383,7 @@ test("關係: an ask to sign (kit api 1.34's sign) is answered with a fingerprin
   assert.match(render(v), /要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋/);
   assert.ok(!Object.keys(H.clicks).some((k) => k.startsWith("kit-graph-answer-buy")), "no buttons without a key");
 });
-test("關係 任務 (kit api 1.28): every machine's task cards grouped by channel; a click opens one (kit task show there), say a line (kit task say there); private and older kits", async (M) => {
+test("任務 (kit api 1.28): every machine's task cards; 辦公室 opens one (kit task show there), says a line on it (kit task say there); private and older kits", async (M) => {
   const { tasksOf, taskRows } = M.machines;
   const MIN = 60000, now = Date.now();
   const t3 = { id: 3, title: "修 parser 的 bug", channel: "agentkit", state: "doing", agents: ["dev"], tabs: ["t7"], since: now - 60 * MIN, at: now - 5 * MIN,
@@ -1804,28 +1423,21 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
     { key: "m:srv", machine: "srv", state: "ok", api: "1.28", hasStatus: true, pending: [], tasks: tasksOf([t3]) },
     { key: "here", machine: null, here: true, state: "ok", api: "1.28", hasStatus: true, pending: [], tasks: parsed.slice(1) },
     { key: "m:old", machine: "old", state: "ok", api: "1.27", hasStatus: true, pending: [], tasks: null }] };
-  localStorage.setItem("kit.agents.tab", "rel"); localStorage.removeItem("kit.agents.view");
-  const v = view(M, { role: "agents" }); await settle();
-  render(v);
-  H.clicks["kit-graph-view-tasks"]({}, cx);
-  assert.equal(localStorage.getItem("kit.agents.view"), "tasks");
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const v = view(M, { role: "office", page: "tasks" }); await settle();
   let out = render(v);
-  assert.match(out, /#agentkit/); assert.match(out, /還沒分/); assert.match(out, /修 parser 的 bug/); assert.match(out, /（私人）/); assert.match(out, /在做/); assert.match(out, /dev · srv/);
-  assert.ok(out.indexOf("#agentkit") < out.indexOf("修 parser") && out.indexOf("還沒分") < out.indexOf("（私人）"), "each under its channel");
   assert.doesNotMatch(out, /秘密/);
-  assert.match(out, /\n1\/3\n#3\n/, "#240: done/total at the row's left"); assert.equal(out.match(/\n\d+\/\d+\n#\d+\n/g).length, 1, "the private card: none");
-  assert.equal(out.match(/開會中/g).length, 1, "an open meeting on the row; the private card: none");
   H.calls = [];
-  H.clicks["kit-task-m:srv#3"]({}, cx); await settle();
+  v.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows).find((x) => x.id === 3 && x.host === "srv"), cx); await settle();
   const show = kitCalls("task");
   assert.deepEqual(show.map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "show", "3", "--json"]]], "on the card's machine");
-  out = render(v);
+  v.part.width = 1500; out = render(v);
   // the card (the office plan's 畫面 4-1): labelled rows, acts with ✓ and who they wait for, then the talk folded to its last 6 lines
   assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.doesNotMatch(out, /怎麼證明/, "no verify yet: left out (jay 12/7 太擠)");
   assert.match(out, /✓\n#1 寫測試\ndev\n/); assert.match(out, /\n#2 改 parser\n#3 上線/, "no agent, no wait: nothing (kit mod 1.114: a grey dot, no ○)"); assert.match(out, /#3 上線\nops\n等 2\n/, "waits only on the undone");
   assert.match(out, /行動 1\/3\n/, "the acts' row says done/total");
   assert.match(out, /#1\nparser 怎麼拆\n進行中\n1\/2\n問 dev、ops/, "a meeting: #, topic, state, answered of asked, whom"); assert.match(out, /#2\n要不要先上線\n已結論\n1\/1\n問 ops/);
-  assert.ok(out.indexOf("1 寫測試") < out.indexOf("parser 怎麼拆\n進行中") && out.indexOf("parser 怎麼拆\n進行中") < out.indexOf("討論串"), "acts, then meetings, then the talk");
+  assert.ok(out.indexOf("1 寫測試") < out.indexOf("parser 怎麼拆\n進行中") && H.ids.includes("kit-office-talk-side"), "acts, then meetings; the talk beside the card");
   assert.match(out, /先修再上線\n決定/, "the meetings' conclusions: 決定");
   assert.doesNotMatch(out, /記下行動|行動做完|time:/, "the talk: what was said; acts and waits are in 行動 above");
   // kit mod 1.114: kit's notice and the meeting's events in a row: one line, a click opens them
@@ -1839,10 +1451,9 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   out = render(v);
   assert.match(out, /先看 log/); assert.doesNotMatch(out, /開了這張|接下了/, "opening and taking: the title and 格子 say them"); assert.match(out, /收起/);
   H.clicks["kit-task-all-m:srv#3"]({}, cx);
-  assert.ok(out.indexOf("3 上線") < out.indexOf("先看 log"), "acts above the talk");
   H.calls = [];
-  v.part.taskInput().set_value("記得補測試");
-  H.clicks["kit-task-say-m:srv#3"]({}, cx);
+  v.part.say.set_value("記得補測試");
+  H.clicks["kit-office-send-line"]({}, cx);
   assert.match(render(v), /記得補測試\n送出中…/, "kit mod 1.100: the line on the card at once, greyed, before kit answers or the card is read again");
   await settle();
   assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "say", "3", "--json", "--", "記得補測試"]]]);
@@ -1852,10 +1463,10 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.match(out, /記得補測試\n● 已送給 dev · 等回覆/, "your line not answered yet: under it, whom it went to");
   assert.equal(out.match(/記得補測試/g).length, 1, "the card read again has it: shown once, not also the greyed one");
   { const was = H.answer; H.answer = (argv, on) => ((argv[0] === "sh" ? argv[5] : argv[2]) === "say" ? kitError("not_found", "沒有這張卡") : was(argv, on));
-    v.part.taskInput().set_value("這句沒送到"); H.clicks["kit-task-say-m:srv#3"]({}, cx); assert.match(render(v), /這句沒送到\n送出中…/);
+    v.part.say.set_value("這句沒送到"); H.clicks["kit-office-send-line"]({}, cx); assert.match(render(v), /這句沒送到\n送出中…/);
     await settle(); out = render(v);
-    assert.equal(out.match(/這句沒送到/g)?.length ?? 0, 0, "not kept: off the card"); assert.equal(v.part.taskInput().value(), "這句沒送到", "given back to the box");
-    v.part.taskInput().set_value(""); H.answer = was; }
+    assert.equal(out.match(/這句沒送到/g)?.length ?? 0, 0, "not kept: off the card"); assert.equal(v.part.say.value(), "這句沒送到", "given back to the box");
+    v.part.say.set_value(""); H.answer = was; }
   // the open card read again every 5 s: an answer someone wrote meanwhile shows without a click; one read at a time
   const again = timers.filter((f) => f.ms === 5000).at(-1);
   talk.push({ at: Date.now(), kind: "reply", agent: "boss", tab: "t4", text: "主管回了", extra: null });
@@ -1864,14 +1475,11 @@ test("關係 任務 (kit api 1.28): every machine's task cards grouped by channe
   assert.equal(kitCalls("task").filter((c) => c.argv.includes("show")).length, 1, "read again once, not twice at a time");
   out = render(v);
   assert.match(out, /主管回了/, "the answer shows on the open card"); assert.doesNotMatch(out, /等回覆/, "answered: the wait is gone");
-  H.clicks["kit-task-m:srv#3"]({}, cx);
-  assert.doesNotMatch(render(v), /記得補測試/, "a second click closes it");
+  v.part.closeCard(cx);
+  assert.doesNotMatch(render(v), /記得補測試/, "closed");
   H.calls = []; again(cx); await settle();
   assert.equal(kitCalls("task").length, 0, "a closed card is not read");
-  // no machine's kit has task cards: said once
-  H.store["kit.machines.v1"].rows = [{ key: "here", machine: null, here: true, state: "ok", api: "1.27", hasStatus: true, pending: [], tasks: null }];
-  assert.match(render(v), /這台的 kit 還沒有任務（要 0.23.0）/);
-  localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
+  await v.close(cx);
 });
 test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it waits for, CI's progress, met, overdue (the eta again from running); an older kit: none", async (M) => {
   const { actsOf, waitOf, waitText, waitDue } = M.machines;
@@ -2084,7 +1692,7 @@ test("分工中 (kit api 1.51): an open 分工 meeting says who hasn't answered;
   assert.equal(splitText({ meets: meetsOf([{ m: 3, topic: "CI 紅", with: ["a"], open: true }]) }), null, "another topic");
   assert.equal(splitText({}), null);
 });
-test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 主管 line, 卡住的 from kit office patrol (a read); an older kit: nothing", async (M) => {
+test("kit api 1.31: the office (kit status), 卡住的 from kit office patrol (a read, this computer only); an older kit: nothing", async (M) => {
   const { officeOf, stuckOf, officeRow, readStatus, askKit, tasksOf } = M.machines;
   const MIN = 60000, now = Date.now();
   assert.deepEqual(officeOf({ boss: "boss", tab: null }), { boss: "boss", tab: null }); assert.equal(officeOf(undefined), null);
@@ -2097,14 +1705,11 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   assert.deepEqual(readStatus({ kit: "0.26.0", api: "1.31", office: { boss: "boss", tab: "t3" } }).office, { boss: "boss", tab: "t3" });
   assert.equal(officeRow([{ key: "here", here: true, state: "ok", api: "1.30", office: null }]), null, "kit api 1.30: no office");
   fresh(); fakeKit();
-  const base = H.answer, said = [];
-  let sayAnswer = { id: 9, boss: "boss", tab: "t3", sent: true };
+  const base = H.answer;
   H.answer = (argv, on) => {
     const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "status") return { code: 0, stdout: JSON.stringify({ kit: "0.26.0", api: "1.31", office: { boss: "boss", tab: "t3" }, tasks: [] }), stderr: "" };
     if (a[0] === "office" && a[1] === "patrol") return { code: 0, stdout: JSON.stringify({ stuck: [{ id: 5, why: "ask", since: now - 90 * MIN, text: "x" }] }), stderr: "" };
-    if (a[0] === "office" && a[1] === "say") { said.push(a); return sayAnswer instanceof Error ? { code: 1, stdout: JSON.stringify({ error: { code: "error", message: sayAnswer.message } }), stderr: "" } : { code: 0, stdout: JSON.stringify(sayAnswer), stderr: "" }; }
-    if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ id: 5, title: "修 CI", thread: [] }), stderr: "" };
     return base(argv, on);
   };
   H.calls = [];
@@ -2125,47 +1730,6 @@ test("關係 任務 (kit api 1.31): 交給主管 box (kit office say here), the 
   H.calls = [];
   await Promise.all([M.common.kit(["office", "patrol", "--json"], 5000), M.common.kit(["office", "patrol", "--json"], 5000)]);
   assert.equal(kitCalls("office").length, 1, "patrol is a read: two at once share one run");
-  const tasks = tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: ["dev"], tabs: [], since: now - 100 * MIN, at: now - 90 * MIN, private: false },
-    { id: 8, title: "換金鑰", state: "doing", agents: ["ops"], tabs: [], since: now - 100 * MIN, at: now - 90 * MIN, private: false, asks: [{ id: "a" }, { id: "b" }] }]);
-  const row = { key: "here", machine: null, here: true, state: "ok", api: "1.31", hasStatus: true, pending: [], tasks,
-    office: { boss: "boss", tab: "t3" }, stuck: [{ id: 5, why: "act", since: now - 90 * MIN, text: "x" }, { id: 6, why: "idle", since: now - 3 * 60 * MIN, text: "別台的" }, { id: 7, why: "meet", since: now - 3 * 60 * MIN, text: "拆 parser" },
-      { id: 8, why: "ask", since: now - 2 * 60 * MIN, text: "換金鑰" }] };
-  H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [row] };
-  localStorage.setItem("kit.agents.tab", "rel"); localStorage.setItem("kit.agents.view", "tasks");
-  const v = view(M, { role: "agents" }); await settle();
-  let out = render(v);
-  assert.match(out, /主管：boss（t3）/); assert.match(out, /交給主管/); assert.match(out, /卡住的/);
-  assert.match(out, /#5 修 CI\n行動該開始了\n2 小時前/, "its title from the list");
-  assert.ok(!H.clicks["kit-stuck-8"], "an ask: not in 卡住的, it is on its card with its buttons"); assert.doesNotMatch(out, /等你同意超過/);
-  assert.match(out, /主管：boss（t3）\n等你 2 件/, "a quiet count of the asks by the 主管 line"); assert.match(out, /#6 別台的\n很久沒動靜\n3 小時前/); assert.match(out, /#7 拆 parser\n會議等回覆\n/, "kit api 1.32: a meeting waits for replies");
-  assert.ok(out.indexOf("卡住的") < out.indexOf("在做"), "above the list");
-  assert.ok(!H.clicks["kit-stuck-6"], "not in the list: no click");
-  H.calls = [];
-  H.clicks["kit-stuck-5"]({}, cx); await settle();
-  assert.deepEqual(kitCalls("task").map((c) => [c.on, c.argv.slice(1)]), [[null, ["task", "show", "5", "--json"]]], "opens the card like its row");
-  assert.equal(v.part.taskOpen, "here#5");
-  v.part.officeInput().set_value("-看一下 CI 為什麼紅");
-  H.clicks["kit-office-say"]({}, cx); await settle();
-  assert.deepEqual(said.pop(), ["office", "say", "--json", "--", "-看一下 CI 為什麼紅"]);
-  assert.match(render(v), /開了任務 #9，交給主管 boss（t3）/); assert.equal(v.part.officeInput().value(), "");
-  sayAnswer = { id: 10, boss: "boss", tab: null, sent: false };
-  v.part.officeInput().set_value("再一件"); H.clicks["kit-office-say"]({}, cx); await settle();
-  assert.match(render(v), /開了任務 #10，還沒有主管格（office.conf 設 boss=）/);
-  sayAnswer = new Error("kit 忙");
-  v.part.officeInput().set_value("第三件"); H.clicks["kit-office-say"]({}, cx); await settle();
-  assert.match(render(v), /沒送出：kit 忙/); assert.equal(v.part.officeInput().value(), "第三件", "given back");
-  const set = (x) => { H.store["kit.machines.v1"].rows = [{ ...row, ...x }]; };   // (a refresh after say put a new row there)
-  set({ office: { boss: "boss", tab: null }, stuck: [] });
-  out = render(v);
-  assert.match(out, /還沒有主管/); assert.doesNotMatch(out, /卡住的/);
-  set({ stuck: [{ id: 8, why: "ask", since: now - 2 * 60 * MIN, text: "換金鑰" }] });
-  assert.doesNotMatch(render(v), /卡住的/, "asks only: no 卡住的");
-  set({ tasks: tasksOf([{ id: 5, title: "修 CI", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }]) });
-  assert.doesNotMatch(render(v), /等你 \d+ 件/, "no asks: no count");
-  set({ api: "1.30" });
-  out = render(v);
-  assert.doesNotMatch(out, /主管/); assert.ok(!H.clicks["kit-office-say"], "kit api 1.30: no box");
-  localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.tab");
 });
 test("header (kit api 1.31): the task its terminal took (from the kept kit status, no kit call) as #N 標題 + state, a click opens it in a window (role task: kit task show / say there); 開成任務 on every agent's pane: ⌘K's 交給主管 dialog with this pane as the source; role newtask: kit task new -- <text>, hc asks that tab to take it; an older kit: no chip", async (M) => {
   const { tasksOf } = M.machines, now = Date.now();
@@ -3337,57 +2901,8 @@ test("在做 only while its cell is at it (kit mod 1.104, #250, the phone's 0.0.
   assert.match(out, /home\/t2 正在忙別的：改 #171 第 3 步/, "busy elsewhere: its own status line"); assert.match(out, /#2\nhome\/t2\n改字大小\n忙別的/);
   H.agents = null; H.terminals = null;
 });
-test("關係: a pending tied to a task card (kit api 1.29) says #N in front", (M) => {
+test("kit pending tied to a task card (kit api 1.29): its #N kept", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
-  const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });
-  H.texts = []; H.strings = [];
-  M.graph.alertsView(new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }), 13, g, Date.now(), null,
-    { pending: [{ kind: "owner", id: "a", what: "要你同意：上線", where: "srv", here: true, task: 7 }, { kind: "owner", id: "b", what: "要你同意：裝", where: "srv", here: true, task: null }] });
-  const said = [...H.texts, ...H.strings].join("\n");
-  assert.match(said, /#7 等你同意：上線/); assert.match(said, /(^|\n)等你同意：裝/);
-});
-test("關係: 等你簽 opens the Kit panel's 各機器; one this computer already signed says it waits for that account's sync", (M) => {
-  const { alertsView } = M.graph, { signedHere } = M.agents;
-  const sign = { approvals: "/a", serial: 19, approved: [{ name: "lib", commit: "c".repeat(40) }] };
-  assert.equal(signedHere({ kind: "sign", name: "lib", head: "c".repeat(40) }, sign), 19);
-  assert.equal(signedHere({ kind: "sign", name: "lib", head: "d".repeat(40) }, sign), null);
-  assert.equal(signedHere({ kind: "sign", name: "lib", head: "c".repeat(40) }, null), null, "an older kit (no sign): as before");
-  const th = { raised: "#101010", border: "#303030", dim: "#505050", foreground: "#eeeeee", blocked: "#ff8800", ansi1: "#ff0000", hover: "#121212", done: "#3366ff" };
-  const g = M.graph.graphData({ agents: [], terms: [], space: null, now: Date.now() });
-  let opened = null;
-  H.texts = []; H.strings = []; H.clicks = {};
-  alertsView(th, 13, g, Date.now(), null, { pending: [{ kind: "sign", name: "lib", what: "lib 有 1 個新 commit 等核准", where: "srv root", since: Date.now() - 60000 },
-    { kind: "sign", name: "home", where: "srv root", signed: 20 }], onPanel: (p) => { opened = p; } });
-  const said = [...H.texts, ...H.strings].join("\n");
-  assert.match(said, /等你簽：lib 有 1 個新 commit 等核准（srv root/); assert.match(said, /已簽（serial 20）：home，等 srv root 同步/);
-  H.clicks["kit-graph-alert-pending-0"]({}, cx); assert.equal(opened, "machines");
-});
-test("關係: a Claude stopped at its usage limit (kit context's limit, api 1.7): until when; reset and not yet 繼續 is yours; 已自動繼續", (M) => {
-  const { graphData, cardState, alertsView } = M.graph;
-  const MIN = 60000, now = new Date(2026, 10, 15, 0, 5).getTime(), until = new Date(2026, 10, 15, 0, 10).getTime();
-  const agents = [ag("t1", "idle"), ag("t2", "idle"), ag("t3", "done"), ag("t4", "working")];
-  const terms = ["t1", "t2", "t3", "t4"].map((a) => ({ address: a, status_ms: now - 30 * MIN }));
-  const lim = { limit: { until, kind: "five_hour" }, pct: 40 };
-  const ctx = { "|/a|t1": lim, "|/a|t2": lim, "|/a|t3": lim, "|/a|t4": lim };
-  const g = graphData({ agents, terms, space: null, ctx, now });
-  const st = (gg, a, at = now) => cardState(gg, gg.nodes.find((n) => n.address === a), at);
-  assert.deepEqual([st(g, "t1").text, st(g, "t1").color, st(g, "t1").you], ["撞到 5 小時上限，00:10 恢復", "blocked", true]);
-  assert.ok(!g.idle.some((x) => x.address === "t1"), "idle 30 minutes at its limit: not 可以關了");
-  assert.equal(st(g, "t4"), null, "at work: nothing about it");
-  const later = until + 2 * MIN;
-  const g2 = graphData({ agents, terms, space: null, ctx, limitSent: { "|/a|t2": until }, now: later });
-  assert.deepEqual([st(g2, "t1", later).text, st(g2, "t1", later).hot], ["5 小時上限已恢復（00:10），還沒繼續", true], "reset, 繼續 not typed: deep red, yours");
-  assert.equal(st(g2, "t2", later).text, "已恢復，已自動繼續");
-  const th = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
-  H.texts = []; H.strings = []; alertsView(th, 13, g, now);
-  assert.match([...H.texts, ...H.strings].join("\n"), /t1 撞到 5 小時上限，00:10 恢復/);
-  H.texts = []; H.strings = []; alertsView(th, 13, g2, later);
-  const out = [...H.texts, ...H.strings].join("\n");
-  assert.match(out, /t1 的 5 小時上限已恢復（00:10），還沒繼續/);
-  assert.match(out, /t2 的 5 小時上限已恢復（00:10），已自動繼續/);
-  assert.ok(!/t4/.test(out), "at work: no line");
-  // an older kit (no limit field): nothing
-  assert.equal(graphData({ agents, terms, space: null, ctx: { "|/a|t1": { pct: 40 } }, now }).nodes[0].limit, null);
 });
 test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits for the owner's OK, and who waits for you too long", async (M) => {
   const MIN = 60000, now = 100 * MIN, { waitingNow } = M.agents;
@@ -3452,8 +2967,8 @@ test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits fo
   assert.notEqual(H.store["kit.agents.sig"], before, "changed: said at once");
   assert.equal(H.store["agents.waiting"]?.t1, undefined, "answered: off Herdr's list at once, not 5 s later");
 });
-test("關係: an agent done and not looked at says what it said when it stopped (its card, its own alert line); cards waiting for you are colored", async (M) => {
-  const { graphData, cardState, alertsView, tint } = M.graph, { parseSaid, saidNow } = M.said;
+test("said.js: what an agent said when it stopped (the reply hook's said file), whether it asks you, read while you look at it or once it is idle", async (M) => {
+  const { parseSaid, saidNow, asks } = M.said;
   const MIN = 60000, now = 100 * MIN;
   assert.equal(parseSaid("{bad"), null);
   assert.equal(parseSaid(JSON.stringify({ at: 5, text: "  " })), null, "nothing said");
@@ -3461,56 +2976,20 @@ test("關係: an agent done and not looked at says what it said when it stopped 
   assert.equal([...parseSaid(JSON.stringify({ at: 5, text: "字".repeat(300) })).text].length, 200, "kept short");
   const said = { t5: { at: now - 45 * MIN + 2000, text: "srv root 要不要升到 0.6.3？" }, t6: { at: now - 3 * 3600000, text: "old words" } };
   assert.equal(saidNow(said, "t6", now - 45 * MIN), "", "said before this stop (no hook there): nothing");
-  const agents = [ag("t5", "done"), ag("t6", "done"), ag("t7", "blocked"), ag("t8", "done", { focused: true })];
-  const terms = [{ address: "t5", status_ms: now - 45 * MIN }, { address: "t6", status_ms: now - 45 * MIN }, { address: "t7", status_ms: now - 30000 }, { address: "t8", status_ms: now - MIN }];
-  const g = graphData({ agents, terms, space: null, said: { ...said, t8: { at: now, text: "seen" } }, now });
-  const st = (a) => cardState(g, g.nodes.find((n) => n.address === a), now);
-  assert.deepEqual([st("t5").text, st("t5").you, st("t5").color, st("t5").hot], ["問你：srv root 要不要升到 0.6.3？", true, "ansi1", true], "it asks you: waiting for you, red after 10 minutes");
-  assert.deepEqual([st("t6").text, st("t6").you], ["做完 · 等你看", true]);
-  assert.deepEqual([st("t7").text, st("t7").you, st("t7").warm], ["等你 30 秒", true, false], "blocked: colored from the start");
-  assert.equal(st("t8"), null, "you're on it: nothing");
-  const th = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
-  H.texts = []; H.strings = []; alertsView(th, 13, g, now);
-  const out = [...H.texts, ...H.strings].join("\n");
-  assert.match(out, /t5 問你（已經 45 分）：「srv root 要不要升到 0\.6\.3？」/);
-  assert.ok(!/t5 做完等你看/.test(out), "not said twice");
-  assert.match(out, /做完等你看：t6/);
-  assert.ok(!/t8/.test(out));
-  assert.equal(tint("#000000", "#ffffff", 0.5), "#808080");
-  // no hook there: the line the program reported with its status (status.msg in the core's record)
-  const gm = graphData({ agents: [ag("box/t9", "done")], terms: [{ address: "box/t9", status_ms: now - MIN, status: "done", report: { state: "done", msg: "要不要升到  0.6.3？" } }], space: null, now });
-  assert.equal(gm.asks[0].said, "要不要升到 0.6.3？");
-  assert.equal(cardState(gm, gm.nodes[0], now).text, "問你：要不要升到 0.6.3？");
-  // asking without a question mark; while you look at it, it still waits for your answer; a plain report stays 做完
-  const { asks } = M.said;
+  // asking without a question mark
   assert.deepEqual(["要推的話跟我說。", "要更新就回我「更新」。", "這樣可以嗎", "要不要先跑測試", "做好了。", "測試都過了，已推上去。"].map(asks), [true, true, true, true, false, false]);
   assert.deepEqual(["顏色和 skill 那兩件，之後想改再跟我說。", "有需要隨時告訴我。", "有問題再回我", "做好了。之後想改再跟我說。要推嗎？", "這樣可以嗎。之後再說。"].map(asks),
     [false, false, false, true, true], "a closing offer (later, any time, 再…) is not a question; a sentence that asks still is");
   assert.deepEqual(["接下來就是等機器到貨。到了跟我說，我帶你做開箱。", "你那邊裝好跟我說", "機器到了嗎？"].map(asks), [false, false, true],
     "tell me when it has happened: nothing to answer now");
-  const gf = graphData({ agents: [ag("t3", "done", { focused: true }), ag("t4", "done")], terms: [{ address: "t3", status_ms: now - 2 * MIN }, { address: "t4", status_ms: now - 2 * MIN }],
-    said: { t3: { at: now - 2 * MIN, text: "三個提交都還在本機，要推的話跟我說。" }, t4: { at: now - 2 * MIN, text: "做好了，測試都過。" } }, space: null, now });
-  const sf = (a) => cardState(gf, gf.nodes.find((n) => n.address === a), now);
-  assert.deepEqual([sf("t3").text, sf("t3").color, sf("t3").you], ["問你：三個提交都還在本機，要推的話跟我說。", "blocked", true], "looked at: still yours (orange) until you answer");
-  assert.equal(sf("t4").text, "做完：做好了，測試都過。");
   // its words are read while you look at it, and once it is idle (looked at): they may ask you; working: not read
   fresh();
   M.said.saidTick([ag("t3", "idle", { focused: true }), ag("t4", "done", { focused: true }), ag("t5", "working")],
     [{ address: "t3", status_ms: 7 }, { address: "t4", status_ms: 8 }, { address: "t5", status_ms: 9 }], cx);
   await settle();   // (kit mod 1.113: asked, marked in the module; nothing written until something was read)
   assert.deepEqual(H.reads.map(([p]) => p.split("/").slice(-2).join("/")).filter((p) => p.startsWith("said/")).sort(), ["said/t3", "said/t4"]);
-  // looked at, so Herdr calls it idle: its last words (the reply hook's, at its stop) still ask; idle long: not 可以關了
-  const gi = graphData({ agents: [ag("t3", "idle"), ag("t4", "idle")], terms: [{ address: "t3", status_ms: now - 40 * MIN }, { address: "t4", status_ms: now - 40 * MIN }],
-    said: { t3: { at: now - 45 * MIN, text: "要推的話跟我說。" }, t4: { at: now - 45 * MIN, text: "做好了。" } }, space: null, now });
-  const si = (a) => cardState(gi, gi.nodes.find((n) => n.address === a), now);
-  assert.deepEqual([si("t3").text, si("t3").color, si("t3").hot], ["問你：要推的話跟我說。", "ansi1", true], "45 minutes since it asked: red");
-  assert.ok(!gi.idle.some((x) => x.address === "t3") && gi.idle.some((x) => x.address === "t4"), "asking: never 可以關了; the other one is");
-  // background work still running: not asking yet
-  const gb = graphData({ agents: [ag("t3", "done")], terms: [{ address: "t3", status_ms: now - MIN }], said: { t3: { at: now, text: "要不要推？" } }, bg: { t3: { at: now, jobs: ["sleep 60"] } }, space: null, now });
-  assert.equal(cardState(gb, gb.nodes[0], now).busy, true);
-  assert.equal(tint("rgb(1,2,3)", "#ffffff"), "rgb(1,2,3)", "not #rrggbb: as it is");
 });
-test("關係: omp's and Codex's sub-agents and last words, read from their own files (no hook): parsed, and Codex's script run for real", async (M) => {
+test("said.js: omp's and Codex's sub-agents and last words, read from their own files (no hook): parsed, and Codex's script run for real", async (M) => {
   const { parseOwnSubs, saidOf, lastStep, ompDesc, ownKind, CODEX_SH } = M.said;
   const now = Date.parse("2026-11-14T12:40:00Z");
   const j = (o) => JSON.stringify(o);
@@ -3580,7 +3059,7 @@ test("關係: omp's and Codex's sub-agents and last words, read from their own f
   const none = spawnSync("sh", ["-c", CODEX_SH, "sh", "1"], { encoding: "utf8" });
   assert.deepEqual([none.status, parseOwnSubs(none.stdout, "codex").list], [0, []]);
 });
-test("關係: omp's and Codex's own background work: omp's bash jobs from its session file, Codex's background terminals from ps; Windows through PowerShell", async (M) => {
+test("said.js: omp's and Codex's own background work: omp's bash jobs from its session file, Codex's background terminals from ps; Windows through PowerShell", async (M) => {
   const { ompJobs, bgJobs, parseOwnSubs, OMP_JOBS, ownPs, busyOf } = M.said;
   const j = (o) => JSON.stringify(o);
   const now = Date.parse("2026-11-14T18:18:20Z"), L = (...f) => f.join("\t");
@@ -3696,8 +3175,8 @@ test("關係: omp's and Codex's own background work: omp's bash jobs from its se
     assert.deepEqual([none.status, none.stdout], [0, ""], "no agent's files there: nothing, quietly");
   } finally { rmSync(top, { recursive: true, force: true }); }
 });
-test("關係: an agent's own sub-agents (the reply hook's subs file): 子 N on its card, each one when it is selected", (M) => {
-  const { graphData, runningSubs, edgeList } = M.graph, { parseSubs, subsNow } = M.said;
+test("said.js: an agent's own sub-agents (the reply hook's subs file) and each one's latest step", (M) => {
+  const { parseSubs, subsNow } = M.said;
   const MIN = 60000, now = 100 * MIN;
   assert.equal(parseSubs("{bad"), null);
   assert.equal(parseSubs(JSON.stringify({ at: 0, list: [] })), null);
@@ -3707,13 +3186,6 @@ test("關係: an agent's own sub-agents (the reply hook's subs file): 子 N on i
   const all = { t1: file, t2: { ...file, at: now - 40 * MIN } };
   assert.equal(subsNow(all, "t2", now).length, 0, "an old file of an agent not working: nothing");
   assert.equal(subsNow(all, "t2", now, true).length, 2, "working: a long sub-agent may write nothing for a while");
-  const g = graphData({ agents: [ag("t1", "working"), ag("t2", "idle")], terms: [], space: null, subs: all, now });
-  assert.deepEqual([runningSubs(g.nodes[0]), runningSubs(g.nodes[1])], [1, 0]);
-  const th = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
-  H.texts = []; H.strings = []; edgeList(th, 13, g, "t1", now);
-  const out = [...H.texts, ...H.strings].join("\n");
-  assert.match(out, /子 agent：find the parser（Explore） · 在跑 · 開始 2 分前/);
-  assert.match(out, /子 agent：review（general-purpose） · 做完 · 3 分前/);
   // its latest step: the last tool call (or words) in its own transcript's tail
   const { lastStep } = M.said;
   const rec = (c) => JSON.stringify({ type: "assistant", message: { content: c } });
@@ -3722,13 +3194,10 @@ test("關係: an agent's own sub-agents (the reply hook's subs file): 子 N on i
   assert.equal(lastStep(tail), "Bash：ls ~/.codex/sessions");
   assert.equal(lastStep(rec([{ type: "tool_use", name: "Read", input: { file_path: "/w/a.rs" } }])), "Read：/w/a.rs");
   assert.equal(lastStep("garbage"), "");
-  const gs = graphData({ agents: [ag("t1", "working")], terms: [], space: null, subs: all, steps: { "t1|a1": { at: now, text: "Read：/w/a.rs" } }, now });
-  assert.equal(M.graph.subLine(gs.nodes[0].subs[0], now), "find the parser（Explore） · 在跑 · 開始 2 分前 · 正在：Read：/w/a.rs");
-  assert.equal(M.graph.subsText(gs.nodes[0], now).split("\n").length, 2, "the hover: one line each");
   assert.equal(parseSubs(JSON.stringify({ at: 1, list: [{ id: "a", path: "/etc/passwd" }] })).list[0].path, "", "only a sub-agent transcript path is kept");
 });
-test("關係: done but its own work still runs (a background shell, a sub-agent): 背景工作中 (as working), not 做完等你看", (M) => {
-  const { graphData, cardState } = M.graph, { bgJobs } = M.said;
+test("said.js: done but its own work still runs (a background shell, a sub-agent): busy in Herdr's own Agents list (agents.busy), not done", (M) => {
+  const { bgJobs } = M.said;
   const MIN = 60000, now = 100 * MIN;
   const ps = [
     `  700 /bin/zsh -c source /Users/amy/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && eval 'pwsh tests/run.ps1 2>&1 | tail -5' < /dev/null && pwd -P >| /tmp/x`,
@@ -3740,16 +3209,9 @@ test("關係: done but its own work still runs (a background shell, a sub-agent)
   const terms = [{ address: "t1", status_ms: now - MIN }, { address: "t2", status_ms: now - MIN }, { address: "t3", status_ms: now - MIN }];
   const bg = { t1: { at: now - 30000, jobs: ["pwsh tests/run.ps1"] }, t3: { at: now - 2 * MIN, jobs: ["old"] } };
   const subs = { t2: { at: now - MIN, list: [{ id: "a", type: "Explore", desc: "x", done: false, start: now - 2 * MIN, last: now }] } };
-  const g = graphData({ agents, terms, space: null, bg, subs, now });
-  const st = (a) => cardState(g, g.nodes.find((n) => n.address === a), now);
-  assert.deepEqual([st("t1").text, st("t1").you], ["背景工作中：pwsh tests/run.ps1", undefined]);
-  assert.equal(st("t2").text, "背景工作中：子 agent 1 個");
-  assert.equal(st("t3").text, "做完 · 等你看", "a shell seen before it stopped doesn't count");
-  assert.deepEqual(g.done.map((x) => x.address), ["t3"]);
-  // the same for Herdr's own Agents list (agents.busy)
-  assert.deepEqual(M.said.busyOf(agents, terms, bg, subs, now), { t1: "pwsh tests/run.ps1", t2: "子 agent 1 個" });
+  assert.deepEqual(M.said.busyOf(agents, terms, bg, subs, now), { t1: "pwsh tests/run.ps1", t2: "子 agent 1 個" }, "a shell seen before it stopped doesn't count");
 });
-test("關係 log: a machine going offline and back, once each; still loading isn't offline", (M) => {
+test("events.js log: a machine going offline and back, once each; still loading isn't offline", (M) => {
   const { diffMachines } = M.events;
   let r = diffMachines(null, [{ name: null, layout: "ready" }, { name: "box", layout: "loading" }], 10);
   assert.deepEqual([r.now, r.events], [{}, []]);
@@ -3763,7 +3225,7 @@ test("關係 log: a machine going offline and back, once each; still loading isn
   assert.deepEqual([r.now.box, r.events.map((e) => e.k)], [{ down: false, since: 50 }, ["up"]]);
   assert.deepEqual(diffMachines(null, [{ name: "box", layout: "unavailable" }], 5).events.map((e) => e.k), ["down"], "offline when first seen");
 });
-test("關係 log: status changes, new messages, new notes, agents coming and going; the first look sets where they stand", (M) => {
+test("events.js log: status changes, new messages, new notes, agents coming and going; the first look sets where they stand", (M) => {
   const { diffEvents, notesByAddr } = M.events;
   const ags = [ag("t1", "idle"), ag("t2", "working")];
   let { last, events } = diffEvents(null, ags, [{ address: "t1", status_ms: 100, sent: [{ to: "t2", count: 3, last_ms: 90 }] }, { address: "t2", status_ms: 200 }], {}, 1000);
@@ -3778,45 +3240,15 @@ test("關係 log: status changes, new messages, new notes, agents coming and goi
   assert.equal(diffEvents(last, [ag("t1", "done"), ag("t3", "idle")], [{ address: "t1", status_ms: 5 }, { address: "t3" }], {}, 9000).events.find((e) => e.k === "status").at, 9000);
   assert.equal(diffEvents(last, [ag("t1", "working"), ag("t3", "idle")], [{ address: "t1", sent: [{ to: "t2", count: 5 }] }], notesByAddr({ "|/w|t1": { text: "改 parser" } }), 3000).events.length, 0, "nothing new: nothing");
 });
-test("關係 timeline: a lane's stretches from its status events, cut to the span; gone ends it", (M) => {
-  const { stretches } = M.timeline;
-  const log = [{ at: 0, k: "status", a: "t1", v: "idle" }, { at: 50, k: "status", a: "t1", v: "working" }, { at: 80, k: "status", a: "t1", v: "done" },
-    { at: 90, k: "gone", a: "t1" }, { at: 60, k: "status", a: "t2", v: "blocked" }];
-  assert.deepEqual(stretches(log, "t1", 40, 100), [{ x0: 40, x1: 50, v: "idle" }, { x0: 50, x1: 80, v: "working" }, { x0: 80, x1: 90, v: "done" }]);
-  assert.deepEqual(stretches(log, "t2", 40, 100), [{ x0: 60, x1: 100, v: "blocked" }]);
-});
-test("關係 tab: what needs a look on top (stuck, no answer, one folder); the timeline from the log the Agents button keeps", async (M) => {
+test("the Agents button keeps the event log (events.js): one status per agent", async (M) => {
   fresh(); fakeKit(); localStorage.removeItem("kit.agent-events");
   H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
-  const now = Date.now();
-  H.agents = [ag("t1", "idle", { tab_name: "前端" }), ag("t2", "idle", { tab_name: "review" }), ag("t4", "working"), ag("t5", "working")];
-  H.terminals = [{ address: "t1", sent: [{ to: "t2", count: 1, last_ms: now - 600000, text: "看一下" }], status_ms: now - 590000 },
-    { address: "t2", status_ms: now - 300000 }, { address: "t4", cwd: "/w/app" }, { address: "t5", cwd: "/w/app/src" }];
-  localStorage.setItem("kit.agents.tab", "rel");
-  const v = view(M, { role: "agents" }); await settle();
-  let out = render(v);
-  assert.match(out, /卡住：前端 → review，review 停了但沒回/);
-  assert.match(out, /同一個資料夾：t4、t5 同時在 \/w\/app 裡改東西/);
-  assert.match(out, /還沒回 · 5 分/);
-  // offline: the column says so
-  H.machines = [{ name: null, layout: "ready" }, { name: "box", layout: "unavailable" }];
-  H.agents = [...H.agents, ag("box/t7", "working", { space: "s9", space_name: "srv" })];
-  for (const f of [...timers]) f(cx);
-  // (全部 space: the remote space is another column)
-  H.clicks["kit-graph-scope-all"]({}, cx);
-  assert.match(render(v), /srv · box 斷線 0 秒/);
-  H.machines = [];
-  // the Agents button logs; the timeline draws it
-  const btnView = view(M, { role: "agents-toggle" });
+  H.agents = [ag("t1", "idle"), ag("t2", "idle"), ag("t4", "working"), ag("t5", "working")];
+  H.terminals = [{ address: "t1" }, { address: "t2" }, { address: "t4", cwd: "/w/app" }, { address: "t5", cwd: "/w/app/src" }];
+  view(M, { role: "agents-toggle" });
   for (const f of [...timers]) f(cx);
   assert.ok(H.store["kit.events.v1"]?.log?.length >= 4, "one status per agent");
-  H.clicks["kit-graph-view-time"]({}, cx);
-  pathOps.length = 0;
-  out = render(v);
-  assert.match(out, /色條是狀態/);
-  for (const s of ["前端", "review", "現在"]) assert.ok(out.includes(s), s);
-  localStorage.removeItem("kit.agents.tab"); localStorage.removeItem("kit.agents.view"); localStorage.removeItem("kit.agents.scope"); localStorage.removeItem("kit.agent-events");
-  void btnView;
+  localStorage.removeItem("kit.agent-events");
 });
 test("agent logo: bot: in the frontmatter is read, set after description, replaced, taken out; line ends and the prompt kept", (M) => {
   const { readBot, withBot } = M.bots;
@@ -3849,7 +3281,7 @@ test("Kit's search words and the context popup's open lists come back after a re
   assert.deepEqual(view(M, { role: "context", target }).part.open, { msgs: true }, "not what it keeps: the default");
   localStorage.removeItem("kit.ctx.open");
 });
-test("agents: the agent open in detail, the selected card and 放大's scope click are kept for a reload or restart", async (M) => {
+test("agents: the agent open in detail is kept for a reload or restart; one page, no 關係 / 定義 tabs (kit mod 1.135, #427)", async (M) => {
   fresh();
   fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [{ name: "reviewer", description: "看 PR", rules: [], skills: [], mcp: [], source: "team", path: "/s/agents/reviewer.md" }] } });
   const v = view(M, { role: "agents" }); await settle(); await tick();
@@ -3858,13 +3290,10 @@ test("agents: the agent open in detail, the selected card and 放大's scope cli
   assert.equal(again.part.open, "reviewer");
   assert.match(render(again), /← 回去/);
   H.clicks["back"]({}, cx);
-  assert.equal(view(M, { role: "agents" }).part.open, null);
-  localStorage.setItem("kit.agents.sel", "t7");
-  assert.equal(view(M, { role: "agents" }).part.sel, "t7");
-  localStorage.setItem("kit.agents.scope", "all");
-  assert.equal(view(M, { role: "agents", big: true, scope: "space" }).part.scope, "all", "its own last click wins over the props it opened with");
-  localStorage.removeItem("kit.agents.scope");
-  assert.equal(view(M, { role: "agents", big: true, scope: "all" }).part.scope, "all");
+  const back = view(M, { role: "agents" });
+  assert.equal(back.part.open, null);
+  render(back); assert.match(render(back), /reviewer/);
+  assert.ok(!H.ids.some((i) => /^kit-agents-tab-(rel|defs)$/.test(i)) && !H.clicks["kit-agents-tab-rel"] && !H.clicks["kit-agents-tab-defs"], "no tab bar");
 });
 test("agents: 換 logo — an animal / color click writes bot: into the agent's file (as it was read) and shows it at once; 照名字 takes it out", async (M) => {
   fresh();
@@ -4637,7 +4066,7 @@ test("送出: nothing to send (files []) has no box, just a line; a failure show
   shown = render(v);
   assert.match(shown, /kit check 有問題/); assert.doesNotMatch(shown, /"error"/); assert.ok(!("push-team" in H.clicks));
 });
-test("送不出去 is said at once: a change kit check would stop (a collect) is checked by itself, red in the strip, the header, a badge, 關係 and a notification", async (M) => {
+test("送不出去 is said at once: a change kit check would stop (a collect) is checked by itself, red in the strip, the header, a badge and a notification", async (M) => {
   const C = M.common;
   const said = "kit: agents/hello.md: tools.only 在 Claude …\nkit check: skills/quote/fonts/A-OFL.txt:1: 有不該公開的字\nkit check: skills/quote/fonts/B-OFL.txt:1: 有不該公開的字\nkit check: rules/security.md:3: 網址不行\nkit: kit check 有問題，什麼都沒送（改好再 kit push）";
   assert.deepEqual(C.checkProblems(said), [{ kind: "skill", name: "quote", why: "有不該公開的字" }, { kind: "rule", name: "security", why: "網址不行" }]);
@@ -4661,11 +4090,6 @@ test("送不出去 is said at once: a change kit check would stop (a collect) is
   assert.match(shown, /B-OFL\.txt:1: 有不該公開的字/, "kit's own lines in the strip");
   await tick(); await tick();
   assert.equal(pushes, 1, "the same files: not asked again"); assert.equal(H.notes.length, 1, "nor told again");
-  // 關係: one line per source, while its changed files are the ones asked about
-  const { pushStuck } = M.agents;
-  assert.deepEqual(pushStuck(H.store["kit.data.v2"], H.store["kit.pushCheck.v1"]).map((p) => p.what), ["Kit：team 有改動送不出去（quote：有不該公開的字；security：網址不行），到 Kit 面板改好再送出"]);
-  assert.deepEqual(pushStuck({ dirty: [{ name: "team", sig: "other" }] }, H.store["kit.pushCheck.v1"]), [], "other files now: not said");
-  assert.deepEqual(pushStuck({ dirty: [] }, H.store["kit.pushCheck.v1"]), [], "sent: not said");
   // fixed outside the files (the private words): 送出 asks again and its answer is kept; ⟳ forgets them all
   H.answer = ((base) => (argv) => ((argv[0] === "sh" ? argv[4] : argv[1]) === "push" ? { code: 0, stdout: `${JSON.stringify({ source: "team", push: "pr", dry_run: true, files: ["skills/quote/SKILL.md"], sent: false })}\n`, stderr: "" } : base(argv)))(H.answer);
   render(v); await H.clicks.push({}, cx); await settle();
@@ -4824,7 +4248,7 @@ test("Skills 清單: your own first, then what was collected, one group per URL 
   assert.match(shown, /triage desc/, "open while searching"); assert.doesNotMatch(shown, /calm desc/);
 });
 
-test("收來的: kit outdated --json once a day (kit api 1.8): 原作者有新版 / 連不到 on rows and groups, a line in 關係; 更新 collects them again by name and sends your own", async (M) => {
+test("收來的: kit outdated --json once a day (kit api 1.8): 原作者有新版 / 連不到 on rows and groups; 更新 collects them again by name and sends your own", async (M) => {
   const C = M.common;
   const o = C.outdatedFrom({ skills: [{ source: "mine", name: "tdd", state: "new", now: "b" }, { source: "mine", name: "archify", state: "unreachable" }, { source: "mine", name: "triage", state: "latest" }] }, 5);
   assert.equal(C.outdatedOf(o, { src: "mine", name: "tdd" }), "new"); assert.equal(C.outdatedOf(o, { source: "x", name: "tdd" }), null);
@@ -5954,7 +5378,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
     approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [] });
-  // kit api 1.6's pending: each field checked; root's report too; 關係 says them, where they were read
+  // kit api 1.6's pending: each field checked; root's report too
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
@@ -5965,20 +5389,6 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");
   assert.deepEqual(X.pendingRows([{ here: true, state: "ok", pending: pend.slice(1) }]).map((p) => p.here), [true], "this computer's rows say so");
-  {
-    const th = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") });
-    const g0 = M.graph.graphData({ agents: [], terms: [], space: null, now: 5e11 + 7200000 });
-    H.texts = []; H.strings = []; H.clicks = {}; M.graph.alertsView(th, 13, g0, 5e11 + 7200000, () => assert.fail("no agent to go to"), { pending: pr });
-    const out = [...H.texts, ...H.strings].join("\n");
-    assert.match(out, /等你簽：agentkit 有 3 個新 commit 等核准（srv root，等了 2 小時）。簽章在 Mac 親手做/);
-    assert.match(out, /等站長同意：要上線 web（srv root）/, "kit pending's own 要你同意： not said twice");
-    assert.ok(!("kit-graph-alert-pending-0" in H.clicks), "a signature: nowhere to go, so no click and no ›");
-    // a line that says where to fix it (Kit 送不出去): a click opens that panel
-    let opened = null;
-    H.clicks = {}; M.graph.alertsView(th, 13, g0, 5e11 + 7200000, null, { pending: [{ kind: "kit", what: "Kit：x 有改動送不出去", where: "這台", panel: "repo" }], onPanel: (p) => { opened = p; } });
-    H.clicks["kit-graph-alert-pending-0"]({}, cx);
-    assert.equal(opened, "repo");
-  }
   for (const bad of [null, [], "x", { kit: "0.4.1" }, { kit: "0.4.1", api: "one" }, { api: "1.2" }]) assert.equal(X.readStatus(bad), null, JSON.stringify(bad));
   assert.match(X.readReport(null, "/r.json").why, /還沒有回報檔/);
   assert.match(X.readReport(" ".repeat(X.REPORT_MAX + 1), "/r.json").why, /太大/);
@@ -6989,7 +6399,7 @@ test("kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): the 
   let out = render(w);
   assert.ok(!H.clicks["kit-graph-answer-q1-0"], "the question gone at the press"); assert.match(out, /已答：通過/);
   release(); await settle(); render(w); assert.ok(!H.clicks["kit-graph-answer-q1-0"]);
-  // 4. the timers: a page of 辦公室 keeps none of 關係's (the log, what agents said, who waits, kit agents --json): the
+  // 4. the timers: a page of 辦公室 keeps none of these (the log, what agents said, who waits, kit agents --json): the
   // Agents button's do; Herdr's lists asked once each per draw of the left column
   H.calls = []; H.counts = {};
   for (const f of timers.filter((f) => f.ms === 2000)) f(cx); await settle();

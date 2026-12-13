@@ -1,8 +1,7 @@
-// The 關係 tab's 任務 view (agents.js): the task cards (kit task, kit 0.23.0 / api 1.28) of every machine, from the
-// same kit status --json the 各機器 load reads (machines.js taskRows), grouped by channel, one line each. A click opens
-// one in place: its talk (kit task show <id> --json on its machine) and a box to say a line on it (kit task say).
-// This computer's kit api 1.31 (its office): a box at the top hands a line to the supervisor (kit office say, a new
-// task), the supervisor named above it, and what its patrol finds stuck (machines.js officeRow) below it.
+// The task cards (kit task, kit 0.23.0 / api 1.28) of every machine, from the same kit status --json the 各機器 load
+// reads (machines.js taskRows), for 辦公室 (office.js): a card's talk (kit task show <id> --json on its machine) and a
+// line said on it (kit task say); a line to the supervisor (kit office say, kit api 1.31: a new task). kit mod 1.135
+// (#427): the Agents panel's 關係 tab, whose 任務 view listed them too, is gone.
 // kit api 1.31, a pane's header (header.js): the task its terminal took (paneTask), a click opens the card in a window
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div, image } from "gpui-kit";
@@ -10,10 +9,10 @@ import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, agents as hostAgents, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
-import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, splitText, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
+import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
 import { avatar, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
-import { answerable, answerBox, answerRow } from "./graph.js";
+import { answerable, answerRow } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf } from "./names.js";
 // kit mod 1.130 (#273): Herdr's lists once per draw or tick (common.js held), as office.js and header.js read them: 辦公室's
 // left column asked panes and spaces twice a draw (shownPage), the Agents button's tick each list again (refreshWho)
@@ -143,11 +142,6 @@ export class ShotPart {
       .child(div().id("kit-shot-img").flex_1().min_h(0).p(12).cursor_pointer().on_click(shut)
         .child(this.file ? image(this.file).size_full() : div().text_color(t.muted).child("沒有這張圖")));
   }
-}
-// kit mod 1.107 (#259): 跟你的關係：<kit's sentence>, first on a card and its row; the accent when it waits on you
-export function relLine(t, size, x, id) {
-  if (!x?.forYouWhy) return null;
-  return div().id(id).min_w(0).truncate().text_size(size).text_color(t.muted).child(`跟你的關係：${x.forYouWhy}`);
 }
 // kit mod 1.101 (#250): who said what last on the card, by tab and by agent -> { [who]: text }: the thread's lines (in
 // words), and an act's now.last when newer (not a wait's key as kit records it, time:1796731247)
@@ -323,73 +317,10 @@ export async function channelSay(host, ch, text) {
 // kit office patrol's why (README kit office): words for each; one kit adds later shows as kit wrote it
 export const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆", overdue: "等的過了預計時間", user: "你問的話還沒回", ask: "等你回答" };
 
-// list: taskRows (null: no machine's kit has task cards); open: the opened one's key; shown: { key, loading, data, error };
-// input: the say box's InputState; onToggle(task, cx), onSay(task, cx); office: officeRow (null: no office, nothing
-// shown), officeInput: its box's InputState, onOffice(cx); asks: pendingRows (the 辦公室 window), each task's questions
-// with their answer buttons under its row, onAnswer(pending, text, cx); inline: the open one's card under its row
-export function tasksView(t, z, list, { loading = false, open = null, shown = null, input = null, onToggle, onSay, office = null, officeInput = null, onOffice, asks = null, onAnswer, inline = true, now = Date.now() } = {}) {
-  const box = v_flex().px(10).py(4).gap(2);
-  if (office) {
-    const waits = (list ?? []).reduce((n, x) => n + (x.asks ?? 0), 0);   // the asks on the cards below, answered there
-    box.child(h_flex().gap(6).items_center().text_size(z - 2)
-      .child(div().flex_1().min_w(0).text_color(t.muted).child(office.tab ? `主管：${office.boss ?? "?"}（${office.tab}）` : "還沒有主管"))
-      .when(waits > 0, (el) => el.child(div().flex_none().text_color(t.dim).child(`等你 ${waits} 件`))));
-    if (officeInput) box.child(h_flex().pb(4).gap(6).items_center()
-      .child(Input.new(officeInput).flex_1().h(28).px(8).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(z - 1).text_color(t.foreground))
-      .child(btn(t, z, "kit-office-say", "交給主管", { small: true, kind: "primary", on: (cx) => onOffice?.(cx) })));
-    const stuck = office.stuck.filter((s) => s.why !== "ask");   // an ask is on its card with its buttons (kit 0.27.1's patrol leaves it too)
-    if (stuck.length) {
-      box.child(div().pt(2).text_size(z - 2).font_semibold().text_color(t.muted).child("卡住的"));
-      for (const s of stuck) {
-        const task = (list ?? []).find((x) => x.key === `here#${s.id}`);   // this computer's card, as the list has it
-        box.child(h_flex().id(`kit-stuck-${s.id}`).px(6).py(2).gap(6).items_center().rounded(6).text_size(z - 1.5)
-          .when(Boolean(task), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => onToggle?.(task, cx)))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(`#${s.id} ${task?.title ?? s.text}`))
-          .child(div().flex_none().text_color(t.ansi1).child(WHY[s.why] ?? s.why))
-          .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(s.since ? agoText(s.since, now) : "")));
-      }
-    }
-  }
-  if (!list) return box.child(loading ? waiting(t, z - 1, "讀取中…") : div().text_size(z - 1.5).text_color(t.dim).child("這台的 kit 還沒有任務（要 0.23.0）"));
-  if (!list.length) return box.child(div().text_size(z - 1.5).text_color(t.dim).child("現在沒有還沒做完的任務（agent 用 kit task new 開一張）"));
-  const label = (text, bg) => div().flex_none().px(5).rounded(4).text_size(z - 2.5).text_color(t.background).bg(bg).child(text);
-  const many = new Set(list.map((x) => x.where)).size > 1;   // say the machine only when there is more than one
-  const qs = new Map();   // "<host>#<task>" -> its questions you can answer here
-  for (const p of asks ?? []) if (p.task && answerable(p)) { const k = `${p.host ?? ""}#${p.task}`; qs.set(k, [...(qs.get(k) ?? []), p]); }
-  for (const [channel, tasks] of groupTasks(list)) {
-    box.child(div().pt(6).pb(2).text_size(z - 2).font_semibold().text_color(t.muted).child(channel === "還沒分" ? channel : `#${channel}`));
-    for (const x of tasks) {
-      const who = x.agents.length ? x.agents.join("、") : x.tabs.length ? x.tabs.join("、") : "沒人接";
-      const isOpen = open === x.key;
-      const n = x.acts?.length ?? 0;
-      box.child(h_flex().id(`kit-task-${x.key}`).px(6).py(3).gap(6).items_center().rounded(6).cursor_pointer()
-        .bg(isOpen ? t.raised : t.surface).hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => onToggle?.(x, cx))
-        // #240: how many acts are done, a bar at the very left (green: done), the numbers beside it
-        .child(h_flex().w(52).flex_none().gap(4).items_center().when(n > 0, (el) => el
-          .child(div().w(24).h(4).flex_none().rounded(2).bg(tint(t.foreground, 0.10)).child(div().h_full().rounded(2).w(`${Math.round(((x.doneActs ?? 0) / n) * 100)}%`).bg(t.done)))
-          .child(div().font_family(mono()).text_size(z - 2.5).text_color(t.muted).child(`${x.doneActs ?? 0}/${n}`))))
-        .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(`#${x.id}`))
-        .child(v_flex().flex_1().min_w(0).when(Boolean(x.forYouWhy), (el) => el.child(relLine(t, z - 2.5, x, `kit-task-rel-row-${x.key}`)))
-          .child(div().min_w(0).truncate().text_size(z - 1).text_color(x.private ? t.dim : t.foreground).child(x.title || "（沒有標題）")))
-        .when(x.asks > 0 && !x.stuckYou, (el) => el.child(label(`等你同意 ${x.asks} 件`, t.accent)))
-        .when(Boolean(x.meets?.some((m) => m.open)), (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.muted).child(splitText(x) ?? "開會中")))
-        .child(div().flex_none().text_size(z - 2).text_color(t.muted).child(`${who}${many ? ` · ${x.where}` : ""}`))
-        .child(div().flex_none().text_size(z - 2).text_color(t.dim).child(agoText(x.last?.at ?? x.at ?? x.since ?? now, now)))
-        .child(pillEl(t, z, x)));
-      for (const p of x.asks > 0 ? qs.get(`${x.host ?? ""}#${x.id}`) ?? [] : [])
-        box.child(h_flex().ml(14).mb(2).px(8).py(4).rounded(6).border_1().border_color(t.accent).text_size(z - 1.5)
-          .child(answerBox(t, z, p, askText(p), onAnswer)));
-      if (isOpen && inline) box.child(cardView(t, z, x, shown?.key === x.key ? shown : { loading: true }, input, onSay, now));
-    }
-  }
-  return box;
-}
-
 // one task's card (the office plan's 畫面 4-1): 目標, 為什麼 and 邊界 (when written), 怎麼證明, 行動 (✓ done, 等 who), its questions with their answer
 // buttons (asks: pendingRows of this task, onAnswer), 會議, 格子 (cells: [{ name, address }], onCell opens one), 決定
 // (the meetings' conclusions), then the talk (畫面 5-1) folded to its last lines (看全部 unfolds it), and the say box.
-// The 任務 view opens it in place, 辦公室 on the right, role "task" in a window.
+// 辦公室 opens it on the right, role "task" in a window.
 const FOLD = 6;
 const unfolded = new Set();   // the task keys whose whole talk is shown (module code: shared by every copy)
 // plain: no frame of its own (辦公室's right column is one)
@@ -672,14 +603,6 @@ function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts
 // a cell's face (誰在做): its name on a round chip, a yellow ring while Herdr says it works now
 export const faceEl = (t, S, name, on) => div().h(24).min_w(24).px(5).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
   .text_size(S.meta - 1).font_semibold().text_color(on ? t.foreground : t.muted).when(on, (el) => el.border_2().border_color(t.working)).child(name.slice(0, 8));
-// a list row's pill (pillOf): 等你 solid orange, the rest a colored outline or words
-export function pillEl(t, z, x) {
-  const p = x.pill ?? { text: null, tone: "wait" }, c = p.tone === "wait" ? t.muted : toneColor(t, p.tone === "run" ? "ci" : p.tone);
-  const text = p.tone === "you" && x.asks > 0 ? `等你 ${x.asks} 題` : p.text ?? STATES[x.state] ?? x.state;
-  return div().flex_none().px(6).rounded(8).text_size(z - 2.5).when(p.tone === "you", (el) => el.border_1().border_color(t.accent).font_semibold().text_color(t.accent))
-    .when(p.tone !== "you" && p.tone !== "done", (el) => el.border_1().border_color(p.tone === "wait" ? t.border : c).text_color(c))
-    .when(p.tone === "done", (el) => el.text_color(c)).child(text);
-}
 // a question's text without kit's 要你同意： in front
 const noId = (p) => { const s = String(p.what ?? p.name ?? ""), id = p.id ? `${p.id}：` : null; return id && s.startsWith(id) ? s.slice(id.length) : s; };   // 「key-x：要你簽：…」: its id is not for him
 export const askText = (p) => noId(p).replace(/^要你(簽章同意|簽章|簽|同意)(（(#\d+|簽章)）)?[：:]\s*/, "");

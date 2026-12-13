@@ -1,4 +1,5 @@
-// What happened to the agents, for the 關係 tab's timeline (graph.js): each status change, each message (hc send,
+// What happened to the agents (kit mod 1.135, #427: the 關係 tab that drew it as a timeline is gone; still kept, in
+// shared EVENTS): each status change, each message (hc send,
 // from herdr-core's `sent`), each new kit note, and when an agent showed up or went away. Kept on this computer for a
 // day (at most MAX events; also saved for the next start), recorded by whichever part of the kit mod ticks: the
 // Agents button is in the tab bar all the time, the panel when it is open. Both may tick; the diff against the last

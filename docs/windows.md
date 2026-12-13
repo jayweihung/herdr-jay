@@ -173,8 +173,8 @@ git submodule update --init --recursive
 A fresh clone gets the right commit. An older clone: run `git fetch --tags --force` before `git checkout`.
 舊的 clone 要先 `git fetch --tags --force`。
 
-**jay's patches / jay 的修改** — one for core v0.1.22: `0001`, the record of who sent messages to whom (the Kit panel's
-關係 tab draws it; [patches.md](patches.md)). The block below applies whatever the folder holds.
+**jay's patches / jay 的修改** — one for core v0.1.22: `0001`, the record of who sent messages to whom (the kit mod's
+event log keeps it; [patches.md](patches.md)). The block below applies whatever the folder holds.
 `$j` = the herdr-jay folder from step 0:
 
 ```powershell
@@ -502,12 +502,12 @@ you added by hand before: take them out (that section lists them). The steps bel
      ]
    ```
 
-   The same command under `"SubagentStart"` and `"SubagentStop"` too lets the 關係 tab show the agent's own
-   sub-agents (子 N on its card). 同一行也放在 `"SubagentStart"`、`"SubagentStop"` 底下，關係圖就看得到子 agent。
-   omp and Codex agents need no hook: the panel reads their own files (on this Windows computer through Windows
+   The same command under `"SubagentStart"` and `"SubagentStop"` too lets Herdr's Agents list show an agent that
+   stopped while its sub-agents still run as working. 同一行也放在 `"SubagentStart"`、`"SubagentStop"` 底下，子 agent 還在跑時，Herdr 的 Agents 清單就把停下來的它顯示成工作中。
+   omp and Codex agents need no hook: the kit mod reads their own files (on this Windows computer through Windows
    PowerShell, finding each one by its folder, so two Codex or two omp in one folder show the newest one's).
-   omp、Codex 不用 hook：面板自己讀它們的檔（Windows 本機用 PowerShell，照資料夾找；同一個資料夾開兩個只看得到最新那個）。
-   Background commands still running after an agent stopped (關係 says 背景工作中): omp's are read from its session
+   omp、Codex 不用 hook：kit mod 自己讀它們的檔（Windows 本機用 PowerShell，照資料夾找；同一個資料夾開兩個只看得到最新那個）。
+   Background commands still running after an agent stopped (Herdr's Agents list shows it as working): omp's are read from its session
    file here too; Claude Code's and Codex's need `ps`, so on this Windows computer only their sub-agents count.
    背景指令：omp 的 Windows 本機也看得到；Claude Code、Codex 的要 `ps`，Windows 本機只看子 agent。
 5. Optional, **Codex and omp** ([nvim-jay.md §7b](nvim-jay.md#7b-codex-and-omp--codex-和-omp); not yet tested on

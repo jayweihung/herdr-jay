@@ -13,8 +13,8 @@
 // How full the context is comes from
 //   kit context --pid <the agent's process> --tool <claude|codex|omp> --dir <its folder>
 // kept in CTX, asked again every 15 s while it works. A failed ask keeps the numbers it had. With kit api 1.4 the same
-// ask also gets what the agent wrote about where it is (kit note --pid <pid> --json, in NOTE), for 關係 (graph.js) to
-// show; the header itself doesn't (one place for it).
+// ask also gets what the agent wrote about where it is (kit note --pid <pid> --json, in NOTE), for 辦公室 (office.js, a
+// role's 在做什麼) to show; the header itself doesn't (one place for it).
 //
 // context (props { role, target }): the popup the context chip opens, where the tokens go, like Claude Code's own
 // /context:  kit context ... --detail [--fresh]  on the agent's machine (kit keeps it a minute; ⟳ asks again). Its

@@ -504,8 +504,9 @@ export function howCounted(d) {
 }
 // "12 秒前", "3 分鐘前" (at: seconds since 1970, as kit gives it)
 export const ago = (at, now = Date.now()) => { const s = Math.max(0, Math.round(now / 1000 - Number(at || 0))); return s < 60 ? `${s} 秒前` : `${Math.round(s / 60)} 分鐘前`; };
-// what an agent wrote about where it is (kit note --pid <pid> --json, kit api 1.4): its args, and 關係's line, the
+// what an agent wrote about where it is (kit note --pid <pid> --json, kit api 1.4): its args, and noteView: a line, the
 // tooltip (all of it and when), what a right-click copies, and whether it is old (2 hours: shown dim). null: none.
+// Nothing calls noteView since kit mod 1.135 (#427).
 export const noteArgs = (pid) => ["note", "--pid", String(pid), "--json"];
 export function noteView(n, now = Date.now()) {
   const text = String(n?.text ?? "").trim();

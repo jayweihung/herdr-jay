@@ -1,5 +1,5 @@
-// Each agent's name as Herdr's Agents list (the built-in agents mod, grouped by space) shows it, so a card in the
-// 關係 tab reads the same as its row there: a tab someone named, else the agent's own title (its terminal title,
+// Each agent's name as Herdr's Agents list (the built-in agents mod, grouped by space) shows it, so an agent in
+// 辦公室 (office.js) and on task cards (tasks.js) reads the same as its row there: a tab someone named, else the agent's own title (its terminal title,
 // when it tells something), never an automatic tab number unless two in one space would read the same.
 // Kept in step with defaults/mods/agents/main.js (title, leadPanes, the `detail` rule); tests/kit/run.js checks it.
 

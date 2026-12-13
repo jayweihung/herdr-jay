@@ -339,7 +339,7 @@ Check: after the agent runs a Bash command naming a file, `~/.cache/nvim-jay/sna
 ### 7a. The reply hook: answer the agents that asked (optional) / 回覆檢查（選用）
 
 Agents talk with `hc send`; a message arrives tagged `<hc from="t7 review">…</hc>`. An agent sometimes reads it and
-stops without answering, and the one that asked waits (the Agents panel's 關係 tab shows it as 還沒回 / 卡住). The
+stops without answering, and the one that asked waits. The
 **reply hook** is a Claude Code Stop hook that catches this at the source: when the agent is about to stop, it looks at
 what came in since its last stop, and for each message from another agent that it didn't answer with `hc send` to
 that agent (by its address, its id under any machine name, or its name), it keeps the agent going once with a reminder:
@@ -354,10 +354,10 @@ anything unexpected (no transcript, bad input) lets the agent stop.
 Every stop (a reminded one too), inside a Herdr terminal (`HC_TERMINAL_ID`), it also writes what the agent said last
 to `~/.cache/nvim-jay/said/<terminal id>` (`{ at, text }`, 0600; its last words: Claude Code's
 `last_assistant_message`, else the transcript's last text): the last line of its last words that asks something
-(？ or ?), else their last line, markdown marks taken off, at most 200 characters. The Agents panel's 關係 shows it
-for an agent that is done and not looked at yet ([kit.md](kit.md)).
+(？ or ?), else their last line, markdown marks taken off, at most 200 characters. The kit mod reads it:
+when it asks you something, Herdr's own Agents list shows the agent as Needs you ([patches.md](patches.md) `0010`).
 每次停下來也把它最後說的話（最後一句問句，沒有就是最後一行）記在 `~/.cache/nvim-jay/said/<terminal>`，
-關係圖的「做完等你看」會顯示它。
+kit mod 讀它：那句是在問你時，Herdr 的 Agents 清單把它標成 Needs you。
 
 In the same stop it also checks the agent's **進度** for agent-page ([agent-page.md](agent-page.md)): a turn that did
 work (3 tool calls or more) in a Herdr terminal, where this user has Herdr's folder (`~/.config/herdr-app`, or
@@ -398,16 +398,15 @@ Windows: under `%USERPROFILE%`):
 }
 ```
 
-`SubagentStart` / `SubagentStop` (optional, same file) let the 關係 tab show the agent's own sub-agents: on those
+`SubagentStart` / `SubagentStop` (optional, same file) let Herdr's Agents list show an agent that stopped while its
+sub-agents still run as working ([patches.md](patches.md) `0009`): on those
 two events, and on every stop, the hook writes `~/.cache/nvim-jay/subs/<terminal id>` (`{ at, list }`, 0600): the
 sub-agents running, or done in the last 30 minutes, newest first, at most 12, each with its type and description
 from Claude Code's `<session>/subagents/agent-<id>.meta.json`. On those two events it does nothing else and never
-keeps a sub-agent going. 加上 SubagentStart／SubagentStop 兩段，關係圖的卡片會寫「子 2」（它自己開的子 agent 幾個在跑），
-點卡片會列出每一個。
+keeps a sub-agent going. 加上 SubagentStart／SubagentStop 兩段，它自己開的子 agent 還在跑時，Herdr 的 Agents 清單把停下來的它顯示成工作中。
 
-Codex and omp get the same hook ([7b](#7b-codex-and-omp--codex-和-omp)); other agents aren't reminded (the 關係 tab
-still shows them, with its 提醒它回 button). Sending yourself: put `不用回` (or `[FYI]`) in the first line of a message that needs no answer, so
-neither the hook nor the 關係 tab waits for one.
+Codex and omp get the same hook ([7b](#7b-codex-and-omp--codex-和-omp)); other agents aren't reminded. Sending yourself: put `不用回` (or `[FYI]`) in the first line of a message that needs no answer, so
+the hook doesn't remind about it.
 
 ### 7b. Codex and omp / Codex 和 omp
 

@@ -286,7 +286,7 @@ export class Repo {
     // marked it out of date (at: 0)
     const due = () => !this.loading && (!this.data || this.data.at === 0 || Date.now() - (this.data.at ?? 0) > STALE);
     const tick = (cx) => {
-      // a tab another part asked for (關係's 等你簽 line: 各機器), taken once
+      // a tab another part asked for (辦公室's 到 Kit 簽 and CI rows: 各機器), taken once
       const want = shared(KIT_TAB);
       if (want) { setShared(KIT_TAB, null); if (want !== this.kind) { this.kind = want; localSet("kit.kind", want); this.making = null; cx.notify(); } }
       // 各機器: only while its tab is the one shown (and the panel isn't hidden), then kept 10 minutes
@@ -349,7 +349,7 @@ export class Repo {
   act(label, args, cx, ttl = SHORT) { kitAction(this, cx, { label, args, ttl, msg: MSG(this.where) }); }
 
   // kit push --dry-run by itself for a source whose changed files are new (checkDue); kit check failing is told at
-  // once: the strip, the header, a badge on the thing, a line in 關係, and a notification the first time
+  // once: the strip, the header, a badge on the thing, and a notification the first time
   checkPush(cx) {
     const d = this.data, all = shared(PUSH_CHECK) ?? {};
     const keep = Object.fromEntries(Object.entries(all).filter(([k]) => (d?.dirty ?? []).some((x) => x.name === k)));

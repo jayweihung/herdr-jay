@@ -75,7 +75,7 @@ git submodule update --init --recursive
 `git rev-parse` must print `6e29846` (README versions table). An older clone: `git fetch --tags --force` before
 `git checkout`.
 
-**jay's patches** — one for core v0.1.22: `0001`, the record of who sent messages to whom (the Kit panel's 關係 tab;
+**jay's patches** — one for core v0.1.22: `0001`, the record of who sent messages to whom (the kit mod's event log keeps it;
 [patches.md](patches.md)). The one v0.1.19 needed (skip Ghostty's Xcode framework) is in the official source since v0.1.20 (#182).
 
 ```sh

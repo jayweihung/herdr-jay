@@ -19,7 +19,7 @@ const shared = (k) => once(`s:${k}`, () => hostShared(k)), setShared = (k, v) =>
 export const SAID = "kit.said.v1";   // address -> { at, text, asked, for, busy }
 export const SUBS = "kit.subs.v1";   // address -> { at, list, asked, for, busy }
 // A done agent may still have work of its own going: a command it runs in the background, or a sub-agent. That isn't
-// your turn: 關係 shows it working, 背景工作中, instead of 做完等你看. Asked every BG_MS while it is done and not looked at:
+// your turn: Herdr's Agents list shows it working (agents.busy), not done. Asked every BG_MS while it is done and not looked at:
 //   Claude Code: its Bash tool's background commands, `sh -c` children of its process that source its shell-snapshots
 //                (MCP servers and caffeinate aren't shells); ps on its machine, none on Windows
 //   Codex: its background terminals (exec_command left running), `<shell> -lc <command>` children of its process,

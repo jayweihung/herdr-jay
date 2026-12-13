@@ -163,7 +163,7 @@ export function checkProblems(text) {
   }
   return out;
 }
-// the line 關係 and the Kit panel give a source that can't be sent: "agentkit-library 有改動送不出去（canvas-design：有不該公開的字）"
+// the line the Kit panel's notification (repo.js) gives a source that can't be sent: "agentkit-library 有改動送不出去（canvas-design：有不該公開的字）"
 export function checkLine(source, bad) {
   const b = bad ?? [], first = b.slice(0, 2).map((x) => `${x.name}：${x.why}`).join("；");
   return `${source} 有改動送不出去${first ? `（${first}${b.length > 2 ? ` 等 ${b.length} 樣` : ""}）` : ""}`;
@@ -923,7 +923,7 @@ export function outdatedDone(o, source, names) {
   for (const n of names) { const k = `${source}|${n}`; if (skills[k]) skills[k] = { ...skills[k], state: "latest" }; }
   return { ...o, skills };
 }
-// 關係's line about them (null: nothing to tell); a click opens the Kit panel's Skills
+// a line about them (null: nothing to tell); nothing calls it since kit mod 1.135 (#427)
 export function outdatedLine(o) {
   const all = Object.entries(o?.skills ?? {}), names = (st) => all.filter(([k]) => stateOf(o, k) === st).map(([k]) => k.slice(k.indexOf("|") + 1));
   const few = (xs) => xs.slice(0, 3).join("、") + (xs.length > 3 ? ` 等 ${xs.length} 個` : "");

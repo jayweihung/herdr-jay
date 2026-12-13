@@ -351,8 +351,8 @@ Optional, the **reply hook** (an agent answers the agents that messaged it befor
   ]
 ```
 
-The same command under `"SubagentStart"` and `"SubagentStop"` too lets the 關係 tab show the agent's own
-sub-agents (子 N on its card). 同一行也放在 `"SubagentStart"`、`"SubagentStop"` 底下，關係圖就看得到子 agent。
+The same command under `"SubagentStart"` and `"SubagentStop"` too lets Herdr's Agents list show an agent that
+stopped while its sub-agents still run as working. 同一行也放在 `"SubagentStart"`、`"SubagentStop"` 底下，子 agent 還在跑時，Herdr 的 Agents 清單就把停下來的它顯示成工作中。
 Added before 2026-11-13? Then the line says `~/.config/jay-nvim/snap_hook.lua` (nvim-jay was called jay-nvim): that
 old file is no longer updated, and its copies go where nvim-jay no longer looks. Change `/.config/jay-nvim/` to
 `/.config/nvim-jay/` in the line (after a new nvim-jay pane has opened there once), restart the agent; the old

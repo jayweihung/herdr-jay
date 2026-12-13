@@ -3410,12 +3410,13 @@ test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits fo
   // you look at one (focus) or it starts: within one 400 ms round, a key every mod re-renders on, and Herdr's list
   fresh(); fakeKit();
   H.agents = [ag("t1", "blocked")]; H.terminals = [{ address: "t1", status: "blocked", status_ms: Date.now() - 11 * MIN }];
-  view(M, { role: "agents-toggle" }); await settle();
+  const tg = view(M, { role: "agents-toggle" }); await settle();
   const fast = timers.filter((f) => f.ms === 400);
   for (const f of fast) f(cx); await settle();
   assert.ok(H.store["agents.waiting"]?.t1, "waiting too long: in Herdr's list");
   const before = H.store["kit.agents.sig"];
   H.agents = [ag("t1", "working", { focused: true })]; H.terminals = [{ address: "t1", status: "working", status_ms: Date.now() }];
+  render(tg);   // Herdr draws the button again: its list changed (kit mod 1.130: the tick looks after a draw)
   for (const f of fast) f(cx); await settle();
   assert.notEqual(H.store["kit.agents.sig"], before, "changed: said at once");
   assert.equal(H.store["agents.waiting"]?.t1, undefined, "answered: off Herdr's list at once, not 5 s later");
@@ -5532,7 +5533,7 @@ test("agents window: a place is handed to the tab-bar button, so closing the win
   s.armed = true; pickSpace(win);
   assert.equal(H.store["kit.busy"] ?? null, null, "handed over, not run in the window");
   assert.equal(H.store["kit.place.ask"].length, 1);
-  await runTimers();   // the button takes it
+  render(button); await runTimers();   // the button takes it (Herdr draws it again after the write: kit mod 1.130, its tick looks after a draw)
   assert.deepEqual(H.store["kit.place.ask"], []);
   assert.equal(win.part.mine ?? null, null); assert.ok(button.part.mine, "the button holds the lock");
   await win.close(cx);
@@ -5549,7 +5550,7 @@ test("agents window: a place is handed to the tab-bar button, so closing the win
   const b2 = view(M, { role: "agents-toggle" });
   const w2 = view(M, { role: "agents", overlay: "o1" }); await settle(); await tick();
   s.armed = true; pickSpace(w2);
-  await runTimers(); await cancelTasks();
+  render(b2); await runTimers(); await cancelTasks();
   M.common.markChanged(null);   // kit's reads under way are shared until a change: the next one isn't the one that never answers
   await b2.close(cx);
   assert.equal(H.store["kit.busy"] ?? null, null); assert.equal(H.store["kit.agents.msg"].text, M.place.CLOSED_TEXT);
@@ -5571,17 +5572,16 @@ test("agents window: a place is handed to the tab-bar button, so closing the win
   assert.equal(newTabs().length, 0, "nobody runs it later");
   // an ask too old (Herdr quit before anyone took it) is dropped, never run
   H.store["kit.place.ask"] = [{ id: "x", agent: "reviewer", space, tool: "claude", label: "放到 space", at: Date.now() - M.place.ASK_OLD - 1 }];
-  await runTimers();
+  render(late); await runTimers();
   assert.equal(newTabs().length, 0); assert.deepEqual(H.store["kit.place.ask"], []);
-  void late;
 });
 test("another mod's place ask (the Gerrit panel's) with a first message: the tab-bar button runs it, tab.new carries it as task", async (M) => {
   fresh();
   const space = { id: "s1", name: "web", machine: null, folder: "/Users/amy/web" };
   H.spaces = [space]; openKit();
-  view(M, { role: "agents-toggle" }); await settle(); await tick();
+  const tg = view(M, { role: "agents-toggle" }); await settle(); await tick();
   H.store["kit.place.ask"] = [{ id: "g1", agent: "gerrit", space, tool: "claude", label: "Gerrit 面板", at: Date.now(), task: "/gerrit-review 7 2 https://g/c/p/+/7" }];
-  await runTimers(); await settle();
+  render(tg); await runTimers(); await settle();   // the write draws the button again (kit mod 1.130)
   assert.deepEqual(newTabs()[0][1],
     { name: "gerrit", space: "s1", folder: "/Users/amy/web", argv: OPEN_ARGV("gerrit"), task: "/gerrit-review 7 2 https://g/c/p/+/7", icon: logoPath(M, "gerrit") });
   assert.deepEqual(H.store["kit.place.ask"], []);

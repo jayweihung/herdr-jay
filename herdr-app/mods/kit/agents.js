@@ -237,7 +237,14 @@ export class Agents {
       // kit mod 1.118 (#273: this button was Kit's largest cost, 26 host calls a second): three timers, not five, each
       // inside held, so a tick reads Herdr's agents and terminals lists (and a shared key) once, not 2–4 times
       let sig = "";
+      // kit mod 1.130 (#273: still 20 calls a second): Herdr draws this button again when what it read changes (Herdr's
+      // agents list, which this tick reads) and after any shared write (a place asked: PLACE_ASK), so the tick looks only
+      // after a draw, and every 2 s anyway: what you see as soon as before, Herdr asked about half as often
+      this.drawn = true; this.looked = 0;
       cx.timer.every(400, (cx) => held(() => {
+        const now = Date.now();
+        if (!this.drawn && now - this.looked < 2000) return;
+        this.drawn = false; this.looked = now;
         try { takeAsks(this, cx); } catch {}
         // an agent's status or focus changed (you looked at one, it stopped, it started): Herdr doesn't re-render mods
         // for that, so the 關係 drawing (its own tick: 2 s) and Herdr's Agents list (agents.waiting: 5 s) lagged behind
@@ -429,6 +436,7 @@ export class Agents {
   // The tab-bar button: "Agents", with how many agent files are changed and not sent; click shows / hides the panel
   // (no panel in this layout: the Agents window).
   renderToggle() {
+    this.drawn = true;   // its 400 ms tick looks again (kit mod 1.130)
     const t = theme(), node = find(layout(), PANEL), on = Boolean(node && !node.hidden);
     const d = this.data, changed = (d?.agents ?? []).filter((a) => a.git === "new" || a.git === "changed").length;
     const bad = Boolean(d?.error) || apiState(null)?.ok === false;   // kit can't be used, or its list failed: open it to see why

@@ -25,10 +25,10 @@
 // What it computes (the bar, the numbers, the tips) is in context.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, theme, hc, shared as hostShared, setShared as hostSetShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window, home } from "herdr";
+import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, theme, hc, shared as hostShared, setShared as hostSetShared, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
-  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore } from "./common.js";
+  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
@@ -287,7 +287,7 @@ function offerMenu(cx) {
 // machine's home 「Kit：整個帳號」 (another machine's: 「Kit：<machine> 的…」); it opens role "space" (agent.js) for that folder's
 // layer or the account. Said again when a space's label changes and every MENU_AGAIN; a Herdr without the patch never reads it.
 // A space without a folder starts in its machine's home; another machine's home path is not known here, kit says (here.folder.why)
-export const spaceHome = (s) => { const f = slash(s?.folder ?? "").replace(/\/+$/, ""); return !f || (!s?.machine && f.toLowerCase() === slash(home()).replace(/\/+$/, "").toLowerCase()); };
+export const spaceHome = (s) => { const f = slash(s?.folder ?? "").replace(/\/+$/, ""); return !f || (!s?.machine && f.toLowerCase() === slash(homeDir()).replace(/\/+$/, "").toLowerCase()); };
 export function spaceLabel(s) {
   const what = spaceHome(s) ? "整個帳號" : s.machine ? ` ${s.folder}` : shortDir(s.folder);
   return `Kit：${s.machine ? `${s.machine} 的${what}` : what}`;
@@ -516,7 +516,7 @@ export class Header {
     this.keep = null;
   }
 
-  me() { return panes().find((p) => p.pane === (props()?.pane ?? this.paneId)); }
+  me() { const id = props()?.pane ?? this.paneId; return panes().find((p) => p.pane === id); }   // (props once, not once a pane: kit mod 1.130)
   tick(cx) { headerTick(this.paneId, cx); }
 
   // [context 35% 139k/400k]: like the Kit chip, one width whatever it says (the header never moves); yellow from

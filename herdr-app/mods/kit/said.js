@@ -9,8 +9,8 @@
 // PowerShell). said: once per stop, only for agents done and not looked at; subs: every SUBS_MS while an agent
 // works, once more when it stops. Nothing is guessed: a said file older than the stop says nothing (no hook there,
 // or not Claude Code).
-import { exec, hc, home, readTextFile, shared as hostShared, setShared as hostSetShared } from "herdr";
-import { isWindows, slash, readShared, writeShared, once, forget } from "./common.js";
+import { exec, hc, readTextFile, shared as hostShared, setShared as hostSetShared } from "herdr";
+import { isWindows, slash, readShared, writeShared, once, forget, homeDir } from "./common.js";
 // kit mod 1.118: each key read once per tick (the Agents button's, common.js held: SUBS was read 3 times, BG twice); a
 // write forgets what was read of that key
 const shared = (k) => once(`s:${k}`, () => hostShared(k)), setShared = (k, v) => { forget(`s:${k}`); return hostSetShared(k, v); };
@@ -407,7 +407,7 @@ async function readOwn(addr, kind) {
   let pid = null, cwd = "";
   try { const j = JSON.parse(g?.stdout ?? "{}"); pid = j.foreground?.pid ?? null; cwd = j.foreground?.cwd || j.cwd || ""; } catch {}
   if (isWindows() && !machineOf(addr)) {
-    const script = cwd ? ownPs(kind, home().replace(/\//g, "\\"), cwd.replace(/\//g, "\\")) : null;
+    const script = cwd ? ownPs(kind, homeDir().replace(/\//g, "\\"), cwd.replace(/\//g, "\\")) : null;
     if (!script) return null;
     const r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20000 }).catch(() => null);
     return r && r.code === 0 ? parseOwnSubs(r.stdout, kind) : null;
@@ -434,7 +434,7 @@ async function readCache(addr, kind) {
   const id = idOf(addr), m = machineOf(addr);
   if (!/^[\w-]+$/.test(id)) return null;
   if (!m) {
-    const path = `${slash(home())}/.cache/nvim-jay/${kind}/${id}`;
+    const path = `${slash(homeDir())}/.cache/nvim-jay/${kind}/${id}`;
     return readTextFile(isWindows() ? path.replace(/\//g, "\\") : path).catch(() => null);
   }
   const r = await exec("sh", ["-c", 'cat "$HOME/.cache/nvim-jay/$1/$2" 2>/dev/null', "sh", kind, id], { timeout: 15000, on: m }).catch(() => null);

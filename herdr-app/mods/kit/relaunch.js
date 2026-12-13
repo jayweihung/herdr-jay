@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents as hostAgents, terminals as hostTerminals, focused, exec, hc, notify, shared, setShared, openOverlay, closeOverlay, props, theme, window } from "herdr";
-import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit, once } from "./common.js";
+import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit, once, forget } from "./common.js";
 // kit mod 1.115: read once per tick (the header's, common.js held)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 import { claudeInFront } from "./names.js";
@@ -81,15 +81,17 @@ export async function relaunchFacts(addr, tool, g = null) {
 // written: the header's tick locked and freed each entry waiting on you (failed, 等你選) every 1.5 s, two writes, each
 // drawing every mod in the window again. The rest of an entry is written when it changes
 export const LOCKS = new Map();
-const all = () => { const a = { ...(shared(RELAUNCH) ?? {}) }; for (const [k, l] of LOCKS) if (a[k]) a[k] = { ...a[k], lock: l }; return a; };
+// kit mod 1.130 (#273): read once per tick (held), not once per entry and twice per put (5 reads a second over a round)
+const entries = () => once(`s:${RELAUNCH}`, () => shared(RELAUNCH)) ?? {};
+const all = () => { const a = { ...entries() }; for (const [k, l] of LOCKS) if (a[k]) a[k] = { ...a[k], lock: l }; return a; };
 const bare = (e) => JSON.stringify({ ...e, lock: 0 });
 function put(addr, e) {
-  const was = (shared(RELAUNCH) ?? {})[addr];
+  const was = entries()[addr];
   if (e) LOCKS.set(addr, e.lock ?? 0); else LOCKS.delete(addr);
   if (e && was && bare(e) === bare(was)) return;
-  const next = { ...(shared(RELAUNCH) ?? {}) };
+  const next = { ...entries() };
   if (e) next[addr] = e; else delete next[addr];
-  setShared(RELAUNCH, next);
+  setShared(RELAUNCH, next); forget(`s:${RELAUNCH}`);
 }
 // one per agent: a second change while one waits adds its kinds
 function queue(x) {

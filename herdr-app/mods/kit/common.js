@@ -180,7 +180,9 @@ export const mono = () => once("settings", settings).font_family || (isWindows()
 export const stop = (_e, cx) => cx.stop_propagation();
 export const slash = (p) => String(p ?? "").replace(/\\/g, "/");
 // a folder with ~ for this computer's home (other machines' paths stay as they are)
-export const shortDir = (d) => { const h = slash(home()), p = slash(d); return p && h && (p + "/").startsWith(h + "/") ? "~" + p.slice(h.length) : p; };
+// kit mod 1.130 (#273): home() once per tick or draw too (a header round asked it twice for every space)
+export const homeDir = () => once("home", home);
+export const shortDir = (d) => { const h = slash(homeDir()), p = slash(d); return p && h && (p + "/").startsWith(h + "/") ? "~" + p.slice(h.length) : p; };
 // kit's own messages, without the "kit: " / "kit：" in front of each line
 export const clean = (s) => String(s).split("\n").map((l) => l.replace(/^kit[:：]\s?/, "")).join("\n").trim();
 // something under way: a turning ring (Herdr turns it natively, no timer), alone or before "讀取中…" or a button's "送出中…"
@@ -629,8 +631,8 @@ export function markChanged(machine) {
 // Only a kit that could not be started counts as "no kit" here; what a kit that ran says (any exit code) is kit's.
 export const localKit = () => (isWindows() ? "kit.cmd" : "kit");
 const localWays = () => (isWindows()
-  ? [["kit.cmd"], [`${slash(home()).replace(/\//g, "\\")}\\AppData\\Local\\Programs\\agentkit\\kit.cmd`]]
-  : [["kit"], [`${slash(home())}/.local/bin/kit`]]);
+  ? [["kit.cmd"], [`${slash(homeDir()).replace(/\//g, "\\")}\\AppData\\Local\\Programs\\agentkit\\kit.cmd`]]
+  : [["kit"], [`${slash(homeDir())}/.local/bin/kit`]]);
 const REMOTE_SH = ["sh", "-c", 'command -v kit >/dev/null 2>&1 && exec kit "$@"; exec "$HOME/.local/bin/kit" "$@"', "kit"];
 const SH_NOT_FOUND = 127, CMD_NOT_FOUND = 9009;   // sh found no kit; cmd found no kit.cmd (Windows)
 // exec's own words when it stopped a program that ran too long (here, or on another machine)
@@ -866,7 +868,7 @@ export function outdatedLine(o) {
 // let that very content through: allow.txt ("<blob> <path>"). What it blocked waits in ask.txt ("<repo> TAB <blob> TAB
 // <path> TAB <why>"), and as kit pending allow-<repo name>. Only the owner's click here writes allow.txt (agents are kept
 // off that folder). -> [{ repo, name, files: [{ path, blob, why: [..] }] }]
-export const devFile = (n) => `${slash(home())}/.config/agentkit-dev/${n}`;
+export const devFile = (n) => `${slash(homeDir())}/.config/agentkit-dev/${n}`;
 export function asksFrom(text) {
   const by = new Map();
   for (const line of String(text ?? "").split(/\r?\n/)) {

@@ -3297,6 +3297,15 @@ test("agents: the agent open in detail is kept for a reload or restart; one page
   render(back); assert.match(render(back), /reviewer/);
   assert.ok(!H.ids.some((i) => /^kit-agents-tab-(rel|defs)$/.test(i)) && !H.clicks["kit-agents-tab-rel"] && !H.clicks["kit-agents-tab-defs"], "no tab bar");
 });
+test("agents: 改名 in the detail opens its box there (kit mod 1.145: 1.142 drew it in the list only, so the click showed nothing); kit agent <old> rename <new>", async (M) => {
+  fresh();
+  fakeKit({ api: "1.70", agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [{ name: "mac-main", description: "程式", rules: [], skills: [], mcp: [], source: "team", path: "/s/agents/mac-main.md" }] } });
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  render(v); H.clicks["ag-mac-main"]({}, cx);
+  render(v); H.clicks["rename"]({}, cx);
+  assert.match(render(v), /把角色 mac-main 改名/);
+  assert.ok(H.clicks["rename-yes"], "its 改名 button is there");
+});
 test("agents: 換 logo — an animal / color click writes bot: into the agent's file (as it was read) and shows it at once; 照名字 takes it out", async (M) => {
   fresh();
   const path = "/s/agents/reviewer.md", orig = "---\nname: reviewer\ndescription: 看 PR\n---\nprompt\n";

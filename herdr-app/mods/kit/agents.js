@@ -538,14 +538,6 @@ export class Agents {
           .child(div().text_size(z - 2).text_color(t.dim).child(counts)))
         .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))
         .child(div().flex_none().text_color(t.dim).child("›")), a, tool, live));
-      if (this.renaming === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.accent)
-      .child(div().font_semibold().child(`把角色 ${a.name} 改名`))
-      .child(Input.new(this.renameInput()).h(30).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(z - 1).text_color(t.foreground))
-      .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-rename-${a.name}`,
-        `角色檔和記憶跟著搬，左邊所有用這個角色的格都改顯示新名字（別台同步後跟上）。按倉庫的「${sendWord()}」送出。`)))
-      .child(h_flex().gap(6)
-        .child(btn(t, z, "rename-yes", "改名", { small: true, kind: "primary", off: busy, on: (cx) => this.rename(cx) }))
-        .child(btn(t, z, "rename-no", "取消", { small: true, on: (cx) => { this.renaming = null; cx.notify(); } }))));
     if (this.placing === a.name) body.child(this.spacePicker(t, z, a));
     }
     return body;
@@ -673,6 +665,15 @@ export class Agents {
       .child(btn(t, z, "edit", "編輯檔案", { small: true, on: (cx) => cx.spawn(async (cx) => { await this.editFile(a, cx); cx.notify(); }) }))
       .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))
       .child(btn(t, z, "run", "開啟", { small: true, kind: "primary", on: (cx) => this.openAgent(a.name, cx) })));
+    // 改名's box under the detail's buttons, where 改名 is (kit mod 1.145: 1.142 drew it in the list, so a click showed nothing)
+    if (this.renaming === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.accent)
+      .child(div().font_semibold().child(`把角色 ${a.name} 改名`))
+      .child(Input.new(this.renameInput()).h(30).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(z - 1).text_color(t.foreground))
+      .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-rename-${a.name}`,
+        `角色檔和記憶跟著搬，左邊所有用這個角色的格都改顯示新名字（別台同步後跟上）。按倉庫的「${sendWord()}」送出。`)))
+      .child(h_flex().gap(6)
+        .child(btn(t, z, "rename-yes", "改名", { small: true, kind: "primary", off: busy, on: (cx) => this.rename(cx) }))
+        .child(btn(t, z, "rename-no", "取消", { small: true, on: (cx) => { this.renaming = null; cx.notify(); } }))));
     if (this.deleting === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.ansi1)
       .child(div().font_semibold().child(`刪掉 agent ${a.name}？`))
       .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-delete-${a.name}`,

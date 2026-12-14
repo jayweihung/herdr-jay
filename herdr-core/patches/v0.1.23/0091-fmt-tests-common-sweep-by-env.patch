@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 03:04:55 +0800
+Subject: [PATCH 91/91] fmt: tests/common sweep by env
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/common/mod.rs | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/tests/common/mod.rs b/crates/herdr-core/tests/common/mod.rs
+index 4500f45..67169a7 100644
+--- a/crates/herdr-core/tests/common/mod.rs
++++ b/crates/herdr-core/tests/common/mod.rs
+@@ -204,7 +204,10 @@ pub fn sweep_dead_runs() {
+             let Ok(env) = std::fs::read(e.path().join("environ")) else { continue };
+             let Some(state) = env.split(|&b| b == 0).find_map(|v| v.strip_prefix(b"XDG_STATE_HOME=")) else { continue };
+             let state = std::path::Path::new(std::ffi::OsStr::from_bytes(state));
+-            let run = state.parent().filter(|d| state.ends_with("state") && d.parent() == Some(tmp.as_path())).and_then(|d| d.file_name());
++            let run = state
++                .parent()
++                .filter(|d| state.ends_with("state") && d.parent() == Some(tmp.as_path()))
++                .and_then(|d| d.file_name());
+             if let Some(pid) = run.and_then(dead_run) {
+                 eprintln!("ending pid {p} left by test run {pid}, which is gone ({})", state.display());
+                 unsafe { libc::kill(p, libc::SIGKILL) };

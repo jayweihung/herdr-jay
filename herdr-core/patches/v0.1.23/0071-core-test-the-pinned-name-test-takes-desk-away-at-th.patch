@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 01:36:54 +0800
-Subject: [PATCH 71/89] core test: the pinned-name test takes desk away at the
+Subject: [PATCH 71/91] core test: the pinned-name test takes desk away at the
  end, else rohan dials the stopped desk back up and its line outlives the test
 
 Task: 297

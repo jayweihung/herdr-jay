@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 02:54:12 +0800
+Subject: [PATCH 90/91] test: a killed test run's programs are found by the
+ XDG_STATE_HOME it gave them, also after CI wiped its folder
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/common/mod.rs | 36 +++++++++++++++++----------
+ crates/herdr-core/tests/ghosts.rs     |  8 ++++++
+ 2 files changed, 31 insertions(+), 13 deletions(-)
+
+diff --git a/crates/herdr-core/tests/common/mod.rs b/crates/herdr-core/tests/common/mod.rs
+index dccdba3..4500f45 100644
+--- a/crates/herdr-core/tests/common/mod.rs
++++ b/crates/herdr-core/tests/common/mod.rs
+@@ -189,22 +189,32 @@ impl Drop for Session {
+ /// shortcut: they live until the next test binary starts on that machine (Linux finds them; macOS has no /proc), upgrade to
+ /// a parent-death watch in the core if that is too late.
+ pub fn sweep_dead_runs() {
++    use std::os::unix::ffi::OsStrExt;
+     let me = std::process::id() as i64;
+-    for dir in std::fs::read_dir(test_tmp()).into_iter().flatten().flatten() {
+-        let name = dir.file_name().to_string_lossy().into_owned();
+-        let Some(pid) =
+-            name.strip_prefix("hc-test-").and_then(|r| r.split('-').next()).and_then(|p| p.parse::<i64>().ok())
+-        else {
+-            continue;
+-        };
+-        if pid == me || pid_alive(pid) || !dir.path().is_dir() {
+-            continue;
++    let dead_run = |name: &std::ffi::OsStr| {
++        let pid = name.to_str()?.strip_prefix("hc-test-")?.split('-').next()?.parse::<i64>().ok()?;
++        (pid != me && !pid_alive(pid)).then_some(pid)
++    };
++    // Found by the XDG_STATE_HOME it gave them, not by its folder: CI wipes HC_TEST_TMPDIR after a run,
++    // so a killed run's programs outlive the folder that named them (home-ci, 12/15: 19 left, 25 hours old).
++    let tmp = test_tmp();
++    if !cfg!(target_os = "macos") {
++        for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
++            let Ok(p) = e.file_name().to_string_lossy().parse::<i32>() else { continue };
++            let Ok(env) = std::fs::read(e.path().join("environ")) else { continue };
++            let Some(state) = env.split(|&b| b == 0).find_map(|v| v.strip_prefix(b"XDG_STATE_HOME=")) else { continue };
++            let state = std::path::Path::new(std::ffi::OsStr::from_bytes(state));
++            let run = state.parent().filter(|d| state.ends_with("state") && d.parent() == Some(tmp.as_path())).and_then(|d| d.file_name());
++            if let Some(pid) = run.and_then(dead_run) {
++                eprintln!("ending pid {p} left by test run {pid}, which is gone ({})", state.display());
++                unsafe { libc::kill(p, libc::SIGKILL) };
++            }
+         }
+-        for p in procs_with(&format!("XDG_STATE_HOME={}\0", dir.path().join("state").display())) {
+-            eprintln!("ending pid {p} left by test run {pid}, which is gone ({})", dir.path().display());
+-            unsafe { libc::kill(p, libc::SIGKILL) };
++    }
++    for dir in std::fs::read_dir(&tmp).into_iter().flatten().flatten() {
++        if dead_run(&dir.file_name()).is_some() && dir.path().is_dir() {
++            let _ = std::fs::remove_dir_all(dir.path());
+         }
+-        let _ = std::fs::remove_dir_all(dir.path());
+     }
+ }
+ 
+diff --git a/crates/herdr-core/tests/ghosts.rs b/crates/herdr-core/tests/ghosts.rs
+index 01052f8..785aeaf 100644
+--- a/crates/herdr-core/tests/ghosts.rs
++++ b/crates/herdr-core/tests/ghosts.rs
+@@ -389,7 +389,15 @@ fn a_killed_test_runs_leftovers_are_ended_by_the_next() {
+     wait_until("sleep running", || {
+         std::fs::read_link(format!("/proc/{}/exe", left.id())).is_ok_and(|e| e.ends_with("sleep"))
+     });
++    // CI wiped this one's folder already: its program is still found by the env it was given
++    let wiped = test_tmp().join(format!("hc-test-{dead}-1"));
++    let mut orphan =
++        std::process::Command::new("sleep").arg("300").env("XDG_STATE_HOME", wiped.join("state")).spawn().unwrap();
++    wait_until("orphan sleep running", || {
++        std::fs::read_link(format!("/proc/{}/exe", orphan.id())).is_ok_and(|e| e.ends_with("sleep"))
++    });
+     sweep_dead_runs();
+     wait_until("the leftover ended", || left.try_wait().unwrap().is_some());
++    wait_until("the one whose folder was gone ended", || orphan.try_wait().unwrap().is_some());
+     assert!(!root.exists());
+ }

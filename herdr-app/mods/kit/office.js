@@ -448,7 +448,7 @@ export class OfficeNav {
     // byRole (#385): under a channel a cell is named by its role (the Agents panel's agent), its tab's name only without one
     const cell = (id, a, tail = null, byRole = false) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
-      const role = a.role ?? roleOf(a.address, D.names[a.address]);
+      const role = a.as ?? roleOf(a.address, D.names[a.address]);
       const name = (byRole && role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
@@ -458,7 +458,7 @@ export class OfficeNav {
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
-      return row(id, label, face, on, () => (a.role ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)));
+      return row(id, label, face, on, () => (a.as ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)));
     };
     const under = (el) => div().w_full().flex_none().pl(16).child(el);
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels
@@ -478,7 +478,7 @@ export class OfficeNav {
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
       for (const x of [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6)))
-        root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, { address: x, role: "server-root", status: "idle" }, null, true)));
+        root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, { address: x, as: "server-root", status: "idle" }, null, true)));
     }
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));

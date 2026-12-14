@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:21:09 +0800
+Subject: [PATCH 75/75] connect --terminals-only: the log quotes who, terminal
+ and method, and stays owner-only
+
+t1h on da17d4b: a terminal or refused method with a newline in it could forge
+a line (now quoted like the text), and 0600 held only for a new file (now set
+on every write).
+
+Task: 459
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/cli/guard.rs        | 11 +++++++--
+ crates/herdr-core/tests/terminals_only.rs | 28 +++++++++++++++++------
+ 2 files changed, 30 insertions(+), 9 deletions(-)
+
+diff --git a/crates/herdr-core/src/cli/guard.rs b/crates/herdr-core/src/cli/guard.rs
+index 9f9bdad..a20c58c 100644
+--- a/crates/herdr-core/src/cli/guard.rs
++++ b/crates/herdr-core/src/cli/guard.rs
+@@ -191,12 +191,19 @@ impl Guard {
+     /// One line in `terminals-only.log` (the owner's only): when, who, what, which terminal, and the text.
+     fn note(&self, what: &str, terminal: &str, text: &str) {
+         let text: String = text.chars().take(2000).collect();
+-        let line = format!("{} {} {what} {terminal} {text:?}\n", crate::runtime::now_ms(), self.who);
++        // Quoted like the text: a terminal or method with a newline in it can't forge a line.
++        let line = format!("{} {:?} {what} {terminal:?} {text:?}\n", crate::runtime::now_ms(), self.who);
+         let mut open = std::fs::OpenOptions::new();
+         open.create(true).append(true);
+         #[cfg(unix)]
+         std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+-        if let Err(e) = open.open(&self.log).and_then(|mut f| f.write_all(line.as_bytes())) {
++        let wrote = open.open(&self.log).and_then(|mut f| {
++            // Owner-only even if it was there before.
++            #[cfg(unix)]
++            f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
++            f.write_all(line.as_bytes())
++        });
++        if let Err(e) = wrote {
+             let _ = writeln!(std::io::stderr(), "hc connect: cannot log {what}: {e}");
+         }
+     }
+diff --git a/crates/herdr-core/tests/terminals_only.rs b/crates/herdr-core/tests/terminals_only.rs
+index f8deeaf..9c5fea0 100644
+--- a/crates/herdr-core/tests/terminals_only.rs
++++ b/crates/herdr-core/tests/terminals_only.rs
+@@ -61,8 +61,11 @@ fn frame(r: &mut impl Read) -> (u32, u8, Vec<u8>) {
+ 
+ /// The log in the core's state folder.
+ fn log(s: &Session) -> String {
+-    let found = walk(&s.root.join("state")).into_iter().find(|p| p.ends_with("terminals-only.log"));
+-    found.map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or_default()
++    log_path(s).map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or_default()
++}
++
++fn log_path(s: &Session) -> Option<std::path::PathBuf> {
++    walk(&s.root.join("state")).into_iter().find(|p| p.ends_with("terminals-only.log"))
+ }
+ 
+ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+@@ -86,6 +89,8 @@ fn only_terminals_go_through_and_typing_is_logged() {
+         (5, "terminal.put", json!({"terminal": t, "name": "x", "data": ""})),
+         // A method nobody listed, even one added later, is refused too.
+         (6, "terminal.something_new", json!({"terminal": t})),
++        // A method with a newline in it stays on its own line in the log.
++        (10, "x\n1 \"phone\" send t1 \"forged\"", json!({})),
+     ] {
+         let reply = line.call(id, method, params);
+         assert_eq!(reply["error"]["data"]["kind"], "denied", "{method}: {reply}");
+@@ -100,10 +105,19 @@ fn only_terminals_go_through_and_typing_is_logged() {
+     line.to.write_all(&wire::encode(channel, wire::DATA, b"typed\n")).unwrap();
+     wait_until("the terminal got what was typed", || text(&s, &t).contains("got-typed"));
+ 
++    use std::os::unix::fs::PermissionsExt;
++    let mode = |p| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
++    let path = log_path(&s).unwrap();
++    assert_eq!(mode(&path), 0o600);
++    // One someone made readable is the owner's only again at the next line.
++    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
++    line.call(11, "terminal.keys", json!({"terminal": t, "keys": ["a"]}));
++    assert_eq!(mode(&path), 0o600);
+     let log = log(&s);
+-    assert!(log.contains(&format!("phone send {t} \"hi\"")), "{log}");
+-    assert!(log.contains(&format!("phone typed {t} \"typed\\n\"")), "{log}");
+-    assert!(log.contains("phone refused machine.exec"), "{log}");
++    assert!(log.contains(&format!("\"phone\" send \"{t}\" \"hi\"")), "{log}");
++    assert!(log.contains(&format!("\"phone\" typed \"{t}\" \"typed\\n\"")), "{log}");
++    assert!(log.contains("\"phone\" refused \"machine.exec\""), "{log}");
++    assert!(!log.lines().any(|l| l.starts_with("1 ")), "{log}");
+     assert!(text(&s, &t).contains("got-hi"));
+     let _ = line.child.kill();
+ }
+@@ -127,7 +141,7 @@ fn the_line_ends_when_nothing_is_typed() {
+     line.call(2, "terminal.list", json!({}));
+     assert!(line.child.wait().unwrap().success());
+     assert!(started.elapsed() < std::time::Duration::from_secs(10));
+-    assert!(log(&s).contains("phone ended: nothing typed"), "{}", log(&s));
++    assert!(log(&s).contains("\"phone\" ended: nothing typed"), "{}", log(&s));
+ }
+ 
+ #[test]
+@@ -147,5 +161,5 @@ fn the_line_ends_after_its_time_whatever_is_typed() {
+         std::thread::sleep(std::time::Duration::from_millis(100));
+     }
+     assert!(line.child.wait().unwrap().success());
+-    assert!(log(&s).contains("phone ended: time is up"), "{}", log(&s));
++    assert!(log(&s).contains("\"phone\" ended: time is up"), "{}", log(&s));
+ }

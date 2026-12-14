@@ -1,0 +1,524 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:18:04 +0800
+Subject: [PATCH 74/75] connect: --terminals-only <who> carries terminals and
+ nothing else, logs typing, ends on its own
+
+For the forced command of a gate a person's phone comes through: a framed hello
+first (its core and as dropped), then only terminal.list, events.subscribe,
+terminal.attach, terminal.read, terminal.send, terminal.keys and $/cancelRequest
+go through; anything else, a new method too, gets a denied reply here. What is
+sent, keyed and typed on an attach channel goes in terminals-only.log in the
+state folder (0600) with <who> and the terminal. The line ends after 10 minutes
+without typing or 30 in all, whatever the caller does.
+
+Task: 459
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md                              |   1 +
+ crates/herdr-core/src/cli.rs              |  15 +-
+ crates/herdr-core/src/cli/guard.rs        | 236 ++++++++++++++++++++++
+ crates/herdr-core/tests/terminals_only.rs | 151 ++++++++++++++
+ docs/commands.md                          |   9 +-
+ docs/security.md                          |   8 +
+ 6 files changed, 414 insertions(+), 6 deletions(-)
+ create mode 100644 crates/herdr-core/src/cli/guard.rs
+ create mode 100644 crates/herdr-core/tests/terminals_only.rs
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 98f076e..2e6df86 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **A line for a phone that carries terminals and nothing else.** `hc connect --terminals-only <who>`, as the forced command of a gate, lets only `ls`, events, `attach`, `read`, `send` and `keys` through (anything else is refused, new calls too), logs what is sent and typed with `<who>` in `terminals-only.log` in the state folder (owner-only), and ends the line after 10 minutes without typing or 30 in all.
+ - **A held message says how late it is, and one about the receiver's task goes in now.** A message whose leading tag (`[#channel #N]`, `[#channel #N #M]`, `[#N]`) names a task in the receiver's `task` label (`hc label <t> task=305,306`, which kit sets when a terminal takes a card) is typed in at once, like `--now`. A held message that waited 2 minutes or more goes in headed （N 分鐘前送的）; three or more going in together after a `/compact` turn or a 10-minute wait get one first line （這段時間收到 N 則，最舊 M 分鐘前）. `hc unqueue <t> --answered N` (RPC `terminal.unqueue` with `answered: N`) drops nothing: it marks the held messages tagged with task N, which then go in headed （任務上已回）; the reply carries `answered` (how many).
+ - **An agent's message waits for the agent it goes to to finish its turn.** `hc send` from one agent to another that is working holds the message until that turn ends (done, idle; blocked ones still wait until it stops), then types every held message in as one paste, a blank line apart, so the receiver gets one turn instead of being interrupted. `--now` types it at once; `--digest` holds a notice from anyone, and the same sender's notices next to each other go in as one block headed （整理 N 則通知）. A held message goes in anyway after 15 minutes; if no agent runs there any more (it ended, a reboot), it goes back to its sender as one line (對方 agent 沒在跑，訊息先留著) instead of flooding the next start, and a message to a terminal whose agent is gone is refused at once (`not_agent`) instead of held. Messages from the person (the App, the phone, a shell) and to a plain shell or an agent inside `hc wait` still go in at once. `hc get` shows `held` (`count`, `oldest_s`).
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 4423cd1..3211c6a 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -14,6 +14,7 @@ use std::io::{IsTerminal, Read};
+ 
+ mod doc;
+ mod file;
++mod guard;
+ mod machine;
+ mod output;
+ mod run;
+@@ -135,6 +136,13 @@ enum Cmd {
+         /// Not on Windows yet.
+         #[arg(long = "as", value_name = "NAME")]
+         as_name: Option<String>,
++        /// For the forced command of a gate a person's phone comes through:
++        /// only ls, events, attach, read, send and keys go through (anything
++        /// else is refused), what is typed goes in terminals-only.log in the
++        /// state folder (the owner's only) under WHO, and the line ends after
++        /// 10 minutes without typing or 30 in all.
++        #[arg(long = "terminals-only", value_name = "WHO", conflicts_with = "as_name")]
++        terminals_only: Option<String>,
+     },
+     #[command(hide = true)]
+     Serve,
+@@ -579,7 +587,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             }
+             Out { json: r, human: String::new() }
+         }
+-        Cmd::Connect { session, as_name } => {
++        Cmd::Connect { session, as_name, terminals_only } => {
+             if let Some(name) = &as_name {
+                 crate::addr::check_name(name)?;
+             }
+@@ -594,7 +602,10 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+                 }
+                 None => paths,
+             };
+-            connect(&paths, as_name)?;
++            match terminals_only {
++                Some(who) => guard::connect(&paths, who)?,
++                None => connect(&paths, as_name)?,
++            }
+             return Ok(None);
+         }
+         Cmd::Events(p) => {
+diff --git a/crates/herdr-core/src/cli/guard.rs b/crates/herdr-core/src/cli/guard.rs
+new file mode 100644
+index 0000000..9f9bdad
+--- /dev/null
++++ b/crates/herdr-core/src/cli/guard.rs
+@@ -0,0 +1,236 @@
++//! `hc connect --terminals-only <who>`: a line that carries terminals and nothing else, for the forced command of
++//! a gate that lets a person's phone reach a core it must not otherwise touch. The person types into a terminal
++//! there; every call outside `ALLOWED` (a new method too) is refused here, what is typed is logged with `who`,
++//! and the line ends after a while without typing, or after `MOST` in all, whatever the caller does.
++
++use crate::paths::Paths;
++use crate::rpc::{self, RpcError};
++use crate::wire;
++use serde_json::Value;
++use std::collections::HashMap;
++use std::io::{BufRead, BufReader, Read, Write};
++use std::sync::{Arc, Mutex, mpsc};
++use std::time::{Duration, Instant};
++
++/// The calls this line carries: list, events, attach (typing and resizing go on its channel), read, send, keys.
++const ALLOWED: &[&str] = &[
++    "terminal.list",
++    "events.subscribe",
++    "terminal.attach",
++    "terminal.read",
++    "terminal.send",
++    "terminal.keys",
++    "$/cancelRequest",
++];
++const IDLE: Duration = Duration::from_secs(10 * 60);
++const MOST: Duration = Duration::from_secs(30 * 60);
++
++struct Guard {
++    who: String,
++    log: std::path::PathBuf,
++    began: Instant,
++    /// When the person last typed, sent or attached.
++    last: Mutex<Instant>,
++    /// Attach requests by id, waiting for their channel; then each channel's terminal.
++    attaching: Mutex<HashMap<String, String>>,
++    channels: Mutex<HashMap<u32, String>>,
++    /// The caller's side: replies from the core and refusals from here, a whole frame at a time.
++    out: Mutex<std::mem::ManuallyDrop<std::fs::File>>,
++}
++
++pub(super) fn connect(paths: &Paths, who: String) -> Result<(), RpcError> {
++    let stream = crate::platform::connect_for_app(paths)?;
++    let mut to_core = stream.try_clone().map_err(|e| RpcError::internal(e.to_string()))?;
++    let g = Arc::new(Guard {
++        who,
++        log: paths.state.join("terminals-only.log"),
++        began: Instant::now(),
++        last: Mutex::new(Instant::now()),
++        attaching: Mutex::default(),
++        channels: Mutex::default(),
++        out: Mutex::new(crate::platform::console::stdout()),
++    });
++    g.note("connected", "", "");
++    let (idle, most) = limits();
++    let watch = g.clone();
++    std::thread::spawn(move || {
++        loop {
++            std::thread::sleep(Duration::from_millis(200));
++            let why = if watch.began.elapsed() >= most {
++                "ended: time is up"
++            } else if watch.last.lock().unwrap().elapsed() >= idle {
++                "ended: nothing typed"
++            } else {
++                continue;
++            };
++            watch.note(why, "", "");
++            std::process::exit(0);
++        }
++    });
++    let (said_hello, hello) = mpsc::channel();
++    let caller = g.clone();
++    std::thread::spawn(move || {
++        let mut stdin = crate::platform::console::stdin();
++        let why = caller.forward(&mut BufReader::new(&mut *stdin), &mut to_core, hello);
++        caller.note(why, "", "");
++        std::process::exit(0);
++    });
++    let why = g.back(&mut BufReader::new(&stream), said_hello);
++    g.note(why, "", "");
++    Ok(())
++}
++
++impl Guard {
++    /// The caller's input: a framed hello first, then frames, each call checked.
++    fn forward(&self, from: &mut impl BufRead, to: &mut impl Write, hello: mpsc::Receiver<()>) -> &'static str {
++        let mut line = Vec::new();
++        if !matches!(from.read_until(b'\n', &mut line), Ok(1..)) {
++            return "ended: caller closed";
++        }
++        let mut first: Value = serde_json::from_slice(&line).unwrap_or_default();
++        if first["method"] != "hello" || first["params"]["framed"] != true {
++            let no = refusal(&first, "the first call must be hello with framed: true");
++            self.send(format!("{no}\n").as_bytes());
++            return "ended: no framed hello";
++        }
++        // A person's line, not a core joining: no machine name, no peer's powers.
++        if let Some(params) = first["params"].as_object_mut() {
++            params.remove("core");
++            params.remove("as");
++        }
++        if to.write_all(format!("{first}\n").as_bytes()).is_err() || hello.recv().is_err() {
++            return "ended: core closed";
++        }
++        while let Some((channel, kind, payload)) = frame(from) {
++            let payload = match (channel, kind) {
++                (0, wire::DATA) => match self.call(payload) {
++                    Ok(call) => call,
++                    Err(no) => {
++                        if let Some(no) = no {
++                            self.send(&wire::encode(0, wire::DATA, no.to_string().as_bytes()));
++                        }
++                        continue;
++                    }
++                },
++                (0, _) => continue,
++                (channel, wire::DATA | wire::AUTOMATIC_INPUT) => {
++                    let terminal = self.channels.lock().unwrap().get(&channel).cloned();
++                    let terminal = terminal.unwrap_or_else(|| format!("channel {channel}"));
++                    self.note("typed", &terminal, &String::from_utf8_lossy(&payload));
++                    if kind == wire::DATA {
++                        self.touch();
++                    }
++                    payload
++                }
++                _ => payload,
++            };
++            if to.write_all(&wire::encode(channel, kind, &payload)).is_err() {
++                return "ended: core closed";
++            }
++        }
++        "ended: caller closed"
++    }
++
++    /// A call the caller makes: passed on (logged if it types), or refused with the reply to give (none for a
++    /// notification).
++    fn call(&self, payload: Vec<u8>) -> Result<Vec<u8>, Option<Value>> {
++        let call: Value = serde_json::from_slice(&payload).unwrap_or_default();
++        let method = call["method"].as_str().unwrap_or_default();
++        if !ALLOWED.contains(&method) {
++            self.note("refused", method, "");
++            let why = format!("{method} is not one of {}", ALLOWED.join(", "));
++            return Err(call.get("id").map(|_| refusal(&call, &why)));
++        }
++        let terminal = call["params"]["terminal"].as_str().unwrap_or_default();
++        match method {
++            "terminal.send" => self.note("send", terminal, call["params"]["text"].as_str().unwrap_or_default()),
++            "terminal.keys" => self.note("keys", terminal, &call["params"]["keys"].to_string()),
++            "terminal.attach" => {
++                self.attaching.lock().unwrap().insert(call["id"].to_string(), terminal.to_string());
++                self.note("attach", terminal, "");
++            }
++            _ => return Ok(payload),
++        }
++        self.touch();
++        Ok(payload)
++    }
++
++    /// The core's side, passed on a whole frame at a time; an attach's reply says which channel is which terminal.
++    fn back(&self, from: &mut impl BufRead, said_hello: mpsc::Sender<()>) -> &'static str {
++        let mut line = Vec::new();
++        if !matches!(from.read_until(b'\n', &mut line), Ok(1..)) {
++            return "ended: core closed";
++        }
++        self.send(&line);
++        let reply: Value = serde_json::from_slice(&line).unwrap_or_default();
++        if reply["result"]["framed"] != true {
++            return "ended: hello refused";
++        }
++        let _ = said_hello.send(());
++        while let Some((channel, kind, payload)) = frame(from) {
++            if (channel, kind) == (0, wire::DATA)
++                && let Ok(reply) = serde_json::from_slice::<Value>(&payload)
++                && let Some(terminal) = self.attaching.lock().unwrap().remove(&reply["id"].to_string())
++                && let Some(channel) = reply["result"]["channel"].as_u64()
++            {
++                self.channels.lock().unwrap().insert(channel as u32, terminal);
++            }
++            self.send(&wire::encode(channel, kind, &payload));
++        }
++        "ended: core closed"
++    }
++
++    fn send(&self, bytes: &[u8]) {
++        let _ = self.out.lock().unwrap().write_all(bytes);
++    }
++
++    fn touch(&self) {
++        *self.last.lock().unwrap() = Instant::now();
++    }
++
++    /// One line in `terminals-only.log` (the owner's only): when, who, what, which terminal, and the text.
++    fn note(&self, what: &str, terminal: &str, text: &str) {
++        let text: String = text.chars().take(2000).collect();
++        let line = format!("{} {} {what} {terminal} {text:?}\n", crate::runtime::now_ms(), self.who);
++        let mut open = std::fs::OpenOptions::new();
++        open.create(true).append(true);
++        #[cfg(unix)]
++        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
++        if let Err(e) = open.open(&self.log).and_then(|mut f| f.write_all(line.as_bytes())) {
++            let _ = writeln!(std::io::stderr(), "hc connect: cannot log {what}: {e}");
++        }
++    }
++}
++
++fn refusal(call: &Value, why: &str) -> Value {
++    let e = RpcError::new(
++        "denied",
++        format!("this line carries terminals only: {why}"),
++        "hc connect --terminals-only lets ls, events, attach, read, send and keys through",
++    );
++    rpc::response(call["id"].clone(), Err(e))
++}
++
++/// One frame, or None at the end (or a frame that doesn't read).
++fn frame(from: &mut impl Read) -> Option<(u32, u8, Vec<u8>)> {
++    let mut header = [0u8; wire::HEADER];
++    from.read_exact(&mut header).ok()?;
++    let (channel, kind, len) = wire::decode_header(&header).ok()?;
++    let mut payload = vec![0; len];
++    from.read_exact(&mut payload).ok()?;
++    Some((channel, kind, payload))
++}
++
++/// How long without typing, and in all, before the line ends.
++fn limits() -> (Duration, Duration) {
++    // Tests can't wait minutes; a release build never listens to this.
++    if cfg!(debug_assertions)
++        && let Some((idle, most)) = std::env::var("HC_TEST_TERMINALS_ONLY_MS").ok().and_then(|v| {
++            let (a, b) = v.split_once(',')?;
++            Some((Duration::from_millis(a.parse().ok()?), Duration::from_millis(b.parse().ok()?)))
++        })
++    {
++        return (idle, most);
++    }
++    (IDLE, MOST)
++}
+diff --git a/crates/herdr-core/tests/terminals_only.rs b/crates/herdr-core/tests/terminals_only.rs
+new file mode 100644
+index 0000000..f8deeaf
+--- /dev/null
++++ b/crates/herdr-core/tests/terminals_only.rs
+@@ -0,0 +1,151 @@
++//! `hc connect --terminals-only`: only terminals go through, typing is logged, and the line ends on its own.
++#![cfg(unix)]
++
++mod common;
++
++use common::*;
++use herdr_core::wire;
++use serde_json::{Value, json};
++use std::io::{BufRead, BufReader, Read, Write};
++use std::process::{Child, ChildStdin, ChildStdout, Stdio};
++
++struct Line {
++    child: Child,
++    to: ChildStdin,
++    from: BufReader<ChildStdout>,
++}
++
++impl Line {
++    fn open(s: &Session, limits: Option<&str>) -> Line {
++        let mut cmd = s.cmd();
++        cmd.args(["connect", "--terminals-only", "phone"]).stdin(Stdio::piped()).stdout(Stdio::piped());
++        if let Some(limits) = limits {
++            cmd.env("HC_TEST_TERMINALS_ONLY_MS", limits);
++        }
++        let mut child = cmd.spawn().unwrap();
++        let (to, from) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
++        Line { child, to, from }
++    }
++
++    fn hello(&mut self, params: Value) -> Value {
++        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": params});
++        writeln!(self.to, "{hello}").unwrap();
++        let mut line = String::new();
++        self.from.read_line(&mut line).unwrap();
++        serde_json::from_str(&line).unwrap()
++    }
++
++    fn call(&mut self, id: u64, method: &str, params: Value) -> Value {
++        let call = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
++        self.to.write_all(&wire::encode(0, wire::DATA, call.to_string().as_bytes())).unwrap();
++        loop {
++            let (channel, kind, payload) = frame(&mut self.from);
++            if (channel, kind) == (0, wire::DATA) {
++                let reply: Value = serde_json::from_slice(&payload).unwrap();
++                if reply["id"] == id {
++                    return reply;
++                }
++            }
++        }
++    }
++}
++
++fn frame(r: &mut impl Read) -> (u32, u8, Vec<u8>) {
++    let mut header = [0u8; wire::HEADER];
++    r.read_exact(&mut header).unwrap();
++    let (channel, kind, len) = wire::decode_header(&header).unwrap();
++    let mut payload = vec![0; len];
++    r.read_exact(&mut payload).unwrap();
++    (channel, kind, payload)
++}
++
++/// The log in the core's state folder.
++fn log(s: &Session) -> String {
++    let found = walk(&s.root.join("state")).into_iter().find(|p| p.ends_with("terminals-only.log"));
++    found.map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or_default()
++}
++
++fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
++    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
++    entries.flat_map(|e| if e.path().is_dir() { walk(&e.path()) } else { vec![e.path()] }).collect()
++}
++
++#[test]
++fn only_terminals_go_through_and_typing_is_logged() {
++    let s = Session::new();
++    let t = run(&s, &["sh", "-c", "while read l; do echo got-$l; done"]);
++    let mut line = Line::open(&s, None);
++    // A core's hello brings a name and a peer's powers: dropped here.
++    let hello = line.hello(json!({"framed": true, "core": {"id": "x", "name": "box"}, "as": "box"}));
++    assert_eq!(hello["result"]["framed"], true, "{hello}");
++
++    for (id, method, params) in [
++        (2, "machine.exec", json!({"argv": ["true"]})),
++        (3, "file.read", json!({"path": "/etc/hostname"})),
++        (4, "terminal.run", json!({"argv": ["true"]})),
++        (5, "terminal.put", json!({"terminal": t, "name": "x", "data": ""})),
++        // A method nobody listed, even one added later, is refused too.
++        (6, "terminal.something_new", json!({"terminal": t})),
++    ] {
++        let reply = line.call(id, method, params);
++        assert_eq!(reply["error"]["data"]["kind"], "denied", "{method}: {reply}");
++    }
++    let list = line.call(7, "terminal.list", json!({}));
++    assert!(list["result"].is_object() || list["result"].is_array(), "{list}");
++
++    let sent = line.call(8, "terminal.send", json!({"terminal": t, "text": "hi", "force": true}));
++    assert!(sent.get("error").is_none(), "{sent}");
++    let attach = line.call(9, "terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24}));
++    let channel = attach["result"]["channel"].as_u64().unwrap() as u32;
++    line.to.write_all(&wire::encode(channel, wire::DATA, b"typed\n")).unwrap();
++    wait_until("the terminal got what was typed", || text(&s, &t).contains("got-typed"));
++
++    let log = log(&s);
++    assert!(log.contains(&format!("phone send {t} \"hi\"")), "{log}");
++    assert!(log.contains(&format!("phone typed {t} \"typed\\n\"")), "{log}");
++    assert!(log.contains("phone refused machine.exec"), "{log}");
++    assert!(text(&s, &t).contains("got-hi"));
++    let _ = line.child.kill();
++}
++
++#[test]
++fn the_first_call_must_be_a_framed_hello() {
++    let s = Session::new();
++    let mut line = Line::open(&s, None);
++    let reply = line.hello(json!({}));
++    assert_eq!(reply["error"]["data"]["kind"], "denied", "{reply}");
++    assert!(line.child.wait().unwrap().success());
++}
++
++#[test]
++fn the_line_ends_when_nothing_is_typed() {
++    let s = Session::new();
++    let mut line = Line::open(&s, Some("300,60000"));
++    assert_eq!(line.hello(json!({"framed": true}))["result"]["framed"], true);
++    // Reading keeps nothing alive: only typing does.
++    let started = std::time::Instant::now();
++    line.call(2, "terminal.list", json!({}));
++    assert!(line.child.wait().unwrap().success());
++    assert!(started.elapsed() < std::time::Duration::from_secs(10));
++    assert!(log(&s).contains("phone ended: nothing typed"), "{}", log(&s));
++}
++
++#[test]
++fn the_line_ends_after_its_time_whatever_is_typed() {
++    let s = Session::new();
++    let t = run(&s, &["cat"]);
++    let mut line = Line::open(&s, Some("60000,800"));
++    assert_eq!(line.hello(json!({"framed": true}))["result"]["framed"], true);
++    for i in 0..100 {
++        if line.child.try_wait().unwrap().is_some() {
++            break;
++        }
++        let call = json!({"jsonrpc": "2.0", "id": 10 + i, "method": "terminal.keys", "params": {"terminal": t, "keys": ["a"]}});
++        if line.to.write_all(&wire::encode(0, wire::DATA, call.to_string().as_bytes())).is_err() {
++            break;
++        }
++        std::thread::sleep(std::time::Duration::from_millis(100));
++    }
++    assert!(line.child.wait().unwrap().success());
++    assert!(log(&s).contains("phone ended: time is up"), "{}", log(&s));
++}
+diff --git a/docs/commands.md b/docs/commands.md
+index cbe6d92..674e285 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -105,10 +105,11 @@ Speak the protocol over stdin/stdout (`ssh box hc connect`)
+ Usage: hc connect [OPTIONS]
+ 
+ Options:
+-      --json               JSON output even in a terminal
+-      --session <SESSION>  The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
+-      --as <NAME>          For the forced command of the ssh key another machine's core logs in with (authorized_keys: command="hc connect --as mac"): it is mac here whatever it says, and the core checks that sshd ran this. The session comes from the command ssh was asked to run. Not on Windows yet
+-  -h, --help               Print help
++      --json                  JSON output even in a terminal
++      --session <SESSION>     The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
++      --as <NAME>             For the forced command of the ssh key another machine's core logs in with (authorized_keys: command="hc connect --as mac"): it is mac here whatever it says, and the core checks that sshd ran this. The session comes from the command ssh was asked to run. Not on Windows yet
++      --terminals-only <WHO>  For the forced command of a gate a person's phone comes through: only ls, events, attach, read, send and keys go through (anything else is refused), what is typed goes in terminals-only.log in the state folder (the owner's only) under WHO, and the line ends after 10 minutes without typing or 30 in all
++  -h, --help                  Print help
+ ```
+ 
+ ## hc doc
+diff --git a/docs/security.md b/docs/security.md
+index 563d48f..9b34b55 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -71,6 +71,14 @@ Until a name is pinned, `send` doesn't hold: the machine can reconnect under a n
+ A program in a local terminal can't join as a peer.
+ See [what another machine may do here](machines.md#what-another-machine-may-do-here).
+ 
++A gate that lets a person reach a core from a phone runs `hc connect --terminals-only <who>` as its
++forced command. That line carries terminals only: `ls`, events, `attach` (typing and resizing on its
++channel), `read`, `send` and `keys`; every other call, a new one too, is refused there, and a core's
++hello loses its name and peer powers. What is sent and typed goes in `terminals-only.log` in the state
++folder (owner-only, not masked: the owner is the person who typed it), with `<who>`. The line ends after
++10 minutes without typing or 30 in all, whatever the caller does. Typing into a terminal still does
++whatever its program does with it: into a shell or an agent running as that core's user, it is that user.
++
+ ## State and endpoints
+ 
+ | Item | Default |

@@ -6851,25 +6851,26 @@ test("kit mod 1.122 (#376): a draw Herdr stops past its time (no finally runs) l
 
 test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one's cells, then 沒在頻道的格: the cells under no channel, flat", async (M) => {
   fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
-  H.answer = tabKit(H.answer, (on) => (on ? [{ tab: "t5", agent: "reviewer", live: true }] : [{ tab: "t1", agent: "boss", live: true }, { tab: "t2", agent: "boss", live: true }, { tab: "t3", agent: null, live: true }]));
+  H.answer = tabKit(H.answer, (on) => (on ? [{ tab: "t5", agent: "reviewer", live: true }, { tab: "reviewer-qt-app", agent: "reviewer", live: true }] : [{ tab: "t1", agent: "boss", live: true }, { tab: "t2", agent: "boss", live: true }, { tab: "t3", agent: null, live: true }]));
   H.spaces = [{ id: "s1", name: "mac", active: true, tabs: ["boss", "herdr app", "root 以外"].map((name, i) => ({ id: `tb${i + 1}`, name, named: true, active: i === 1 })).concat([{ id: "tb4", name: "Claude Code" }]) },
-    { id: "s2", name: "主機", machine: "srv", tabs: [{ id: "tb5", name: "reviewer", named: true }] }];
-  H.agents = [["t1", "tb1", "mac", "boss"], ["t2", "tb2", "mac", "x"], ["t3", "tb3", "mac", "x"], ["t4", "tb4", "mac", "02:00 [#qt-app #294] 等的時間到了"], ["srv/t5", "tb5", "主機", "x"]]
+    { id: "s2", name: "主機", machine: "srv", tabs: [{ id: "tb5", name: "reviewer", named: true }, { id: "tb6", name: "reviewer-qt-app", named: true }] }];
+  H.agents = [["t1", "tb1", "mac", "boss"], ["t2", "tb2", "mac", "x"], ["t3", "tb3", "mac", "x"], ["t4", "tb4", "mac", "02:00 [#qt-app #294] 等的時間到了"], ["srv/t5", "tb5", "主機", "x"], ["srv/t6", "tb6", "主機", "x"]]
     .map(([address, tab, space_name, title]) => ({ address, tab, space_name, title, status: "done", focused: address === "t2" }));
   const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: M.machines.tasksOf([{ id: 1, title: "x", state: "doing", channel: "herdr", tabs: ["t2"], agents: [], at: now }]),
-      channels: M.machines.channelsOf([ch("herdr", ["box/t2", "srv/t5", "gone"]), ch("qt-app", ["t4", "srv/t5"]), ch("empty", [])]), office: { boss: "boss", tab: "t1" } },
+      channels: M.machines.channelsOf([ch("herdr", ["box/t2", "srv/t5", "gone"]), ch("qt-app", ["t4", "srv/t5", "srv/t6"]), ch("empty", [])]), office: { boss: "boss", tab: "t1" } },
     { key: "m:srv", machine: "srv", state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: [] }] };
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|fold|loose|role|agent)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
-  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t5",
+  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t5", "in-qt-app-srv/t6",
     "fold-loose", "loose-t1", "loose-t3"],
     "this computer's own machine/tab is its tab; the same cell under two channels; one not here and a channel with nobody: no row; then only the cells under no channel, no 角色 groups");
   const out = render(nav);
   assert.doesNotMatch(out, /02:00|主機|\nmac\n|角色/, "no name: its address, not a line handed to it; not by machine; no 角色 section");
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
   assert.match(out.split("沒在頻道的格\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
+  assert.match(out.split("沒在頻道的格\n")[0], /\nsrv\/t6\nreviewer\n/, "#385: a cell kit opened under a name (kit open --tab reviewer-qt-app): its kit tab by its name, its role");
   // kit mod 1.134: a cell's face is its role's logo (the Agents panel's), not its program's icon; a role with no agent here: the program's
   H.store["kit.agents.data.v1"] = { agents: [{ name: "boss", bot: { animal: "fox", color: "amber" } }] };
   // #426: until its logo is written, its program's icon (boss's Claude), not a turning placeholder
@@ -6884,7 +6885,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   delete H.images;
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
   assert.deepEqual(rows(), ["fold-ch", "fold-loose", "loose-t1", "loose-t3"], "頻道 folded: the loose cells stay"); H.clicks["kit-office-nav-fold-ch"]({}, cx);
-  H.clicks["kit-office-nav-fold-loose"]({}, cx); assert.deepEqual(rows().slice(-2), ["in-qt-app-srv/t5", "fold-loose"], "folded: its title only"); H.clicks["kit-office-nav-fold-loose"]({}, cx);
+  H.clicks["kit-office-nav-fold-loose"]({}, cx); assert.deepEqual(rows().slice(-2), ["in-qt-app-srv/t6", "fold-loose"], "folded: its title only"); H.clicks["kit-office-nav-fold-loose"]({}, cx);
   H.runs = []; render(nav); H.clicks["kit-office-nav-in-qt-app-srv/t5"]({}, cx);
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "srv/t5" }]]);
   H.runs = []; render(nav); H.clicks["kit-office-nav-loose-t3"]({}, cx);

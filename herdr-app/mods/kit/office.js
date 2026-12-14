@@ -398,9 +398,14 @@ function stateLook(t, x, D) {
 const shownTab = () => (spaces() ?? []).find((s) => s.active)?.tabs?.find((tb) => tb.active)?.id ?? null;
 const folded = {};   // the left column's folded sections (this screen only, until the mod loads again)
 
-// which of the Agents panel's agents a cell was opened from (kit open --agent; kit tab list, read below), or null
+// which of the Agents panel's agents a cell was opened from (kit open --agent; kit tab list, read below), or null. Its
+// kit tab is its terminal (the Agents panel opens --tab-env HC_TERMINAL_ID); one opened under a name (kit open --tab
+// reviewer-qt-app, #385) is named that in Herdr: name, a live kit tab of that name there
 const splitAddr = (x) => (x.includes("/") ? x.split("/") : ["", x]);
-const roleOf = (address) => { const [m, tab] = splitAddr(address); return TABS.get(m)?.find((x) => x.tab === tab)?.agent || null; };
+const roleOf = (address, name = null) => {
+  const [m, tab] = splitAddr(address), tabs = TABS.get(m);
+  return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || null;
+};
 // kit tab list on each machine with cells, again when its cells changed, else every 10 minutes -> whether any was read
 const ROLES_READ = new Map();   // machine ("" here) -> { key, at }
 async function readRoles() {
@@ -441,11 +446,12 @@ export class OfficeNav {
     // byRole (#385): under a channel a cell is named by its role (the Agents panel's agent), its tab's name only without one
     const cell = (id, a, tail = null, byRole = false) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
-      const name = (byRole && roleOf(a.address)) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
+      const role = roleOf(a.address, D.names[a.address]);
+      const name = (byRole && role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
-      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === roleOf(a.address)), bot = def && (def.bot ?? pickBot(def.name));
+      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
       const face = div().relative().size(S.icon).flex_none().child(bot && botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));

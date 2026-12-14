@@ -457,6 +457,7 @@ end)
 test("session sources", function()
   local S = T.session
   local sess, proj = HOME .. "/.claude/sessions", HOME .. "/.claude/projects"
+  local spawned = os.time() -- compared with when the child started, not with "now": a busy CI box takes long to get there
   local me, child = vim.fn.getpid(), vim.system({ "sleep", "30" }) -- a process under this nvim, as under a pane
   local nobody = { pid = 999999, foreground = { pid = 999998 } }
   -- 1
@@ -527,7 +528,7 @@ test("session sources", function()
   os.remove(sess .. "/" .. child.pid .. ".abc.key")
   if vim.uv.fs_stat("/proc/self/stat") then
     started = T.started({}, child.pid)
-    check("start from /proc (Linux)", started and math.abs(started - os.time()) <= 5, started)
+    check("start from /proc (Linux)", started and started >= spawned - 2 and started <= os.time() + 1, { started, spawned })
   end
   -- session_log end to end (fake hc): the file itself; a linked folder out of projects and a glob id are refused
   write(FAKE .. "/get-t9.json", vim.json.encode({ pid = 999999, foreground = { pid = 999998, cwd = work } }))

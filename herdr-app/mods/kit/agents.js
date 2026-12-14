@@ -207,6 +207,9 @@ export function undoAnswer(_owner, u, cx) {
 
 // kit mod 1.113: each card's last kit task show ("<row>#<id>" -> what showTask gave), the newest 40, for every copy
 export const CARDS_READ = new Map();
+// what is typed for a role's new name as kit's name: lower case, spaces and _ as - (「herdr-kit Architecture」 is
+// herdr-kit-architecture), no - at either end; anything else left in it is refused (kit mod 1.147)
+export const roleName = (x) => String(x ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
 export class Agents {
   constructor(role) { this.role = role; }
 
@@ -601,13 +604,17 @@ export class Agents {
   // 改名: kit agent <name> rename <new> renames the role and moves every cell bound to it (tab.tsv, memory), so the
   // left column shows the new name on them all (#476); the roles /etc/qt-roles approves by name (kit refuses them too) have none
   renameInput() {
-    if (!this.newRole) { this.newRole = InputState.new({ placeholder: "新名字：小寫英文、數字和 -" }); this.newRole.on("submit", (_e, cx) => this.rename(cx)); }
+    if (!this.newRole) {
+      this.newRole = InputState.new({ placeholder: "新名字：小寫英文、數字和 -" });
+      this.newRole.on("submit", (_e, cx) => this.rename(cx));
+      this.newRole.on("change", (_e, cx) => cx.notify());   // the 會叫 line under it follows the typing
+    }
     return this.newRole;
   }
   rename(cx) {
-    const from = this.renaming, to = this.renameInput().value().trim();
+    const from = this.renaming, to = roleName(this.renameInput().value());
     if (!from || !to || to === from) return;
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(to)) { setShared(AGENTS_MSG, { ok: false, label: "改名", text: "名字只能用小寫英文、數字和 -", at: Date.now() }); cx.notify(); return; }
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(to)) { setShared(AGENTS_MSG, { ok: false, label: "改名", text: "名字只能用英文、數字和 -", at: Date.now() }); cx.notify(); return; }
     kitAction(this, cx, { label: "改名", args: ["agent", from, "rename", to], msg: AGENTS_MSG, ttl: SHORT, after: (cx) => {
       if (shared(AGENTS_MSG)?.ok) { this.renaming = null; this.renameInput().set_value(""); this.open = to; localSet("kit.agents.open", to); ROLES_READ.clear(); }
       this.changed(cx);
@@ -669,6 +676,9 @@ export class Agents {
     if (this.renaming === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.accent)
       .child(div().font_semibold().child(`把角色 ${a.name} 改名`))
       .child(Input.new(this.renameInput()).h(30).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(z - 1).text_color(t.foreground))
+      .child(((typed, to) => (!to ? null : !/^[a-z0-9][a-z0-9-]*$/.test(to)
+        ? div().text_size(z - 1.5).text_color(t.ansi1).child("名字只能用英文、數字和 -（空格會變成 -）")
+        : typed.trim() === to ? null : div().text_size(z - 1.5).text_color(t.foreground).child(`會叫：${to}`)))(this.renameInput().value(), roleName(this.renameInput().value())))
       .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-rename-${a.name}`,
         `角色檔和記憶跟著搬，左邊所有用這個角色的格都改顯示新名字（別台同步後跟上）。按倉庫的「${sendWord()}」送出。`)))
       .child(h_flex().gap(6)

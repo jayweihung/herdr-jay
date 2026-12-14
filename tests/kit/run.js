@@ -3305,6 +3305,13 @@ test("agents: 改名 in the detail opens its box there (kit mod 1.145: 1.142 dre
   render(v); H.clicks["rename"]({}, cx);
   assert.match(render(v), /把角色 mac-main 改名/);
   assert.ok(H.clicks["rename-yes"], "its 改名 button is there");
+  // kit mod 1.147: typed with a space and capitals, it is said as kit's name and sent so
+  v.part.renameInput().set_value("中文名");
+  assert.match(render(v), /名字只能用英文、數字和 -/);
+  v.part.renameInput().set_value("Herdr-kit  Architecture");
+  assert.match(render(v), /會叫：herdr-kit-architecture/);
+  H.clicks["rename-yes"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("agent").map((c) => c.argv.slice(-4)), [["agent", "mac-main", "rename", "herdr-kit-architecture"]]);
 });
 test("agents: 換 logo — an animal / color click writes bot: into the agent's file (as it was read) and shows it at once; 照名字 takes it out", async (M) => {
   fresh();

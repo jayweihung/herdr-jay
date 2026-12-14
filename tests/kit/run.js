@@ -6859,15 +6859,16 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: M.machines.tasksOf([{ id: 1, title: "x", state: "doing", channel: "herdr", tabs: ["t2"], agents: [], at: now }]),
-      channels: M.machines.channelsOf([ch("herdr", ["box/t2", "srv/t5", "gone"]), ch("qt-app", ["t4", "srv/t5", "srv/t6"]), ch("empty", [])]), office: { boss: "boss", tab: "t1" } },
+      channels: M.machines.channelsOf([ch("herdr", ["box/t2", "srv/t5", "gone", "srv/root-herdr"]), ch("qt-app", ["t4", "srv/t5", "srv/t6"]), ch("empty", [])]), office: { boss: "boss", tab: "t1" } },
     { key: "m:srv", machine: "srv", state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: [] }] };
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|fold|loose|role|agent)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
-  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t5", "in-qt-app-srv/t6",
+  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "in-herdr-srv/root-herdr", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t5", "in-qt-app-srv/t6",
     "fold-loose", "loose-t1", "loose-t3"],
     "this computer's own machine/tab is its tab; the same cell under two channels; one not here and a channel with nobody: no row; then only the cells under no channel, no 角色 groups");
   const out = render(nav);
   assert.doesNotMatch(out, /02:00|主機|\nmac\n|角色/, "no name: its address, not a line handed to it; not by machine; no 角色 section");
+  assert.match(out, /\nsrv\/root-herdr · root 的 core\nserver-root\n/, "#385: a root cell on root's own core (Herdr here never lists it): still a row, its role and where it is");
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
   assert.match(out.split("沒在頻道的格\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
   assert.match(out.split("沒在頻道的格\n")[0], /\nsrv\/t6\nreviewer\n/, "#385: a cell kit opened under a name (kit open --tab reviewer-qt-app): its kit tab by its name, its role");

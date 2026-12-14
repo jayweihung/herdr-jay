@@ -473,6 +473,10 @@ export class OfficeNav {
       root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
       for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
+      // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it, still shown, grey, not opened from here
+      // shortcut: told apart by the root- name kit's root cells get; when kit's channel list says which core a member is on, use that
+      for (const x of [...chanMembers(D, ch).keys()].filter((y) => /^agent:[^/:]+\/root-[a-z0-9-]+$/.test(y)).map((y) => y.slice(6)))
+        root.child(under(row(`kit-office-nav-in-${ch}-${x}`, "server-root", avatar(t, S.icon, { name: "server-root" }), false, () => {}, 0, false, tailOf(`${x} · root 的 core`))));
     }
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));

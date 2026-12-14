@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.140（2026-12-14）
+- 辦公室左欄：開在 root 自己 core 的 root 格（home/root-qt-app、home/root-herdr）也列在頻道底下，灰色、標「root 的 core」（#385）。
+
 ## 1.139（2026-12-14）
 - 辦公室左欄：用名字開的格（`kit open --tab reviewer-qt-app`，例如 qt-app 的審查格）也照它的角色顯示（reviewer 的頭像和名字），跟 Agents 面板開的一樣（#385）。
 

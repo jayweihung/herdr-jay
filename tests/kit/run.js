@@ -459,7 +459,9 @@ function fakeTerm(tool, probe = "ok\n") {
     if (cmd === "send" || cmd === "keys") t.sent.push([cmd, ...rest]);
     return { code: 0, stdout: "", stderr: "" };
   };
-  H.answer = (argv) => (argv[0] === "sh" && argv[1] === "-c" && String(argv[2]).startsWith("echo ok") ? { code: 0, stdout: t.probe, stderr: "" } : { code: 0, stdout: "", stderr: "" });
+  // kit tab list: no kit tabs (a cell kit open didn't start); relaunch asks it for every cell (kit mod 1.143)
+  H.answer = (argv) => (argv[0] === "sh" && argv[1] === "-c" && String(argv[2]).startsWith("echo ok") ? { code: 0, stdout: t.probe, stderr: "" }
+    : argv.slice(-3).join(" ") === "tab list --json" ? { code: 0, stdout: '{"tabs":[]}\n', stderr: "" } : { code: 0, stdout: "", stderr: "" });
   return t;
 }
 // relaunch.js's tick starts its work without handing it to cx: let it all finish

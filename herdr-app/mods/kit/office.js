@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_MSG, tabList, TABS, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { AGENTS_DATA, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
 import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
@@ -409,7 +409,6 @@ const roleOf = (address, name = null) => {
   return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || null;
 };
 // kit tab list on each machine with cells, again when its cells changed, else every 10 minutes -> whether any was read
-const ROLES_READ = new Map();   // machine ("" here) -> { key, at }
 async function readRoles() {
   const by = new Map();
   for (const a of agents() ?? []) { const [m, tab] = splitAddr(a.address); by.set(m, [...(by.get(m) ?? []), tab]); }

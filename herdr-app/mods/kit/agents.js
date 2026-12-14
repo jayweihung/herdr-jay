@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -538,7 +538,15 @@ export class Agents {
           .child(div().text_size(z - 2).text_color(t.dim).child(counts)))
         .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))
         .child(div().flex_none().text_color(t.dim).child("›")), a, tool, live));
-      if (this.placing === a.name) body.child(this.spacePicker(t, z, a));
+      if (this.renaming === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.accent)
+      .child(div().font_semibold().child(`把角色 ${a.name} 改名`))
+      .child(Input.new(this.renameInput()).h(30).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(z - 1).text_color(t.foreground))
+      .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-rename-${a.name}`,
+        `角色檔和記憶跟著搬，左邊所有用這個角色的格都改顯示新名字（別台同步後跟上）。按倉庫的「${sendWord()}」送出。`)))
+      .child(h_flex().gap(6)
+        .child(btn(t, z, "rename-yes", "改名", { small: true, kind: "primary", off: busy, on: (cx) => this.rename(cx) }))
+        .child(btn(t, z, "rename-no", "取消", { small: true, on: (cx) => { this.renaming = null; cx.notify(); } }))));
+    if (this.placing === a.name) body.child(this.spacePicker(t, z, a));
     }
     return body;
   }
@@ -598,6 +606,22 @@ export class Agents {
     } });
   }
 
+  // 改名: kit agent <name> rename <new> renames the role and moves every cell bound to it (tab.tsv, memory), so the
+  // left column shows the new name on them all (#476)
+  renameInput() {
+    if (!this.newRole) { this.newRole = InputState.new({ placeholder: "新名字：小寫英文、數字和 -" }); this.newRole.on("submit", (_e, cx) => this.rename(cx)); }
+    return this.newRole;
+  }
+  rename(cx) {
+    const from = this.renaming, to = this.renameInput().value().trim();
+    if (!from || !to || to === from) return;
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(to)) { setShared(AGENTS_MSG, { ok: false, label: "改名", text: "名字只能用小寫英文、數字和 -", at: Date.now() }); cx.notify(); return; }
+    kitAction(this, cx, { label: "改名", args: ["agent", from, "rename", to], msg: AGENTS_MSG, ttl: SHORT, after: (cx) => {
+      if (shared(AGENTS_MSG)?.ok) { this.renaming = null; this.renameInput().set_value(""); this.open = to; localSet("kit.agents.open", to); ROLES_READ.clear(); }
+      this.changed(cx);
+    } });
+  }
+
   // the tool chosen for opening (one this computer's kit writes for), the same for 開啟 and a space
   curTool() { const tools = this.data?.tools ?? ["claude"]; return tools.includes(this.tool) ? this.tool : "claude"; }
   toggleSpaces(name, cx) { this.placing = this.placing === name ? null : name; cx.notify(); }
@@ -644,6 +668,7 @@ export class Agents {
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.tool = tool; localSet("kit.agents.tool", tool); cx.notify(); })
         .child(TOOL_NAMES[tool] ?? tool)) : [])
       .child(div().flex_1())
+      .when(apiAtLeast(null, 70) && a.name !== "server-root", (el) => el.child(btn(t, z, "rename", "改名", { small: true, off: busy, on: (cx) => { this.renaming = this.renaming === a.name ? null : a.name; if (this.renaming) { this.renameInput().set_value(a.name); this.renameInput().focus(); } cx.notify(); } })))
       .when(apiAtLeast(null, 26), (el) => el.child(btn(t, z, "delete", "刪除", { small: true, off: busy, on: (cx) => { this.deleting = this.deleting === a.name ? null : a.name; cx.notify(); } })))
       .child(btn(t, z, "edit", "編輯檔案", { small: true, on: (cx) => cx.spawn(async (cx) => { await this.editFile(a, cx); cx.notify(); }) }))
       .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))

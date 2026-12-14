@@ -784,6 +784,8 @@ export function kitJson(r, what) {
 // a tab's id is its Herdr terminal's on that machine) -> { tabs, via } (via: runKit's, "cmd" for kit.cmd), null when it
 // can't be read. The last answer per machine stays in TABS (the Agents cards' drag reads it: no kit call per render).
 export const TABS = new Map();   // machine ("" this computer) -> tabs
+// when the left column last read each machine's tabs (office.js readRoles); cleared when a role is renamed (#476)
+export const ROLES_READ = new Map();   // machine ("" here) -> { key, at }
 export async function tabList(machine = null) {
   const r = await kit(["tab", "list", "--json"], 30000, machine), { data } = kitJson(r, "kit tab list --json");
   if (!data) return null;

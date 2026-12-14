@@ -307,6 +307,8 @@ const STEPS = {
     const s = await screen(addr);
     if (backgroundMenu(s)) return kept(addr, e);
     if (feedbackMenu(s)) return stopped(addr, e);
+    // it got a message between the check and /exit and asks (a permission, trust): an Enter here is jay's Yes (t10v, #492)
+    if (questionOn(s) != null) return failed(addr, e, "打了 /exit 後停在權限、信任或問題提示上：要你選，沒有按 Enter", byHand(e), "question");
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {

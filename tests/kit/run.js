@@ -720,6 +720,11 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3, t.sent[0], t.sent.length, /背景工作/.test(t.sent[1]?.[1] ?? ""), H.notes.at(-1).title], [undefined, ["keys", "esc"], 2, true, "沒有重開接回"], "Esc, told, dropped; never Enter");
   assert.equal(M.context.backgroundMenu("❯ "), false);
+  // a permission prompt up after /exit (it got a message meanwhile): never Entered, left to you (t10v, #492)
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: M.common.BUILD } };
+  t.screen = "⏺ Bash(rm -rf build)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend"; t.sent = [];
+  skew += 1501; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3?.state, H.store[RL].t3?.stop, t.sent.some((x) => x[0] === "keys")], ["failed", "question", false], "a permission prompt: no Enter, 等你選");
   t.screen = "Claude drafted a feedback report\n  ❯ Not now\n    Send feedback, report only\n    Send feedback with transcript\n  ↑/↓ to move · d to discard · Enter to confirm";   // (the next case reads it)
   // Herdr restarted mid-relaunch: on the feedback menu 等你選 (#94); elsewhere 接不回 as before
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: "old" } };

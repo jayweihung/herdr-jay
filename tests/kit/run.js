@@ -818,6 +818,22 @@ test("kit api 1.49 (relaunch.js): the agents kit status lists in relaunch are qu
   await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "MCP" }], null);
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.what], ["queued", "MCP"], "done a while ago and listed again: a newer change");
 });
+test("kit status relaunch rows by kit's patrol (\"by\": \"patrol\", #492): never queued here nor offered, one queued before kit listed it handed over; rows without by as before", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH; fakeTerm("claude", `ok\nsession {"sessionId":"${SID}"}\ntranscript\n`);
+  H.agents = [{ address: "t3", app: "claude-code", status: "idle", tab_name: "review" }, { address: "t4", app: "claude-code", status: "idle", tab_name: "web" }];
+  H.terminals = [{ address: "t3", cwd: "/p" }, { address: "t4", cwd: "/p" }];
+  H.store[RL] = { t4: { state: "queued", at: Date.now(), tool: "claude", name: "t4", what: "MCP" } };   // queued here before kit listed it
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則" }, { address: "t4", what: "規則", by: "patrol", since: 1, last: null }], null);
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t4 ?? null], ["queued", null], "no by: queued as before; by patrol: left to kit");
+  H.store[RL] = {};
+  assert.deepEqual(await M.relaunch.offerRelaunch([{ address: "t4", tool: "claude", name: "t4", what: "MCP" }]), { t4: "patrol" });
+  assert.deepEqual([H.overlays.length, H.store[RL].t4 ?? null], [0, null], "no ask, nothing queued");
+  assert.equal(M.context.reloadLine([{ name: "t4", tool: "claude", done: null, relaunch: "patrol" }]), "t4（Claude Code）由 kit 巡邏在它停下來時重開接回");
+  assert.deepEqual(M.machines.relaunchOf([{ address: "t4", what: "規則", by: "patrol" }]), [{ address: "t4", tool: null, what: "規則", by: "patrol" }]);
+  await M.relaunch.relaunchFromKit([], null);   // kit no longer lists it: the mod's again
+  assert.notEqual((await M.relaunch.offerRelaunch([{ address: "t4", tool: "claude", name: "t4", what: "MCP" }])).t4, "patrol");
+});
 test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the printed line, Esc on its update menu", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("codex");
@@ -2552,7 +2568,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [],
       relaunch: M.machines.relaunchOf([{ address: "t7", tool: "claude", what: "MCP、規則" }]) },
-    { key: "m:srv", machine: "srv", state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], relaunch: M.machines.relaunchOf([{ address: "t2", tool: "codex", what: null }]) }] };
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], relaunch: M.machines.relaunchOf([{ address: "t2", tool: "codex", what: null }, { address: "t9", what: "規則", by: "patrol", since: 1, last: null }]) }] };
   H.layout = { id: "root", children: [NAV_BLOCK] };
   H.store["kit.office.view"] = { home: { v: "home" } };
   const w = view(M, { role: "office", page: "tasks" }); await settle();   // kit mod 1.119: 主管早報 is on 任務, opened from its line
@@ -2562,7 +2578,8 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   assert.match(out, /開工先講分工\n昨天 3 個任務問了分工，2 個有人回\n/, "kit api 1.51: yesterday's 分工 meetings");
   // 停下來就重開 is on 等你 (#171; kit mod 1.119: 找我的 is 等你)
   H.store["kit.office.page"] = null; const wm = view(M, { role: "office", page: "home" }); await settle(); const om = render(wm);
-  assert.match(om, /停下來就重開\n2\n等它做完這一輪，kit 自動重開、接回同一段對話\n/);
+  assert.match(om, /srv\/t9\n重開後讀到新的規則\n巡邏會重開/, "#492: kit's patrol restarts it");
+  assert.match(om, /停下來就重開\n3\n等它做完這一輪，kit 自動重開、接回同一段對話\n/);
   assert.match(om, /t7\n重開後讀到新的MCP、規則\nclaude\n/); assert.match(om, /srv\/t2\n重開後讀到新的設定\ncodex/, "another machine's, addressed from here");
   H.clicks["kit-office-relaunch-srv/t2"]({}, cx); await wm.close(cx);
   assert.ok(H.calls.some((c) => c.action === "pane.focus" && c.args?.terminal === "srv/t2") || H.runs?.some?.((r) => r[0] === "pane.focus" && r[1]?.terminal === "srv/t2"), "goes to that cell");

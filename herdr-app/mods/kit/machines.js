@@ -104,7 +104,7 @@ export const compactChipText = (e, now = Date.now()) => (!e ? "" : e.state === "
 // kit api 1.49 (office.conf relaunch=auto): the agents kit restarts once they stop, to read what changed: [{ address, tool, what }]
 export function relaunchOf(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 100).filter((x) => x && typeof x === "object" && str(x.address, 128)).map((x) => ({ address: x.address, tool: str(x.tool, 64), what: str(x.what, 200) }));
+  return list.slice(0, 100).filter((x) => x && typeof x === "object" && str(x.address, 128)).map((x) => ({ address: x.address, tool: str(x.tool, 64), what: str(x.what, 200), ...(x.by === "patrol" ? { by: "patrol" } : {}) }));
 }
 // kit status's channels (kit api 1.38, as kit channel list --json): [{ name, repos, agents }]; older or bad: null
 export function channelsOf(list) {
@@ -682,7 +682,7 @@ export async function askKit(machine) {
     ? stuckOf(kitJson(await (ahead?.[0] ?? patrol()), "kit office patrol").data?.stuck) : null;
   const mine = s && !machine && apiCmp(apiOf(s.api), [1, 60]) >= 0 ? await (ahead?.[1] ?? mineNow()) : null;
   if (s) noteHold(machine, j.data.hold);   // (offerRelaunch: none inside office.conf hold=)
-  if (s && j.data.relaunch) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto)
+  if (s) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto); none listed: no patrol rows either
   if (s) return { state: "ok", ...s, stuck, mine, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
   // an older kit, without kit status: its version and api only
   const [a, v] = await Promise.all([kit(["api"], OLD_TTL, machine), kit(["--version"], OLD_TTL, machine)]);

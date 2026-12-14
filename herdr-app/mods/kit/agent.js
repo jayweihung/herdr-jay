@@ -169,7 +169,7 @@ export class AgentPopup {
     if (rl.length) {
       const what = [...new Set(rl.map((i) => KIND_NAME[i.kind] ?? i.kind))].join("、");
       const how = prev.relaunch ?? (await offerRelaunch([{ address: a.address, tool, name: agentName(a), what }]))[a.address];
-      parts.push(how === "asked" ? "要重開接回（在跳出的視窗選）" : how === "queued" ? "停下來時自動重開接回" : `要自己重開（${how}）`);
+      parts.push(how === "asked" ? "要重開接回（在跳出的視窗選）" : how === "queued" ? "停下來時自動重開接回" : how === "patrol" ? "由 kit 巡邏在它停下來時重開接回" : `要自己重開（${how}）`);
     }
     if (of("new").length) parts.push(`${of("new").length} 項要開新對話才會讀到`);
     if (of("sync").length) parts.push(`${of("sync").length} 項同步後還是舊的（同步沒帶來：可能被擋著或還沒核准）`);

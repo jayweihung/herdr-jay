@@ -1336,7 +1336,7 @@ export class Office extends Agents {
   relaunchBox(t, S, D, box) {
     if (!D.relaunch?.length) return;
     box.child(this.section(t, S, "停下來就重開", D.relaunch.length, "等它做完這一輪，kit 自動重開、接回同一段對話"));
-    for (const x of D.relaunch) box.child(listRow(t, S, `kit-office-relaunch-${x.addr}`, { mark: dotEl(t.muted), click: () => focusCell(x.addr), right: x.tool ?? "",
+    for (const x of D.relaunch) box.child(listRow(t, S, `kit-office-relaunch-${x.addr}`, { mark: dotEl(t.muted), click: () => focusCell(x.addr), right: x.by === "patrol" ? "巡邏會重開" : x.tool ?? "",
       name: h_flex().flex_1().min_w(0).gap(10).items_center().child(div().flex_none().text_size(S.name).font_medium().child(D.names[x.addr] ?? x.addr))
         .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(x.what ? `重開後讀到新的${x.what}` : "重開後讀到新的設定")) }));
   }

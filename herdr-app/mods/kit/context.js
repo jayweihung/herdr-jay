@@ -223,7 +223,8 @@ export function reloadLine(rows) {
   const rl = (d) => rows.filter((r) => r.relaunch === d).map((r) => `${r.name}（${TOOL_NAME[r.tool] ?? r.tool}）`).join("、");
   if (rl("queued")) parts.push(`${rl("queued")}停下來時自動重開接回`);
   if (rl("asked")) parts.push(`${rl("asked")}要重開才讀得到：在跳出的視窗選要不要自動重開接回`);
-  for (const r of rows.filter((x) => x.relaunch && !["queued", "asked"].includes(x.relaunch))) parts.push(`${r.name} 要自己重開（${r.relaunch}）`);
+  if (rl("patrol")) parts.push(`${rl("patrol")}由 kit 巡邏在它停下來時重開接回`);
+  for (const r of rows.filter((x) => x.relaunch && !["queued", "asked", "patrol"].includes(x.relaunch))) parts.push(`${r.name} 要自己重開（${r.relaunch}）`);
   return parts.join("；");
 }
 

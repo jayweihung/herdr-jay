@@ -86,7 +86,7 @@ export const LOCKS = new Map();
 // kit mod 1.131 (#273): kept here between rounds, so a round reads the silent look's time and the supervisor's queue only
 // when there may be something (a test starts each one fresh: forgetKept)
 const KEPT = { silentAt: null, bossEmpty: false };
-export function forgetKept() { KEPT.silentAt = null; KEPT.bossEmpty = false; }
+export function forgetKept() { KEPT.silentAt = null; KEPT.bossEmpty = false; patrolled.clear(); }
 // kit mod 1.130 (#273): read once per tick (held), not once per entry and twice per put (5 reads a second over a round)
 const entries = () => once(`s:${RELAUNCH}`, () => shared(RELAUNCH)) ?? {};
 const all = () => { const a = { ...entries() }; for (const [k, l] of LOCKS) if (a[k]) a[k] = { ...a[k], lock: l }; return a; };
@@ -116,9 +116,14 @@ function queue(x) {
 // machine (null: this computer) -> its hold while inside it. kit lists no relaunch then; a change here offers none either (t1h)
 const holds = new Map();
 export const noteHold = (machine, hold) => holds.set(machine ?? null, typeof hold === "string" && hold ? hold.slice(0, 40) : null);
+// kit status's relaunch rows with "by": "patrol" (kit's patrol closes and resumes those itself): machine (null: this
+// computer) -> their addresses, as relaunchFromKit last read them. Never queued here too: two closing one cell
+const patrolled = new Map();
+const byPatrol = (addr) => [...patrolled.values()].some((s) => s.has(addr));
 export async function offerRelaunch(list) {
   const out = {}, go = [];
   for (const x of list) {
+    if (byPatrol(x.address)) { out[x.address] = "patrol"; continue; }
     const h = holds.get(machineOf(x.address));
     if (h) { out[x.address] = `那台在 hold=${h} 的時段裡（例如盤中），先不重開`; continue; }
     const f = await relaunchFacts(x.address, x.tool);
@@ -138,9 +143,15 @@ export async function offerRelaunch(list) {
 // started) queued here as 以後都直接做 does. Not again after a try that failed (never a second try by itself), nor while one
 // is under way; a done one listed again (2 minutes on: an older read) is a newer change. machine: their computer (null here)
 export async function relaunchFromKit(rows, machine) {
-  for (const r of Array.isArray(rows) ? rows : []) {
-    if (!r?.address || !r.tool) continue;
-    const address = machine && !String(r.address).includes("/") ? `${machine}/${r.address}` : String(r.address);
+  const list = Array.isArray(rows) ? rows : [];
+  const at = (r) => (machine && !String(r.address).includes("/") ? `${machine}/${r.address}` : String(r.address));
+  const mine = new Set(list.filter((r) => r?.address && r.by === "patrol").map(at));
+  patrolled.set(machine ?? null, mine);
+  // queued here before kit listed it (a change made here, offerRelaunch ran first): kit's patrol does it, not both
+  for (const a of mine) if (all()[a]?.state === "queued") put(a, null);
+  for (const r of list) {
+    if (!r?.address || !r.tool || r.by === "patrol") continue;
+    const address = at(r);
     const e = all()[address];
     if (e && !(e.state === "done" && Date.now() - e.at > 120000) && e.state !== "queued") continue;
     if (!(await relaunchFacts(address, r.tool)).why) {

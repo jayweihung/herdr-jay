@@ -16,7 +16,7 @@ import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
-import { pickBot, botIcon, botStatus } from "./bots.js";
+import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
@@ -411,9 +411,32 @@ const roleOf = (address, name = null) => {
 // kit tab list on each machine with cells, again when its cells changed, else every 10 minutes -> whether any was read
 async function readRoles() {
   const by = new Map();
-  for (const a of agents() ?? []) { const [m, tab] = splitAddr(a.address); by.set(m, [...(by.get(m) ?? []), tab]); }
+  // every terminal Herdr knows, not only those with a pane: a machine whose cells all run without one is read too (#481)
+  for (const a of [...(agents() ?? []), ...(terminals() ?? [])]) { const [m, tab] = splitAddr(a.address); by.set(m, [...new Set([...(by.get(m) ?? []), tab])]); }
   const due = [...by].filter(([m, tabs]) => { const r = ROLES_READ.get(m), key = tabs.sort().join(); if (r?.key === key && Date.now() - r.at < 600000) return false; ROLES_READ.set(m, { key, at: Date.now() }); return true; });
   return (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean);
+}
+
+// #481: a role cell kit opened (kit tab list: agent, live) that runs with no pane in this window (started in the
+// background, hc run --bg; its tab closed on another computer) is not in the left column at all, so its channel lost it
+// and nobody knew who home/t21 was. It gets a tab of its own in its machine's space (Herdr's terminal.keep), its role's
+// logo, and a notice. Once per terminal on this computer (KEPT): one you park again (terminal.park) stays parked.
+const KEPT = "kit.keptRoleCells";
+export async function keepRoleCells() {
+  const shown = new Set((agents() ?? []).map((a) => a.address)), alive = new Set((terminals() ?? []).map((x) => x.address));
+  let kept; try { kept = new Set(JSON.parse(localGet(KEPT) ?? "[]")); } catch { kept = new Set(); }
+  const got = [];
+  for (const [m, tabs] of TABS) for (const x of tabs ?? []) {
+    const addr = m ? `${m}/${x.tab}` : x.tab;
+    if (!x.agent || !x.live || shown.has(addr) || !alive.has(addr) || kept.has(addr)) continue;
+    kept.add(addr); localSet(KEPT, JSON.stringify([...kept].slice(-200)));   // before the awaits: another copy's tick skips it
+    try { run("terminal.keep", { terminal: addr }); } catch { continue; }
+    const def = (shared(AGENTS_DATA)?.agents ?? []).find((y) => y?.name === x.agent), icon = await botFile(def?.bot ?? pickBot(x.agent));
+    if (icon) try { run("terminal.icon", { terminal: addr, icon }); } catch { /* an older Herdr: the program's icon */ }
+    got.push(`${x.agent}（${addr}）`);
+  }
+  if (got.length) notify({ title: "背景的角色格放進視窗了", body: `${got.join("、")} 在背景跑、左欄看不到，已開成那台 space 的分頁`, level: "info", timeout: 6000 });
+  return got;
 }
 
 // the left column, as a chat app's: the office's name, 等你 and 任務, then 頻道 with each one's cells under it (kit mod
@@ -421,7 +444,7 @@ async function readRoles() {
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
 export class OfficeNav {
   init(_p, cx) { this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx)); }
-  roles(cx) { cx.spawn(async (cx) => { if (await readRoles()) cx.notify(); }); }
+  roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
   render() {
     const t = theme(), S = sizes(), D = officeData(), page = shownPage();
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);

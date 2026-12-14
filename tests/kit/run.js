@@ -7045,6 +7045,21 @@ test("kit mod 1.132 (#273 行動 10): kit's own keys kept for every copy, one fr
   await a.close?.(cx); await b.close?.(cx);
 });
 
+test("kit mod 1.144 (#481): a role cell kit opened that runs with no pane gets a tab of its own (terminal.keep) and a notice, once; one with a pane, a shell, a gone one: left alone", async (M) => {
+  fresh(); localStorage.removeItem("kit.keptRoleCells");
+  H.agents = [{ address: "home/t1d", status: "idle" }];
+  H.terminals = [{ address: "home/t1d" }, { address: "home/t21" }, { address: "home/t30" }];
+  M.common.TABS.set("home", [{ tab: "t1d", agent: "qt-backend", live: true }, { tab: "t21", agent: "orderline", live: true },
+    { tab: "t30", agent: "", live: true }, { tab: "t40", agent: "boss", live: true }]);
+  assert.deepEqual(await M.office.keepRoleCells(), ["orderline（home/t21）"]);
+  assert.deepEqual(H.runs.filter(([n]) => n === "terminal.keep"), [["terminal.keep", { terminal: "home/t21" }]]);
+  assert.match(H.notes.at(-1).body, /orderline（home\/t21）/);
+  H.runs = [];
+  assert.deepEqual(await M.office.keepRoleCells(), [], "parked again by you: stays parked");
+  assert.deepEqual(H.runs, []);
+  M.common.TABS.delete("home"); localStorage.removeItem("kit.keptRoleCells");
+});
+
 // ---------- run ----------
 const M = await loadMod();
 globalThis.__kitMod = M;

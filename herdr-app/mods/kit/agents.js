@@ -673,12 +673,13 @@ export class Agents {
       .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))
       .child(btn(t, z, "run", "開啟", { small: true, kind: "primary", on: (cx) => this.openAgent(a.name, cx) })));
     // 改名's box under the detail's buttons, where 改名 is (kit mod 1.145: 1.142 drew it in the list, so a click showed nothing)
+    const renameHint = this.renaming !== a.name ? null : ((typed, to) => (!to ? null : !/^[a-z0-9][a-z0-9-]*$/.test(to)
+      ? div().text_size(z - 1.5).text_color(t.ansi1).child("名字只能用英文、數字和 -（空格會變成 -）")
+      : typed.trim() === to ? null : div().text_size(z - 1.5).text_color(t.foreground).child(`會叫：${to}`)))(this.renameInput().value(), roleName(this.renameInput().value()));
     if (this.renaming === a.name) body.child(v_flex().gap(8).p(10).rounded(8).bg(t.raised).border_1().border_color(t.accent)
       .child(div().font_semibold().child(`把角色 ${a.name} 改名`))
       .child(Input.new(this.renameInput()).h(30).px(8).rounded(6).border_1().border_color(t.accent).bg(t.background).text_size(z - 1).text_color(t.foreground))
-      .child(((typed, to) => (!to ? null : !/^[a-z0-9][a-z0-9-]*$/.test(to)
-        ? div().text_size(z - 1.5).text_color(t.ansi1).child("名字只能用英文、數字和 -（空格會變成 -）")
-        : typed.trim() === to ? null : div().text_size(z - 1.5).text_color(t.foreground).child(`會叫：${to}`)))(this.renameInput().value(), roleName(this.renameInput().value())))
+      .when(Boolean(renameHint), (el) => el.child(renameHint))   // child(null) throws: nothing typed, or typed as kit's name (kit mod 1.149)
       .child(div().text_size(z - 1.5).text_color(t.muted).child(textBlock(`kit-agents-rename-${a.name}`,
         `角色檔和記憶跟著搬，左邊所有用這個角色的格都改顯示新名字（別台同步後跟上）。按倉庫的「${sendWord()}」送出。`)))
       .child(h_flex().gap(6)

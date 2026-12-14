@@ -42,7 +42,7 @@ const el = new Proxy(function () {}, {
     return (...args) => {
       if (COLOR_METHODS.test(String(k))) for (const a of args) if (a == null) throw new Error(`${String(k)}(${a}): not a color value`);
       if (String(k) === "when") { if (args[0]) args[1](el); return el; }
-      if (String(k) === "child" && args[0] === undefined) throw new Error("child(value) expects an element or a string");
+      if (String(k) === "child" && args[0] == null) throw new Error("child(value) expects an element or a string");
       if (String(k) === "child" && typeof args[0] === "string") H.strings.push(args[0]);
       if (String(k) === "on_mouse_down" && typeof args[1] !== "function") throw new Error("on_mouse_down(button, handler) expects a handler");
       if (String(k) === "id") { H.lastId = args[0]; H.ids?.push(args[0]); }

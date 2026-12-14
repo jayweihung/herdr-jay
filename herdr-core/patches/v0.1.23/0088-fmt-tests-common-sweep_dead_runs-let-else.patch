@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 01:27:03 +0800
+Subject: [PATCH 88/89] fmt: tests/common sweep_dead_runs let-else
+
+Task: 314
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/common/mod.rs | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/tests/common/mod.rs b/crates/herdr-core/tests/common/mod.rs
+index 603b703..dccdba3 100644
+--- a/crates/herdr-core/tests/common/mod.rs
++++ b/crates/herdr-core/tests/common/mod.rs
+@@ -192,7 +192,11 @@ pub fn sweep_dead_runs() {
+     let me = std::process::id() as i64;
+     for dir in std::fs::read_dir(test_tmp()).into_iter().flatten().flatten() {
+         let name = dir.file_name().to_string_lossy().into_owned();
+-        let Some(pid) = name.strip_prefix("hc-test-").and_then(|r| r.split('-').next()).and_then(|p| p.parse::<i64>().ok()) else { continue };
++        let Some(pid) =
++            name.strip_prefix("hc-test-").and_then(|r| r.split('-').next()).and_then(|p| p.parse::<i64>().ok())
++        else {
++            continue;
++        };
+         if pid == me || pid_alive(pid) || !dir.path().is_dir() {
+             continue;
+         }

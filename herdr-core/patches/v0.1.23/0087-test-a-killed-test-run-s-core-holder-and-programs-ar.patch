@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:26:02 +0800
+Subject: [PATCH 87/89] test: a killed test run's core, holder and programs are
+ ended by the next test binary (no Drop ran for them)
+
+Task: 314
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/common/mod.rs | 21 +++++++++++++++++++++
+ crates/herdr-core/tests/ghosts.rs     | 17 +++++++++++++++++
+ 2 files changed, 38 insertions(+)
+
+diff --git a/crates/herdr-core/tests/common/mod.rs b/crates/herdr-core/tests/common/mod.rs
+index 97d36dc..603b703 100644
+--- a/crates/herdr-core/tests/common/mod.rs
++++ b/crates/herdr-core/tests/common/mod.rs
+@@ -35,6 +35,7 @@ impl Session {
+         static WATCHDOG: std::sync::Once = std::sync::Once::new();
+         // A hung test should fail in seconds, not stall the suite.
+         WATCHDOG.call_once(|| {
++            sweep_dead_runs();
+             std::thread::spawn(|| {
+                 // Allow slower hosts the same budget as CI; keep an override for hang diagnosis.
+                 let limit = std::env::var("HC_TEST_WATCHDOG_S").ok().and_then(|s| s.parse().ok()).unwrap_or(120);
+@@ -183,6 +184,26 @@ impl Drop for Session {
+     }
+ }
+ 
++/// Ends what an earlier test binary left behind when it was killed (CI timeout, a cancelled run: no Drop, no
++/// watchdog): its core, holder and fake agents, found by its session dirs, then the dirs. Only runs whose binary is gone.
++/// shortcut: they live until the next test binary starts on that machine (Linux finds them; macOS has no /proc), upgrade to
++/// a parent-death watch in the core if that is too late.
++pub fn sweep_dead_runs() {
++    let me = std::process::id() as i64;
++    for dir in std::fs::read_dir(test_tmp()).into_iter().flatten().flatten() {
++        let name = dir.file_name().to_string_lossy().into_owned();
++        let Some(pid) = name.strip_prefix("hc-test-").and_then(|r| r.split('-').next()).and_then(|p| p.parse::<i64>().ok()) else { continue };
++        if pid == me || pid_alive(pid) || !dir.path().is_dir() {
++            continue;
++        }
++        for p in procs_with(&format!("XDG_STATE_HOME={}\0", dir.path().join("state").display())) {
++            eprintln!("ending pid {p} left by test run {pid}, which is gone ({})", dir.path().display());
++            unsafe { libc::kill(p, libc::SIGKILL) };
++        }
++        let _ = std::fs::remove_dir_all(dir.path());
++    }
++}
++
+ /// Reads plain-mode messages until one matches.
+ pub fn next_event(conn: &mut Conn, mut want: impl FnMut(&Value) -> bool) -> Value {
+     loop {
+diff --git a/crates/herdr-core/tests/ghosts.rs b/crates/herdr-core/tests/ghosts.rs
+index 85d8968..0743cc9 100644
+--- a/crates/herdr-core/tests/ghosts.rs
++++ b/crates/herdr-core/tests/ghosts.rs
+@@ -373,3 +373,20 @@ fn a_program_that_starts_after_its_run_gave_up_is_ended() {
+         gone(&[pid]);
+     }
+ }
++
++/// A test binary killed mid-run (CI timeout) runs no Drop: the next one ends what it left and removes its dirs.
++#[cfg(target_os = "linux")]
++#[test]
++fn a_killed_test_runs_leftovers_are_ended_by_the_next() {
++    let mut gone = std::process::Command::new("true").spawn().unwrap();
++    let dead = gone.id();
++    gone.wait().unwrap();
++    let root = test_tmp().join(format!("hc-test-{dead}-0"));
++    std::fs::create_dir_all(root.join("state")).unwrap();
++    let mut left = std::process::Command::new("sleep").arg("300").env("XDG_STATE_HOME", root.join("state")).spawn().unwrap();
++    // Waits for the child's environ to be the one sleep runs with.
++    wait_until("sleep running", || std::fs::read_link(format!("/proc/{}/exe", left.id())).is_ok_and(|e| e.ends_with("sleep")));
++    sweep_dead_runs();
++    wait_until("the leftover ended", || left.try_wait().unwrap().is_some());
++    assert!(!root.exists());
++}

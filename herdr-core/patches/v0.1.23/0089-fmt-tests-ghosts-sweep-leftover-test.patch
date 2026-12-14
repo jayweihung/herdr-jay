@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 01:38:59 +0800
+Subject: [PATCH 89/89] fmt: tests/ghosts sweep leftover test
+
+Task: 314
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/ghosts.rs | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/tests/ghosts.rs b/crates/herdr-core/tests/ghosts.rs
+index 0743cc9..01052f8 100644
+--- a/crates/herdr-core/tests/ghosts.rs
++++ b/crates/herdr-core/tests/ghosts.rs
+@@ -383,9 +383,12 @@ fn a_killed_test_runs_leftovers_are_ended_by_the_next() {
+     gone.wait().unwrap();
+     let root = test_tmp().join(format!("hc-test-{dead}-0"));
+     std::fs::create_dir_all(root.join("state")).unwrap();
+-    let mut left = std::process::Command::new("sleep").arg("300").env("XDG_STATE_HOME", root.join("state")).spawn().unwrap();
++    let mut left =
++        std::process::Command::new("sleep").arg("300").env("XDG_STATE_HOME", root.join("state")).spawn().unwrap();
+     // Waits for the child's environ to be the one sleep runs with.
+-    wait_until("sleep running", || std::fs::read_link(format!("/proc/{}/exe", left.id())).is_ok_and(|e| e.ends_with("sleep")));
++    wait_until("sleep running", || {
++        std::fs::read_link(format!("/proc/{}/exe", left.id())).is_ok_and(|e| e.ends_with("sleep"))
++    });
+     sweep_dead_runs();
+     wait_until("the leftover ended", || left.try_wait().unwrap().is_some());
+     assert!(!root.exists());

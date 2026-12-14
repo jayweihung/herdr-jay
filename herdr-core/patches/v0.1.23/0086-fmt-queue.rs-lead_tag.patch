@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 23:44:38 +0800
+Subject: [PATCH 86/89] fmt: queue.rs lead_tag
+
+Task: 490
+---
+ crates/herdr-core/src/queue.rs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index da2dbb1..37fac64 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -80,7 +80,8 @@ fn tagged_tasks(text: &str) -> Vec<u32> {
+ /// attribute (letters, digits, `-_.`).
+ pub(crate) fn tagged_channel(text: &str) -> Option<&str> {
+     let w = lead_tag(text).split_whitespace().next()?.strip_prefix('#')?;
+-    let name = !w.is_empty() && w.parse::<u32>().is_err() && w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c));
++    let name =
++        !w.is_empty() && w.parse::<u32>().is_err() && w.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c));
+     name.then_some(w)
+ }
+ 

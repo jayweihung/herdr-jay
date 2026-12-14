@@ -9,7 +9,7 @@ import { View, div, image } from "gpui-kit";
 import { appHome, readTextFile, writeTextFile } from "herdr";
 import { ANIMALS, COLORS, botScene } from "./bot-models.js";
 import { zdogPolygons, polygonsView } from "./bot-paint.js";
-import { spin, setShared } from "./common.js";
+import { setShared } from "./common.js";
 
 // how the logos look: a new version writes every SVG again (the file name has it)
 export const BOT_VERSION = 2;
@@ -121,8 +121,17 @@ export const botProblem = () => failText;
 export function botIcon(t, b, size, tight = false) {
   const s = botStatus(b, tight);
   if (s === "ready") return image(`${DIR}/${fileName(b, tight)}`).size(size).flex_none();
-  const box = div().size(size).flex_none().rounded(size / 4).bg(t.raised).flex().items_center().justify_center();
-  return s === "failed" ? box.text_color(t.dim).text_size(size / 2.6).child("?") : box.child(spin(Math.max(10, size / 3), t.dim));
+  // its file not written or checked yet (Herdr just started, the mod just updated): a big one drawn here from the same
+  // model, still; a small one (a list's: ~100 paths each, every row) an empty square for that moment. Never a grey box with
+  // a turning ring (kit mod 1.146: it looked broken, 12/14 截圖). One that can't be written: ?
+  if (s === "failed") return div().size(size).flex_none().rounded(size / 4).bg(t.raised).flex().items_center().justify_center().text_color(t.dim).text_size(size / 2.6).child("?");
+  return size >= 40 ? stillBot(b, size) : div().size(size).flex_none();
+}
+const STILLS = new Map();   // "animal color size" -> its polygons (drawn once: a list draws the same logos every frame)
+function stillBot(b, size) {
+  const k = `${b.animal} ${b.color ?? ""} ${size}`;
+  if (!STILLS.has(k)) STILLS.set(k, zdogPolygons(posed(b).scene, size, size / UNITS));
+  return div().size(size).flex_none().child(polygonsView(STILLS.get(k), size));
 }
 
 // ---------- the live one ----------

@@ -607,7 +607,7 @@ export class Agents {
   }
 
   // 改名: kit agent <name> rename <new> renames the role and moves every cell bound to it (tab.tsv, memory), so the
-  // left column shows the new name on them all (#476)
+  // left column shows the new name on them all (#476); the roles /etc/qt-roles approves by name (kit refuses them too) have none
   renameInput() {
     if (!this.newRole) { this.newRole = InputState.new({ placeholder: "新名字：小寫英文、數字和 -" }); this.newRole.on("submit", (_e, cx) => this.rename(cx)); }
     return this.newRole;
@@ -668,7 +668,7 @@ export class Agents {
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.tool = tool; localSet("kit.agents.tool", tool); cx.notify(); })
         .child(TOOL_NAMES[tool] ?? tool)) : [])
       .child(div().flex_1())
-      .when(apiAtLeast(null, 70) && a.name !== "server-root", (el) => el.child(btn(t, z, "rename", "改名", { small: true, off: busy, on: (cx) => { this.renaming = this.renaming === a.name ? null : a.name; if (this.renaming) { this.renameInput().set_value(a.name); this.renameInput().focus(); } cx.notify(); } })))
+      .when(apiAtLeast(null, 70) && !["server-root", "reviewer", "security"].includes(a.name), (el) => el.child(btn(t, z, "rename", "改名", { small: true, off: busy, on: (cx) => { this.renaming = this.renaming === a.name ? null : a.name; if (this.renaming) { this.renameInput().set_value(a.name); this.renameInput().focus(); } cx.notify(); } })))
       .when(apiAtLeast(null, 26), (el) => el.child(btn(t, z, "delete", "刪除", { small: true, off: busy, on: (cx) => { this.deleting = this.deleting === a.name ? null : a.name; cx.notify(); } })))
       .child(btn(t, z, "edit", "編輯檔案", { small: true, on: (cx) => cx.spawn(async (cx) => { await this.editFile(a, cx); cx.notify(); }) }))
       .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))

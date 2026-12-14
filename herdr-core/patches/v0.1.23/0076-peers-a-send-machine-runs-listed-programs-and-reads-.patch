@@ -1,0 +1,378 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 14:33:46 +0800
+Subject: [PATCH 76/81] peers: a send machine runs listed programs and reads
+ listed folders; its runs get HC_PEER
+
+[peers.<name>] takes exec (argv starting with these words; no shell line, no cwd, not passed on, only the env
+names listed) and read (folders, links followed) next to allow = "send". Every machine.exec another machine
+asks for gets HC_PEER=<that machine>, set by this core, its own HC_ names dropped, so kit can hold a call
+from there to that machine's panes (K-H5 B, decision A).
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md                          |  1 +
+ crates/herdr-core/src/config.rs       | 10 ++++
+ crates/herdr-core/src/files.rs        |  2 +-
+ crates/herdr-core/src/remote.rs       | 74 ++++++++++++++++++++++++---
+ crates/herdr-core/src/remote/tests.rs | 72 ++++++++++++++++++++++++--
+ crates/herdr-core/src/server.rs       | 12 +++--
+ crates/herdr-core/tests/remote.rs     | 23 +++++++++
+ docs/machines.md                      | 16 ++++++
+ docs/security.md                      |  4 +-
+ 9 files changed, 196 insertions(+), 18 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2e6df86..d338aa8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **A machine kept to sending can still run a few listed programs and read a few listed folders.** `[peers.<name>]` takes `exec` (argv starting with these words, no shell line, no folder, only the `env` names listed) and `read` (folders, links followed) next to `allow = "send"`. Every run another machine asks for gets `HC_PEER=<that machine>`, set by this core, so the program knows who asked.
+ - **A line for a phone that carries terminals and nothing else.** `hc connect --terminals-only <who>`, as the forced command of a gate, lets only `ls`, events, `attach`, `read`, `send` and `keys` through (anything else is refused, new calls too), logs what is sent and typed with `<who>` in `terminals-only.log` in the state folder (owner-only), and ends the line after 10 minutes without typing or 30 in all.
+ - **A held message says how late it is, and one about the receiver's task goes in now.** A message whose leading tag (`[#channel #N]`, `[#channel #N #M]`, `[#N]`) names a task in the receiver's `task` label (`hc label <t> task=305,306`, which kit sets when a terminal takes a card) is typed in at once, like `--now`. A held message that waited 2 minutes or more goes in headed （N 分鐘前送的）; three or more going in together after a `/compact` turn or a 10-minute wait get one first line （這段時間收到 N 則，最舊 M 分鐘前）. `hc unqueue <t> --answered N` (RPC `terminal.unqueue` with `answered: N`) drops nothing: it marks the held messages tagged with task N, which then go in headed （任務上已回）; the reply carries `answered` (how many).
+ - **An agent's message waits for the agent it goes to to finish its turn.** `hc send` from one agent to another that is working holds the message until that turn ends (done, idle; blocked ones still wait until it stops), then types every held message in as one paste, a blank line apart, so the receiver gets one turn instead of being interrupted. `--now` types it at once; `--digest` holds a notice from anyone, and the same sender's notices next to each other go in as one block headed （整理 N 則通知）. A held message goes in anyway after 15 minutes; if no agent runs there any more (it ended, a reboot), it goes back to its sender as one line (對方 agent 沒在跑，訊息先留著) instead of flooding the next start, and a message to a terminal whose agent is gone is refused at once (`not_agent`) instead of held. Messages from the person (the App, the phone, a shell) and to a plain shell or an agent inside `hc wait` still go in at once. `hc get` shows `held` (`count`, `oldest_s`).
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index 7f34b0b..e8b811d 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -47,6 +47,16 @@ pub struct Config {
+ pub struct PeerSettings {
+     /// `"write"`: also run programs, read and write files (any path) and type into terminals here. `"send"`: send, list and watch terminals only.
+     pub allow: Option<Allow>,
++    /// With `"send"`: the programs it may still run here, each the first words of the argv (`["kit task", "kit pending"]`).
++    /// Only as argv (no shell line, no `cwd`), with only the `env` names below; each run gets `HC_PEER=<its name>`.
++    #[serde(default)]
++    pub exec: Vec<String>,
++    /// With `"send"`: the names those runs may set with `--env`.
++    #[serde(default)]
++    pub env: Vec<String>,
++    /// With `"send"`: folders whose files it may read here (`~/` is this machine's home), after links are followed.
++    #[serde(default)]
++    pub read: Vec<String>,
+ }
+ 
+ #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+diff --git a/crates/herdr-core/src/files.rs b/crates/herdr-core/src/files.rs
+index 823a8e6..22c548c 100644
+--- a/crates/herdr-core/src/files.rs
++++ b/crates/herdr-core/src/files.rs
+@@ -32,7 +32,7 @@ pub fn edit(p: FileEditParams, from_afar: bool) -> Result<FileResult, RpcError>
+ }
+ 
+ /// Relative paths start at `cwd`, as exec's programs do.
+-fn resolve(at: &FileAt, from_afar: bool) -> PathBuf {
++pub(crate) fn resolve(at: &FileAt, from_afar: bool) -> PathBuf {
+     Path::new(&crate::exec::folder(at.cwd.as_deref(), from_afar)).join(&at.path)
+ }
+ 
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index a941aaa..e04a17e 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -663,7 +663,8 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+         return;
+     }
+     // Calls back are send-level already (`calls_back`); a machine set to send is held to it all the same.
+-    let allowed = allowed.and_then(|id| self::allowed(&core, &m.name, method).map(|()| id).map_err(|e| e.message));
++    let allowed =
++        allowed.and_then(|id| self::allowed(&core, &m.name, method, &params).map(|()| id).map_err(|e| e.message));
+     let result = match allowed {
+         Err(why) => {
+             // method and asked come from there: quoted, so a newline can't forge log lines
+@@ -850,15 +851,17 @@ const SEND_LEVEL: &[&str] = &[
+ ];
+ 
+ /// Whether machine `name` may make this call here (`[peers.<name>] allow` in config.toml). A config that
+-/// doesn't read allows only what `send` does.
+-pub fn allowed(core: &Core, name: &str, method: &str) -> Result<(), RpcError> {
++/// doesn't read allows only what `send` does; a machine set to `send` also gets what its `exec` and `read`
++/// lists name (`listed`).
++pub fn allowed(core: &Core, name: &str, method: &str, params: &Value) -> Result<(), RpcError> {
+     if SEND_LEVEL.contains(&method) {
+         return Ok(());
+     }
+     let path = core.paths.config.display();
+-    match crate::config::load(&core.paths.config).map(|c| c.allow(name)) {
+-        Ok(crate::config::Allow::Write) => Ok(()),
+-        Ok(crate::config::Allow::Send) => Err(RpcError::new(
++    match crate::config::load(&core.paths.config) {
++        Ok(c) if c.allow(name) == crate::config::Allow::Write => Ok(()),
++        Ok(c) if c.peers.get(name).is_some_and(|p| listed(p, method, params)) => Ok(()),
++        Ok(_) => Err(RpcError::new(
+             "denied",
+             format!("{name} may only send and watch here ({method} needs write; peers.{name}.allow is \"send\")"),
+             format!(
+@@ -869,10 +872,67 @@ pub fn allowed(core: &Core, name: &str, method: &str) -> Result<(), RpcError> {
+     }
+ }
+ 
++/// A run or a read a `send` machine's lists let through: argv starting with the words of one `exec` entry,
++/// no shell line or `cwd`, `env` names from its list; a file whose real path (links followed) is in a `read`
++/// folder.
++/// shortcut: a read is checked, then opened: a link swapped in between by someone on this machine gets read;
++/// open it once and check that handle if a list ever names a folder others can write.
++fn listed(p: &crate::config::PeerSettings, method: &str, params: &Value) -> bool {
++    match method {
++        "machine.exec" => {
++            let argv: Vec<&str> = match params["argv"].as_array() {
++                Some(a) => a.iter().map(|w| w.as_str().unwrap_or("\0")).collect(),
++                None => return false,
++            };
++            let env_ok = match &params["env"] {
++                Value::Null => true,
++                Value::Object(m) => m.keys().all(|k| p.env.iter().any(|e| e == k)),
++                _ => false,
++            };
++            params["line"].is_null()
++                && params["cwd"].is_null()
++                && params["on"].is_null()
++                && env_ok
++                && p.exec.iter().any(|e| {
++                    let words: Vec<&str> = e.split_whitespace().collect();
++                    !words.is_empty() && argv.starts_with(&words)
++                })
++        }
++        "file.read" => {
++            let Ok(at) = serde_json::from_value::<crate::api::FileAt>(params.clone()) else { return false };
++            if at.on.is_some() {
++                return false;
++            }
++            let home = std::env::var("HOME").unwrap_or_default();
++            let Ok(file) = std::fs::canonicalize(crate::files::resolve(&at, true)) else { return false };
++            p.read.iter().any(|r| {
++                let r = match r.strip_prefix("~/") {
++                    Some(rest) => std::path::Path::new(&home).join(rest),
++                    None => r.into(),
++                };
++                std::fs::canonicalize(r).is_ok_and(|r| file.starts_with(r))
++            })
++        }
++        _ => false,
++    }
++}
++
++/// A run another machine asked for: `HC_PEER` is that machine, set here, and nothing it sent under `HC_` stays,
++/// so what runs (kit) knows the call came from there and can hold it to that machine's own panes.
++pub fn mark_peer_exec(name: &str, params: &mut Value) {
++    if !params["env"].is_object() {
++        params["env"] = json!({});
++    }
++    if let Some(env) = params["env"].as_object_mut() {
++        env.retain(|k, _| !k.starts_with("HC_"));
++        env.insert("HC_PEER".into(), name.into());
++    }
++}
++
+ /// Whether what the core on `conn` types into a terminal here (an attached stream) is dropped.
+ /// shortcut: a peer's attached typing reads config.toml once per frame; cache it by mtime if attaches get busy.
+ pub fn typing_denied(core: &Core, conn: &Arc<Conn>) -> bool {
+-    peer_name(core, conn).is_some_and(|name| allowed(core, &name, "terminal.keys").is_err())
++    peer_name(core, conn).is_some_and(|name| allowed(core, &name, "terminal.keys", &Value::Null).is_err())
+ }
+ 
+ /// One line per write another machine made here (`peer-writes.log` in the state folder, the owner's only):
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 9d6a02d..5bd76e1 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -636,18 +636,21 @@ async fn a_machine_allowed_send_may_not_write_and_writes_are_logged_for_the_owne
+     for method in
+         ["machine.exec", "file.write", "file.edit", "file.read", "terminal.keys", "terminal.run", "machine.add"]
+     {
+-        let e = allowed(&core, "desk", method).unwrap_err();
++        let e = allowed(&core, "desk", method, &Value::Null).unwrap_err();
+         assert_eq!(e.kind, "denied", "{method}");
+         assert!(e.message.contains("desk") && e.message.contains("peers.desk.allow"), "{}", e.message);
+         assert!(e.hint.contains("allow = \"write\""), "{}", e.hint);
+     }
+     for method in ["terminal.send", "terminal.read", "terminal.list", "doc.get", "events.subscribe"] {
+-        assert!(allowed(&core, "desk", method).is_ok(), "{method}");
++        assert!(allowed(&core, "desk", method, &Value::Null).is_ok(), "{method}");
+     }
+-    assert!(allowed(&core, "home", "machine.exec").is_ok(), "not set: write, for now");
++    assert!(allowed(&core, "home", "machine.exec", &Value::Null).is_ok(), "not set: write, for now");
+     std::fs::write(&core.paths.config, "[peers.desk]\nallow = \"everything\"\n").unwrap();
+-    assert!(allowed(&core, "home", "machine.exec").is_err(), "a config that doesn't read gives send only");
+-    assert!(allowed(&core, "home", "terminal.send").is_ok());
++    assert!(
++        allowed(&core, "home", "machine.exec", &Value::Null).is_err(),
++        "a config that doesn't read gives send only"
++    );
++    assert!(allowed(&core, "home", "terminal.send", &Value::Null).is_ok());
+ 
+     log_write(&core, "home", "machine.exec", &json!({"line": "deploy --token=t0k\nfake line", "argv": ["x"]}));
+     log_write(&core, "home", "file.write", &json!({"path": "/tmp/a", "content": "password=pw"}));
+@@ -665,3 +668,62 @@ async fn a_machine_allowed_send_may_not_write_and_writes_are_logged_for_the_owne
+     }
+     std::fs::remove_dir_all(&root).unwrap();
+ }
++
++#[tokio::test]
++async fn a_send_machine_runs_and_reads_only_what_its_lists_name() {
++    let root = std::path::PathBuf::from(format!("/var/tmp/hc-lists-{}", crate::platform::random_hex()));
++    let paths = Paths {
++        socket: root.join("core.sock"),
++        holder_socket: root.join("holder.sock"),
++        state: root.clone(),
++        config: root.join("config.toml"),
++    };
++    paths.create_dirs().unwrap();
++    let pages = root.join("pages");
++    std::fs::create_dir_all(&pages).unwrap();
++    std::fs::write(pages.join("a.md"), "page").unwrap();
++    std::fs::write(root.join("secret"), "s").unwrap();
++    #[cfg(unix)]
++    std::os::unix::fs::symlink(root.join("secret"), pages.join("link")).unwrap();
++    std::fs::write(
++        &paths.config,
++        format!(
++            "[peers.desk]\nallow = \"send\"\nexec = [\"kit task\", \"kit pending\"]\nenv = [\"KIT_TAB\"]\nread = [\"{}\"]\n",
++            pages.display()
++        ),
++    )
++    .unwrap();
++    let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
++    let ok = |method: &str, p: Value| allowed(&core, "desk", method, &p).is_ok();
++    assert!(ok("machine.exec", json!({"argv": ["kit", "task", "show", "1"]})));
++    assert!(ok("machine.exec", json!({"argv": ["kit", "pending"], "env": {"KIT_TAB": "desk/t1"}})));
++    for (why, p) in [
++        ("not listed", json!({"argv": ["kit", "sync"]})),
++        ("a word's start is not the word", json!({"argv": ["kit", "tasks"]})),
++        ("shorter than the entry", json!({"argv": ["kit"]})),
++        ("another program", json!({"argv": ["bash", "-c", "kit task show 1"]})),
++        ("a shell line", json!({"argv": ["kit", "task"], "line": "kit task; id"})),
++        ("a folder", json!({"argv": ["kit", "task"], "cwd": "/tmp"})),
++        ("on to another machine", json!({"argv": ["kit", "task"], "on": "svc"})),
++        ("an env name not listed", json!({"argv": ["kit", "task"], "env": {"DYLD_INSERT_LIBRARIES": "/x"}})),
++        ("a line alone", json!({"line": "kit task show 1"})),
++    ] {
++        assert!(!ok("machine.exec", p), "{why}");
++    }
++    assert!(ok("file.read", json!({"path": pages.join("a.md")})));
++    assert!(!ok("file.read", json!({"path": root.join("secret")})), "outside the folder");
++    assert!(!ok("file.read", json!({"path": format!("{}/../secret", pages.display())})), "out by ..");
++    #[cfg(unix)]
++    assert!(!ok("file.read", json!({"path": pages.join("link")})), "out by a link");
++    assert!(!ok("file.read", json!({"path": pages.join("a.md"), "on": "svc"})), "on to another machine");
++    assert!(!ok("file.write", json!({"path": pages.join("a.md"), "data": ""})), "a list never lets a write through");
++    assert!(!ok("terminal.run", json!({"argv": ["kit", "task"]})));
++
++    let mut p = json!({"argv": ["kit", "task"], "env": {"HC_PEER": "mac", "HC_SOCKET": "/x", "KIT_TAB": "desk/t1"}});
++    mark_peer_exec("desk", &mut p);
++    assert_eq!(p["env"], json!({"HC_PEER": "desk", "KIT_TAB": "desk/t1"}), "its own HC_ names are dropped");
++    let mut p = json!({"argv": ["kit"]});
++    mark_peer_exec("desk", &mut p);
++    assert_eq!(p["env"], json!({"HC_PEER": "desk"}));
++    std::fs::remove_dir_all(&root).unwrap();
++}
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index dd06ee2..7324977 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -537,14 +537,18 @@ async fn handle(
+     }
+     let call = api::Call { core, conn, plain };
+     // Another machine's core: what it may do here is set per machine; its writes are logged.
+-    if let Some(name) = conn.and_then(|conn| crate::remote::peer_name(core, conn)) {
+-        if let Err(e) = crate::remote::allowed(core, &name, method) {
++    let peer_name = conn.and_then(|conn| crate::remote::peer_name(core, conn));
++    if let Some(name) = &peer_name {
++        if let Err(e) = crate::remote::allowed(core, name, method, &request["params"]) {
+             return reply(rpc::response(request["id"].clone(), Err(e)));
+         }
+-        crate::remote::log_write(core, &name, method, &request["params"]);
++        crate::remote::log_write(core, name, method, &request["params"]);
+     }
+     let peer = conn.is_some_and(|conn| crate::remote::is_peer(core, conn));
+-    let params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
++    let mut params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
++    if let (Some(name), "machine.exec") = (&peer_name, method) {
++        crate::remote::mark_peer_exec(name, &mut params);
++    }
+     let send = (method == "terminal.send").then(|| params.clone());
+     let result = match crate::remote::route(core, method, &params) {
+         _ if method == "$/orphaned" => crate::remote::orphaned(core, conn, &params).await,
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index af9611c..8997c74 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -171,10 +171,33 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     assert!(!text(&rohan, &t).contains("got:typed"), "{}", text(&rohan, &t));
+     drop(viewer);
+ 
++    // what its lists name goes: a listed program as argv, with HC_PEER set here; a read in a listed folder
++    let pages = rohan.root.join("pages");
++    std::fs::create_dir_all(&pages).unwrap();
++    std::fs::write(pages.join("p.md"), "page\n").unwrap();
++    std::fs::write(
++        &config,
++        format!(
++            "[peers.desk]\nallow = \"send\"\nexec = [\"printenv\"]\nenv = [\"KIT_TAB\"]\nread = [\"{}\"]\n",
++            pages.display()
++        ),
++    )
++    .unwrap();
++    let out = s.hc(&["exec", "--on", "rohan", "--env", "KIT_TAB=desk/t1", "printenv", "HC_PEER", "KIT_TAB"]);
++    assert_eq!(String::from_utf8_lossy(&out.stdout), "desk\ndesk/t1\n");
++    denied(&["exec", "--on", "rohan", "--env", "HC_PEER=mac", "printenv", "HC_PEER"]);
++    denied(&["exec", "--on", "rohan", "touch ran"]);
++    let page = pages.join("p.md").display().to_string();
++    assert_eq!(String::from_utf8_lossy(&s.hc(&["file", "read", "--on", "rohan", &page]).stdout), "page\n");
++    denied(&["file", "read", "--on", "rohan", &note]);
++
+     // allowed write (or no setting, for now): it runs, and each write is logged for the owner only, secrets masked
+     std::fs::write(&config, "[peers.desk]\nallow = \"write\"\n").unwrap();
+     s.hc(&["exec", "--on", "rohan", "touch ran; echo token=t0k > /dev/null"]);
+     assert!(rohan.root.join("ran").exists());
++    // a write machine can't name itself another either: HC_PEER is always this core's
++    let out = s.hc(&["exec", "--on", "rohan", "--env", "HC_PEER=mac", "printenv", "HC_PEER"]);
++    assert_eq!(String::from_utf8_lossy(&out.stdout), "desk\n");
+     assert_eq!(String::from_utf8_lossy(&s.hc(&["file", "read", "--on", "rohan", &note]).stdout), "readable\n");
+     std::fs::remove_file(&config).unwrap();
+     s.json(&["keys", &format!("rohan/{t}"), "y", "enter"]);
+diff --git a/docs/machines.md b/docs/machines.md
+index f0d7695..a6bdda8 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -170,6 +170,22 @@ allow = "send" # or "write"
+   and changes to terminals and machines. `hc file read` is here because it takes any path,
+   `~/.ssh` and saved tokens included.
+ 
++A `send` machine can be let through for a few programs and folders:
++
++```toml
++[peers.home]
++allow = "send"
++exec = ["kit task", "kit pending"] # argv starting with these words
++env = ["KIT_TAB"]                  # names those runs may set with --env
++read = ["~/.config/agentkit/notes/tasks"] # hc file read under these folders
++```
++
++A run passes only as argv (`hc exec --on here kit task show 3`, not a shell line), without `--cwd`, ending here
++(not passed on to another machine), with `--env` names from `env` only. A read passes when the file's real path,
++links followed, is inside a `read` folder. Writes, `hc run` and typing stay closed.
++Every run another machine asks for here gets `HC_PEER=<that machine>`, set by this core: any `HC_` name it sent is dropped,
++so the program can tell the call came from there (kit then holds it to that machine's own panes).
++
+ A call `send` doesn't cover fails with `denied`, naming the machine and the setting that opens it.
+ Typing from an attached stream is dropped. The setting is read on every call, so it applies without a restart.
+ A machine nobody set keeps `write` for now, while people move to pinned names (below).
+diff --git a/docs/security.md b/docs/security.md
+index 9b34b55..95c3904 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -60,7 +60,9 @@ See [machines](machines.md).
+ 
+ The other direction is set per machine: `[peers.<name>] allow = "send"` keeps a connected
+ machine to messages and watching terminals here; `"write"` also lets it run programs, read and write
+-files (any path, so `~/.ssh` too) and type.
++files (any path, so `~/.ssh` too) and type. A `send` machine can be let through for argv starting with
++listed words (`exec`, with only listed `--env` names, no shell line or folder) and reads under listed folders (`read`,
++links followed); every run another machine asks for gets `HC_PEER=<that machine>`, which it can't set or change.
+ An unset machine keeps `write` for now; from 2027-01-15 it gets `send`.
+ Its writes are logged in `peer-writes.log` in the state folder, owner-only, secrets masked.
+ A peer's name comes from its hello unless an SSH forced command pins it (`hc connect --as <name>`,

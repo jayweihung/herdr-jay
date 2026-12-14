@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:12:14 +0800
+Subject: [PATCH 78/81] test: a read list path in TOML single quotes, so a
+ Windows path's \ is not an escape
+
+docs/machines.md says the same for people writing read folders on Windows.
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote/tests.rs | 2 +-
+ docs/machines.md                      | 3 ++-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 0dc456a..48a0c3c 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -688,7 +688,7 @@ async fn a_send_machine_runs_and_reads_only_what_its_lists_name() {
+     std::fs::write(
+         &paths.config,
+         format!(
+-            "[peers.desk]\nallow = \"send\"\nexec = [\"kit task\", \"kit pending\"]\nenv = [\"KIT_TAB\"]\nread = [\"{}\"]\n",
++            "[peers.desk]\nallow = \"send\"\nexec = [\"kit task\", \"kit pending\"]\nenv = [\"KIT_TAB\"]\nread = ['{}']\n",
+             pages.display()
+         ),
+     )
+diff --git a/docs/machines.md b/docs/machines.md
+index a6bdda8..4e1a3f6 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -182,7 +182,8 @@ read = ["~/.config/agentkit/notes/tasks"] # hc file read under these folders
+ 
+ A run passes only as argv (`hc exec --on here kit task show 3`, not a shell line), without `--cwd`, ending here
+ (not passed on to another machine), with `--env` names from `env` only. A read passes when the file's real path,
+-links followed, is inside a `read` folder. Writes, `hc run` and typing stay closed.
++links followed, is inside a `read` folder. On Windows write a folder in single quotes (`'C:\Users\me\notes'`): in double quotes TOML reads `\` as an escape.
++Writes, `hc run` and typing stay closed.
+ Every run another machine asks for here gets `HC_PEER=<that machine>`, set by this core: any `HC_` name it sent is dropped,
+ so the program can tell the call came from there (kit then holds it to that machine's own panes).
+ 

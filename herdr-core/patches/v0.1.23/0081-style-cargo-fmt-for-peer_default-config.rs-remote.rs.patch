@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:24:44 +0800
+Subject: [PATCH 81/81] style: cargo fmt for peer_default (config.rs,
+ remote.rs)
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/config.rs | 6 ++++--
+ crates/herdr-core/src/remote.rs | 6 +++++-
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index 5a760e4..26d61a9 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -189,8 +189,10 @@ mod tests {
+ 
+     #[test]
+     fn peer_default_holds_a_machine_nobody_named() {
+-        let c: Config =
+-            toml::from_str("peer_default = \"send\"\n[peers.home]\nallow = \"write\"\n[peers.box]\nexec = [\"kit task\"]").unwrap();
++        let c: Config = toml::from_str(
++            "peer_default = \"send\"\n[peers.home]\nallow = \"write\"\n[peers.box]\nexec = [\"kit task\"]",
++        )
++        .unwrap();
+         assert_eq!((c.allow("home"), c.allow("box"), c.allow("anyname")), (Allow::Write, Allow::Send, Allow::Send));
+         assert!(toml::from_str::<Config>("peer_default = \"none\"").is_err(), "a typo is an error, not write");
+         assert!(
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 0ea98b0..80c5664 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -865,7 +865,11 @@ pub fn allowed(core: &Core, name: &str, method: &str, params: &Value) -> Result<
+             "denied",
+             format!(
+                 "{name} may only send and watch here ({method} needs write; {} is \"send\")",
+-                if c.peers.get(name).is_some_and(|p| p.allow.is_some()) { format!("peers.{name}.allow") } else { "peer_default".into() }
++                if c.peers.get(name).is_some_and(|p| p.allow.is_some()) {
++                    format!("peers.{name}.allow")
++                } else {
++                    "peer_default".into()
++                }
+             ),
+             format!(
+                 "to let {name} run programs, read and write files and type here: [peers.{name}] allow = \"write\" in {path}"

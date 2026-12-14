@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:09:16 +0800
+Subject: [PATCH 80/81] config: an unknown key under [peers.x] is an error
+
+t1h on 3f58486: peer_default written below a [peers.x] header (or a
+misspelt key there) was ignored and the machine kept write.
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/config.rs | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index 9fa0702..5a760e4 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -46,6 +46,7 @@ pub struct Config {
+ }
+ 
+ #[derive(Deserialize, Default)]
++#[serde(deny_unknown_fields)] // `peer_default` written under a [peers.x] (or a typo) is an error, not a silent write
+ pub struct PeerSettings {
+     /// `"write"`: also run programs, read and write files (any path) and type into terminals here. `"send"`: send, list and watch terminals only.
+     pub allow: Option<Allow>,
+@@ -192,6 +193,10 @@ mod tests {
+             toml::from_str("peer_default = \"send\"\n[peers.home]\nallow = \"write\"\n[peers.box]\nexec = [\"kit task\"]").unwrap();
+         assert_eq!((c.allow("home"), c.allow("box"), c.allow("anyname")), (Allow::Write, Allow::Send, Allow::Send));
+         assert!(toml::from_str::<Config>("peer_default = \"none\"").is_err(), "a typo is an error, not write");
++        assert!(
++            toml::from_str::<Config>("[peers.home]\nallow = \"write\"\npeer_default = \"send\"").is_err(),
++            "peer_default under a [peers.x] is an error, not ignored"
++        );
+     }
+ 
+     #[test]

@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:04:16 +0800
+Subject: [PATCH 79/81] config: peer_default sets what a machine not named
+ under [peers] may do
+
+t10v on the Mac peers draft: a line dialing in (no --as) can call itself
+any name, and an unnamed machine gets write. peer_default = "send" keeps
+every name nobody listed to sending; unset, write as before. The denied
+message names which setting held it.
+
+Task: 297
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md                    |  1 +
+ crates/herdr-core/src/config.rs | 14 ++++++++++++--
+ crates/herdr-core/src/remote.rs |  7 +++++--
+ docs/machines.md                |  4 ++++
+ docs/security.md                |  3 ++-
+ 5 files changed, 24 insertions(+), 5 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d338aa8..4454df6 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **One line keeps every machine you didn't name to sending.** `peer_default = "send"` in `config.toml` applies to any machine with no `allow` under `[peers]`, a name a line dialing in made up included.
+ - **A machine kept to sending can still run a few listed programs and read a few listed folders.** `[peers.<name>]` takes `exec` (argv starting with these words, no shell line, no folder, only the `env` names listed) and `read` (folders, links followed) next to `allow = "send"`. Every run another machine asks for gets `HC_PEER=<that machine>`, set by this core, so the program knows who asked.
+ - **A line for a phone that carries terminals and nothing else.** `hc connect --terminals-only <who>`, as the forced command of a gate, lets only `ls`, events, `attach`, `read`, `send` and `keys` through (anything else is refused, new calls too), logs what is sent and typed with `<who>` in `terminals-only.log` in the state folder (owner-only), and ends the line after 10 minutes without typing or 30 in all.
+ - **A held message says how late it is, and one about the receiver's task goes in now.** A message whose leading tag (`[#channel #N]`, `[#channel #N #M]`, `[#N]`) names a task in the receiver's `task` label (`hc label <t> task=305,306`, which kit sets when a terminal takes a card) is typed in at once, like `--now`. A held message that waited 2 minutes or more goes in headed （N 分鐘前送的）; three or more going in together after a `/compact` turn or a 10-minute wait get one first line （這段時間收到 N 則，最舊 M 分鐘前）. `hc unqueue <t> --answered N` (RPC `terminal.unqueue` with `answered: N`) drops nothing: it marks the held messages tagged with task N, which then go in headed （任務上已回）; the reply carries `answered` (how many).
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index e8b811d..9fa0702 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -41,6 +41,8 @@ pub struct Config {
+     /// What each machine that dials in (by its name here) may do: `[peers.mac]` then `allow = "send"`.
+     #[serde(default)]
+     pub peers: std::collections::BTreeMap<String, PeerSettings>,
++    /// What a machine with no `allow` under `[peers]` may do (`"send"`: only what its lists, if any, add). Not set: write.
++    pub peer_default: Option<Allow>,
+ }
+ 
+ #[derive(Deserialize, Default)]
+@@ -99,11 +101,11 @@ impl Config {
+         std::time::Duration::from_secs_f64(self.machine_timeout.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(30.0))
+     }
+ 
+-    /// What machine `name` may do here. Not set: write, as before there was a setting.
++    /// What machine `name` may do here: its `[peers.<name>] allow`, else `peer_default`. Neither set: write, as before there was a setting.
+     /// shortcut: a machine nobody set keeps write only while people move to pinned names (`hc connect --as`);
+     /// from 2027-01-15 it becomes send (#297 opens that change).
+     pub fn allow(&self, name: &str) -> Allow {
+-        self.peers.get(name).and_then(|p| p.allow).unwrap_or(Allow::Write)
++        self.peers.get(name).and_then(|p| p.allow).or(self.peer_default).unwrap_or(Allow::Write)
+     }
+ 
+     pub fn history_bytes(&self) -> usize {
+@@ -184,6 +186,14 @@ mod tests {
+         assert!(toml::from_str::<Config>("[peers.mac]\nallow = \"all\"").is_err(), "a typo is an error, not write");
+     }
+ 
++    #[test]
++    fn peer_default_holds_a_machine_nobody_named() {
++        let c: Config =
++            toml::from_str("peer_default = \"send\"\n[peers.home]\nallow = \"write\"\n[peers.box]\nexec = [\"kit task\"]").unwrap();
++        assert_eq!((c.allow("home"), c.allow("box"), c.allow("anyname")), (Allow::Write, Allow::Send, Allow::Send));
++        assert!(toml::from_str::<Config>("peer_default = \"none\"").is_err(), "a typo is an error, not write");
++    }
++
+     #[test]
+     fn detach_keys_are_ctrl_chords_only() {
+         assert_eq!(Config::default().detach_key().unwrap(), DetachKey { byte: 0x1c, code: 92 });
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index fbd827b..0ea98b0 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -861,9 +861,12 @@ pub fn allowed(core: &Core, name: &str, method: &str, params: &Value) -> Result<
+     match crate::config::load(&core.paths.config) {
+         Ok(c) if c.allow(name) == crate::config::Allow::Write => Ok(()),
+         Ok(c) if c.peers.get(name).is_some_and(|p| listed(p, method, params)) => Ok(()),
+-        Ok(_) => Err(RpcError::new(
++        Ok(c) => Err(RpcError::new(
+             "denied",
+-            format!("{name} may only send and watch here ({method} needs write; peers.{name}.allow is \"send\")"),
++            format!(
++                "{name} may only send and watch here ({method} needs write; {} is \"send\")",
++                if c.peers.get(name).is_some_and(|p| p.allow.is_some()) { format!("peers.{name}.allow") } else { "peer_default".into() }
++            ),
+             format!(
+                 "to let {name} run programs, read and write files and type here: [peers.{name}] allow = \"write\" in {path}"
+             ),
+diff --git a/docs/machines.md b/docs/machines.md
+index 4e1a3f6..29fffd2 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -170,6 +170,10 @@ allow = "send" # or "write"
+   and changes to terminals and machines. `hc file read` is here because it takes any path,
+   `~/.ssh` and saved tokens included.
+ 
++A machine not named under `[peers]` (or named without `allow`) gets `peer_default`, `write` when unset.
++`peer_default = "send"` (at the top of the file, before any `[peers.…]`) keeps every machine you didn't name to sending,
++whatever name a line dialing in gives itself.
++
+ A `send` machine can be let through for a few programs and folders:
+ 
+ ```toml
+diff --git a/docs/security.md b/docs/security.md
+index 95c3904..1180648 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -63,7 +63,8 @@ machine to messages and watching terminals here; `"write"` also lets it run prog
+ files (any path, so `~/.ssh` too) and type. A `send` machine can be let through for argv starting with
+ listed words (`exec`, with only listed `--env` names, no shell line or folder) and reads under listed folders (`read`,
+ links followed); every run another machine asks for gets `HC_PEER=<that machine>`, which it can't set or change.
+-An unset machine keeps `write` for now; from 2027-01-15 it gets `send`.
++A machine not set gets `peer_default` (`peer_default = "send"` closes every name you didn't list, one a line
++dialing in made up too); with that unset it keeps `write` for now, and from 2027-01-15 it gets `send`.
+ Its writes are logged in `peer-writes.log` in the state folder, owner-only, secrets masked.
+ A peer's name comes from its hello unless an SSH forced command pins it (`hc connect --as <name>`,
+ checked against sshd among the caller's ancestors; not on Windows yet).

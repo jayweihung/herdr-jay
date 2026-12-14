@@ -402,6 +402,8 @@ const folded = {};   // the left column's folded sections (this screen only, unt
 // kit tab is its terminal (the Agents panel opens --tab-env HC_TERMINAL_ID); one opened under a name (kit open --tab
 // reviewer-qt-app, #385) is named that in Herdr: name, a live kit tab of that name there
 const splitAddr = (x) => (x.includes("/") ? x.split("/") : ["", x]);
+// shortcut: a root cell told apart by the root- name kit gives it; when kit's channel list says which core a member is on, use that
+const ROOT_CELL = /^[^/:]+\/root-[a-z0-9-]+$/;
 const roleOf = (address, name = null) => {
   const [m, tab] = splitAddr(address), tabs = TABS.get(m);
   return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || null;
@@ -446,7 +448,7 @@ export class OfficeNav {
     // byRole (#385): under a channel a cell is named by its role (the Agents panel's agent), its tab's name only without one
     const cell = (id, a, tail = null, byRole = false) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
-      const role = roleOf(a.address, D.names[a.address]);
+      const role = a.role ?? roleOf(a.address, D.names[a.address]);
       const name = (byRole && role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
@@ -456,7 +458,7 @@ export class OfficeNav {
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
-      return row(id, label, face, on, () => focusCell(a.address), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)));
+      return row(id, label, face, on, () => (a.role ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)));
     };
     const under = (el) => div().w_full().flex_none().pl(16).child(el);
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels
@@ -473,10 +475,10 @@ export class OfficeNav {
       root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
       for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
-      // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it, still shown, grey, not opened from here
-      // shortcut: told apart by the root- name kit's root cells get; when kit's channel list says which core a member is on, use that
-      for (const x of [...chanMembers(D, ch).keys()].filter((y) => /^agent:[^/:]+\/root-[a-z0-9-]+$/.test(y)).map((y) => y.slice(6)))
-        root.child(under(row(`kit-office-nav-in-${ch}-${x}`, "server-root", avatar(t, S.icon, { name: "server-root" }), false, () => {}, 0, false, tailOf(`${x} · root 的 core`))));
+      // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
+      // a click opens its page (its actions), not a tab here
+      for (const x of [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6)))
+        root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, { address: x, role: "server-root", status: "idle" }, null, true)));
     }
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));
@@ -1734,13 +1736,16 @@ export class Office extends Agents {
   }
   // a role (one agent): what it is doing (its kit note), what it asks you, its tasks and their acts
   rolePage(t, S, D, v) {
-    const box = v_flex().pb(16).gap(4), a = D.ags.find((y) => y.address === v.a);
+    const box = v_flex().pb(16).gap(4), a = D.ags.find((y) => y.address === v.a) ?? (ROOT_CELL.test(v.a ?? "") ? { address: v.a, root: true } : null);
     if (!a) return box.child(this.quiet(t, S, `${v.a ?? "這個角色"} 現在不在（格子關了，或那台連不上）`));
     // what it is doing, on a faint block
     if (D.notes[a.address]) box.child(v_flex().id("kit-office-role-note").mx(14).my(10).px(12).py(10).gap(4).flex_none().rounded(8).bg(t.raised)
       .child(div().text_size(S.small).text_color(t.muted).child("在做什麼"))
       .child(div().text_size(S.body).line_height(1.45).child(D.notes[a.address])));
-    const mine = tasksOfRole(a, D);
+    // #385: a root cell: on root's own core, its screen not seen from here; what was handed to it by name
+    const me = (c) => !c.done && (a.root ? c.agent === a.address : !c.agent || c.agent === a.address.split("/").pop());
+    if (a.root) box.child(this.quiet(t, S, "這格在 root 自己的 core 上跑，這台看不到它的畫面；下面是派給它的任務和行動"));
+    const mine = a.root ? D.tasks.filter((x) => x.acts?.some(me)) : tasksOfRole(a, D);
     const asks = D.asks.filter((p) => askerOf(p, D.who) === a.address || mine.some((x) => p.task === x.id && sameHost(p.host, x.host)));
     box.child(this.section(t, S, "等你", asks.length));
     if (!asks.length) box.child(this.quiet(t, S, "它沒有在等你"));
@@ -1748,7 +1753,7 @@ export class Office extends Agents {
     box.child(this.section(t, S, "任務", mine.length, "它接下的"));
     if (!mine.length) return box.child(this.quiet(t, S, "手上沒有任務（它接了任務，就會在這裡）"));
     this.groupsBox(t, S, D, mine, box);
-    for (const x of mine.filter((y) => y.acts?.some((c) => !c.done && (!c.agent || c.agent === a.address.split("/").pop()))))
+    for (const x of mine.filter((y) => y.acts?.some(me)))
       box.child(div().px(14).pt(8).text_size(S.small).text_color(t.muted).child(`#${x.id} 還沒做完的行動：${x.acts.filter((c) => !c.done).map((c) => `${c.k} ${c.text}`).join("；")}`));
     return box;
   }

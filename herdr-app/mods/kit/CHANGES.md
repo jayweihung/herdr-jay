@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.141（2026-12-14）
+- 辦公室左欄：root 格（home/root-herdr、home/root-qt-app）跟一般格一樣顯示（server-root 的頭像、名字、位址），不再是灰色被截斷的列；點下去打開它的頁，看派給它的任務和還沒做完的行動（它在 root 自己的 core 上跑，這台看不到它的畫面）（#385）。
+
 ## 1.140（2026-12-14）
 - 辦公室左欄：開在 root 自己 core 的 root 格（home/root-qt-app、home/root-herdr）也列在頻道底下，灰色、標「root 的 core」（#385）。
 

@@ -6858,7 +6858,8 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     .map(([address, tab, space_name, title]) => ({ address, tab, space_name, title, status: "done", focused: address === "t2" }));
   const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
-    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: M.machines.tasksOf([{ id: 1, title: "x", state: "doing", channel: "herdr", tabs: ["t2"], agents: [], at: now }]),
+    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: M.machines.tasksOf([{ id: 1, title: "x", state: "doing", channel: "herdr", tabs: ["t2"], agents: [], at: now,
+      acts: [{ k: 1, text: "驗派工", agent: "srv/root-herdr", after: [], done: false, at: now }, { k: 2, text: "t2 的", agent: "srv/t2", after: [], done: false, at: now }] }]),
       channels: M.machines.channelsOf([ch("herdr", ["box/t2", "srv/t5", "gone", "srv/root-herdr"]), ch("qt-app", ["t4", "srv/t5", "srv/t6"]), ch("empty", [])]), office: { boss: "boss", tab: "t1" } },
     { key: "m:srv", machine: "srv", state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: [] }] };
   const nav = view(M, { role: "office-nav" }); await settle();
@@ -6868,7 +6869,13 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     "this computer's own machine/tab is its tab; the same cell under two channels; one not here and a channel with nobody: no row; then only the cells under no channel, no 角色 groups");
   const out = render(nav);
   assert.doesNotMatch(out, /02:00|主機|\nmac\n|角色/, "no name: its address, not a line handed to it; not by machine; no 角色 section");
-  assert.match(out, /\nsrv\/root-herdr · root 的 core\nserver-root\n/, "#385: a root cell on root's own core (Herdr here never lists it): still a row, its role and where it is");
+  assert.match(out, /\nsrv\/root-herdr\nserver-root\n/, "#385: a root cell on root's own core (Herdr here never lists it): a row as any cell's, its role and its address");
+  // #385: a click opens its page: not seen from here, what was handed to it by name (not another cell's)
+  H.runs = []; H.clicks["kit-office-nav-in-herdr-srv/root-herdr"]({}, cx);
+  assert.deepEqual([H.runs.filter((x) => x[0] === "pane.focus"), H.store["kit.office.view"]?.role], [[], { v: "role", a: "srv/root-herdr" }]);
+  const wr = view(M, { role: "office", page: "role" }); await settle(); const ro = render(wr);
+  assert.match(ro, /這格在 root 自己的 core 上跑/); assert.match(ro, /#1 還沒做完的行動：1 驗派工；2 t2 的/); assert.doesNotMatch(ro, /現在不在/);
+  await wr.close?.(cx); H.store["kit.office.view"] = null;
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
   assert.match(out.split("沒在頻道的格\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
   assert.match(out.split("沒在頻道的格\n")[0], /\nsrv\/t6\nreviewer\n/, "#385: a cell kit opened under a name (kit open --tab reviewer-qt-app): its kit tab by its name, its role");

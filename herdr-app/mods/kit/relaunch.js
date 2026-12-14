@@ -52,11 +52,12 @@ const send = (addr, text) => hc(["send", addr, text]).then((r) => r?.code === 0,
 // (herdr-core 95dcb07, 11/29), so without --force every 自動重開 failed with 接回指令沒打進去 since then
 const typeLine = (addr, text) => hc(["send", "--force", addr, text]).then((r) => r?.code === 0, () => false);
 const keys = (addr, k) => hc(["keys", addr, k]).then((r) => r?.code === 0, () => false);
-// kit 0.17 (api 1.22) there and kit tab list has this terminal: kit open started it
+// kit tab list there has this terminal: kit open started it (true), it did not (false), not known (null: kit tab list
+// unread). Asked whatever kit api is known (#477: home's api not known yet here gave false, and home/t29, a kit cell in
+// ~/agents/t29, was resumed by a bare claude --resume in its shell's home folder and stopped at the trust prompt)
 async function kitTab(addr) {
-  const m = machineOf(addr);
-  if (!apiAtLeast(m, 22)) return false;
-  return Boolean((await tabList(m).catch(() => null))?.tabs.some((x) => x.tab === String(addr).split("/").pop()));
+  const l = await tabList(machineOf(addr)).catch(() => null);
+  return l ? l.tabs.some((x) => x.tab === String(addr).split("/").pop()) : null;
 }
 // the line to type by hand (its entry e: its tool, id, and whether kit open started the tab)
 const byHand = (e) => (e.tab ? tabResume(e.tool, plainByHand(e.tool, e.id)) : plainByHand(e.tool, e.id));
@@ -300,6 +301,7 @@ const STEPS = {
     // once more right before typing: its shell in front and no agent saying its status (the agent still runs: never typed into it, #91)
     const g = await getJson(addr);
     if (!g || shellBack(g) !== true || g.status) return skip(e, "看起來還沒關掉（它還在跑，或讀不到那一格），沒有打接回指令");
+    if (e.tab === null) return failed(addr, e, "讀不到那台的 kit tab list，不知道它是不是 kit 開的格，沒有打接回指令（打錯會開在別的資料夾）", plainByHand(e.tool, e.id));
     const r = parseResume(e.tool, await screen(addr)), by = byHand(e);
     if (!r) return failed(addr, e, "畫面上找不到它印的接回指令", by);
     if (r.id !== e.id) return failed(addr, e, "畫面上的接回指令不是原本那個對話，沒有打", by);

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, readdirSync, mkdtempSync, mkdirSync, rmSyn
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -518,6 +518,20 @@ test("自動重開接回 (context.js): who is closed and opened again and why no
   assert.deepEqual([X.helpersWork({ records: { a: { state: "idle" }, b: { state: "working" } } }), X.helpersWork({})], [true, false]);
   assert.deepEqual([X.resumeFailed("No conversation found with session ID: x"), X.resumeFailed("> ")], [true, false]);
   assert.deepEqual([X.updateMenu("✨ Update available! 0.169 -> 0.170"), X.updateMenu("›")], [true, false]);
+});
+test("自動重開接回 (relaunch.js PROBE, #485): kit open starts Claude under it: the tab's pid is kit's, its session file is the child's", async (M) => {
+  if (process.platform === "win32") return;   // PROBE runs on Mac/Linux machines only
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "kit-probe-")));
+  const kit = spawn("sh", ["-c", "sleep 30 & wait"], { stdio: "ignore" });
+  try {
+    let child = "";
+    for (let i = 0; i < 50 && !child; i++) { child = spawnSync("pgrep", ["-P", String(kit.pid)], { encoding: "utf8" }).stdout.trim(); if (!child) await new Promise((r) => setTimeout(r, 20)); }
+    mkdirSync(join(d, "sessions")); mkdirSync(join(d, "projects", "p"), { recursive: true });
+    writeFileSync(join(d, "sessions", `${child}.json`), `{"pid":${child},"sessionId":"${SID}"}`);
+    writeFileSync(join(d, "projects", "p", `${SID}.jsonl`), "{}\n");
+    const r = spawnSync("sh", ["-c", M.relaunch.PROBE, "sh", String(kit.pid), "claude"], { encoding: "utf8", env: { ...process.env, CLAUDE_CONFIG_DIR: d } });
+    assert.equal(r.stdout, `ok\nsession {"pid":${child},"sessionId":"${SID}"}\ntranscript\n`);
+  } finally { kit.kill(); rmSync(d, { recursive: true, force: true }); }
 });
 test("自動重開接回 (context.js relaunchStep): each step and when it happens; never while it works, waits for you or someone types in it", ({ context: X }) => {
   const S = X.relaunchStep, at = 1000, q = { state: "queued", at, tool: "claude" };

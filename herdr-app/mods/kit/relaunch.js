@@ -23,18 +23,19 @@ import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resu
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
 // it ends), Claude's "session <sessions/<pid>.json>" and "transcript" (its conversation file is there and not empty),
-// omp's "file <the session file it has open>"
-const PROBE = String.raw`echo ok; pid=$1; tool=$2
+// omp's "file <the session file it has open>"; under kit open the tab's pid is kit's and the tool is its child (kit mod 1.148)
+export const PROBE = String.raw`echo ok; pid=$1; tool=$2
 c=$AGENTKIT_CONFIG; [ -n "$c" ] || c=$HOME/.config/agentkit
 pp=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
 [ -n "$pp" ] && [ -f "$c/run/$pp" ] && echo kitrun
 case $tool in
 claude) d=$CLAUDE_CONFIG_DIR; [ -n "$d" ] || d=$HOME/.claude; f=$d/sessions/$pid.json
+  [ -r "$f" ] || for k in $(pgrep -P "$pid" 2>/dev/null); do [ -r "$d/sessions/$k.json" ] && f=$d/sessions/$k.json && break; done
   [ -r "$f" ] || exit 0
   printf 'session '; tr -d '\n' < "$f"; echo
   id=$(sed -n 's/.*"sessionId" *: *"\([^"]*\)".*/\1/p' "$f")
   [ -n "$id" ] && [ -n "$(find "$d/projects" -maxdepth 2 -name "$id.jsonl" -size +0 2>/dev/null | head -1)" ] && echo transcript ;;
-omp) lsof -p "$pid" -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/\.omp/agent/sessions/.*\.jsonl$' | head -1 | sed 's/^/file /' ;;
+omp) lsof -p "$(echo "$pid" $(pgrep -P "$pid" 2>/dev/null) | tr ' ' ,)" -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/\.omp/agent/sessions/.*\.jsonl$' | head -1 | sed 's/^/file /' ;;
 esac
 exit 0`;
 const machineOf = (addr) => (String(addr).includes("/") ? String(addr).split("/")[0] : null);

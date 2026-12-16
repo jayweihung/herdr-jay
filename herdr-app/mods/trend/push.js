@@ -14,12 +14,19 @@ const reportAt = (name, file) => { const m = /^(\d{4})-(\d{2})-(\d{2})-(\d{2})(\
 const metaTopic = (html) => /<meta\s+name=["']trend-topic["']\s+content=["']([^"']*)["']/i.exec(html)?.[1]?.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim() ?? "";
 // out: <Herdr home>/trend; names: which snapshots (all by default); the reports too unless only some were asked for.
 // Gives a line for last.log.
-async function push(out, names = SNAPSHOTS) {
+// the site and its write key -> { origin, key }, or why not (a line for last.log)
+function site(out) {
   const origin = line(path.join(out, "sync-origin")).replace(/\/+$/, ""), keyFile = line(path.join(out, "push-key")).replace(/^~(?=[\\/]|$)/, os.homedir());
-  if (!/^https?:\/\//.test(origin) || !keyFile) return "送後端：沒有 sync-origin 或 push-key，不送";
+  if (!/^https?:\/\//.test(origin) || !keyFile) return "沒有 sync-origin 或 push-key";
   let key;
-  try { key = fs.readFileSync(keyFile, "utf8").trim(); } catch { return "送後端：沒有金鑰檔，不送"; }
-  if (!/^qtk_\S+$/.test(key)) return "送後端：金鑰檔不是 qtk_ 開頭，不送";
+  try { key = fs.readFileSync(keyFile, "utf8").trim(); } catch { return "沒有金鑰檔"; }
+  if (!/^qtk_\S+$/.test(key)) return "金鑰檔不是 qtk_ 開頭";
+  return { origin, key };
+}
+async function push(out, names = SNAPSHOTS) {
+  const s = site(out);
+  if (typeof s === "string") return `送後端：${s}，不送`;
+  const { origin, key } = s;
   let done = {};
   try { done = JSON.parse(fs.readFileSync(path.join(out, "pushed.json"), "utf8")); } catch {}
   const sent = [], failed = [];
@@ -51,4 +58,30 @@ async function push(out, names = SNAPSHOTS) {
   fs.renameSync(path.join(out, "pushed.json.tmp"), path.join(out, "pushed.json"));
   return `送後端（金鑰 ${key.slice(0, 4)}…）：${sent.length ? `送了 ${sent.join("、")}` : "沒有新的"}${failed.length ? `；沒送成：${failed.join("、")}` : ""}`;
 }
-module.exports = { push, SNAPSHOTS };
+// 現在更新 from elsewhere (Nook, the phone): GET /api/v1/trend/run (the write key) says the last one asked for,
+// { run: { what, at } | null, topics: { hot_topic, video_topic, muted_topic } }, 304 when nothing changed since its
+// ETag (run-seen.json). The topics go to topics-site.json (fetch.js reads them before the panel's files). -> the
+// run to do now: "topics", "videos" or "all", only one asked for after the last one done and in the last 10
+// minutes; any other what is never run (a write key can put anything there); null: none.
+// 別處按的「現在更新」：問後端，有新的才跑；what 只認三個值
+const RUNS = ["topics", "videos", "all"];
+async function poll(out) {
+  const s = site(out);
+  if (typeof s === "string") throw new Error(s);
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(path.join(out, "run-seen.json"), "utf8")) ?? {}; } catch {}
+  const r = await fetch(`${s.origin}/api/v1/trend/run`, { signal: AbortSignal.timeout(20000),
+    headers: { authorization: `Bearer ${s.key}`, ...(seen.etag && fs.existsSync(path.join(out, "topics-site.json")) ? { "if-none-match": seen.etag } : {}) } });
+  // unchanged: topics-site.json still says what the site has (fetch.js trusts it for an hour from its time)
+  if (r.status === 304) { try { const f = path.join(out, "topics-site.json"), n = new Date(); fs.utimesSync(f, n, n); } catch {} return null; }
+  if (!r.ok) throw new Error(`後端回 ${r.status}`);
+  const j = await r.json(), write = (name, text) => { const tmp = path.join(out, `${name}.${process.pid}.tmp`); fs.writeFileSync(tmp, text); fs.renameSync(tmp, path.join(out, name)); };
+  const list = (v) => (Array.isArray(v) ? v.map((x) => String(typeof x === "string" ? x : x?.key ?? "").trim()).filter(Boolean) : null);
+  const t = j?.topics, topics = t && { hot_topic: list(t.hot_topic), video_topic: list(t.video_topic), muted_topic: list(t.muted_topic) };
+  if (topics && Object.values(topics).every(Boolean)) write("topics-site.json", JSON.stringify(topics) + "\n");
+  const at = Number(j?.run?.at) || 0, last = Number(seen.at) || 0, what = String(j?.run?.what ?? "");
+  const todo = at > last && RUNS.includes(what) && Date.now() - at < 10 * 60000 ? what : null;
+  write("run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: Math.max(at, last) }) + "\n");
+  return todo;
+}
+module.exports = { push, poll, SNAPSHOTS };

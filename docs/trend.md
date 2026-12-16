@@ -344,6 +344,24 @@ git, a synced folder or the launchd plist), named on the first line of `trend/pu
 no key: nothing is sent. `last.log` says what was sent, the key shown only as `qtk_…`. Tests: `node tests/trend/run.js`.
 每輪抓完算好清單（list.json），有 push-key 就把有變的送到網站後端。
 
+### 現在更新 from Nook / 從 Nook 叫電腦更新
+
+Nook (or the phone) asks the site for a run (`POST /api/v1/trend/run?what=topics|videos|all`); a second job on the
+computer asks the site every 20 seconds, with the same write key (`node fetch.js --run-poll`, `push.js` `poll`:
+`GET /api/v1/trend/run`, `If-None-Match`, a 304 when nothing changed). A run asked in the last 10 minutes and newer
+than the last one done (`run-seen.json`) is done once: `all` starts the job above now (as the panel's ↻; one already
+running takes it), `topics` / `videos` run `fetch.js --topics` / `--videos` in this job (what is asked meanwhile is
+done after it). Any other `what` is never run. The same answer has my topics (`hot_topic`, `video_topic`,
+`muted_topic`, as Nook, the phone and the panel keep them): kept in `topics-site.json`, which `fetch.js` searches
+instead of `topics.txt` / `videos.txt` / `videos-skip.txt` while it is under an hour old, so a topic added in Nook is
+searched with no panel open. 別處按「現在更新」，電腦 20 秒內照做；主題也從後端拿，不用開面板。
+
+macOS: `~/Library/LaunchAgents/com.herdr-jay.trend-run.plist`, the plist above with the label `com.herdr-jay.trend-run`,
+the arguments `node`, `fetch.js`, `--run-poll`, `StartInterval` 20 (no `PATH` needed), then
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.herdr-jay.trend-run.plist`. Windows: a task `herdr-jay-trend-run` as the
+one above with `"--run-poll"` in place of `"$l30"` and `-Minutes 1` (the shortest Task Scheduler repeats). Linux has no
+熱門 job: `--run-poll` says so and does nothing.
+
 ## Files / 檔案
 
 `~/.config/herdr-app/trend/`: `trends.json` (last30days' discovery JSON, replaced only by a run that worked), `list.json` (the list as the panels draw it, list.js), `pushed.json` (what was sent to the backend: a hash each), `push-key` (yours, optional: the path of the write key file),
@@ -356,7 +374,8 @@ each row with `first`, maybe `rise` and `body` (its text), and, for the sites re
 `dcard-profile/`, `threads-profile/` (the browser profiles those pages are opened with: their cookies only),
 `topics.txt` (yours: 熱門's topics), `topics.json` (`{ queries, at, since, items: { <topic>: { hn, ptt, reddit, dcard } },
 done, errors, <site>BlockedAt, <site>Blocks }`), `hot-stars.json` (the panel's: 熱門's starred cards, by title),
-`player-extra.json` (each played video's storyboard spec and subtitles, a day).
+`player-extra.json` (each played video's storyboard spec and subtitles, a day), `topics-site.json` (my topics as the
+site has them, from `--run-poll`), `run-seen.json` (the last 現在更新 done and the site's ETag).
 `<Herdr home>/mods/trend/.reports/`: the agent's reports (hidden: writing one doesn't reload the mod; git ignores it).
 `videos.txt` (yours: the searches), `videos-skip.txt` (searches not to suggest), `stars.json` (the videos you starred),
 `progress.json` (how far you got in each), `plays.json` (the videos you played,

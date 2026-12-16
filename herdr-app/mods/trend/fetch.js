@@ -32,11 +32,14 @@ const started = now();
 // needs for a video (playerExtra, below). No status.json, last30days or front pages.
 // 只搜影片／只搜熱門主題／拿一支影片的預覽圖和字幕：面板按「＋」或播放時跑
 // `--list`: only list.json again from the files there; `--push`: only send them to the site's backend (push.js);
-// `--captions`: only the starred videos' subtitles (captions.json), then sent
+// `--captions`: only the starred videos' subtitles (captions.json), then sent; `--run-poll`: asks the site whether
+// 現在更新 was pressed elsewhere (Nook, the phone) and runs it (push.js poll; its own launchd job every 20 seconds,
+// docs/trend.md「現在更新 from Nook」), and keeps the site's topics in topics-site.json
+const RUN_POLL = process.argv[2] === "--run-poll";
 const VIDEOS_ONLY = process.argv[2] === "--videos", TOPICS_ONLY = process.argv[2] === "--topics";
 const LIST_ONLY = process.argv[2] === "--list", PUSH_ONLY = process.argv[2] === "--push", CAPTIONS_ONLY = process.argv[2] === "--captions";
 const PLAYER = process.argv[2] === "--player" ? String(process.argv[3] ?? "") : null;
-if (!VIDEOS_ONLY && !TOPICS_ONLY && !LIST_ONLY && !PUSH_ONLY && !CAPTIONS_ONLY && PLAYER === null) put("status.json", JSON.stringify({ started, finished: null, ok: null, error: null }) + "\n");
+if (!VIDEOS_ONLY && !TOPICS_ONLY && !LIST_ONLY && !PUSH_ONLY && !CAPTIONS_ONLY && !RUN_POLL && PLAYER === null) put("status.json", JSON.stringify({ started, finished: null, ok: null, error: null }) + "\n");
 
 // EXCLUDE_SOURCES=reddit: last30days' own Reddit search only gets 403 (Reddit's rows come from its page, below), and
 // every try is one more hit from the house's IP / last30days 自己的 Reddit 搜尋只會 403，不讓它打
@@ -57,7 +60,7 @@ if (proxy) {
 
 let error = null;
 const l30 = process.argv[2];
-if (VIDEOS_ONLY || TOPICS_ONLY || PLAYER !== null) {}
+if (VIDEOS_ONLY || TOPICS_ONLY || RUN_POLL || PLAYER !== null) {}
 // last30days every 30 minutes, not every run (10): it is most of the proxy's bytes; last.log is written by every try
 // 全網熱門每 30 分鐘才跑一次（每次都寫 last.log）：代理流量大多是它
 else if (Date.now() - (fs.statSync(path.join(out, "last.log"), { throwIfNoEntry: false })?.mtimeMs ?? 0) < 29 * 60000) {}
@@ -90,6 +93,16 @@ else {
 // so. What a site gave last stays until a new try says otherwise.
 // 全家共用 IP，所以保守：每站 2 到 3 小時一次；被擋停 6、12、24 小時，面板會說。
 const HOUR_MS = 3600000;
+// My topics: the site's (topics-site.json, from --run-poll: what Nook, the phone and the panel keep there) while it
+// is under an hour old, else the panel's file (one per line, # a comment)
+// 我的主題：先用後端的（一小時內抓的），沒有才讀面板寫的檔
+function mine(kind, file) {
+  try {
+    const f = path.join(out, "topics-site.json");
+    if (Date.now() - fs.statSync(f).mtimeMs < HOUR_MS) { const l = JSON.parse(fs.readFileSync(f, "utf8"))?.[kind]; if (Array.isArray(l)) return l.map(String); }
+  } catch {}
+  try { return fs.readFileSync(path.join(out, file), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")); } catch { return []; }
+}
 async function gently(f, before, key, read, hours = 2) {
   const at = `${key}At`, blockedAt = `${key}BlockedAt`, blocks = `${key}Blocks`;
   for (const k of [key, at, blockedAt, blocks]) if (before?.[k] != null) f[k] = before[k];
@@ -406,7 +419,7 @@ const daysAgo = (s) => {
 };
 async function videos() {
   let queries = [], before = null;
-  try { queries = fs.readFileSync(path.join(out, "videos.txt"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")); } catch {}
+  queries = mine("video_topic", "videos.txt");
   try { before = JSON.parse(fs.readFileSync(path.join(out, "videos.json"), "utf8")); } catch {}
   // a search taken out of videos.txt takes its videos with it, and so does a video not about its search; one from
   // before the lists counts as 最相關 until that list is searched again
@@ -465,7 +478,7 @@ const NOISE = /^(the|and|for|with|from|official|video|music|live|full|ver|versio
 async function suggest(v, before, ua, paused) {
   let plays = [], skip = [];
   try { plays = JSON.parse(fs.readFileSync(path.join(out, "plays.json"), "utf8")); } catch {}
-  try { skip = fs.readFileSync(path.join(out, "videos-skip.txt"), "utf8").split("\n").map((l) => l.trim().toLowerCase()).filter(Boolean); } catch {}
+  skip = mine("muted_topic", "videos-skip.txt").map((l) => l.toLowerCase());
   const found = new Map();
   const add = (q, why) => {
     const k = q.trim().toLowerCase();
@@ -574,7 +587,7 @@ async function dcardSearch(q) {
 const SEARCH = { hn: hnSearch, ptt: pttSearch, reddit: redditSearch, dcard: dcardSearch };
 async function topics() {
   let queries = [], before = null, texts = {};
-  try { queries = fs.readFileSync(path.join(out, "topics.txt"), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")); } catch {}
+  queries = mine("hot_topic", "topics.txt");
   try { before = JSON.parse(fs.readFileSync(path.join(out, "topics.json"), "utf8")); } catch {}
   try { texts = JSON.parse(fs.readFileSync(path.join(out, "ptt-text.json"), "utf8")); } catch {}
   // a topic taken out of topics.txt goes with its results
@@ -739,7 +752,18 @@ function writeList() {
 }
 // sent to the site's backend (push.js; nothing without its key file), said in last.log (this run's stdout)
 const pushed = (names) => require("./push.js").push(out, names).then((line) => console.log(line), (e) => console.log(`送後端：${e.message ?? e}`));
-if (PLAYER !== null) playerExtra(PLAYER).catch(() => process.stdout.write("{}")).finally(() => process.exit(0));
+// --run-poll: all is the scheduled job run now (as the panel's ↻; one already running takes it, none twice), topics
+// and videos this script's own run of them, in this job (launchd starts no second one while it runs: what is asked
+// meanwhile is one run after it)
+function runNow(what) {
+  if (what !== "all") return spawnSync(process.execPath, [__filename, `--${what}`], { stdio: "inherit", timeout: 15 * 60000, windowsHide: true });
+  if (process.platform === "darwin") return spawnSync("/bin/launchctl", ["kickstart", `gui/${process.getuid()}/com.herdr-jay.trend`], { stdio: "inherit" });
+  if (process.platform === "win32") return spawnSync(path.join(process.env.WINDIR || "C:\\Windows", "System32", "schtasks.exe"), ["/Run", "/TN", "herdr-jay-trend"], { stdio: "inherit", windowsHide: true });
+  console.log("現在更新：這個系統沒有熱門的排程（只有 macOS、Windows）");
+}
+if (RUN_POLL) require("./push.js").poll(out).then((what) => { if (what) { console.log(`${now()} 現在更新：${what}`); runNow(what); } })
+  .catch((e) => console.log(`${now()} 現在更新：${e.message ?? e}`)).finally(() => process.exit(0));
+else if (PLAYER !== null) playerExtra(PLAYER).catch(() => process.stdout.write("{}")).finally(() => process.exit(0));
 else if (VIDEOS_ONLY) videos().catch(() => {}).then(() => pushed(["videos"])).finally(() => process.exit(0));
 else if (TOPICS_ONLY) topics().catch(() => {}).then(writeList).then(() => pushed(["topics", "list"])).catch(() => {}).finally(() => process.exit(0));
 else if (LIST_ONLY) { writeList(); process.exit(0); }

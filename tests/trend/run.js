@@ -1,4 +1,5 @@
-// Tests for 熱門's list (list.js) and its push to the site's backend (push.js), without Herdr or the network:
+// Tests for 熱門's list (list.js), its push to the site's backend and its asking the site for 現在更新 (push.js), without
+// Herdr or the network:
 // node tests/trend/run.js (macOS, Linux, Windows; Node 18+). The backend is a stand-in on 127.0.0.1.
 const assert = require("assert/strict"), fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
 const MOD = path.join(__dirname, "..", "..", "herdr-app", "mods", "trend");
@@ -25,8 +26,10 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
 
 // the push: every snapshot and report once, the same text not again, no key file: nothing sent, the key never printed
 (async () => {
-  const got = [];
+  const got = []; let run;
   const srv = http.createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => {
+    if (q.url === "/api/v1/trend/run") { got.run = q.headers["if-none-match"]; if (got.run === "e1") { r.writeHead(304); return r.end(); }
+      r.writeHead(200, { etag: "e1" }); return r.end(JSON.stringify(run)); }
     got.push(`${q.method} ${q.url} ${q.headers.authorization}`); r.writeHead(/^Bearer qtk_/.test(q.headers.authorization) ? 200 : 401); r.end("{}"); }); });
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trend-")), out = path.join(tmp, "trend"), key = path.join(tmp, "key");
@@ -41,6 +44,29 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
   assert(!line1.includes("secretvalue") && line1.includes("qtk_"), line1);
   assert.equal((await push(out)).endsWith("沒有新的"), true, "unchanged: not sent again");
   assert.equal(got.length, 3);
+
+  // 現在更新 from Nook: a new run of one of the three is done once, the topics kept; anything else, an old one, or 304: nothing
+  const { poll } = require(path.join(MOD, "push.js")), seen = () => JSON.parse(fs.readFileSync(path.join(out, "run-seen.json"), "utf8"));
+  run = { run: { what: "videos", at: Date.now() }, topics: { hot_topic: ["台積電", { key: "AI" }], video_topic: ["jazz"], muted_topic: [] } };
+  assert.equal(await poll(out), "videos");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(out, "topics-site.json"), "utf8")), { hot_topic: ["台積電", "AI"], video_topic: ["jazz"], muted_topic: [] });
+  assert.equal(got.run, undefined, "no etag the first time");
+  assert.equal(await poll(out), null, "304: nothing to do");
+  assert.equal(got.run, "e1");
+  fs.writeFileSync(path.join(out, "run-seen.json"), JSON.stringify({ etag: "", at: seen().at }));
+  assert.equal(await poll(out), null, "the same run is not done twice");
+  run = { run: { what: "rm -rf", at: Date.now() + 1 }, topics: {} };
+  fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
+  assert.equal(await poll(out), null, "only topics, videos or all");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, "topics-site.json"), "utf8")).video_topic[0], "jazz", "no lists: the last ones kept");
+  run = { run: { what: "all", at: Date.now() - 11 * 60000 }, topics: {} };
+  fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
+  assert.equal(await poll(out), null, "pressed over 10 minutes ago: not run now");
+  run = { run: { what: "all", at: Date.now() }, topics: {} };
+  fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
+  assert.equal(await poll(out), "all");
+  assert(got.every((g) => !g.includes("/run")), "the poll sends nothing");
+
   fs.writeFileSync(path.join(out, "push-key"), `${path.join(tmp, "none")}\n`);
   assert.match(await push(out), /沒有金鑰檔/);
   fs.rmSync(path.join(out, "push-key"));

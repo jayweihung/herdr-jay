@@ -15,6 +15,8 @@ const metaTopic = (html) => /<meta\s+name=["']trend-topic["']\s+content=["']([^"
 // out: <Herdr home>/trend; names: which snapshots (all by default); the reports too unless only some were asked for.
 // Gives a line for last.log.
 // the site and its write key -> { origin, key }, or why not (a line for last.log)
+// a temp file per process: a --topics push and the scheduled one may write at once (Windows refuses a shared one)
+const write = (out, name, text) => { const tmp = path.join(out, `${name}.${process.pid}.tmp`); fs.writeFileSync(tmp, text); fs.renameSync(tmp, path.join(out, name)); };
 function site(out) {
   const origin = line(path.join(out, "sync-origin")).replace(/\/+$/, ""), keyFile = line(path.join(out, "push-key")).replace(/^~(?=[\\/]|$)/, os.homedir());
   if (!/^https?:\/\//.test(origin) || !keyFile) return "沒有 sync-origin 或 push-key";
@@ -56,8 +58,7 @@ async function push(out, names = SNAPSHOTS) {
       if (await send("POST", "/reports", JSON.stringify({ name, topic: metaTopic(html), at: reportAt(name, file), html }), `報告 ${name}`)) done[`report:${name}`] = h;
     }
   }
-  fs.writeFileSync(path.join(out, "pushed.json.tmp"), JSON.stringify(done) + "\n");
-  fs.renameSync(path.join(out, "pushed.json.tmp"), path.join(out, "pushed.json"));
+  write(out, "pushed.json", JSON.stringify(done) + "\n");
   return `送後端（金鑰 ${key.slice(0, 4)}…）：${sent.length ? `送了 ${sent.join("、")}` : "沒有新的"}${failed.length ? `；沒送成：${failed.join("、")}` : ""}`;
 }
 // 現在更新 from elsewhere (Nook, the phone): GET /api/v1/trend/run (the write key) says the last one asked for,
@@ -77,14 +78,14 @@ async function poll(out) {
   // unchanged: topics-site.json still says what the site has (fetch.js trusts it for an hour from its time)
   if (r.status === 304) { try { const f = path.join(out, "topics-site.json"), n = new Date(); fs.utimesSync(f, n, n); } catch {} return null; }
   if (!r.ok) throw new Error(`後端回 ${r.status}`);
-  const j = await r.json(), write = (name, text) => { const tmp = path.join(out, `${name}.${process.pid}.tmp`); fs.writeFileSync(tmp, text); fs.renameSync(tmp, path.join(out, name)); };
+  const j = await r.json();
   const list = (v) => (Array.isArray(v) ? v.map((x) => String(typeof x === "string" ? x : x?.key ?? "").trim()).filter(Boolean) : null);
   const t = j?.topics, topics = t && { hot_topic: list(t.hot_topic), video_topic: list(t.video_topic), muted_topic: list(t.muted_topic) };
-  if (topics && Object.values(topics).every(Boolean)) write("topics-site.json", JSON.stringify(topics) + "\n");
+  if (topics && Object.values(topics).every(Boolean)) write(out, "topics-site.json", JSON.stringify(topics) + "\n");
   const at = Number(j?.run?.at) || 0, last = Number(seen.at) || 0, what = String(j?.run?.what ?? "");
   // an at ahead of this clock by over a minute is not believed: kept, it would hold back every later one
   const ok = at > last && at < Date.now() + 60000, todo = ok && RUNS.includes(what) && Date.now() - at < 10 * 60000 ? what : null;
-  write("run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: ok ? at : last }) + "\n");
+  write(out, "run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: ok ? at : last }) + "\n");
   return todo;
 }
 module.exports = { push, poll, SNAPSHOTS };

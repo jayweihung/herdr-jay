@@ -365,7 +365,7 @@ one above with `"--run-poll"` in place of `"$l30"` and `-Minutes 1` (the shortes
 ## Files / 檔案
 
 `~/.config/herdr-app/trend/`: `trends.json` (last30days' discovery JSON, replaced only by a run that worked), `list.json` (the list as the panels draw it, list.js), `pushed.json` (what was sent to the backend: a hash each), `push-key` (yours, optional: the path of the write key file),
-`status.json` (`started`, `finished`, `ok`, `error`), `last.log` (the last run's output), `proxy` (yours, optional),
+`status.json` (`started`, `finished`, `ok`, `error`; `part`: the last `--topics` / `--videos`, `{ what, started, finished }`, `finished` null while it runs, sent to the site at its start and end), `last.log` (the last run's output), `proxy` (yours, optional),
 `feeds.json` (HN's front page, Reddit's r/all top of today, PTT's popular posts, Dcard's popular list, Threads' pick of
 the last day and Digg's top stories of the last 24 h: `{ at, since, hn, reddit, ptt, dcard, threads, digg, errors }`,
 each row with `first`, maybe `rise` and `body` (its text), and, for the sites read gently, `<site>At`, `<site>BlockedAt`,

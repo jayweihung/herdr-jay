@@ -3,6 +3,7 @@
 ## 1.11（2026-12-17）
 - 在 Nook 或手機按「現在更新」，電腦 20 秒內照做（新的排程 `fetch.js --run-poll`，裝法見 docs/trend.md「現在更新 from Nook」）：只認 topics、videos、all 三種，十分鐘前按的不補做，正在跑就併進去
 - 我的主題改從網站後端拿（Nook、手機、面板加的都在），一小時內拿到的就用，不用開面板；拿不到才讀 topics.txt、videos.txt、videos-skip.txt
+- 只搜主題或影片（`--topics`、`--videos`，面板的＋和現在更新都是）也寫進 status.json 的 `part`，開始和結束都送後端，Nook 看得到「更新中」
 
 ## 1.10（2026-11-28）
 - 找 trend agent 改看 `kit tab list`（經過 kit open 開、還在跑的分頁），不再看資料夾的 `.agentkit`（kit 0.18.0 拿掉了放資料夾）。要 kit 0.17.0 以上

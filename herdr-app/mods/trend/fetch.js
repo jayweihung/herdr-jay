@@ -2,7 +2,8 @@
 // `node fetch.js <last30days.py>` by launchd (macOS) or Task Scheduler (Windows) (docs/trend.md); the trend panel
 // reads what it writes to <Herdr home>/trend/:
 //   trends.json   last30days' discovery JSON (schema 1.x), replaced only by a run that succeeded
-//   status.json   { started, finished, ok, error }: the panel's ring and 「上次更新」
+//   status.json   { started, finished, ok, error }: the panel's ring and 「上次更新」; part { what, started, finished }:
+//                 the last --topics / --videos (finished null: running; Nook's 更新中)
 //   last.log      the last run's own output
 //   videos.json   my videos: what YouTube's search found for each line of videos.txt (yours), kept, newest first, and
 //                 searches to suggest (from plays.json, the panel's, and YouTube's search box; videos-skip.txt: no)
@@ -39,7 +40,9 @@ const RUN_POLL = process.argv[2] === "--run-poll";
 const VIDEOS_ONLY = process.argv[2] === "--videos", TOPICS_ONLY = process.argv[2] === "--topics";
 const LIST_ONLY = process.argv[2] === "--list", PUSH_ONLY = process.argv[2] === "--push", CAPTIONS_ONLY = process.argv[2] === "--captions";
 const PLAYER = process.argv[2] === "--player" ? String(process.argv[3] ?? "") : null;
-if (!VIDEOS_ONLY && !TOPICS_ONLY && !LIST_ONLY && !PUSH_ONLY && !CAPTIONS_ONLY && !RUN_POLL && PLAYER === null) put("status.json", JSON.stringify({ started, finished: null, ok: null, error: null }) + "\n");
+// status.json changed, the rest of it kept (a --topics run and the scheduled one may both be going)
+const status = (patch) => { let s = {}; try { s = JSON.parse(fs.readFileSync(path.join(out, "status.json"), "utf8")) ?? {}; } catch {} put("status.json", JSON.stringify({ ...s, ...patch }) + "\n"); };
+if (!VIDEOS_ONLY && !TOPICS_ONLY && !LIST_ONLY && !PUSH_ONLY && !CAPTIONS_ONLY && !RUN_POLL && PLAYER === null) status({ started, finished: null, ok: null, error: null });
 
 // EXCLUDE_SOURCES=reddit: last30days' own Reddit search only gets 403 (Reddit's rows come from its page, below), and
 // every try is one more hit from the house's IP / last30days 自己的 Reddit 搜尋只會 403，不讓它打
@@ -752,6 +755,10 @@ function writeList() {
 }
 // sent to the site's backend (push.js; nothing without its key file), said in last.log (this run's stdout)
 const pushed = (names) => require("./push.js").push(out, names).then((line) => console.log(line), (e) => console.log(`送後端：${e.message ?? e}`));
+// --topics / --videos: said in status.json's part, sent at the start and the end, so Nook shows 更新中 meanwhile
+const part = (what, run, names) => { status({ part: { what, started, finished: null } });
+  return pushed(["status"]).then(run).catch(() => {}).then(() => status({ part: { what, started, finished: now() } }))
+    .then(() => pushed([...names, "status"])).catch(() => {}).finally(() => process.exit(0)); };
 // --run-poll: all is the scheduled job run now (as the panel's ↻; one already running takes it, none twice), topics
 // and videos this script's own run of them, in this job (launchd starts no second one while it runs: what is asked
 // meanwhile is one run after it)
@@ -764,13 +771,13 @@ function runNow(what) {
 if (RUN_POLL) require("./push.js").poll(out).then((what) => { if (what) { console.log(`${now()} 現在更新：${what}`); runNow(what); } })
   .catch((e) => console.log(`${now()} 現在更新：${e.message ?? e}`)).finally(() => process.exit(0));
 else if (PLAYER !== null) playerExtra(PLAYER).catch(() => process.stdout.write("{}")).finally(() => process.exit(0));
-else if (VIDEOS_ONLY) videos().catch(() => {}).then(() => pushed(["videos"])).finally(() => process.exit(0));
-else if (TOPICS_ONLY) topics().catch(() => {}).then(writeList).then(() => pushed(["topics", "list"])).catch(() => {}).finally(() => process.exit(0));
+else if (VIDEOS_ONLY) part("videos", videos, ["videos"]);
+else if (TOPICS_ONLY) part("topics", () => topics().catch(() => {}).then(writeList), ["topics", "list"]);
 else if (LIST_ONLY) { writeList(); process.exit(0); }
 else if (PUSH_ONLY) pushed().finally(() => process.exit(0));
 else if (CAPTIONS_ONLY) captions().catch(() => {}).then(() => pushed(["captions"])).finally(() => process.exit(0));
 else feeds().catch(() => {}).then(topics).catch(() => {}).then(videos).catch(() => {}).then(writeList).catch(() => {}).then(captions).catch(() => {}).finally(async () => {
-  put("status.json", JSON.stringify({ started, finished: now(), ok: !error, error }) + "\n");
+  status({ started, finished: now(), ok: !error, error });
   await pushed();
   process.exit(error ? 1 : 0);
 });

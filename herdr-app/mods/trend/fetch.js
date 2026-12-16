@@ -102,7 +102,8 @@ const HOUR_MS = 3600000;
 function mine(kind, file) {
   try {
     const f = path.join(out, "topics-site.json");
-    if (Date.now() - fs.statSync(f).mtimeMs < HOUR_MS) { const l = JSON.parse(fs.readFileSync(f, "utf8"))?.[kind]; if (Array.isArray(l)) return l.map(String); }
+    // shortcut: at most 50 topics of 100 characters from the site (each one is a search on every site, from this home's one IP)
+    if (Date.now() - fs.statSync(f).mtimeMs < HOUR_MS) { const l = JSON.parse(fs.readFileSync(f, "utf8"))?.[kind]; if (Array.isArray(l)) return l.slice(0, 50).map((x) => String(x).slice(0, 100)); }
   } catch {}
   try { return fs.readFileSync(path.join(out, file), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")); } catch { return []; }
 }
@@ -763,6 +764,9 @@ const part = (what, run, names) => { status({ part: { what, started, finished: n
 // and videos this script's own run of them, in this job (launchd starts no second one while it runs: what is asked
 // meanwhile is one run after it)
 function runNow(what) {
+  // the scheduled run going (started under 30 minutes ago, not finished) does topics and videos too: it takes this one
+  let st = {}; try { st = JSON.parse(fs.readFileSync(path.join(out, "status.json"), "utf8")) ?? {}; } catch {}
+  if (what !== "all" && st.started && !st.finished && Date.now() - Date.parse(st.started) < 30 * 60000) return console.log("現在更新：整輪正在跑，併進去");
   if (what !== "all") return spawnSync(process.execPath, [__filename, `--${what}`], { stdio: "inherit", timeout: 15 * 60000, windowsHide: true });
   if (process.platform === "darwin") return spawnSync("/bin/launchctl", ["kickstart", `gui/${process.getuid()}/com.herdr-jay.trend`], { stdio: "inherit" });
   if (process.platform === "win32") return spawnSync(path.join(process.env.WINDIR || "C:\\Windows", "System32", "schtasks.exe"), ["/Run", "/TN", "herdr-jay-trend"], { stdio: "inherit", windowsHide: true });

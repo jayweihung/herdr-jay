@@ -360,7 +360,9 @@ macOS: `~/Library/LaunchAgents/com.herdr-jay.trend-run.plist`, the plist above w
 the arguments `node`, `fetch.js`, `--run-poll`, `StartInterval` 20 (no `PATH` needed), then
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.herdr-jay.trend-run.plist`. Windows: a task `herdr-jay-trend-run` as the
 one above with `"--run-poll"` in place of `"$l30"` and `-Minutes 1` (the shortest Task Scheduler repeats). Linux has no
-熱門 job: `--run-poll` says so and does nothing.
+熱門 job to start: there `--run-poll` keeps the topics and runs `topics` / `videos`, and only says so for `all`. A
+`topics` / `videos` asked while the scheduled run is going is left to it. The site's topics: the first 50, 100
+characters each. `sync-origin` must be `https://` (the key goes with every request); `http://` only to this computer.
 
 ## Files / 檔案
 

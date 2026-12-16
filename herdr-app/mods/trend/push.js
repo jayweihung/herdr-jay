@@ -18,6 +18,8 @@ const metaTopic = (html) => /<meta\s+name=["']trend-topic["']\s+content=["']([^"
 function site(out) {
   const origin = line(path.join(out, "sync-origin")).replace(/\/+$/, ""), keyFile = line(path.join(out, "push-key")).replace(/^~(?=[\\/]|$)/, os.homedir());
   if (!/^https?:\/\//.test(origin) || !keyFile) return "沒有 sync-origin 或 push-key";
+  // the key is sent in the clear over http: only to this computer itself (the tests' stand-in)
+  if (!/^https:\/\//.test(origin) && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) return "sync-origin 要 https";
   let key;
   try { key = fs.readFileSync(keyFile, "utf8").trim(); } catch { return "沒有金鑰檔"; }
   if (!/^qtk_\S+$/.test(key)) return "金鑰檔不是 qtk_ 開頭";
@@ -80,8 +82,9 @@ async function poll(out) {
   const t = j?.topics, topics = t && { hot_topic: list(t.hot_topic), video_topic: list(t.video_topic), muted_topic: list(t.muted_topic) };
   if (topics && Object.values(topics).every(Boolean)) write("topics-site.json", JSON.stringify(topics) + "\n");
   const at = Number(j?.run?.at) || 0, last = Number(seen.at) || 0, what = String(j?.run?.what ?? "");
-  const todo = at > last && RUNS.includes(what) && Date.now() - at < 10 * 60000 ? what : null;
-  write("run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: Math.max(at, last) }) + "\n");
+  // an at ahead of this clock by over a minute is not believed: kept, it would hold back every later one
+  const ok = at > last && at < Date.now() + 60000, todo = ok && RUNS.includes(what) && Date.now() - at < 10 * 60000 ? what : null;
+  write("run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: ok ? at : last }) + "\n");
   return todo;
 }
 module.exports = { push, poll, SNAPSHOTS };

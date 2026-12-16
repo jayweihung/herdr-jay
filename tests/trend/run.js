@@ -65,10 +65,16 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
   run = { run: { what: "all", at: Date.now() }, topics: {} };
   fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
   assert.equal(await poll(out), "all");
+  run = { run: { what: "all", at: Date.now() + 3600000 }, topics: {} };
+  const before = seen().at;
+  assert.equal(await poll(out), null, "an at an hour ahead: not run");
+  assert.equal(seen().at, before, "and not kept, or it would hold back the next one");
   assert(got.every((g) => !g.includes("/run")), "the poll sends nothing");
 
   fs.writeFileSync(path.join(out, "push-key"), `${path.join(tmp, "none")}\n`);
   assert.match(await push(out), /沒有金鑰檔/);
+  fs.writeFileSync(path.join(out, "push-key"), `${key}\n`); fs.writeFileSync(path.join(out, "sync-origin"), "http://example.com\n");
+  assert.match(await push(out), /要 https/, "the key never in the clear to another computer");
   fs.rmSync(path.join(out, "push-key"));
   assert.match(await push(out), /沒有 sync-origin 或 push-key/);
   srv.close(); fs.rmSync(tmp, { recursive: true, force: true });

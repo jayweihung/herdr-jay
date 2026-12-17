@@ -2271,7 +2271,8 @@ test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the car
   // 4: 等你 (kit mod 1.119: 首頁 and 找我的 in one) lists every question, 擋住上線 first, then the oldest; their buttons
   let out = render(w);
   const at = (x) => { const i = out.indexOf(x); assert.ok(i >= 0, x); return i; };
-  assert.ok(at("等你 6") < at("題q5") && at("題q5") < at("打密碼") && at("打密碼") < at("題q3") && at("題q3") < at("題q2") && at("題q4") < at("題q1"), "q5 (擋住上線), then the oldest first, 要你做 too (kit mod 1.116)");
+  // kit mod 1.152 (#564): more than 5, so 剛來的 (the 3 newest within 2 hours, newest first) on top, then the rest oldest first
+  assert.ok(at("等你 6") < at("剛來的") && at("剛來的") < at("題q5") && at("題q5") < at("題q1") && at("題q1") < at("題q4") && at("題q4") < at("打密碼") && at("打密碼") < at("題q3") && at("題q3") < at("題q2"), "剛來的 q5 q1 q4, then the oldest first, 要你做 too (kit mod 1.116, 1.152)");
   assert.match(out, /擋住上線：先做這件\n題q5/, "kit mod 1.119: the blocking one says so on its card");
   assert.match(out, /要你做 · /, "kit mod 1.116: each says what it wants of him"); assert.match(out, /選一個 · /);
   assert.ok(H.clicks["kit-graph-answer-q3-0"], "its buttons, answerRow's");
@@ -5453,8 +5454,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: null },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你" }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你" }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

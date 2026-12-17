@@ -17,7 +17,7 @@ its window buttons on the left). Otherwise the two are the same.
 Windows 的關閉鈕在分頁列最右邊，所以 Windows 版把三顆按鈕放在分頁左邊。
 
 **What it needs**: the `kit` mod and **kit** itself (a separate tool, 0.3.0 or later: see [kit.md](kit.md#needs--需要什麼);
-at the company from the company's own Git server, never from GitHub), and the `gerrit` and `trend` mods. Without a mod, its
+at the company from the company's own Git server, never from GitHub), and the `gerrit` mod. Without a mod, its
 place in the layout stays empty or shows an error (without `kit`, every terminal's top bar does); everything else
 works. Without kit, keep Herdr's `main`.
 需要 `kit` mod 和 kit 本身（kit 0.3.0 以上；公司從自己的 Git 伺服器拿，怎麼裝看 kit 的說明），以及 `gerrit` mod。沒有 kit 就繼續用 Herdr 的 main。

@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { AGENTS_DATA, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
 import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
@@ -1134,13 +1134,20 @@ export class Office extends Agents {
   // kit mod 1.124 (#390): what needs your fingerprint, on top of 等你 and of 任務 whatever channel is picked there; some: the
   // first three, the rest on 等你 (任務 is for the tasks)
   signBox(t, S, D, box, some = false) {
-    const l = guideOrder(D.asks.filter((p) => p.sign), D.now), list = some && l.length > 4 ? l.slice(0, 3) : l;
+    const l = guideOrder(D.asks.filter(toSign), D.now), list = some && l.length > 4 ? l.slice(0, 3) : l;
     if (!l.length) return;
     box.child(band(t, S, "kit-office-sign", "要你簽", { n: l.length, color: t.accent }));
     // kit mod 1.126: where to press, once for all of them (each said it: two questions filled the page)
     if (!canSignHere()) box.child(div().px(14).py(8).border_b(1).border_color(t.border).child(this.signPath(t, S, "all")));
     for (const p of list) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
     if (list.length < l.length) box.child(div().px(14).py(6).child(btn(t, S.small, "kit-office-sign-more", `還有 ${l.length - list.length} 題要你簽 ›`, { small: true, kind: "outline", on: () => goView({ v: "home" }) })));
+  }
+  // #564: one row for a cell that asked 3 or more: who, N 題, the newest; a click opens them (newest first) under it
+  lotBox(t, S, D, box, who, l) {
+    const k = `lot:${who}`, open = this.lotOpen === k, nw = l.reduce((a, b) => ((b.since ?? 0) > (a.since ?? 0) ? b : a)), name = String(D.names[nw.asker] ?? nw.asker).replace(/^.*\//, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+    box.child(listRow(t, S, `kit-office-lot-${who}`, { mark: open ? "▾" : "▸", name: `${name} 問的 ${l.length} 題`, right: nw.since ? agoText(nw.since, D.now) : null,
+      sub: open ? null : `最新：${cut(askText(nw), 40)}`, click: (cx) => { this.lotOpen = open ? null : k; cx.notify(); } }));
+    if (open) for (const p of [...l].sort((a, b) => (b.since ?? 0) - (a.since ?? 0))) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
   }
   table(t, S, D, list, box) {
     for (const x of list) box.child(this.taskRow(t, S, D, x));
@@ -1218,7 +1225,8 @@ export class Office extends Agents {
     const hint = !picked ? null : armed ? `按 Enter 送出「${armed === SELF ? "你自己決定" : armed}」· Esc 取消`
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
-    const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
+    const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title && !same ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const head = questionHead(t, S, { text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30,
@@ -1434,9 +1442,13 @@ export class Office extends Agents {
     if (after) box.child(after);
     this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
     const items = (D.mine?.items ?? []).filter((i) => i.kind === "reply" && show("reply") && !this.cleared?.has(i.id));
-    const signs = show("q") && D.asks.some((p) => p.sign);
+    // #564: 剛來的, 要你簽, one row a cell that asked 3 or more, then the rest by channel
+    const fresh = show("q") ? freshOf(D.asks, D.now) : [], lots = show("q") ? lotsOf(D.asks.filter((p) => !fresh.includes(p))) : [], inLots = new Set(lots.flatMap(([, l]) => l));
+    if (fresh.length) { box.child(band(t, S, "kit-office-fresh", "剛來的", { n: fresh.length, color: t.accent })); for (const p of fresh) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); } }
+    const signs = show("q") && D.asks.some(toSign);
     if (signs) this.signBox(t, S, D, box);
-    const groups = mineGroups(D, show("q") ? D.asks.filter((p) => !p.sign) : [], items);
+    for (const [who, l] of lots) this.lotBox(t, S, D, box, who, l);
+    const groups = mineGroups(D, show("q") ? D.asks.filter((p) => !toSign(p) && !fresh.includes(p) && !inLots.has(p)) : [], items);
     for (const g of groups) {
       box.child(this.chanHead(t, S, g));
       for (const cd of g.cards) {
@@ -1908,8 +1920,13 @@ export const GUIDE_AT = "kit.guide.at";   // { key }: the question 帶我走 sho
 export const GUIDE = "kit.guide.go";   // { key, f, at }: the question to show (askKey; null: the first), f: the list 看清單 opens
 const guided = { id: null, live: 0 };   // the open dialog's overlay id (module code is shared by copies): one at a time; live: its last step (one closed without close() doesn't block the next)
 export const askWords = (p) => (p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p));
-export const guideOrder = (asks, now = Date.now()) => [...asks].sort((a, b) => Number(Boolean(b.sign)) - Number(Boolean(a.sign))
-  || Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (a.sign ? -1 : 1) * ((a.since ?? now) - (b.since ?? now)));
+// #564: 剛來的 first (freshOf), then 要你簽 (toSign, the newest first), 擋住上線, the oldest
+export const guideOrder = (asks, now = Date.now()) => { const f = freshOf(asks, now); return [...f, ...asks.filter((p) => !f.includes(p)).sort((a, b) => Number(toSign(b)) - Number(toSign(a))
+  || Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (toSign(a) ? -1 : 1) * ((a.since ?? now) - (b.since ?? now)))]; };
+// #564 剛來的: once more than a screen's 5 wait, the ones asked in the last 2 hours (not to sign: those are on top already), the newest 3
+export const freshOf = (asks, now = Date.now()) => (asks.length <= 5 ? [] : asks.filter((p) => !toSign(p) && p.since && now - p.since < 2 * 3600000).sort((a, b) => b.since - a.since).slice(0, 3));
+// #564: a cell that asked 3 or more (Natasha's 12), not to sign: [[who, [asks]]]; they are one row on 等你, a click opens them
+export const lotsOf = (asks) => { const m = new Map(); for (const p of asks) if (!toSign(p) && p.asker) { const k = `${p.host ?? ""}|${p.asker}`; m.set(k, [...(m.get(k) ?? []), p]); } return [...m].filter(([, l]) => l.length >= 3); };
 // g: { cur, prev, seen } kept by the dialog. -> { p: the question shown (null: none left), n, total }. The one shown
 // stays while it waits; gone (answered here or anywhere): the one after it in the order before; n counts the gone ones
 // as done, so 第 2 題／共 5 題 goes on after an answer and a question that comes meanwhile adds to the total

@@ -530,7 +530,11 @@ export function giveAnswer(p, id) { const all = { ...(heldShared(ANSWERING) ?? {
 // says only jay's own fingerprint answers it (real-, key-, secret-, dbw-, del-, money-, sec-: decide-yourself)
 export const SIGN_PATH = "手機 Herdr App › 等你 › 這題 › 放行 › 指紋";
 export const NO_SIGN = `要簽章：${SIGN_PATH}`;
-export const signed = (p) => Boolean(p?.sign) || /^(real|key|secret|dbw|del|money|sec)-/.test(String(p?.id ?? ""));
+export const SIGNED = /^(real|key|secret|dbw|del|money|sec)-/;
+export const signed = (p) => Boolean(p?.sign) || SIGNED.test(String(p?.id ?? ""));
+// #564 (jay 18:22 couldn't find a question just asked under 要你簽 21, 12 of them Natasha's --sign): 要你簽 holds these names
+// only (the phone's kit.js toSign the same); another --sign question sits with the rest and still asks for the fingerprint
+export const toSign = (p) => Boolean(p?.sign) && SIGNED.test(String(p?.id ?? ""));
 // 這台能不能簽：有 herdr-sign 也有鑰匙（Mac 現在都沒有，簽在手機 App；站長 12/9「要指紋，到底要去哪按」）。
 // 沒鑰匙就跟 Windows 一樣不放按不動的按鈕，直接寫去哪按。結果記在 shared，每 10 分鐘重查（之後才 init 的也會出按鈕），
 // 第一次查完之前先當不能簽

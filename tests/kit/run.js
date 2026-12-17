@@ -4645,7 +4645,7 @@ test("卡片視窗 (kit mod 1.105, #253): the card's own window (from a pane hea
 
 // ---------- kit mod 1.124 (#390): what needs the fingerprint on top of 任務 (any channel) and of 等你 ----------
 test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channel's to sign): 要你簽 on top of 任務 and 等你, the newest first, its channel and task under it; 任務 three and the rest a press away", async (M) => {
-  const sg = (i) => ({ kind: "owner", id: `s${i}`, what: `要你簽章同意（#276）：第${i}題`, since: Date.now() - i * 3600000, choices: ["同意"], sign: true, task: 276 });
+  const sg = (i) => ({ kind: "owner", id: `key-s${i}`, what: `要你簽章同意（#276）：第${i}題`, since: Date.now() - i * 3600000, choices: ["同意"], sign: true, task: 276 });
   const now = Date.now(), task = (id, channel, title) => ({ id, title, channel, state: "doing", agents: [], tabs: [], since: now, at: now, private: false, acts: [] });
   const rows = (pending) => ({ done: true, at: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [],
     pending: M.machines.pendingOf(pending), tasks: M.machines.tasksOf([task(276, "qt-app", "紙上交易測試"), task(5, "herdr", "別的")]) }] });
@@ -4663,8 +4663,8 @@ test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channe
   const h = view(M, { role: "office" }); await settle();
   H.store["kit.machines.v1"] = rows([sg(2), sg(1), { kind: "owner", id: "hold", what: "要你決定：擋住的", since: 1, choices: ["好"], blocking: true }]); await settle(); out = render(h);
   assert.ok(out.indexOf("第1題") < out.indexOf("第2題") && out.indexOf("第2題") < out.indexOf("擋住的") && out.split("第1題").length === 2, "等你: on top, once");
-  assert.deepEqual(h.part.keyAsks.map((p) => p.id), ["s1", "s2", "hold"], "↑↓ in the order drawn");
-  assert.deepEqual(M.office.guideOrder(h.part.keyAsks).map((p) => p.id), ["s1", "s2", "hold"], "帶我走: the same order");
+  assert.deepEqual(h.part.keyAsks.map((p) => p.id), ["key-s1", "key-s2", "hold"], "↑↓ in the order drawn");
+  assert.deepEqual(M.office.guideOrder(h.part.keyAsks).map((p) => p.id), ["key-s1", "key-s2", "hold"], "帶我走: the same order");
   await h.close(cx);
 });
 
@@ -4686,6 +4686,21 @@ const guideRows = (M, pending, more = []) => ({ done: true, at: Date.now(), pend
   { key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, pending, tasks: M.machines.tasksOf([{ id: 7, title: "上線 web", channel: "herdr", state: "doing", agents: [], tabs: [], since: 1, at: 1, private: false, acts: [{ k: 1, text: "a" }] }]) },
   { key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [] }, ...more] });
 const gq = (id, mins, extra = {}) => ({ kind: "owner", id, what: `要你同意：題${id}`, since: Date.now() - mins * 60000, machine: "srv", choices: ["好", "不要"], ...extra });
+test("#564 (jay 18:22: 要你簽 21, 12 of them Natasha's --sign; the question just asked at the bottom of 60): 要你簽 by its id; 剛來的 on top past 5; a cell asking 3 or more one row; the card not named twice", async (M) => {
+  const now = Date.now(), H1 = 3600000, task = (id, channel, title) => ({ id, title, channel, state: "doing", agents: [], tabs: [], since: now, at: now, private: false, acts: [] });
+  const nat = (i) => ({ kind: "owner", id: `natasha-${i}`, what: `要你決定（Natasha）：#${150 + i} 第${i}件事`, since: now - (20 + i) * H1, choices: ["開會", "不做"], sign: true, tab: "home/natasha", task: 600 + i, task_title: `Natasha 問：#${150 + i} 第${i}件事`, task_channel: "nook" });
+  const pending = [nat(1), nat(2), nat(3), { kind: "owner", id: "dbw-x", what: "要你同意：寫正式庫", since: now - 50 * H1, choices: ["可以"], sign: true },
+    { kind: "owner", id: "accept-q", what: "驗收：一鍵授權", since: now - 12 * 60000, choices: ["通過", "不行"], task: 460 }, { kind: "owner", id: "old-q", what: "要你決定：舊的", since: now - 30 * H1, choices: ["好"], task: 5 }];
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.machines.v1"] = { done: true, at: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [],
+    pending: M.machines.pendingOf(pending), tasks: M.machines.tasksOf([task(460, "herdr", "qt-app 換鑰匙"), task(5, "herdr", "別的")]) }] };
+  const h = view(M, { role: "office" }); await settle(); let out = render(h);
+  const at = (x) => out.indexOf(x);
+  assert.ok(at("剛來的") >= 0 && at("驗收：一鍵授權") < at("要你簽") && /要你簽\n1\n/.test(out), "剛來的 first; 要你簽 only the dbw- one");
+  assert.ok(at("要你簽") < at("Natasha 問的 3 題") && at("Natasha 問的 3 題") < at("舊的") && !out.includes("第2件事\n"), "Natasha's 3 one row, folded, before the rest");
+  assert.deepEqual(M.office.guideOrder(M.machines.pendingOf(pending), now).map((p) => p.id).slice(0, 2), ["accept-q", "dbw-x"], "帶我走: 剛來的, then 要你簽");
+  await h.close(cx);
+});
 test("帶我走 order (kit mod 1.106): 擋住上線 first, then the oldest; an answered one gone: the one after it, 第 n 題 goes on; 跳過 goes round", ({ office: O }) => {
   const now = Date.now(), at = (m) => now - m * 60000;
   const a = { host: "srv", id: "a", since: at(5) }, b = { host: "srv", id: "b", since: at(50) }, c = { host: "srv", id: "c", since: at(1), blocking: true }, d = { host: null, id: "d", since: at(500) };

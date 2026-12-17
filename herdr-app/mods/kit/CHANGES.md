@@ -1,7 +1,7 @@
 # 改動紀錄
 
 ## 1.157（2026-12-18）
-- 辦公室左欄：角色檔寫了 `machine:`（例如 natasha、#classroom、#library 的角色寫 `machine: home`）的，點「沒開」時開在那台的 space、從那台的家目錄開（kit 自己放進 ~/agents/<分頁> 並設信任），不管你現在在看哪台；這裡沒有那台的 space 會說一聲、不開（#570）。要 kit 0.32.58 以上。
+- 辦公室左欄：角色檔寫了 `machine:`（例如 natasha、#classroom、#library 的角色寫 `machine: home`）的，點「沒開」時開在那台的 space、從那台的家目錄開（kit 自己放進 ~/agents/<分頁> 並設信任），不管你現在在看哪台；這裡沒有那台的 space 會說一聲、不開（#570）。kit 要是 agents --json 帶 machine 的版本（舊的照舊開在現在的 space）。
 - 點了開之後一分鐘內，那列一直寫「開啟中」，直到格出現在列表上；這段時間再點也不會多開一格。
 - Agents 面板：角色很多、頭像檔還沒準備好時，列表先放空白、不在畫面上現畫頭像，面板不會再出現「This view could not be rendered: interrupted」。
 

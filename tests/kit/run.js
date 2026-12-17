@@ -2190,11 +2190,15 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "srv/t7" }]]);
   // #570: an agent whose file names the channel and has no cell open in it: a grey row under it; one open there (ci): none
   const agentsWas = M.common.shared("kit.agents.data.v1");
-  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "teacher", channels: ["herdr"] }, { name: "ci", channels: ["herdr"] }, { name: "solo" }] });
+  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "teacher", channels: ["herdr"] }, { name: "ci", channels: ["herdr"] }, { name: "solo" }, { name: "server-root", channels: ["herdr"] }] });
   const tabsWas = M.common.TABS.get("srv"); M.common.TABS.set("srv", [{ tab: "t7", agent: "ci", live: true }]);   // srv/t7 was opened as ci
   out = render(nav);
   assert.ok(H.clicks["kit-office-nav-tpl-herdr-teacher"], "a template under its channel"); assert.match(out, /沒開\nteacher/);
   assert.ok(!H.clicks["kit-office-nav-tpl-herdr-ci"], "its cell is open there: the cell only"); assert.ok(!Object.keys(H.clicks).some((k) => k.includes("tpl-") && k.endsWith("-solo")), "no channels: not under one");
+  assert.ok(!H.clicks["kit-office-nav-tpl-herdr-server-root"], "a root role: never opened here, not listed");
+  H.runs = []; H.clicks["kit-office-nav-tpl-herdr-teacher"]({}, cx);
+  assert.equal(M.common.shared("kit.agents.show")?.name, "teacher", "a click shows its page in the Agents panel, no cell opened");
+  assert.ok(!H.runs.some((r) => r[0] === "tab.new"));
   M.common.setShared("kit.agents.data.v1", agentsWas ?? null);
   tabsWas ? M.common.TABS.set("srv", tabsWas) : M.common.TABS.delete("srv");
   render(wc); H.clicks["kit-office-member-srv/t7"]({}, cx);

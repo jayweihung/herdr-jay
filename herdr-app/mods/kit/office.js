@@ -168,6 +168,12 @@ const SHOWN = { working: "在跑", blocked: "等你", done: "做完", idle: "閒
 const tabAddr = (x, tab) => (x.host ? `${x.host}/${tab}` : tab);
 const sameHost = (a, b) => (a ?? null) === (b ?? null);
 const chOf = (x) => x.channel ?? NONE;
+// #575: kit's parent of each sub-channel (one level): its parent a channel kit lists that has no parent itself; else none
+// (drawn flat, as an older kit's)
+export function subParents(chans) {
+  const by = new Map((chans ?? []).map((c) => [c.name, c]));
+  return new Map((chans ?? []).filter((c) => c.parent && c.parent !== c.name && by.has(c.parent) && !by.get(c.parent).parent).map((c) => [c.name, c.parent]));
+}
 const chName = (ch) => (ch === NONE ? NONE : `# ${ch}`);
 // kit mod 1.117 (站長: 「這標題是卡還是行動？沒有編號」「沒有頻道」「一般會看到哪個頻道、哪張卡」): what a question (its task) or
 // a kit office mine item (its card, this computer's) is about: { id, host, x: the card in D.tasks (null: done, or kit
@@ -457,7 +463,7 @@ export class OfficeNav {
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_mouse_down("left", stop).on_click(() => go())
+      .on_mouse_down("left", stop).on_click((_e, cx) => go(cx))
       .child(face)
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
@@ -496,14 +502,20 @@ export class OfficeNav {
       return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, () => openAgentDef(def.name), 0, false, tailOf("沒開"));
     };
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels
-    const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && c.agents.length).map((c) => c.name)])]
-      .sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
+    // #575: a sub-channel (kit's parent, one level) right under its parent, indented, folded until opened; a parent not a
+    // channel kit knows, or itself a sub-channel: the channel drawn flat, as an older kit's
+    const parentOf = subParents(D.chans);
+    const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && c.agents.length).map((c) => c.name)])];
+    for (const c of [...chs]) if (parentOf.has(c) && !chs.includes(parentOf.get(c))) chs.push(parentOf.get(c));
+    chs.sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
     const byAddr = new Map(D.ags.map((a) => [a.address, a]));
     // #570: a role's cell open somewhere (not in that channel): listed for it, not 「沒開」, or a click opens a second one
     const cellOfRole = new Map();
     for (const a of D.ags) { const r = a.as ?? roleOf(a.address, D.names[a.address]); if (r && !cellOfRole.has(r)) cellOfRole.set(r, a); }
     if (chs.length) root.child(fold("ch", "頻道"));
-    for (const ch of chs) {
+    // one channel's row and its cells; upper: what its parent listed (a cell or role in both, natasha: under the parent only)
+    const drawCh = (ch, upper) => {
+      const sub = Boolean(upper), put = (el) => root.child(sub ? under(under(el)) : under(el));
       const list = tasksOf.get(ch) ?? [], live = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((x) => byAddr.has(x));
       // #570: the channel's agents (their file's channels:) with no cell open in it, grey: a click shows its page in the
       // Agents panel (what it does, then 放到 space there), not a cell at once; one open elsewhere: that cell (a click goes
@@ -512,21 +524,33 @@ export class OfficeNav {
       // shortcut: a root role told by its name (server-root), as ROOT_CELL; when agent files say which account runs them, use that
       const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && (d?.channels ?? []).includes(ch) && !open.has(d.name) && !/(^|-)root(-|$)/.test(d.name));
       const away = defs.map((d) => cellOfRole.get(d.name)).filter(Boolean);
+      const roots = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6));
+      const seen = { addrs: new Set([...live, ...away.map((a) => a.address), ...roots]), roles: new Set([...open, ...defs.map((d) => d.name)]) };
       for (const x of [...live, ...away.map((a) => a.address)]) at.set(x, [...(at.get(x) ?? []), ch]);
-      if (folded.ch) continue;
+      if (folded.ch) return seen;
       const hot = list.some((x) => x.asks > 0);
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
-      root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
+      const shut = sub && localGet(`kit.office.sub.${ch}`) !== "open";
+      if (sub) root.child(under(row(`kit-office-nav-ch-${ch}`, ch, glyph(shut ? "›" : "⌄"), chOn === ch, (cx) => {
+        localSet(`kit.office.sub.${ch}`, shut ? "open" : ""); cx?.notify(); goView({ v: "channel", ch });
+      }, list.length, hot, busy ? liveMark(t, "working", 10) : null)));
+      else root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
-      for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
+      if (shut) return seen;
+      for (const x of live) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true));
       for (const def of defs) {
         const a = cellOfRole.get(def.name);
-        root.child(under(a ? cell(`kit-office-nav-in-${ch}-${a.address}`, a, null, true) : template(ch, def)));
+        if (upper?.roles.has(def.name) || (a && upper?.addrs.has(a.address))) continue;
+        put(a ? cell(`kit-office-nav-in-${ch}-${a.address}`, a, null, true) : template(ch, def));
       }
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
-      for (const x of [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6)))
-        root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, { address: x, as: "server-root", status: "idle" }, null, true)));
+      for (const x of roots) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, { address: x, as: "server-root", status: "idle" }, null, true));
+      return seen;
+    };
+    for (const ch of chs.filter((c) => !parentOf.has(c))) {
+      const seen = drawCh(ch, null);
+      for (const s of chs.filter((c) => parentOf.get(c) === ch)) drawCh(s, seen);
     }
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));
@@ -1544,7 +1568,9 @@ export class Office extends Agents {
     if (v.f === "ci") return ci.length ? box : box.child(emptyState(t, S, "kit-office-ci-none", "CI 全綠 ✓"));
     const q = this.find.value().trim().toLowerCase().replace(/^#(?=\d)/, "");
     const hit = (x) => !q || String(x.id) === q || [x.title, x.channel, whoText(x, D)].some((s) => String(s ?? "").toLowerCase().includes(q));
-    return this.groupsBox(t, S, D, D.cards.filter((x) => (v.ch == null || chOf(x) === v.ch) && (v.f !== "stuck" || groupOf(x, D.stuckKeys) === "stuck") && hit(x)), box);
+    // #575: a parent picked: its sub-channels' cards too, from the same list (what you could see already, nothing more)
+    const up = subParents(D.chans);
+    return this.groupsBox(t, S, D, D.cards.filter((x) => (v.ch == null || chOf(x) === v.ch || up.get(chOf(x)) === v.ch) && (v.f !== "stuck" || groupOf(x, D.stuckKeys) === "stuck") && hit(x)), box);
   }
   // 主管早報 on 任務 (#283): one line (the report's first line, else what the patrol found), a click opens all of it
   briefLine(t, S, D) {

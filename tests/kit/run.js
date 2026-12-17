@@ -7078,6 +7078,37 @@ async function costSim(M, { seconds = 60, log = false } = {}) {
   for (const c of copies) await c.v.close?.(cx);
   return out;
 }
+test("kit mod 1.155 (#575): a sub-channel (kit's parent) right under its parent, folded until opened; a cell or role in both under the parent only; 任務 #nook lists its sub-channels' cards", async (M) => {
+  fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
+  for (const k of ["kit.office.sub.classroom", "kit.office.sub.library"]) localStorage.removeItem(k);
+  H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "nook-app", live: true }, { tab: "t2", agent: "math-teacher", live: true }, { tab: "t3", agent: "natasha", live: true }]));
+  H.agents = ["t1", "t2", "t3"].map((address) => ({ address, title: "x", status: "done" }));
+  const ch = (name, agents, parent) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null, ...(parent ? { parent } : {}) });
+  const task = (id, channel, asks = 0) => ({ id, title: `卡${id}`, state: "doing", channel, tabs: [], agents: [], at: now, since: now, asks, acts: [] });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" },
+      tasks: M.machines.tasksOf([task(1, "classroom", 1), task(2, "library"), task(3, "nook"), task(4, "loner")]),
+      channels: M.machines.channelsOf([ch("nook", ["t1", "t3"]), ch("classroom", ["t2", "t3"], "nook"), ch("library", [], "nook"), ch("loner", ["t1"], "nope")]) }] };
+  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "lang-teacher", channels: ["classroom"] }, { name: "natasha", channels: ["nook", "classroom"] }] });
+  // 任務 (first: a nav click below makes the next office window follow it) with #nook picked: #classroom's and #library's cards too, not #loner's
+  M.office.setShowAll(true); M.common.setShared("kit.office.view", { tasks: { v: "tasks", ch: "nook" } });
+  const w = view(M, { role: "office", page: "tasks" }); await settle(); const out = render(w);
+  assert.ok(["卡1", "卡2", "卡3"].every((x) => out.includes(x)) && !out.includes("卡4"), out.slice(0, 600));
+  await w.close(cx); M.office.setShowAll(false); localStorage.removeItem("kit.office.cards");
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|tpl|loose|fold)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
+  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-classroom", "ch-library"],
+    "under #nook, folded; a parent kit does not list (nope): flat; t2 (only in #classroom, folded) not under 沒在頻道的格");
+  H.clicks["kit-office-nav-ch-classroom"]({}, cx);
+  assert.equal(localStorage.getItem("kit.office.sub.classroom"), "open"); assert.equal(H.store["kit.office.view"]?.channel?.ch, "classroom", "a click opens it and shows its page");
+  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-classroom", "in-classroom-t2", "tpl-classroom-lang-teacher", "ch-library"],
+    "open: its own cells and roles; natasha (t3, in #nook too) under #nook only");
+  H.clicks["kit-office-nav-ch-classroom"]({}, cx); assert.ok(!rows().includes("in-classroom-t2"), "a second click folds it");
+  M.common.setShared("kit.agents.data.v1", null);
+  assert.deepEqual([...M.office.subParents([{ name: "a", parent: "b" }, { name: "b", parent: "c" }, { name: "c" }, { name: "d", parent: "d" }])], [["b", "c"]], "one level: a parent that has a parent, or itself: flat");
+  for (const k of ["kit.office.sub.classroom", "kit.office.sub.library"]) localStorage.removeItem(k);
+});
+
 test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on another machine), 辦公室首頁 and its column: calls into Herdr per second, per copy", async (M) => {
   const r = await costSim(M, { log: Boolean(process.env.KIT_COSTS) });
   const line = (k) => `${k}: ${r[k].calls}/s (${r[k].renders} draws/s)`;

@@ -28,7 +28,7 @@ import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, hc } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
-import { readBot, withBot, pickBot, botIcon, botProblem, LiveBot } from "./bots.js";
+import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
 import { LONG_WAIT } from "./graph.js";
 import { logTick } from "./events.js";
@@ -545,7 +545,8 @@ export class Agents {
       body.child(draggable(h_flex().id(`ag-${a.name}`).gap(10).items_center().px(8).py(6).rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click((_e, cx) => { this.open = a.name; localSet("kit.agents.open", a.name); this.adding = {}; this.picking = false; this.deleting = null; this.liveBot(cx); setShared(AGENTS_MSG, null); cx.notify(); })
-        .child(botIcon(t, botOf(a), 44))
+        // a row draws its logo only once the file is there: 47 rows each drawing a still (~100 paths) overran the 50 ms render (12/18)
+        .child(botStatus(botOf(a)) === "ready" ? botIcon(t, botOf(a), 44) : div().size(44).flex_none())
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(h_flex().gap(5).items_center().min_w(0)
             .child(copyOnRight(div().min_w(0).truncate().font_semibold().child(a.name), a.name))

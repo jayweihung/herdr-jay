@@ -139,7 +139,7 @@ async function openInTab(agent, space, tool, task, say, label) {
   if (there) { showThere(there, agent, where, label, task, say); return; }
   const argv = openArgv(tool, agent, machine ? got.via === "cmd" : isWindows());
   let opened;
-  try { opened = openTab({ name: agent, space: space.id, ...(space.folder ? { folder: space.folder } : {}), argv, ...(task ? { task: String(task) } : {}) }, await agentIcon(agent)); }
+  try { opened = openTab({ name: agent, space: space.id, ...(space.folder || space.home ? { folder: space.folder } : {}), argv, ...(task ? { task: String(task) } : {}) }, await agentIcon(agent)); }
   catch (e) { say(false, `開不了分頁：${e?.message ?? e}`); return; }
   moveTab(space, opened);
   say(true, [`在 ${where} 開了 ${agent}（kit open）：這個分頁有自己一份 ${agent} 的規則、技能、MCP，分頁關掉就清掉。`,

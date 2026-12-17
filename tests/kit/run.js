@@ -2211,7 +2211,21 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.equal(opened.length, 1, `clicked twice: one tab`);
   assert.equal(opened[0][1].name, "teacher"); assert.equal(opened[0][1].space, "s9", "the shown space"); assert.equal(opened[0][1].folder, "/Users/amy", "the home folder");
   assert.deepEqual(opened[0][1].argv.slice(0, 5), ["kit", "open", "claude", "--agent", "teacher"]);
-  assert.match(render(nav), /沒開\nteacher/, "kit open done: 開啟中 gone (the cell shows once kit lists it)");
+  assert.match(render(nav), /開啟中\nteacher/, "kit open done: still 開啟中 for a minute, until its cell shows");
+  H.clicks["kit-office-nav-tpl-herdr-teacher"]({}, cx); await settle(); await tick();
+  assert.equal(H.runs.filter((r) => r[0] === "tab.new").length, 1, "clicked after kit open: no second tab while its cell isn't listed yet");
+  // #570 決定 #4: a role whose file says machine: srv (a machine Herdr knows) opens in srv's space from srv's home folder
+  // (""), whatever space is shown; no space of srv's: said, none opened
+  const tplWas = M.common.shared("kit.agents.data.v1"), machWas = H.store["kit.machines.v1"];
+  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "tutor", channels: ["herdr"], machine: "srv" }] });
+  if (!(machWas?.rows ?? []).some((r) => r.machine === "srv")) H.store["kit.machines.v1"] = { ...machWas, rows: [...(machWas?.rows ?? []), { key: "m:srv", machine: "srv", state: "ok" }] };
+  H.runs = []; render(nav); H.clicks["kit-office-nav-tpl-herdr-tutor"]({}, cx); await settle(); await tick();
+  assert.ok(!H.runs.some((r) => r[0] === "tab.new"), "no space of srv's: none opened"); assert.match(render(nav), /沒開\ntutor/);
+  H.spaces = [...H.spaces, { id: "srv/s5", name: "box", folder: "/srv/w", machine: "srv", tabs: [] }];
+  H.clicks["kit-office-nav-tpl-herdr-tutor"]({}, cx); await settle(); await tick();
+  const far = H.runs.filter((r) => r[0] === "tab.new");
+  assert.equal(far.length, 1); assert.equal(far[0][1].space, "srv/s5", "srv's space, not the shown one"); assert.equal(far[0][1].folder, "", "srv's home folder (kit moves it into ~/agents/<tab>, trusted)");
+  M.common.setShared("kit.agents.data.v1", tplWas); H.store["kit.machines.v1"] = machWas;
   H.spaces = spacesWas; H.focused = null; H.answer = answerWas; busyWas == null ? delete H.store["kit.busy"] : (H.store["kit.busy"] = busyWas);
   // its cell open elsewhere (t3, not in #herdr): that cell under the channel, a click goes there; no 沒開, not 沒在頻道的格 too
   const hereWas = M.common.TABS.get(""); M.common.TABS.set("", [{ tab: "t3", agent: "teacher", live: true }]);

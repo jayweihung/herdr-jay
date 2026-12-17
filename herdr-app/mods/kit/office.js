@@ -454,21 +454,25 @@ function openAgentDef(name) {
 }
 
 // a role with no cell open, clicked in the left column: opened as a tab in the shown space, as the Agents panel's
-// 放到 space does (its name, its logo, kit open --agent; #570 行動 96, jay 12/18 「就直接工作了」). On this computer from the
-// home folder: kit open moves a fresh cell into ~/agents/<its tab>, made and trusted by kit (#296, #425), so it never stops
-// at Claude's trust prompt; another machine's space: that space's folder. OPENING: the role -> placeAgent's owner while
-// kit open runs (its row says 開啟中, a second click opens nothing)
-const OPENING = new Map();
-export const openingRole = (name) => Boolean(OPENING.get(name)?.placeRun);
-function openRole(name, cx) {
+// 放到 space does (its name, its logo, kit open --agent; #570 行動 96, jay 12/18 「就直接工作了」). From the machine's home
+// folder: kit open moves a fresh cell into ~/agents/<its tab>, made and trusted by kit (#296, #425), so it never stops at
+// Claude's trust prompt (a folder made by hand there is not trusted: home/t2m 12/18). A role whose file says machine:
+// (#570 決定 #4, kit api: agents --json machine) opens in that machine's space when Herdr knows it as another machine
+// (machines.js's rows), else on this computer (the name is this one's). OPENING: the role -> placeAgent's owner and when it was clicked:
+// its row says 開啟中 while kit open runs and for a minute after, until its cell shows up, so a second click opens nothing
+const OPENING = new Map(), OPEN_HOLD = 60000;
+export const openingRole = (name) => { const o = OPENING.get(name); return Boolean(o && (o.placeRun || Date.now() - o.at < OPEN_HOLD)); };
+function openRole(def, cx) {
+  const name = def.name;
   if (openingRole(name)) return;
-  const f = focused(), all = spaces() ?? [];
-  const sp = all.find((s) => s.id === f?.space) ?? all.find((s) => s.active) ?? all[0];
-  if (!sp) { notify({ title: `${name} 沒開`, body: "沒有開著的 space：先開一個再點", level: "error", timeout: 6000 }); return; }
-  const owner = {};
+  const f = focused(), all = spaces() ?? [], m = def.machine || null, want = m && (machinesData()?.rows ?? []).some((r) => r.machine === m) ? m : null;
+  const pool = m ? all.filter((s) => (s.machine ?? null) === want) : all;
+  const sp = pool.find((s) => s.id === f?.space) ?? pool.find((s) => s.active) ?? pool[0];
+  if (!sp) { notify({ title: `${name} 沒開`, body: m ? `${name} 開在 ${m}，這裡沒有 ${m} 的 space：先加那台的 space 再點` : "沒有開著的 space：先開一個再點", level: "error", timeout: 6000 }); return; }
+  const owner = { at: Date.now() };
+  const space = { id: sp.id, name: sp.name ?? "", machine: sp.machine ?? null, folder: sp.machine ? "" : homeDir(), home: true, at: null };
+  if (placeAgent(name, space, "claude", cx, "左欄開啟", owner) === false) return;   // another kit action holds the lock: said so
   OPENING.set(name, owner);
-  const space = { id: sp.id, name: sp.name ?? "", machine: sp.machine ?? null, folder: sp.machine ? sp.folder ?? "" : homeDir(), at: null };
-  placeAgent(name, space, "claude", cx, "左欄開啟", owner);
   cx.notify();
 }
 
@@ -520,7 +524,7 @@ export class OfficeNav {
       const bot = def.bot ?? pickBot(def.name), face = div().size(S.icon).flex_none().opacity(0.45)
         .child(botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { name: def.name }));
       // a click opens it (#570 行動 96); its page in the Agents panel on a right click
-      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, (cx) => openRole(def.name, cx), 0, false, tailOf(openingRole(def.name) ? "開啟中" : "沒開"))
+      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, (cx) => openRole(def, cx), 0, false, tailOf(openingRole(def.name) ? "開啟中" : "沒開"))
         .on_mouse_down("right", (_e, cx) => { stop(_e, cx); openAgentDef(def.name); });
     };
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels

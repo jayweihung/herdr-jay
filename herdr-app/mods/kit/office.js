@@ -1926,7 +1926,8 @@ export const guideOrder = (asks, now = Date.now()) => { const f = freshOf(asks, 
 // #564 剛來的: once more than a screen's 5 wait, the ones asked in the last 2 hours (not to sign: those are on top already), the newest 3
 export const freshOf = (asks, now = Date.now()) => (asks.length <= 5 ? [] : asks.filter((p) => !toSign(p) && p.since && now - p.since < 2 * 3600000).sort((a, b) => b.since - a.since).slice(0, 3));
 // #564: a cell that asked 3 or more (Natasha's 12), not to sign: [[who, [asks]]]; they are one row on 等你, a click opens them
-export const lotsOf = (asks) => { const m = new Map(); for (const p of asks) if (!toSign(p) && p.asker) { const k = `${p.host ?? ""}|${p.asker}`; m.set(k, [...(m.get(k) ?? []), p]); } return [...m].filter(([, l]) => l.length >= 3); };
+export const lotsOf = (asks) => { const m = new Map(); for (const p of asks) if (!toSign(p) && !p.blocking && p.asker) {   // one holding up a release stays in sight (t1h)
+    const k = `${p.host ?? ""}|${p.asker}`; m.set(k, [...(m.get(k) ?? []), p]); } return [...m].filter(([, l]) => l.length >= 3); };
 // g: { cur, prev, seen } kept by the dialog. -> { p: the question shown (null: none left), n, total }. The one shown
 // stays while it waits; gone (answered here or anywhere): the one after it in the order before; n counts the gone ones
 // as done, so 第 2 題／共 5 題 goes on after an answer and a question that comes meanwhile adds to the total

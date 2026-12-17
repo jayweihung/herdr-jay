@@ -4699,6 +4699,7 @@ test("#564 (jay 18:22: 要你簽 21, 12 of them Natasha's --sign; the question j
   assert.ok(at("剛來的") >= 0 && at("驗收：一鍵授權") < at("要你簽") && /要你簽\n1\n/.test(out), "剛來的 first; 要你簽 only the dbw- one");
   assert.ok(at("要你簽") < at("Natasha 問的 3 題") && at("Natasha 問的 3 題") < at("舊的") && !out.includes("第2件事\n"), "Natasha's 3 one row, folded, before the rest");
   assert.deepEqual(M.office.guideOrder(M.machines.pendingOf(pending), now).map((p) => p.id).slice(0, 2), ["accept-q", "dbw-x"], "帶我走: 剛來的, then 要你簽");
+  assert.equal(M.office.lotsOf(M.machines.pendingOf([...pending, { ...nat(4), blocking: true }]))[0][1].length, 3, "one holding up a release is not folded");
   await h.close(cx);
 });
 test("帶我走 order (kit mod 1.106): 擋住上線 first, then the oldest; an answered one gone: the one after it, 第 n 題 goes on; 跳過 goes round", ({ office: O }) => {

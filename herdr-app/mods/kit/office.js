@@ -6,8 +6,9 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
+import { placeAgent } from "./place.js";
 import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
@@ -452,6 +453,25 @@ function openAgentDef(name) {
   if (!n || n.hidden) run("layout.toggle", { id: NODES.agents });
 }
 
+// a role with no cell open, clicked in the left column: opened as a tab in the shown space, as the Agents panel's
+// 放到 space does (its name, its logo, kit open --agent; #570 行動 96, jay 12/18 「就直接工作了」). On this computer from the
+// home folder: kit open moves a fresh cell into ~/agents/<its tab>, made and trusted by kit (#296, #425), so it never stops
+// at Claude's trust prompt; another machine's space: that space's folder. OPENING: the role -> placeAgent's owner while
+// kit open runs (its row says 開啟中, a second click opens nothing)
+const OPENING = new Map();
+export const openingRole = (name) => Boolean(OPENING.get(name)?.placeRun);
+function openRole(name, cx) {
+  if (openingRole(name)) return;
+  const f = focused(), all = spaces() ?? [];
+  const sp = all.find((s) => s.id === f?.space) ?? all.find((s) => s.active) ?? all[0];
+  if (!sp) { notify({ title: `${name} 沒開`, body: "沒有開著的 space：先開一個再點", level: "error", timeout: 6000 }); return; }
+  const owner = {};
+  OPENING.set(name, owner);
+  const space = { id: sp.id, name: sp.name ?? "", machine: sp.machine ?? null, folder: sp.machine ? sp.folder ?? "" : homeDir(), at: null };
+  placeAgent(name, space, "claude", cx, "左欄開啟", owner);
+  cx.notify();
+}
+
 // the left column, as a chat app's: the office's name, 等你 and 任務, then 頻道 with each one's cells under it (kit mod
 // 1.127, #385), and 沒在頻道的格: the cells under no channel, flat (kit mod 1.130: 角色 grouped them all again, the
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
@@ -499,7 +519,9 @@ export class OfficeNav {
     const template = (ch, def) => {
       const bot = def.bot ?? pickBot(def.name), face = div().size(S.icon).flex_none().opacity(0.45)
         .child(botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { name: def.name }));
-      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, () => openAgentDef(def.name), 0, false, tailOf("沒開"));
+      // a click opens it (#570 行動 96); its page in the Agents panel on a right click
+      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, (cx) => openRole(def.name, cx), 0, false, tailOf(openingRole(def.name) ? "開啟中" : "沒開"))
+        .on_mouse_down("right", (_e, cx) => { stop(_e, cx); openAgentDef(def.name); });
     };
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels
     // #575: a sub-channel (kit's parent, one level) right under its parent, indented, folded until opened; a parent not a

@@ -47,6 +47,7 @@ const el = new Proxy(function () {}, {
       if (String(k) === "on_mouse_down" && typeof args[1] !== "function") throw new Error("on_mouse_down(button, handler) expects a handler");
       if (String(k) === "id") { H.lastId = args[0]; H.ids?.push(args[0]); }
       if (String(k) === "on_click") H.clicks[H.lastId] = args[0];   // to press a button by its id
+      if (String(k) === "on_mouse_down" && args[0] === "right") (H.rights ??= {})[H.lastId] = args[1];   // a right click, by the element's id
       if (String(k) === "tooltip") H.tips[H.lastId] = args[0];   // an element's tooltip, by its id (kit mod 1.120)
       if (String(k) === "text_color" && H.lastId && H.textColors) H.textColors[H.lastId] ??= args[0];   // an element's first text color, by its id (H.textColors = {} to record)
       if (String(k) === "on_key_down") (H.keyDowns ??= {})[H.lastId] = args[0];   // to type on an element by its id
@@ -2196,9 +2197,22 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.ok(H.clicks["kit-office-nav-tpl-herdr-teacher"], "a template under its channel"); assert.match(out, /沒開\nteacher/);
   assert.ok(!H.clicks["kit-office-nav-tpl-herdr-ci"], "its cell is open there: the cell only"); assert.ok(!Object.keys(H.clicks).some((k) => k.includes("tpl-") && k.endsWith("-solo")), "no channels: not under one");
   assert.ok(!H.clicks["kit-office-nav-tpl-herdr-server-root"], "a root role: never opened here, not listed");
-  H.runs = []; H.clicks["kit-office-nav-tpl-herdr-teacher"]({}, cx);
-  assert.equal(M.common.shared("kit.agents.show")?.name, "teacher", "a click shows its page in the Agents panel, no cell opened");
+  // #570 行動 96: a right click shows its page in the Agents panel; a click opens it as a tab in the shown space, from the
+  // home folder (kit open moves it into ~/agents/<tab>, trusted), 開啟中 while kit open runs, a second click no second one
+  H.runs = []; H.rights["kit-office-nav-tpl-herdr-teacher"]({}, cx);
+  assert.equal(M.common.shared("kit.agents.show")?.name, "teacher", "a right click shows its page in the Agents panel, no cell opened");
   assert.ok(!H.runs.some((r) => r[0] === "tab.new"));
+  const spacesWas = H.spaces; H.spaces = [{ id: "s9", name: "work", folder: "/w", machine: null, tabs: [] }, { id: "s1", name: "main", folder: "/m", machine: null, active: true, tabs: [] }]; H.focused = { space: "s9" };
+  const busyWas = H.store["kit.busy"]; delete H.store["kit.busy"]; const answerWas = H.answer; H.answer = tabKit(H.answer);
+  H.clicks["kit-office-nav-tpl-herdr-teacher"]({}, cx);
+  assert.match(render(nav), /開啟中\nteacher/, "its row says 開啟中 while kit open runs");
+  H.clicks["kit-office-nav-tpl-herdr-teacher"]({}, cx); await settle(); await tick();
+  const opened = H.runs.filter((r) => r[0] === "tab.new");
+  assert.equal(opened.length, 1, `clicked twice: one tab`);
+  assert.equal(opened[0][1].name, "teacher"); assert.equal(opened[0][1].space, "s9", "the shown space"); assert.equal(opened[0][1].folder, "/Users/amy", "the home folder");
+  assert.deepEqual(opened[0][1].argv.slice(0, 5), ["kit", "open", "claude", "--agent", "teacher"]);
+  assert.match(render(nav), /沒開\nteacher/, "kit open done: 開啟中 gone (the cell shows once kit lists it)");
+  H.spaces = spacesWas; H.focused = null; H.answer = answerWas; busyWas == null ? delete H.store["kit.busy"] : (H.store["kit.busy"] = busyWas);
   // its cell open elsewhere (t3, not in #herdr): that cell under the channel, a click goes there; no 沒開, not 沒在頻道的格 too
   const hereWas = M.common.TABS.get(""); M.common.TABS.set("", [{ tab: "t3", agent: "teacher", live: true }]);
   out = render(nav);

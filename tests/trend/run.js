@@ -79,6 +79,25 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
   assert.deepEqual(site.history, [{ id: "abcdefghijk", title: "t", channel: "c", at: 5 }]);
   assert.deepEqual(site.fav_video, [{ id: "abcdefghijk", title: "7", channel: "", at: 0 }]);
 
+  // 深入查 from Nook: a new topic goes to report-ask.json once, control characters out; too long, old or seen: not
+  const ask = () => { try { return JSON.parse(fs.readFileSync(path.join(out, "report-ask.json"), "utf8")); } catch { return null; } };
+  const t0 = Date.now();
+  run = { run: null, topics: {}, report: { topic: " 台積電\n$(rm -rf ~)\u2028 ", at: t0 } };
+  fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
+  assert.equal(await poll(out), null, "a report is not a run");
+  assert.deepEqual(ask(), { topic: "台積電 $(rm -rf ~)", at: t0 }, "kept as text, one line");
+  fs.rmSync(path.join(out, "report-ask.json"));
+  fs.writeFileSync(path.join(out, "run-seen.json"), JSON.stringify({ ...seen(), etag: "" }));
+  await poll(out);
+  assert.equal(ask(), null, "the same one not twice");
+  run = { run: null, topics: {}, report: { topic: "字".repeat(101), at: t0 + 1 } };
+  await poll(out);
+  assert.equal(ask(), null, "over 100 characters: not");
+  run = { run: null, topics: {}, report: { topic: "old", at: t0 - 11 * 60000 } };
+  fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
+  await poll(out);
+  assert.equal(ask(), null, "asked over 10 minutes ago: not");
+
   fs.writeFileSync(path.join(out, "push-key"), `${path.join(tmp, "none")}\n`);
   assert.match(await push(out), /沒有金鑰檔/);
   fs.writeFileSync(path.join(out, "push-key"), `${key}\n`); fs.writeFileSync(path.join(out, "sync-origin"), "http://example.com\n");

@@ -363,12 +363,31 @@ instead of `topics.txt` / `videos.txt` / `videos-skip.txt` while it is under an 
 searched with no panel open. 別處按「現在更新」，電腦 20 秒內照做；主題也從後端拿，不用開面板。
 
 macOS: `~/Library/LaunchAgents/com.herdr-jay.trend-run.plist`, the plist above with the label `com.herdr-jay.trend-run`,
-the arguments `node`, `fetch.js`, `--run-poll`, `StartInterval` 20 (no `PATH` needed), then
+the arguments `node`, `fetch.js`, `--run-poll`, `StartInterval` 20 (its `PATH` with `claude`, for 深入查 below), then
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.herdr-jay.trend-run.plist`. Windows: a task `herdr-jay-trend-run` as the
 one above with `"--run-poll"` in place of `"$l30"` and `-Minutes 1` (the shortest Task Scheduler repeats). Linux has no
 熱門 job to start: there `--run-poll` keeps the topics and runs `topics` / `videos`, and only says so for `all`. A
 `topics` / `videos` asked while the scheduled run is going is left to it. The site's topics: the first 50, 100
 characters each. `sync-origin` must be `https://` (the key goes with every request); `http://` only to this computer.
+
+### 深入查 from Nook / 從 Nook 叫深入查
+
+Nook's 深入查 is `POST /api/v1/trend/run?what=report` with `{"topic"}` (100 characters at most); `GET /trend/run` then
+has `report: { topic, at }`, and `--run-poll` puts a new one (asked in the last 10 minutes, control characters made
+spaces) in `trend/report-ask.json` and starts `node fetch.js --report` on its own, at most one every 10 minutes (one
+asked sooner waits there; a newer one replaces it). `--report` runs a one-off `claude -p` in `~/agents/trend-report`
+(not the trend agent's tab: that one has Bash and files, and goes on with other talks) with only WebSearch and
+WebFetch (`--restricted --tools WebSearch,WebFetch --strict-mcp-config --permission-mode dontAsk`: no Bash, Write,
+Edit, MCP or settings files, nothing else asked for), which prints the report's HTML; `fetch.js` writes it to
+`trend/reports/` under a name it makes (the time and a cleaned short name, never the topic's own text) with the
+`trend-topic` meta, and `push.js` sends it. The same topic is not researched again within a day
+(`reports-asked.json`); a run is killed after 15 minutes. Meanwhile `status.json` has `report: { topic, at, started,
+state: running | done | fail, error }`, sent at the start and the end, for Nook's 查詢中／好了／沒成功; the run's output
+is in `trend/report.log`. The topic is text from anyone with the site's write key: one argument, marked in the prompt as
+data, never in a shell. It costs Claude tokens. macOS only (the trend-run job's `PATH` must have `claude`): on Windows
+`claude` may be a `.cmd`, run through a shell the topic must never reach, and Linux has no 熱門 job; Windows says so
+in `error`.
+Nook 按「深入查」：電腦開一次性的 claude -p，只能上網查，印出報告由程式寫檔送網站；題目當資料；10 分鐘一次、同一題一天一次、15 分鐘就停；只有 macOS。
 
 ## Files / 檔案
 
@@ -384,6 +403,7 @@ each row with `first`, maybe `rise` and `body` (its text), and, for the sites re
 done, errors, <site>BlockedAt, <site>Blocks }`), `hot-stars.json` (the panel's: 熱門's starred cards, by title),
 `player-extra.json` (each played video's storyboard spec and subtitles, a day), `topics-site.json` (my topics as the
 site has them, from `--run-poll`; also `history` and `fav_video`, what you played and starred in Nook or the phone, read before `plays.json` and `stars.json`), `run-seen.json` (the last 現在更新 done and the site's ETag).
+`report-ask.json` (a 深入查 from Nook not started yet), `reports-asked.json` (the topics researched in the last day), `report.log` (the last one's output).
 `<Herdr home>/trend/reports/`: the agent's reports (outside the mod: writing one doesn't reload it; before 1.12 they were in the mod's `.reports/`).
 `videos.txt` (yours: the searches), `videos-skip.txt` (searches not to suggest), `stars.json` (the videos you starred),
 `progress.json` (how far you got in each), `plays.json` (the videos you played,

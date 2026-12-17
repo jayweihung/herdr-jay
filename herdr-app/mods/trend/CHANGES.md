@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.13（2026-12-17）
+- Nook 按「深入查」，電腦查好寫成報告送網站（`fetch.js --report`，由現在更新的排程 `--run-poll` 帶起）：開一次性的 `claude -p`，只能上網查（WebSearch、WebFetch），不能跑指令、不能寫檔，報告印出來由程式寫檔、檔名由程式組；題目只當資料；10 分鐘最多一次、同一題一天一次、15 分鐘沒好就停；查的時候 status.json 的 `report` 寫「查詢中／好了／沒成功」，Nook 看得到。只有 macOS；Mac 的 trend-run 排程 PATH 要有 claude
+
 ## 1.12（2026-12-17）
 - 抓資料的程式（fetch.js、list.js、push.js）搬出 mod，到 `herdr-app/trend`，裝在 `<Herdr home>/trend-bin`：之後拿掉熱門面板，排程照常抓、照常送網站、照常接 Nook 的「現在更新」。**要改的**：Mac 照 docs/trend.md 建 `trend-bin` 連結、兩個排程（com.herdr-jay.trend、trend-run）改指 `trend-bin/fetch.js`；Windows 照新的指令重新複製、重新登記工作
 - trend agent 的報告改存 `<Herdr home>/trend/reports/`（不在 mod 裡）；舊的 `mods/trend/.reports` 搬過去一次

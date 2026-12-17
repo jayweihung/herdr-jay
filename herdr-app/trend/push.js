@@ -88,7 +88,13 @@ async function poll(out) {
   const at = Number(j?.run?.at) || 0, last = Number(seen.at) || 0, what = String(j?.run?.what ?? "");
   // an at ahead of this clock by over a minute is not believed: kept, it would hold back every later one
   const ok = at > last && at < Date.now() + 60000, todo = ok && RUNS.includes(what) && Date.now() - at < 10 * 60000 ? what : null;
-  write(out, "run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: ok ? at : last }) + "\n");
+  // 深入查 from Nook: { report: { topic, at } } -> report-ask.json, done by fetch.js --report (one at a time: asked while
+  // one runs, it waits there, the newest kept). The topic is text from outside: control characters out, 100 characters
+  // at most, passed on as one argument and never run (docs/trend.md「深入查 from Nook」)
+  const rat = Number(j?.report?.at) || 0, rlast = Number(seen.reportAt) || 0, rok = rat > rlast && rat < Date.now() + 60000;
+  const topic = String(j?.report?.topic ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").trim();
+  if (rok && topic && [...topic].length <= 100 && Date.now() - rat < 10 * 60000) write(out, "report-ask.json", JSON.stringify({ topic, at: rat }) + "\n");
+  write(out, "run-seen.json", JSON.stringify({ etag: r.headers.get("etag") ?? "", at: ok ? at : last, reportAt: rok ? rat : rlast }) + "\n");
   return todo;
 }
 module.exports = { push, poll, SNAPSHOTS };

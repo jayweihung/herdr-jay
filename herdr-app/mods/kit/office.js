@@ -18,6 +18,7 @@ import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./name
 import { notesByAddr } from "./events.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
+import { requestPlace } from "./place.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
 
@@ -450,7 +451,7 @@ export class OfficeNav {
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_mouse_down("left", stop).on_click(() => go())
+      .on_mouse_down("left", stop).on_click((_e, cx) => go(cx))
       .child(face)
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
@@ -483,6 +484,12 @@ export class OfficeNav {
       return row(id, label, face, on, () => (a.as ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)));
     };
     const under = (el) => div().w_full().flex_none().pl(16).child(el);
+    const template = (ch, def) => {
+      const bot = def.bot ?? pickBot(def.name), face = div().size(S.icon).flex_none().opacity(0.45)
+        .child(botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { name: def.name }));
+      const space = () => (hostSpaces() ?? []).find((x) => x.active) ?? (hostSpaces() ?? [])[0];
+      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, (cx) => { const sp = space(); if (sp && cx) requestPlace(def.name, sp, "claude", cx, "開"); }, 0, false, tailOf("沒開"));
+    };
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels
     const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && c.agents.length).map((c) => c.name)])]
       .sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
@@ -497,6 +504,11 @@ export class OfficeNav {
       root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
       for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
+      // #570: the channel's agents (their file's channels:) with no cell open in it, grey: a click opens one in the space
+      // shown (kit open, as the Agents panel's 放到 space)
+      const open = new Set(live.map((x) => { const a = byAddr.get(x); return a.as ?? roleOf(a.address, D.names[a.address]); }));
+      for (const def of (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && (d?.channels ?? []).includes(ch) && !open.has(d.name)))
+        root.child(under(template(ch, def)));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
       for (const x of [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6)))

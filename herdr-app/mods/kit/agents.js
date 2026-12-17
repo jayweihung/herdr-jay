@@ -526,7 +526,21 @@ export class Agents {
       ? "把 agent 拖到 Agents 或 Spaces 面板的 space 上（放在哪一列就排在那裡）：在那個 space 的資料夾開一個新分頁跑它（kit open），分頁有自己一份它的規則、技能、MCP。"
       : "按「放到 space…」：在那個 space 的資料夾開一個新分頁跑它（kit open），分頁有自己一份它的規則、技能、MCP。"));
     const tool = this.curTool(), live = liveNow();
-    for (const a of ags) {
+    // #570: grouped by their main channel (the first of their file's channels:), those without one last under 其他;
+    // a group folds (kept across reloads). One group only: no headers
+    const groups = new Map();
+    for (const a of ags) { const g = a.channels?.[0] ?? ""; groups.set(g, [...(groups.get(g) ?? []), a]); }
+    const order = [...groups.keys()].sort((x, y) => (x === "") - (y === "") || x.localeCompare(y));
+    this.foldCh ??= new Set((() => { try { return JSON.parse(localGet("kit.agents.fold") ?? "[]"); } catch { return []; } })());
+    for (const g of order) {
+      const folded = this.foldCh.has(g);
+      if (order.length > 1) body.child(h_flex().id(`ag-group-${g || "-"}`).gap(6).items_center().px(8).pt(8).pb(2).cursor_pointer()
+        .on_mouse_down("left", stop).on_click((_e, cx) => { folded ? this.foldCh.delete(g) : this.foldCh.add(g); localSet("kit.agents.fold", JSON.stringify([...this.foldCh])); cx.notify(); })
+        .child(div().text_size(z - 2).text_color(t.muted).child(folded ? "▸" : "▾"))
+        .child(div().text_size(z - 1.5).font_semibold().text_color(t.muted).child(g ? `#${g}` : "其他"))
+        .child(div().text_size(z - 2).text_color(t.dim).child(String(groups.get(g).length))));
+      if (order.length > 1 && folded) continue;
+    for (const a of groups.get(g)) {
       const counts = `規則 ${(a.rules ?? []).length} · 技能 ${(a.skills ?? []).length} · MCP ${(a.mcp ?? []).length} · 外掛 ${(a.plugins ?? []).length}`;
       body.child(draggable(h_flex().id(`ag-${a.name}`).gap(10).items_center().px(8).py(6).rounded(6).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop)
@@ -542,6 +556,7 @@ export class Agents {
         .when(!canDrag(), (el) => el.child(btn(t, z, `place-${a.name}`, "放到 space…", { small: true, on: (cx) => this.toggleSpaces(a.name, cx) })))
         .child(div().flex_none().text_color(t.dim).child("›")), a, tool, live));
     if (this.placing === a.name) body.child(this.spacePicker(t, z, a));
+    }
     }
     return body;
   }

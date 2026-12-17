@@ -2188,6 +2188,15 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   // a role in the left column: its terminal; a member: its page (what it does, what it asks, its tasks)
   H.runs = []; render(nav); H.clicks["kit-office-nav-in-herdr-srv/t7"]({}, cx);
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "srv/t7" }]]);
+  // #570: an agent whose file names the channel and has no cell open in it: a grey row under it; one open there (ci): none
+  const agentsWas = M.common.shared("kit.agents.data.v1");
+  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "teacher", channels: ["herdr"] }, { name: "ci", channels: ["herdr"] }, { name: "solo" }] });
+  const tabsWas = M.common.TABS.get("srv"); M.common.TABS.set("srv", [{ tab: "t7", agent: "ci", live: true }]);   // srv/t7 was opened as ci
+  out = render(nav);
+  assert.ok(H.clicks["kit-office-nav-tpl-herdr-teacher"], "a template under its channel"); assert.match(out, /沒開\nteacher/);
+  assert.ok(!H.clicks["kit-office-nav-tpl-herdr-ci"], "its cell is open there: the cell only"); assert.ok(!Object.keys(H.clicks).some((k) => k.includes("tpl-") && k.endsWith("-solo")), "no channels: not under one");
+  M.common.setShared("kit.agents.data.v1", agentsWas ?? null);
+  tabsWas ? M.common.TABS.set("srv", tabsWas) : M.common.TABS.delete("srv");
   render(wc); H.clicks["kit-office-member-srv/t7"]({}, cx);
   const wr = view(M, { role: "office", page: "role" }); await settle();
   out = render(wr);
@@ -3319,6 +3328,21 @@ test("Kit's search words and the context popup's open lists come back after a re
   localStorage.setItem("kit.ctx.open", "[1]");
   assert.deepEqual(view(M, { role: "context", target }).part.open, { msgs: true }, "not what it keeps: the default");
   localStorage.removeItem("kit.ctx.open");
+});
+test("agents: grouped by their main channel (#570), 其他 last; a group folds and stays folded; one group: no headers", async (M) => {
+  fresh();
+  const ag = (name, channels) => ({ name, description: "", rules: [], skills: [], mcp: [], source: "team", path: `/s/agents/${name}.md`, ...(channels ? { channels } : {}) });
+  fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [ag("zed"), ag("teacher", ["nook", "herdr"]), ag("boss", ["herdr"])] } });
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  const out = render(v), ids = Object.keys(H.clicks).filter((k) => /^ag-/.test(k));
+  assert.deepEqual(ids, ["ag-group-herdr", "ag-boss", "ag-group-nook", "ag-teacher", "ag-group--", "ag-zed"]); assert.match(out, /其他/);
+  H.clicks["ag-group-nook"]({}, cx); render(v);
+  assert.ok(!H.clicks["ag-teacher"] && H.clicks["ag-boss"], "folded: its agents hidden");
+  assert.deepEqual(JSON.parse(localStorage.getItem("kit.agents.fold")), ["nook"]);
+  localStorage.removeItem("kit.agents.fold");
+  fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [ag("zed"), ag("boss")] } });
+  const v2 = view(M, { role: "agents" }); await settle(); await tick(); render(v2);
+  assert.ok(!Object.keys(H.clicks).some((k) => /^ag-group-/.test(k)), "one group: no headers");
 });
 test("agents: the agent open in detail is kept for a reload or restart; one page, no 關係 / 定義 tabs (kit mod 1.135, #427)", async (M) => {
   fresh();

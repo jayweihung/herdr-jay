@@ -2236,9 +2236,10 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   // its cell open elsewhere (t3, not in #herdr): that cell under the channel, a click goes there; no 沒開, not 沒在頻道的格 too
   const hereWas = M.common.TABS.get(""); M.common.TABS.set("", [{ tab: "t3", agent: "teacher", live: true }]);
   out = render(nav);
-  assert.ok(H.clicks["kit-office-nav-in-herdr-t3"] && !H.clicks["kit-office-nav-tpl-herdr-teacher"], "#570: its open cell, never a second one opened");
+  const t3rows = H.ids.filter((x) => /^kit-office-nav-in-.+-t3$/.test(x));
+  assert.ok(t3rows.length === 1 && !H.clicks["kit-office-nav-tpl-herdr-teacher"], "#570: its open cell once (行動 115: in the channel it's in), never a second one opened");
   assert.doesNotMatch(out, /沒開\nteacher|沒在頻道的格/);
-  H.runs = []; H.clicks["kit-office-nav-in-herdr-t3"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t3" }]]);
+  H.runs = []; H.clicks[t3rows[0]]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t3" }]]);
   hereWas ? M.common.TABS.set("", hereWas) : M.common.TABS.delete("");
   M.common.setShared("kit.agents.data.v1", agentsWas ?? null);
   tabsWas ? M.common.TABS.set("srv", tabsWas) : M.common.TABS.delete("srv");
@@ -7004,9 +7005,9 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     { key: "m:srv", machine: "srv", state: "ok", api: "1.69", hasStatus: true, pending: [], tasks: [] }] };
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|fold|loose|role|agent)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
-  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "in-herdr-srv/root-herdr", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t5", "in-qt-app-srv/t6",
+  assert.deepEqual(rows(), ["fold-ch", "ch-herdr", "in-herdr-t2", "in-herdr-srv/t5", "in-herdr-srv/root-herdr", "ch-qt-app", "in-qt-app-t4", "in-qt-app-srv/t6",
     "fold-loose", "loose-t1", "loose-t3"],
-    "this computer's own machine/tab is its tab; the same cell under two channels; one not here and a channel with nobody: no row; then only the cells under no channel, no 角色 groups");
+    "this computer's own machine/tab is its tab; a cell in two channels (srv/t5) once, under the first (#570 行動 115); one not here and a channel with nobody: no row; then only the cells under no channel, no 角色 groups");
   const out = render(nav);
   assert.doesNotMatch(out, /02:00|主機|\nmac\n|角色/, "no name: its address, not a line handed to it; not by machine; no 角色 section");
   assert.match(out, /\nsrv\/root-herdr\nserver-root\n/, "#385: a root cell on root's own core (Herdr here never lists it): a row as any cell's, its role and its address");
@@ -7034,7 +7035,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   H.clicks["kit-office-nav-fold-ch"]({}, cx);
   assert.deepEqual(rows(), ["fold-ch", "fold-loose", "loose-t1", "loose-t3"], "頻道 folded: the loose cells stay"); H.clicks["kit-office-nav-fold-ch"]({}, cx);
   H.clicks["kit-office-nav-fold-loose"]({}, cx); assert.deepEqual(rows().slice(-2), ["in-qt-app-srv/t6", "fold-loose"], "folded: its title only"); H.clicks["kit-office-nav-fold-loose"]({}, cx);
-  H.runs = []; render(nav); H.clicks["kit-office-nav-in-qt-app-srv/t5"]({}, cx);
+  H.runs = []; render(nav); H.clicks["kit-office-nav-in-herdr-srv/t5"]({}, cx);
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "srv/t5" }]]);
   H.runs = []; render(nav); H.clicks["kit-office-nav-loose-t3"]({}, cx);
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "t3" }]], "a loose cell: its terminal");
@@ -7131,16 +7132,37 @@ test("kit mod 1.155 (#575): a sub-channel (kit's parent) right under its parent,
   await w.close(cx); M.office.setShowAll(false); localStorage.removeItem("kit.office.cards");
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|tpl|loose|fold)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
-  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-attic", "ch-classroom", "ch-library"],
-    "under #nook, folded (#attic: no cell, no card, still there); a parent kit does not list (nope): flat; t2 (only in #classroom, folded) not under 沒在頻道的格");
+  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t3", "ch-attic", "ch-classroom", "ch-library"],
+    "under #nook, folded (#attic: no cell, no card, still there); a parent kit does not list (nope): flat; t1 (#loner and #nook, no role file) once, the first down; t2 (only in #classroom, folded) not under 沒在頻道的格");
   H.clicks["kit-office-nav-ch-classroom"]({}, cx);
   assert.equal(localStorage.getItem("kit.office.sub.classroom"), "open"); assert.equal(H.store["kit.office.view"]?.channel?.ch, "classroom", "a click opens it and shows its page");
-  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-attic", "ch-classroom", "in-classroom-t2", "tpl-classroom-lang-teacher", "ch-library"],
+  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t3", "ch-attic", "ch-classroom", "in-classroom-t2", "tpl-classroom-lang-teacher", "ch-library"],
     "open: its own cells and roles; natasha (t3, in #nook too) under #nook only");
   H.clicks["kit-office-nav-ch-classroom"]({}, cx); assert.ok(!rows().includes("in-classroom-t2"), "a second click folds it");
   M.common.setShared("kit.agents.data.v1", null);
   assert.deepEqual([...M.office.subParents([{ name: "a", parent: "b" }, { name: "b", parent: "c" }, { name: "c" }, { name: "d", parent: "d" }])], [["b", "c"]], "one level: a parent that has a parent, or itself: flat");
   for (const k of ["kit.office.sub.classroom", "kit.office.sub.library"]) localStorage.removeItem(k);
+});
+
+test("kit mod 1.160 (#570 行動 115, jay: researcher under #classroom and #library read as two): each cell and role once in the left column", async (M) => {
+  // kit tab list is read again only after 10 minutes for the same tabs (t1-t3: the tests before used them too)
+  M.common.ROLES_READ.clear(); M.common.TABS.clear(); fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
+  for (const k of ["kit.office.sub.kids"]) localStorage.setItem(k, "open");
+  H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "researcher", live: true }, { tab: "t2", agent: "reviewer", live: true }, { tab: "t3", agent: "reviewer", live: true }]));
+  H.agents = ["t1", "t2", "t3"].map((address) => ({ address, title: "x", status: "done" }));
+  const ch = (name, agents, parent) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null, ...(parent ? { parent } : {}) });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" }, tasks: [],
+      channels: M.machines.channelsOf([ch("alpha", ["t1", "t3"]), ch("beta", ["t1", "t2"]), ch("infra", []), ch("home", []), ch("kids", [], "home")]) }] };
+  // researcher (open, in both siblings, its file says beta first); reviewer (two cells, its file says infra first, neither in it);
+  // scout (not open, two siblings); tutor (not open, parent and child, the child first)
+  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "researcher", channels: ["beta", "alpha"] }, { name: "reviewer", channels: ["infra", "alpha", "beta"] },
+    { name: "scout", channels: ["beta", "alpha"] }, { name: "tutor", channels: ["kids", "home"] }] });
+  const nav = view(M, { role: "office-nav" }); await settle();
+  render(nav); const rows = H.ids.filter((x) => /^kit-office-nav-(in|tpl)-/.test(x)).map((x) => x.replace("kit-office-nav-", ""));
+  assert.deepEqual(rows, ["in-alpha-t3", "in-beta-t1", "in-beta-t2", "tpl-beta-scout", "tpl-kids-tutor"],
+    "an open cell under its role's first channel it's in (t1 beta), else the first it's in (t3 alpha, t2 beta: not #infra they aren't in); a role not open under its first channel only");
+  await nav.close?.(cx); localStorage.removeItem("kit.office.sub.kids"); M.common.setShared("kit.agents.data.v1", null);
 });
 
 test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on another machine), 辦公室首頁 and its column: calls into Herdr per second, per copy", async (M) => {

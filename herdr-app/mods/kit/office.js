@@ -535,24 +535,31 @@ export class OfficeNav {
     for (const c of [...chs]) if (parentOf.has(c) && !chs.includes(parentOf.get(c))) chs.push(parentOf.get(c));
     chs.sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
     const byAddr = new Map(D.ags.map((a) => [a.address, a]));
-    // #570: a role's cell open somewhere (not in that channel): listed for it, not 「沒開」, or a click opens a second one
-    const cellOfRole = new Map();
-    for (const a of D.ags) { const r = a.as ?? roleOf(a.address, D.names[a.address]); if (r && !cellOfRole.has(r)) cellOfRole.set(r, a); }
     if (chs.length) root.child(fold("ch", "頻道"));
+    // #570 行動 115 (jay 12/18: researcher listed under #classroom and #library read as two of them): each cell and role
+    // once. A role with no cell open: under its file's first channels: entry the column shows. Fixed by the files and the
+    // channel order, not by which cards are open now
+    const order = chs.filter((c) => !parentOf.has(c)).flatMap((c) => [c, ...chs.filter((x) => parentOf.get(x) === c)]);
+    const roleHome = new Map((shared(AGENTS_DATA)?.agents ?? []).map((d) => [d?.name, (d?.channels ?? []).find((c) => c !== NONE && order.includes(c))]));
+    const roleOfA = (a) => a.as ?? roleOf(a.address, D.names[a.address]), anyRole = new Set(D.ags.map(roleOfA));
+    // a cell: its role's channel when it's in that one, else the first it's in (reviewer t2j sits in #nook, not #infra), else
+    // (in none) its role's
+    const cellHome = new Map(), inChs = new Map();
+    for (const ch of order) if (ch !== NONE) for (const x of chanMembers(D, ch).keys()) inChs.set(x, [...(inChs.get(x) ?? []), ch]);
+    for (const [x, cs] of inChs) { const a = byAddr.get(x), own = a && roleHome.get(roleOfA(a)); cellHome.set(x, own && cs.includes(own) ? own : cs[0]); }
+    for (const a of D.ags) { const own = roleHome.get(roleOfA(a)); if (!cellHome.has(a.address) && own) cellHome.set(a.address, own); }
     // one channel's row and its cells; upper: what its parent listed (a cell or role in both, natasha: under the parent only)
     const drawCh = (ch, upper) => {
       const sub = Boolean(upper), put = (el) => root.child(sub ? under(under(el)) : under(el));
       const list = tasksOf.get(ch) ?? [], live = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((x) => byAddr.has(x));
-      // #570: the channel's agents (their file's channels:) with no cell open in it, grey: a click shows its page in the
-      // Agents panel (what it does, then 放到 space there), not a cell at once; one open elsewhere: that cell (a click goes
-      // there), never a second opened. A root role (server-root) runs on root's own core, never one jay opens here: not listed
-      const open = new Set(live.map((x) => { const a = byAddr.get(x); return a.as ?? roleOf(a.address, D.names[a.address]); }));
+      const mine = [...new Set([...live, ...D.ags.map((a) => a.address)])].filter((x) => byAddr.has(x) && cellHome.get(x) === ch);
+      // #570: the channel's agents (their file's channels:) with no cell open anywhere, grey: a click opens one (1.156).
+      // A root role (server-root) runs on root's own core, never one jay opens here: not listed
       // shortcut: a root role told by its name (server-root), as ROOT_CELL; when agent files say which account runs them, use that
-      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && (d?.channels ?? []).includes(ch) && !open.has(d.name) && !/(^|-)root(-|$)/.test(d.name));
-      const away = defs.map((d) => cellOfRole.get(d.name)).filter(Boolean);
-      const roots = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6));
-      const seen = { addrs: new Set([...live, ...away.map((a) => a.address), ...roots]), roles: new Set([...open, ...defs.map((d) => d.name)]) };
-      for (const x of [...live, ...away.map((a) => a.address)]) at.set(x, [...(at.get(x) ?? []), ch]);
+      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && roleHome.get(d?.name) === ch && !anyRole.has(d.name) && !/(^|-)root(-|$)/.test(d.name));
+      const rootsOf = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6)) && cellHome.get(y) === ch);
+      const seen = { addrs: new Set([...mine, ...rootsOf.map((y) => y.slice(6))]), roles: new Set([...mine.map((x) => roleOfA(byAddr.get(x))), ...defs.map((d) => d.name)]) };
+      for (const x of [...live, ...mine]) at.set(x, [...(at.get(x) ?? []), ch]);
       if (folded.ch) return seen;
       const hot = list.some((x) => x.asks > 0);
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
@@ -563,15 +570,11 @@ export class OfficeNav {
       else root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
       if (shut) return seen;
-      for (const x of live) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true));
-      for (const def of defs) {
-        const a = cellOfRole.get(def.name);
-        if (upper?.roles.has(def.name) || (a && upper?.addrs.has(a.address))) continue;
-        put(a ? cell(`kit-office-nav-in-${ch}-${a.address}`, a, null, true) : template(ch, def));
-      }
+      for (const x of mine) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true));
+      for (const def of defs) if (!upper?.roles.has(def.name)) put(template(ch, def));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
-      for (const x of roots) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, { address: x, as: "server-root", status: "idle" }, null, true));
+      for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }, null, true));
       return seen;
     };
     for (const ch of chs.filter((c) => !parentOf.has(c))) {

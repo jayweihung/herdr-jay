@@ -487,8 +487,8 @@ const SUGGEST_EVERY = 24 * HOUR_MS;
 const NOISE = /^(the|and|for|with|from|official|video|music|live|full|ver|version|shorts|teaser|trailer|cover|reaction|eng|sub|subs|vlog|m\/v)$/i;
 async function suggest(v, before, ua, paused) {
   let plays = [], skip = [];
-  plays = fromSite("history");   // played in Nook or the phone, else the panel's plays.json
-  if (!plays) try { plays = JSON.parse(fs.readFileSync(path.join(out, "plays.json"), "utf8")); } catch {}
+  plays = fromSite("history");   // played in Nook or the phone, else (none there yet too) the panel's plays.json
+  if (!plays?.length) try { plays = JSON.parse(fs.readFileSync(path.join(out, "plays.json"), "utf8")); } catch {}
   skip = mine("muted_topic", "videos-skip.txt").map((l) => l.toLowerCase());
   const found = new Map();
   const add = (q, why) => {
@@ -737,8 +737,8 @@ async function askPlayer(id) {
 // 收藏影片的字幕，送到網站給手機聽歌用；每次只抓幾支新的，沒字幕的一週後再試
 async function captions() {
   let stars = {}, kept = {};
-  const fav = fromSite("fav_video");   // starred in Nook or the phone, else the panel's stars.json
-  if (fav) stars = Object.fromEntries(fav.map((x) => [x.id, x]));
+  const fav = fromSite("fav_video");   // starred in Nook or the phone, else (none there yet too) the panel's stars.json
+  if (fav?.length) stars = Object.fromEntries(fav.map((x) => [x.id, x]));
   else try { stars = JSON.parse(fs.readFileSync(path.join(out, "stars.json"), "utf8")) ?? {}; } catch { return; }
   try { kept = JSON.parse(fs.readFileSync(path.join(out, "captions-kept.json"), "utf8")) ?? {}; } catch {}
   const ids = Object.keys(stars).filter((id) => /^[\w-]{11}$/.test(id)), t = Date.now();

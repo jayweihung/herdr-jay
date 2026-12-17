@@ -50,8 +50,8 @@ async function kitTabIds(agent, machine, win) {
 }
 // a terminal whose program in front is an agent (one Herdr hasn't heard from shows as its shell in agents())
 const runsAgent = (t) => /^(claude|codex|omp|pi)(\.exe|\.cmd)?$/i.test(String(t?.foreground?.argv?.[0] ?? "").split(/[\\/]/).pop());
-// The trend agent's reports: HTML it writes to <Herdr home>/trend/reports/ (not in the mod: a write there doesn't
-// reload the mod; inside the mod's folder: a web element may show it), named <YYYY-MM-DD-HHMM>-<topic>.html, with
+// The trend agent's reports: HTML it writes to <Herdr home>/trend/reports/ (outside the mod: they stay with the panel
+// gone; a web element shows only the mod's own files, so each is shown from a copy in .view/r-<name>), named <YYYY-MM-DD-HHMM>-<topic>.html, with
 // <meta name="trend-topic" content="the topic as asked"> so a topic's row finds its report (agents/trend.md).
 const REPORT_CELL = "trend-report";
 // a video played in the panel: the player page in <Herdr home>/trend/player (a URL with {id}; its site in your local
@@ -422,9 +422,9 @@ export default class Trend extends View {
     try { names = (await fsp.readdir(this.reportDir)).filter((n) => /\.html?$/i.test(n) && !n.startsWith(".")).sort().reverse(); } catch {}
     this.reportInfo ??= new Map();
     for (const n of names) {
-      if (this.reportInfo.has(n)) continue;
+      if (this.reportInfo.has(n) && this.written?.[`r-${n}`]) continue;
       const html = (await readTextFile(`${this.reportDir}/${n}`).catch(() => null)) ?? "";
-      if (/<\/html>/i.test(html)) this.reportInfo.set(n, { topic: metaTopic(html), title: htmlTitle(html) });
+      if (/<\/html>/i.test(html)) { this.reportInfo.set(n, { topic: metaTopic(html), title: htmlTitle(html) }); await this.writePage(`r-${n}`, html); }
     }
     const before = this.reports;
     this.reports = names.filter((n) => this.reportInfo.has(n)).map((n) => ({ name: n, ...this.reportInfo.get(n) }));
@@ -461,7 +461,7 @@ export default class Trend extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(z - 1).text_color(t.muted).child(r?.title || r?.topic || this.view))
         .child(small("rep-reload", "⟳", () => webCall(REPORT_CELL, "reload"))))
       .when(Boolean(this.webNote), (el) => el.child(div().px(10).py(4).text_size(z - 1.5).text_color(t.muted).truncate().child(this.webNote)))
-      .child(div().flex_1().min_h(0).child(web.new(REPORT_CELL, { src: fileUrl(`${this.reportDir}/${this.view}`) })));
+      .child(div().flex_1().min_h(0).child(web.new(REPORT_CELL, { src: fileUrl(`${this.viewDir}/r-${this.view}`) })));
   }
   // where a video plays: the player page in trend/player (?t=: from where you left it), else YouTube's watch page
   // (&t=…s); playFrom is set when you press play, so the page doesn't reload as the progress comes in. glow=0: the

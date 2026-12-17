@@ -81,6 +81,8 @@ editing, or restart Herdr, to load the new code):
 ln -s ~/src/herdr-jay/herdr-app/mods/trend ~/.config/herdr-app/mods/trend
 ln -sfn ~/src/herdr-jay/herdr-app/trend ~/.config/herdr-app/trend-bin
 herdr-app check ~/.config/herdr-app/mods/trend
+mkdir -p ~/.config/herdr-app/trend/reports   # reports from before 1.12 move once:
+mv -n ~/.config/herdr-app/mods/trend/.reports/* ~/.config/herdr-app/trend/reports/ 2>/dev/null
 ```
 
 `~/Library/LaunchAgents/com.herdr-jay.trend.plist` (PATH: python3, and `~/.local/bin` for Digg):

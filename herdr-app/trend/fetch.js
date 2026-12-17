@@ -809,8 +809,9 @@ function reportHtml(text, topic) {
   if (!m) return null;
   // the page was written from web pages: it runs no script and loads nothing from outside
   const meta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">\n<meta name="trend-topic" content="${escHtml(topic)}">`;
-  // and no refresh of its own: that leaves for another site, which a CSP doesn't stop
-  const html = m[0].replace(/<meta\s+name=["']trend-topic["'][^>]*>/gi, "").replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, "");
+  // and none of its own with http-equiv (a refresh leaves for another site, which a CSP doesn't stop; the name of an
+  // attribute takes no &#..; and a quoted value may hold a >)
+  const html = m[0].replace(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (t) => (/\shttp-equiv\s*=|\sname\s*=\s*["']?trend-topic\b/i.test(t) ? "" : t));
   // before anything of the page: right after its doctype, else first (a meta there opens <html> and <head>)
   const d = /^<!doctype html[^>]*>/i.exec(html)?.[0] ?? "";
   return `${d}${meta}\n${html.slice(d.length)}`;

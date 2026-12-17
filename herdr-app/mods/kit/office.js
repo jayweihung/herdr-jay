@@ -499,23 +499,30 @@ export class OfficeNav {
     const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && c.agents.length).map((c) => c.name)])]
       .sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
     const byAddr = new Map(D.ags.map((a) => [a.address, a]));
+    // #570: a role's cell open somewhere (not in that channel): listed for it, not 「沒開」, or a click opens a second one
+    const cellOfRole = new Map();
+    for (const a of D.ags) { const r = a.as ?? roleOf(a.address, D.names[a.address]); if (r && !cellOfRole.has(r)) cellOfRole.set(r, a); }
     if (chs.length) root.child(fold("ch", "頻道"));
     for (const ch of chs) {
       const list = tasksOf.get(ch) ?? [], live = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((x) => byAddr.has(x));
-      for (const x of live) at.set(x, [...(at.get(x) ?? []), ch]);
+      // #570: the channel's agents (their file's channels:) with no cell open in it, grey: a click shows its page in the
+      // Agents panel (what it does, then 放到 space there), not a cell at once; one open elsewhere: that cell (a click goes
+      // there), never a second opened. A root role (server-root) runs on root's own core, never one jay opens here: not listed
+      const open = new Set(live.map((x) => { const a = byAddr.get(x); return a.as ?? roleOf(a.address, D.names[a.address]); }));
+      // shortcut: a root role told by its name (server-root), as ROOT_CELL; when agent files say which account runs them, use that
+      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && (d?.channels ?? []).includes(ch) && !open.has(d.name) && !/(^|-)root(-|$)/.test(d.name));
+      const away = defs.map((d) => cellOfRole.get(d.name)).filter(Boolean);
+      for (const x of [...live, ...away.map((a) => a.address)]) at.set(x, [...(at.get(x) ?? []), ch]);
       if (folded.ch) continue;
       const hot = list.some((x) => x.asks > 0);
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
       root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
       for (const x of live) root.child(under(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true)));
-      // #570: the channel's agents (their file's channels:) with no cell open in it, grey: a click shows its page in the
-      // Agents panel (what it does, then 放到 space there), not a cell at once. A root role (server-root) runs on root's
-      // own core, never one jay opens here: not listed
-      const open = new Set(live.map((x) => { const a = byAddr.get(x); return a.as ?? roleOf(a.address, D.names[a.address]); }));
-      // shortcut: a root role told by its name (server-root), as ROOT_CELL; when agent files say which account runs them, use that
-      for (const def of (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && (d?.channels ?? []).includes(ch) && !open.has(d.name) && !/(^|-)root(-|$)/.test(d.name)))
-        root.child(under(template(ch, def)));
+      for (const def of defs) {
+        const a = cellOfRole.get(def.name);
+        root.child(under(a ? cell(`kit-office-nav-in-${ch}-${a.address}`, a, null, true) : template(ch, def)));
+      }
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
       for (const x of [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6))).map((y) => y.slice(6)))

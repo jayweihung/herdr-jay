@@ -2199,6 +2199,13 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   H.runs = []; H.clicks["kit-office-nav-tpl-herdr-teacher"]({}, cx);
   assert.equal(M.common.shared("kit.agents.show")?.name, "teacher", "a click shows its page in the Agents panel, no cell opened");
   assert.ok(!H.runs.some((r) => r[0] === "tab.new"));
+  // its cell open elsewhere (t3, not in #herdr): that cell under the channel, a click goes there; no 沒開, not 沒在頻道的格 too
+  const hereWas = M.common.TABS.get(""); M.common.TABS.set("", [{ tab: "t3", agent: "teacher", live: true }]);
+  out = render(nav);
+  assert.ok(H.clicks["kit-office-nav-in-herdr-t3"] && !H.clicks["kit-office-nav-tpl-herdr-teacher"], "#570: its open cell, never a second one opened");
+  assert.doesNotMatch(out, /沒開\nteacher|沒在頻道的格/);
+  H.runs = []; H.clicks["kit-office-nav-in-herdr-t3"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t3" }]]);
+  hereWas ? M.common.TABS.set("", hereWas) : M.common.TABS.delete("");
   M.common.setShared("kit.agents.data.v1", agentsWas ?? null);
   tabsWas ? M.common.TABS.set("srv", tabsWas) : M.common.TABS.delete("srv");
   render(wc); H.clicks["kit-office-member-srv/t7"]({}, cx);

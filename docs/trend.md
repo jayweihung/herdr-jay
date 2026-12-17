@@ -375,12 +375,14 @@ characters each. `sync-origin` must be `https://` (the key goes with every reque
 Nook's 深入查 is `POST /api/v1/trend/run?what=report` with `{"topic"}` (100 characters at most); `GET /trend/run` then
 has `report: { topic, at }`, and `--run-poll` puts a new one (asked in the last 10 minutes, control characters made
 spaces) in `trend/report-ask.json` and starts `node fetch.js --report` on its own, at most one every 10 minutes (one
-asked sooner waits there; a newer one replaces it). `--report` runs a one-off `claude -p` in `~/agents/trend-report`
+asked sooner, or while one runs, waits there; a newer one replaces it). `--report` runs a one-off `claude -p` in `~/agents/trend-report`
 (not the trend agent's tab: that one has Bash and files, and goes on with other talks) with only WebSearch and
-WebFetch (`--restricted --tools WebSearch,WebFetch --strict-mcp-config --permission-mode dontAsk`: no Bash, Write,
-Edit, MCP or settings files, nothing else asked for), which prints the report's HTML; `fetch.js` writes it to
+WebFetch (`--restricted --tools WebSearch,WebFetch --strict-mcp-config --safe-mode --permission-mode dontAsk`: no Bash, Write,
+Edit, MCP, settings files, CLAUDE.md, skills or hooks, nothing else asked for; the topic sits in the prompt as
+data, its `<` and `>` escaped so it can't close its frame), which prints the report's HTML; `fetch.js` writes it to
 `trend/reports/` under a name it makes (the time and a cleaned short name, never the topic's own text) with the
-`trend-topic` meta, and `push.js` sends it. The same topic is not researched again within a day
+`trend-topic` meta and a Content-Security-Policy (no script, nothing loaded from outside: the page was written
+from web pages), and `push.js` sends it. The same topic is not researched again within a day, and 20 topics a day at most
 (`reports-asked.json`); a run is killed after 15 minutes. Meanwhile `status.json` has `report: { topic, at, started,
 state: running | done | fail, error }`, sent at the start and the end, for Nook's 查詢中／好了／沒成功; the run's output
 is in `trend/report.log`. The topic is text from anyone with the site's write key: one argument, marked in the prompt as

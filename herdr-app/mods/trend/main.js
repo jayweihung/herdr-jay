@@ -50,7 +50,7 @@ async function kitTabIds(agent, machine, win) {
 }
 // a terminal whose program in front is an agent (one Herdr hasn't heard from shows as its shell in agents())
 const runsAgent = (t) => /^(claude|codex|omp|pi)(\.exe|\.cmd)?$/i.test(String(t?.foreground?.argv?.[0] ?? "").split(/[\\/]/).pop());
-// The trend agent's reports: HTML it writes to <Herdr home>/mods/trend/.reports/ (hidden: a write there doesn't
+// The trend agent's reports: HTML it writes to <Herdr home>/trend/reports/ (not in the mod: a write there doesn't
 // reload the mod; inside the mod's folder: a web element may show it), named <YYYY-MM-DD-HHMM>-<topic>.html, with
 // <meta name="trend-topic" content="the topic as asked"> so a topic's row finds its report (agents/trend.md).
 const REPORT_CELL = "trend-report";
@@ -61,7 +61,7 @@ const VIDEO_CELL = "trend-video";
 // under the player. The subtitles the panel already has first (player-extra.json, fetch.js --player: YouTube's
 // Android app's way, where yt-dlp's gets 429), else one fetch of its own; a block stops it (the house's IP).
 const notesAsk = (x, file, extra) => `用繁體中文整理這支 YouTube 影片的重點：https://www.youtube.com/watch?v=${x.id}（標題：${x.title}；頻道：${x.channel}）。`
-  + `字幕先用面板已經抓好的：${extra} 裡 "${x.id}" 的 cap（[[開始毫秒, 長度毫秒, 文字]…]）；那裡沒有就跑 node ${extra.replace(/trend\/player-extra\.json$/, "mods/trend/fetch.js")} --player ${x.id}（印出同樣格式的 JSON）。`
+  + `字幕先用面板已經抓好的：${extra} 裡 "${x.id}" 的 cap（[[開始毫秒, 長度毫秒, 文字]…]）；那裡沒有就跑 node ${extra.replace(/trend\/player-extra\.json$/, "trend-bin/fetch.js")} --player ${x.id}（印出同樣格式的 JSON）。`
   + `都沒有才用 yt-dlp --skip-download --write-auto-subs --sub-langs "zh-Hant,zh-TW,zh,en,ko,ja"，只抓這一支、被擋就停，不要重試；`
   + `沒有字幕就用影片說明和留言。寫成純文字（不要 markdown）：第一行一句話總結，接著 3 到 8 行「• 」開頭的重點（講到的時間點放前面，例如「• 02:15 …」），`
   + `最後一行寫「來源：字幕」或「來源：說明和留言」。存到 ${file}（資料夾不在就建立；先寫成同資料夾的 .tmp 檔再改名），寫好回一句就好。`;
@@ -415,7 +415,7 @@ export default class Trend extends View {
     }
     cx.notify();
   }
-  get reportDir() { return `${appHome().replace(/\\/g, "/")}/mods/trend/.reports`; }
+  get reportDir() { return `${appHome().replace(/\\/g, "/")}/trend/reports`; }
   // the reports newest first, each file read once for its topic and title (a half-written one: again next time)
   async loadReports() {
     let names = [];
@@ -541,7 +541,7 @@ export default class Trend extends View {
   // Not fs.exists: the mod may read only under the home folder, and a path outside throws at the call (not a
   // rejected promise), so the ＋ searches and the player's subtitles silently did nothing (2026-11-16)
   async fetchJs(args, timeout) {
-    const script = `${appHome().replace(/\\/g, "/")}/mods/trend/fetch.js`;
+    const script = `${appHome().replace(/\\/g, "/")}/trend-bin/fetch.js`;   // herdr-app/trend, outside the mod (docs/trend.md)
     const nodes = window()?.platform === "windows" ? ["node"] : ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "node"];
     for (const node of nodes) {
       try {

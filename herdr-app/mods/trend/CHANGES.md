@@ -1,5 +1,10 @@
 # 改動紀錄
 
+## 1.12（2026-12-17）
+- 抓資料的程式（fetch.js、list.js、push.js）搬出 mod，到 `herdr-app/trend`，裝在 `<Herdr home>/trend-bin`：之後拿掉熱門面板，排程照常抓、照常送網站、照常接 Nook 的「現在更新」。**要改的**：Mac 照 docs/trend.md 建 `trend-bin` 連結、兩個排程（com.herdr-jay.trend、trend-run）改指 `trend-bin/fetch.js`；Windows 照新的指令重新複製、重新登記工作
+- trend agent 的報告改存 `<Herdr home>/trend/reports/`（不在 mod 裡）；舊的 `mods/trend/.reports` 搬過去一次
+- 建議的影片主題和收藏影片的字幕，先用網站上的播放紀錄和收藏（Nook、手機按的也算），網站沒有才讀面板寫的 plays.json、stars.json
+
 ## 1.11（2026-12-17）
 - 在 Nook 或手機按「現在更新」，電腦 20 秒內照做（新的排程 `fetch.js --run-poll`，裝法見 docs/trend.md「現在更新 from Nook」）：只認 topics、videos、all 三種，十分鐘前按的不補做，正在跑就併進去
 - 我的主題改從網站後端拿（Nook、手機、面板加的都在），一小時內拿到的就用，不用開面板；拿不到才讀 topics.txt、videos.txt、videos-skip.txt

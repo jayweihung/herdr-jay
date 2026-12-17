@@ -49,7 +49,7 @@ async function push(out, names = SNAPSHOTS) {
     if (done[n] !== h && await send("PUT", `/snapshots/${n}`, text, n)) done[n] = h;
   }
   if (names === SNAPSHOTS) {
-    const dir = path.join(path.dirname(out), "mods", "trend", ".reports");
+    const dir = path.join(out, "reports");   // the trend agent writes them there (agents/trend.md)
     let files = [];
     try { files = fs.readdirSync(dir).filter((f) => /^[\w.-]+\.html$/.test(f)); } catch {}
     for (const name of files) {
@@ -81,7 +81,10 @@ async function poll(out) {
   const j = await r.json();
   const list = (v) => (Array.isArray(v) ? v.map((x) => String(typeof x === "string" ? x : x?.key ?? "").trim()).filter(Boolean) : null);
   const t = j?.topics, topics = t && { hot_topic: list(t.hot_topic), video_topic: list(t.video_topic), muted_topic: list(t.muted_topic) };
-  if (topics && Object.values(topics).every(Boolean)) write(out, "topics-site.json", JSON.stringify(topics) + "\n");
+  // what you played and starred in Nook or the phone (fetch.js: suggestions, captions); a site without them: left out
+  const videos = (v, n) => (Array.isArray(v) ? v.filter((x) => /^[\w-]{11}$/.test(x?.id ?? "")).slice(0, n)
+    .map((x) => ({ id: x.id, title: String(x.title ?? "").slice(0, 300), channel: String(x.channel ?? "").slice(0, 100), at: Number(x.at) || 0 })) : undefined);
+  if (topics && Object.values(topics).every(Boolean)) write(out, "topics-site.json", JSON.stringify({ ...topics, history: videos(j.history, 300), fav_video: videos(j.fav_video, 1000) }) + "\n");
   const at = Number(j?.run?.at) || 0, last = Number(seen.at) || 0, what = String(j?.run?.what ?? "");
   // an at ahead of this clock by over a minute is not believed: kept, it would hold back every later one
   const ok = at > last && at < Date.now() + 60000, todo = ok && RUNS.includes(what) && Date.now() - at < 10 * 60000 ? what : null;

@@ -96,15 +96,21 @@ else {
 // so. What a site gave last stays until a new try says otherwise.
 // 全家共用 IP，所以保守：每站 2 到 3 小時一次；被擋停 6、12、24 小時，面板會說。
 const HOUR_MS = 3600000;
-// My topics: the site's (topics-site.json, from --run-poll: what Nook, the phone and the panel keep there) while it
-// is under an hour old, else the panel's file (one per line, # a comment)
-// 我的主題：先用後端的（一小時內抓的），沒有才讀面板寫的檔
-function mine(kind, file) {
+// What the site keeps (topics-site.json, from --run-poll: what Nook, the phone and the panel keep there) while it is
+// under an hour old: a list, or null (none, or too old: the panel's files are read instead)
+// 後端的（一小時內抓的）：我的主題、播放紀錄、收藏影片；沒有才讀面板寫的檔
+function fromSite(kind) {
   try {
     const f = path.join(out, "topics-site.json");
-    // shortcut: at most 50 topics of 100 characters from the site (each one is a search on every site, from this home's one IP)
-    if (Date.now() - fs.statSync(f).mtimeMs < HOUR_MS) { const l = JSON.parse(fs.readFileSync(f, "utf8"))?.[kind]; if (Array.isArray(l)) return l.slice(0, 50).map((x) => String(x).slice(0, 100)); }
+    if (Date.now() - fs.statSync(f).mtimeMs < HOUR_MS) { const l = JSON.parse(fs.readFileSync(f, "utf8"))?.[kind]; if (Array.isArray(l)) return l; }
   } catch {}
+  return null;
+}
+// My topics: the site's, else the panel's file (one per line, # a comment)
+function mine(kind, file) {
+  // shortcut: at most 50 topics of 100 characters from the site (each one is a search on every site, from this home's one IP)
+  const l = fromSite(kind);
+  if (l) return l.slice(0, 50).map((x) => String(x).slice(0, 100));
   try { return fs.readFileSync(path.join(out, file), "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")); } catch { return []; }
 }
 async function gently(f, before, key, read, hours = 2) {
@@ -472,7 +478,7 @@ async function videos() {
 }
 
 // Searches you might want, shown in the 影片 tab as 建議 (＋ 加入 puts one in videos.txt, 不要 in videos-skip.txt), no
-// tokens: from the videos you played there (plays.json, the panel writes it) a channel you watched 2 or more of, a
+// tokens: from the videos you played (the site's history, else plays.json, the panel's) a channel you watched 2 or more of, a
 // word in 2 or more of their titles (Chinese, with no spaces between words: the longest run of 2 to 4 characters in 3
 // or more); and what YouTube's own search box suggests for each of your searches, asked once a day each, a few
 // seconds apart, not while YouTube's search is paused for a block.
@@ -481,7 +487,8 @@ const SUGGEST_EVERY = 24 * HOUR_MS;
 const NOISE = /^(the|and|for|with|from|official|video|music|live|full|ver|version|shorts|teaser|trailer|cover|reaction|eng|sub|subs|vlog|m\/v)$/i;
 async function suggest(v, before, ua, paused) {
   let plays = [], skip = [];
-  try { plays = JSON.parse(fs.readFileSync(path.join(out, "plays.json"), "utf8")); } catch {}
+  plays = fromSite("history");   // played in Nook or the phone, else the panel's plays.json
+  if (!plays) try { plays = JSON.parse(fs.readFileSync(path.join(out, "plays.json"), "utf8")); } catch {}
   skip = mine("muted_topic", "videos-skip.txt").map((l) => l.toLowerCase());
   const found = new Map();
   const add = (q, why) => {
@@ -723,14 +730,16 @@ async function askPlayer(id) {
   try { cap = hant ? await sub(hant) : any ? (await sub(any, "zh-Hant")) ?? (await sub(any)) : null; } catch {}
   return { at: now(), sb: j.storyboards?.playerStoryboardSpecRenderer?.spec ?? "", cap: cap ?? [], tracks: tracks.length };
 }
-// captions.json: the subtitles of the videos you starred (stars.json), {id: [[start ms, duration ms, text]…]}, sent to
+// captions.json: the subtitles of the videos you starred (the site's fav_video, else stars.json), {id: [[start ms, duration ms, text]…]}, sent to
 // the site (push.js) for the phone's 聽歌, which can't ask YouTube itself the way this does. A video's are asked once
 // (a few new ones a run, apart, as YouTube counts the house's requests); one with none is asked again after a week.
 // Under the site's 5 MB: the longest are left out.
 // 收藏影片的字幕，送到網站給手機聽歌用；每次只抓幾支新的，沒字幕的一週後再試
 async function captions() {
   let stars = {}, kept = {};
-  try { stars = JSON.parse(fs.readFileSync(path.join(out, "stars.json"), "utf8")) ?? {}; } catch { return; }
+  const fav = fromSite("fav_video");   // starred in Nook or the phone, else the panel's stars.json
+  if (fav) stars = Object.fromEntries(fav.map((x) => [x.id, x]));
+  else try { stars = JSON.parse(fs.readFileSync(path.join(out, "stars.json"), "utf8")) ?? {}; } catch { return; }
   try { kept = JSON.parse(fs.readFileSync(path.join(out, "captions-kept.json"), "utf8")) ?? {}; } catch {}
   const ids = Object.keys(stars).filter((id) => /^[\w-]{11}$/.test(id)), t = Date.now();
   let asked = 0;

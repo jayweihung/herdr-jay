@@ -3,7 +3,7 @@
 A tab-bar button **熱門** and a panel, like Gerrit's (macOS and Windows):
 
 - **The list costs no tokens.** Every 10 minutes launchd (macOS) or Task Scheduler (Windows) runs
-  [`fetch.js`](../herdr-app/mods/trend/fetch.js) with node:
+  [`fetch.js`](../herdr-app/trend/fetch.js) with node:
   [last30days](https://github.com/mvanhorn/last30days-skill) `--discover` (global: Hacker News, Digg when `digg-pp-cli`
   is on PATH; Reddit left out with `EXCLUDE_SOURCES=reddit`, its search only gets 403; `jobs` too, its job-board guesses cost proxy traffic and mostly found none; `polymarket` too, blocked in Taiwan; last30days itself runs every 30 minutes, the rest every 10) without any model, into
   `~/.config/herdr-app/trend/trends.json`. The panel only reads it.
@@ -50,7 +50,7 @@ A tab-bar button **熱門** and a panel, like Gerrit's (macOS and Windows):
   Claude / Codex / omp for the next one it opens. The answer is in the agent's own tab. Drag trend from the Agents panel
   onto a space to keep one there.
   問問題才花 token：送給這個 space 的 trend agent（`kit open` 開的分頁，看 `kit tab list`）；沒有就先開一個。從 Agents 面板把 trend 拖到 space 也可以。
-- **報告**: a deep dive ends as an HTML page the agent writes to `<Herdr home>/mods/trend/.reports/`
+- **報告**: a deep dive ends as an HTML page the agent writes to `<Herdr home>/trend/reports/`
   (`<YYYY-MM-DD-HHMM>-<topic>.html`, `<meta name="trend-topic" content="<the topic as asked>">`, `agents/trend.md` says
   how). The panel's 報告 tab lists them newest first and shows one as a web page (the system's WebKit / WebView2;
   its links open in the browser); a topic with a report gets **📄 看報告**, and the button posts a notification when a
@@ -70,13 +70,16 @@ A tab-bar button **熱門** and a panel, like Gerrit's (macOS and Windows):
    `kit push`. The Agents panel lists it.
 3. **The mod** and the layout blocks `{ "mod": "trend", "props": { "role": "toggle" } }` (id `trend-toggle`, beside
    Gerrit's) and a column `trend-panel` holding `{ "mod": "trend" }` (`"hidden": true`); jay's layouts have them.
-4. **The job every 10 minutes**, below.
+4. **The collector** (`fetch.js`, `list.js`, `push.js` in [`herdr-app/trend`](../herdr-app/trend), outside the mod:
+   it keeps fetching and feeding your site with the panel gone) at `<Herdr home>/trend-bin`, and **the job every 10
+   minutes**, below. 抓資料的程式不在 mod 裡：拿掉面板也照常抓、照常送網站。
 
-**macOS** (the mod as a link; one linked while Herdr runs: link it once more (`ln -sfn …`) after editing, or restart
-Herdr, to load the new code):
+**macOS** (the mod and the collector as links; a mod linked while Herdr runs: link it once more (`ln -sfn …`) after
+editing, or restart Herdr, to load the new code):
 
 ```sh
 ln -s ~/src/herdr-jay/herdr-app/mods/trend ~/.config/herdr-app/mods/trend
+ln -sfn ~/src/herdr-jay/herdr-app/trend ~/.config/herdr-app/trend-bin
 herdr-app check ~/.config/herdr-app/mods/trend
 ```
 
@@ -90,7 +93,7 @@ herdr-app check ~/.config/herdr-app/mods/trend
   <key>Label</key><string>com.herdr-jay.trend</string>
   <key>ProgramArguments</key><array>
     <string>/opt/homebrew/bin/node</string>
-    <string>/Users/YOU/.config/herdr-app/mods/trend/fetch.js</string>
+    <string>/Users/YOU/.config/herdr-app/trend-bin/fetch.js</string>
     <string>/Users/YOU/src/YOUR-SOURCE/skills/last30days/scripts/last30days.py</string>
   </array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/Users/YOU/.local/bin:/usr/bin:/bin</string></dict>
@@ -107,21 +110,22 @@ cat ~/.config/herdr-app/trend/status.json                                       
 
 Remove: `launchctl bootout gui/$(id -u)/com.herdr-jay.trend` and delete the plist.
 
-**Windows** (PowerShell; copy the mod again after each herdr-jay update whose CHANGELOG says **mods**; `conhost
---headless` keeps a console window from flashing every 10 minutes):
+**Windows** (PowerShell; copy the mod and the collector again after each herdr-jay update whose CHANGELOG says
+**mods**; `conhost --headless` keeps a console window from flashing every 10 minutes):
 
 ```powershell
 $j = "$env:USERPROFILE\src\herdr-jay"
 $h = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } elseif ($env:XDG_CONFIG_HOME) { "$env:XDG_CONFIG_HOME\herdr-app" } else { "$env:USERPROFILE\.config\herdr-app" }
-$r = "$h\mods\trend\.reports"; $keep = "$h\trend-reports.keep"                  # the agent's reports stay
-if (Test-Path $r) { Move-Item $r $keep -Force }
-Remove-Item -Recurse -Force "$h\mods\trend" -ErrorAction SilentlyContinue
+$old = "$h\mods\trend\.reports"; $r = "$h\trend\reports"                    # reports from before 1.12 move once
+New-Item -ItemType Directory -Force $r | Out-Null
+if (Test-Path $old) { Get-ChildItem $old | Move-Item -Destination $r -Force }
+Remove-Item -Recurse -Force "$h\mods\trend", "$h\trend-bin" -ErrorAction SilentlyContinue
 Copy-Item -Recurse -Force "$j\herdr-app\mods\trend" "$h\mods\"
-if (Test-Path $keep) { Move-Item $keep $r -Force }
+Copy-Item -Recurse -Force "$j\herdr-app\trend" "$h\trend-bin"
 herdr-app check "$h\mods\trend" | Out-Host                                      # check passed
 $l30 = "$env:USERPROFILE\src\YOUR-SOURCE\skills\last30days\scripts\last30days.py"
 $node = (Get-Command node).Source
-$run = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless `"$node`" `"$h\mods\trend\fetch.js`" `"$l30`""
+$run = New-ScheduledTaskAction -Execute "$env:WINDIR\System32\conhost.exe" -Argument "--headless `"$node`" `"$h\trend-bin\fetch.js`" `"$l30`""
 $every = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
 Register-ScheduledTask -TaskName herdr-jay-trend -Action $run -Trigger $every -Force `
   -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null
@@ -131,7 +135,7 @@ Get-Content "$h\trend\status.json"                                              
 
 Remove: `Unregister-ScheduledTask herdr-jay-trend -Confirm:$false`. The panel's ↻ runs the task (`schtasks /Run`).
 On a company PC: getting last30days from GitHub and its network use (Reddit, HN, Digg, X) may need IT's OK first.
-Windows 一樣：複製 mod，用工作排程器每 10 分鐘跑；公司電腦先問過 IT。
+Windows 一樣：複製 mod 和 trend-bin，用工作排程器每 10 分鐘跑；公司電腦先問過 IT。
 
 ## More sites / 更多來源
 
@@ -287,7 +291,7 @@ copy of it with your site added (macOS; again when a new file comes here; restar
 
 ```sh
 R=~/src/herdr-jay/herdr-app/mods/trend L=~/.config/herdr-app/mods/trend
-rm "$L" && mkdir -p "$L/.reports" && for f in fetch.js gpui-kit.d.ts jsconfig.json main.js; do ln -s "$R/$f" "$L/$f"; done
+rm "$L" && mkdir -p "$L" && for f in CHANGES.md main.js; do ln -s "$R/$f" "$L/$f"; done
 cp "$R/mod.json" "$L/mod.json"   # then add "https://www.example.com" to "allow"
 ```
 
@@ -334,9 +338,9 @@ or `待送 n 筆`; signed out or offline, the page keeps the changes and sends t
 
 熱門's data lives in your site's backend too (`<origin>/api/v1/trend`, the origin in `trend/sync-origin` as for the
 sync), so the desktop panel and the phone read it from there instead of a panel working it out. At the end of each run
-[`fetch.js`](../herdr-app/mods/trend/fetch.js) works out the list ([`list.js`](../herdr-app/mods/trend/list.js):
+[`fetch.js`](../herdr-app/trend/fetch.js) works out the list ([`list.js`](../herdr-app/trend/list.js):
 subjects, the same story on several sites as one card, my topics' searches, moved out of the panel) into `list.json`,
-then [`push.js`](../herdr-app/mods/trend/push.js) sends `feeds`, `topics`, `trends`, `videos`, `status`, `list`
+then [`push.js`](../herdr-app/trend/push.js) sends `feeds`, `topics`, `trends`, `videos`, `status`, `list`
 (`PUT /snapshots/<name>`) and the trend agent's reports (`POST /reports`), each only when its text changed
 (`pushed.json`); `--topics` sends `topics` and `list`, `--videos` `videos`; `node fetch.js --list` / `--push` do only
 that. The write key (`Authorization: Bearer qtk_…`) is a file you make private yourself (folder 700, file 600; never in
@@ -377,8 +381,8 @@ each row with `first`, maybe `rise` and `body` (its text), and, for the sites re
 `topics.txt` (yours: 熱門's topics), `topics.json` (`{ queries, at, since, items: { <topic>: { hn, ptt, reddit, dcard } },
 done, errors, <site>BlockedAt, <site>Blocks }`), `hot-stars.json` (the panel's: 熱門's starred cards, by title),
 `player-extra.json` (each played video's storyboard spec and subtitles, a day), `topics-site.json` (my topics as the
-site has them, from `--run-poll`), `run-seen.json` (the last 現在更新 done and the site's ETag).
-`<Herdr home>/mods/trend/.reports/`: the agent's reports (hidden: writing one doesn't reload the mod; git ignores it).
+site has them, from `--run-poll`; also `history` and `fav_video`, what you played and starred in Nook or the phone, read before `plays.json` and `stars.json`), `run-seen.json` (the last 現在更新 done and the site's ETag).
+`<Herdr home>/trend/reports/`: the agent's reports (outside the mod: writing one doesn't reload it; before 1.12 they were in the mod's `.reports/`).
 `videos.txt` (yours: the searches), `videos-skip.txt` (searches not to suggest), `stars.json` (the videos you starred),
 `progress.json` (how far you got in each), `plays.json` (the videos you played,
 newest 300: the panel writes it) and `videos.json` (`{ queries, searched, items, errors, blockedAt, blocks, cookies,

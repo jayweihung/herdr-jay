@@ -2,7 +2,7 @@
 // Herdr or the network:
 // node tests/trend/run.js (macOS, Linux, Windows; Node 18+). The backend is a stand-in on 127.0.0.1.
 const assert = require("assert/strict"), fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
-const MOD = path.join(__dirname, "..", "..", "herdr-app", "mods", "trend");
+const MOD = path.join(__dirname, "..", "..", "herdr-app", "trend");
 const { buildList } = require(path.join(MOD, "list.js"));
 
 // the list: the same story on two sites is one card, each card has its subject, my topics are their own
@@ -33,9 +33,9 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
     got.push(`${q.method} ${q.url} ${q.headers.authorization}`); r.writeHead(/^Bearer qtk_/.test(q.headers.authorization) ? 200 : 401); r.end("{}"); }); });
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "trend-")), out = path.join(tmp, "trend"), key = path.join(tmp, "key");
-  fs.mkdirSync(out); fs.mkdirSync(path.join(tmp, "mods", "trend", ".reports"), { recursive: true });
+  fs.mkdirSync(out); fs.mkdirSync(path.join(out, "reports"), { recursive: true });
   for (const n of ["feeds", "list"]) fs.writeFileSync(path.join(out, `${n}.json`), `{"n":"${n}"}`);
-  fs.writeFileSync(path.join(tmp, "mods", "trend", ".reports", "2026-11-18-1030-ai.html"), '<meta name="trend-topic" content="AI &amp; chips">x');
+  fs.writeFileSync(path.join(out, "reports", "2026-11-18-1030-ai.html"), '<meta name="trend-topic" content="AI &amp; chips">x');
   fs.writeFileSync(key, "qtk_secretvalue\n");
   fs.writeFileSync(path.join(out, "sync-origin"), `http://127.0.0.1:${srv.address().port}\n`); fs.writeFileSync(path.join(out, "push-key"), `${key}\n`);
   const { push } = require(path.join(MOD, "push.js"));
@@ -70,6 +70,14 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
   assert.equal(await poll(out), null, "an at an hour ahead: not run");
   assert.equal(seen().at, before, "and not kept, or it would hold back the next one");
   assert(got.every((g) => !g.includes("/run")), "the poll sends nothing");
+  // what was played and starred in Nook (fetch.js's suggestions and captions): only video ids, the text cut short
+  run = { run: null, topics: { hot_topic: [], video_topic: [], muted_topic: [] }, fav_video: [{ id: "abcdefghijk", title: 7 }],
+    history: [{ id: "abcdefghijk", title: "t", channel: "c", at: 5, extra: "x" }, { id: "../../etc/x" }, "abcdefghijk"] };
+  fs.writeFileSync(path.join(out, "run-seen.json"), "{}");
+  assert.equal(await poll(out), null);
+  const site = JSON.parse(fs.readFileSync(path.join(out, "topics-site.json"), "utf8"));
+  assert.deepEqual(site.history, [{ id: "abcdefghijk", title: "t", channel: "c", at: 5 }]);
+  assert.deepEqual(site.fav_video, [{ id: "abcdefghijk", title: "7", channel: "", at: 0 }]);
 
   fs.writeFileSync(path.join(out, "push-key"), `${path.join(tmp, "none")}\n`);
   assert.match(await push(out), /沒有金鑰檔/);

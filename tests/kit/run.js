@@ -7088,7 +7088,7 @@ test("kit mod 1.155 (#575): a sub-channel (kit's parent) right under its parent,
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" },
       tasks: M.machines.tasksOf([task(1, "classroom", 1), task(2, "library"), task(3, "nook"), task(4, "loner")]),
-      channels: M.machines.channelsOf([ch("nook", ["t1", "t3"]), ch("classroom", ["t2", "t3"], "nook"), ch("library", [], "nook"), ch("loner", ["t1"], "nope")]) }] };
+      channels: M.machines.channelsOf([ch("nook", ["t1", "t3"]), ch("classroom", ["t2", "t3"], "nook"), ch("library", [], "nook"), ch("loner", ["t1"], "nope"), ch("attic", [], "nook")]) }] };
   M.common.setShared("kit.agents.data.v1", { agents: [{ name: "lang-teacher", channels: ["classroom"] }, { name: "natasha", channels: ["nook", "classroom"] }] });
   // 任務 (first: a nav click below makes the next office window follow it) with #nook picked: #classroom's and #library's cards too, not #loner's
   M.office.setShowAll(true); M.common.setShared("kit.office.view", { tasks: { v: "tasks", ch: "nook" } });
@@ -7097,11 +7097,11 @@ test("kit mod 1.155 (#575): a sub-channel (kit's parent) right under its parent,
   await w.close(cx); M.office.setShowAll(false); localStorage.removeItem("kit.office.cards");
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|tpl|loose|fold)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
-  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-classroom", "ch-library"],
-    "under #nook, folded; a parent kit does not list (nope): flat; t2 (only in #classroom, folded) not under 沒在頻道的格");
+  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-attic", "ch-classroom", "ch-library"],
+    "under #nook, folded (#attic: no cell, no card, still there); a parent kit does not list (nope): flat; t2 (only in #classroom, folded) not under 沒在頻道的格");
   H.clicks["kit-office-nav-ch-classroom"]({}, cx);
   assert.equal(localStorage.getItem("kit.office.sub.classroom"), "open"); assert.equal(H.store["kit.office.view"]?.channel?.ch, "classroom", "a click opens it and shows its page");
-  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-classroom", "in-classroom-t2", "tpl-classroom-lang-teacher", "ch-library"],
+  assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t1", "in-nook-t3", "ch-attic", "ch-classroom", "in-classroom-t2", "tpl-classroom-lang-teacher", "ch-library"],
     "open: its own cells and roles; natasha (t3, in #nook too) under #nook only");
   H.clicks["kit-office-nav-ch-classroom"]({}, cx); assert.ok(!rows().includes("in-classroom-t2"), "a second click folds it");
   M.common.setShared("kit.agents.data.v1", null);

@@ -505,7 +505,7 @@ export class OfficeNav {
     // #575: a sub-channel (kit's parent, one level) right under its parent, indented, folded until opened; a parent not a
     // channel kit knows, or itself a sub-channel: the channel drawn flat, as an older kit's
     const parentOf = subParents(D.chans);
-    const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && c.agents.length).map((c) => c.name)])];
+    const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && (c.agents.length || parentOf.has(c.name))).map((c) => c.name)])];   // #575: a sub-channel with no cell yet (only its roles): still under its parent
     for (const c of [...chs]) if (parentOf.has(c) && !chs.includes(parentOf.get(c))) chs.push(parentOf.get(c));
     chs.sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
     const byAddr = new Map(D.ags.map((a) => [a.address, a]));

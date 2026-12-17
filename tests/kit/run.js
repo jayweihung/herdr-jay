@@ -7143,6 +7143,29 @@ test("kit mod 1.155 (#575): a sub-channel (kit's parent) right under its parent,
   assert.deepEqual([...M.office.subParents([{ name: "a", parent: "b" }, { name: "b", parent: "c" }, { name: "c" }, { name: "d", parent: "d" }])], [["b", "c"]], "one level: a parent that has a parent, or itself: flat");
   for (const k of ["kit.office.sub.classroom", "kit.office.sub.library"]) localStorage.removeItem(k);
 });
+test("kit mod 1.161 (#588): a parent channel folds too: a click goes to its page, a click there folds its cells and sub-channels, again opens", async (M) => {
+  fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
+  for (const k of ["kit.office.fold.nook", "kit.office.sub.classroom"]) localStorage.removeItem(k);
+  H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "nook-app", live: true }, { tab: "t2", agent: "math-teacher", live: true }]));
+  H.agents = ["t1", "t2"].map((address) => ({ address, title: "x", status: "done" }));
+  const ch = (name, agents, parent) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null, ...(parent ? { parent } : {}) });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" }, tasks: M.machines.tasksOf([]),
+      channels: M.machines.channelsOf([ch("nook", ["t1"]), ch("classroom", ["t2"], "nook")]) }] };
+  M.common.setShared("kit.office.view", { home: { v: "home" } });
+  // the Kit tab in front: a click while its page shows (chOn) is what folds
+  H.spaces = [{ id: "s1", active: true, tabs: [{ id: "tab1", name: "等你", active: true }] }]; H.panes = [{ pane: "p1", mod: "kit", tab: "tab1" }];
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|loose)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
+  assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "open until folded");
+  H.clicks["kit-office-nav-ch-nook"]({}, cx);
+  assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "first click: its page, still open"); assert.equal(H.store["kit.office.view"]?.channel?.ch, "nook");
+  H.clicks["kit-office-nav-ch-nook"]({}, cx);
+  assert.equal(localStorage.getItem("kit.office.fold.nook"), "shut");
+  assert.deepEqual(rows(), ["ch-nook"], "on its page, a click folds its cells and #classroom; t2 not put under 沒在頻道的格");
+  H.clicks["kit-office-nav-ch-nook"]({}, cx); assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "again: open");
+  await nav.close?.(cx); localStorage.removeItem("kit.office.fold.nook");
+});
 
 test("kit mod 1.160 (#570 行動 115, jay: researcher under #classroom and #library read as two): each cell and role once in the left column", async (M) => {
   // kit tab list is read again only after 10 minutes for the same tabs (t1-t3: the tests before used them too)

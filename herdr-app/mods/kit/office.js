@@ -549,7 +549,7 @@ export class OfficeNav {
     for (const [x, cs] of inChs) { const a = byAddr.get(x), own = a && roleHome.get(roleOfA(a)); cellHome.set(x, own && cs.includes(own) ? own : cs[0]); }
     for (const a of D.ags) { const own = roleHome.get(roleOfA(a)); if (!cellHome.has(a.address) && own) cellHome.set(a.address, own); }
     // one channel's row and its cells; upper: what its parent listed (a cell or role in both, natasha: under the parent only)
-    const drawCh = (ch, upper) => {
+    const drawCh = (ch, upper, hide = false) => {
       const sub = Boolean(upper), put = (el) => root.child(sub ? under(under(el)) : under(el));
       const list = tasksOf.get(ch) ?? [], live = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((x) => byAddr.has(x));
       const mine = [...new Set([...live, ...D.ags.map((a) => a.address)])].filter((x) => byAddr.has(x) && cellHome.get(x) === ch);
@@ -560,16 +560,19 @@ export class OfficeNav {
       const rootsOf = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6)) && cellHome.get(y) === ch);
       const seen = { addrs: new Set([...mine, ...rootsOf.map((y) => y.slice(6))]), roles: new Set([...mine.map((x) => roleOfA(byAddr.get(x))), ...defs.map((d) => d.name)]) };
       for (const x of [...live, ...mine]) at.set(x, [...(at.get(x) ?? []), ch]);
-      if (folded.ch) return seen;
+      if (folded.ch || hide) return seen;
       const hot = list.some((x) => x.asks > 0);
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
-      const shut = sub && localGet(`kit.office.sub.${ch}`) !== "open";
+      // 1.161 (#588): a parent folds too: a click goes to its page, a click there folds its cells and sub-channels (open until then)
+      const shut = sub ? localGet(`kit.office.sub.${ch}`) !== "open" : ch !== NONE && localGet(`kit.office.fold.${ch}`) === "shut";
       if (sub) root.child(under(row(`kit-office-nav-ch-${ch}`, ch, glyph(shut ? "›" : "⌄"), chOn === ch, (cx) => {
         localSet(`kit.office.sub.${ch}`, shut ? "open" : ""); cx?.notify(); goView({ v: "channel", ch });
       }, list.length, hot, busy ? liveMark(t, "working", 10) : null)));
-      else root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, () => goView({ v: "channel", ch }), list.length, hot,
+      else root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, (cx) => {
+        if (ch !== NONE) localSet(`kit.office.fold.${ch}`, chOn === ch && !shut ? "shut" : ""); cx?.notify(); goView({ v: "channel", ch });
+      }, list.length, hot,
         busy ? liveMark(t, "working", 10) : null));
-      if (shut) return seen;
+      if (shut) return { ...seen, shut };
       for (const x of mine) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true));
       for (const def of defs) if (!upper?.roles.has(def.name)) put(template(ch, def));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
@@ -579,7 +582,7 @@ export class OfficeNav {
     };
     for (const ch of chs.filter((c) => !parentOf.has(c))) {
       const seen = drawCh(ch, null);
-      for (const s of chs.filter((c) => parentOf.get(c) === ch)) drawCh(s, seen);
+      for (const s of chs.filter((c) => parentOf.get(c) === ch)) drawCh(s, seen, seen.shut);   // a folded parent: its subs' cells still placed (not 沒在頻道的格), not drawn
     }
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));

@@ -4,8 +4,7 @@
 layout (copied from it) plus
 
 - buttons in the tab bar that open and close side panels: **Agents** and **Kit** (`herdr-app/mods/kit`,
-  [kit.md](kit.md)), **Gerrit** (`herdr-app/mods/gerrit`, [gerrit.md](gerrit.md)), **熱門** (`herdr-app/mods/trend`,
-  [trend.md](trend.md));
+  [kit.md](kit.md)), **Gerrit** (`herdr-app/mods/gerrit`, [gerrit.md](gerrit.md)) (熱門 moved to Nook, 2026-12-17);
 - kit's bar on top of every terminal (the `kit` mod's `header` role: rules / skills / MCP, and the context cell)
   instead of Herdr's;
 - theme paper (light) / ink (dark); the sidebar opens on "changes".

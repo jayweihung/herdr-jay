@@ -461,7 +461,7 @@ function openAgentDef(name) {
 // (machines.js's rows), else on this computer (the name is this one's). OPENING: the role -> placeAgent's owner and when it was clicked:
 // its row says 開啟中 while kit open runs and for a minute after, until its cell shows up, so a second click opens nothing
 const OPENING = new Map(), OPEN_HOLD = 60000;
-export const openingRole = (name) => { const o = OPENING.get(name); return Boolean(o && (o.placeRun || Date.now() - o.at < OPEN_HOLD)); };
+export const openingRole = (name) => { const o = OPENING.get(name); return Boolean(o && !o.failed && (o.placeRun || Date.now() - o.at < OPEN_HOLD)); };   // failed (said why): clickable again
 function openRole(def, cx) {
   const name = def.name;
   if (openingRole(name)) return;

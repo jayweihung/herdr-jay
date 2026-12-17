@@ -154,7 +154,7 @@ async function openInTab(agent, space, tool, task, say, label) {
 // -> false when another action holds the lock (said so)
 export function placeAgent(agent, space, tool, cx, label = "放到 space", owner = {}, task = null) {
   const where = space?.name || "這個 space", machine = space?.machine ?? null;
-  const say = sayer(agent, where, label);
+  const said = sayer(agent, where, label), say = (ok, text) => { if (!ok) owner.failed = true; said(ok, text); };   // failed: the left column's 開啟中 let go at once
   if (knownOld(machine)) { say(false, tooOld(machine)); return true; }
   const id = takeBusy(`放 ${agent}`, PLACE_TTL);
   if (!id) { say(false, "另一個 kit 動作還在跑，等它跑完再試一次。"); return false; }

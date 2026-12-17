@@ -451,7 +451,7 @@ export class Agents {
       .when(Boolean(a) && !this.edit, (el) => el.child(btn(t, z, "back", "← 回去", { small: true, on: (cx) => { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; this.deleting = null; cx.notify(); } })))
       .when(!a, (el) => el.child(div().size(32).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().font_semibold().text_size(z - 4).child("agent")))
       .child(v_flex().flex_1().min_w(0)
-        .child(a ? copyOnRight(div().truncate().font_semibold().child(a.name), a.name) : h_flex().gap(6).items_center().min_w(0).child(div().truncate().font_semibold().child("Agents")).child(versionLabel(t, z, "kit-agents-version")))
+        .child(a ? copyOnRight(div().truncate().font_semibold().child(a.title ? `${a.title}（${a.name}）` : a.name), a.name) : h_flex().gap(6).items_center().min_w(0).child(div().truncate().font_semibold().child("Agents")).child(versionLabel(t, z, "kit-agents-version")))
         .child(a ? copyOnRight(div().truncate().text_size(z - 1.5).text_color(t.muted).child(sub), a.path) : div().truncate().text_size(z - 1.5).text_color(t.muted).child(sub)))
       .when(Boolean(busy), (el) => el.child(h_flex().flex_none().gap(5).items_center().text_size(z - 1.5).text_color(t.muted).child(spin(z - 2, t.muted)).child(`${busy}…`)))
       .child(btn(t, z, "reload", this.loading ? spin(z - 2, t.dim) : "⟳", { small: true, off: Boolean(this.loading), on: (cx) => this.refresh(cx) }))
@@ -549,7 +549,7 @@ export class Agents {
         .child(botStatus(botOf(a)) === "ready" ? botIcon(t, botOf(a), 44) : div().size(44).flex_none())
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(h_flex().gap(5).items_center().min_w(0)
-            .child(copyOnRight(div().min_w(0).truncate().font_semibold().child(a.name), a.name))
+            .child(copyOnRight(div().min_w(0).truncate().font_semibold().child(a.title || a.name), a.name))
             .when(Boolean(GIT[a.git]), (el) => el.child(this.badge(t, z, GIT[a.git], a.git === "new" ? t.done : t.working))))
           .child(copyOnRight(div().min_w(0).truncate().text_size(z - 1.5).text_color(t.muted).child([a.description, a.source].filter(Boolean).join(" · ") || "（還沒寫說明）"),
             a.description || a.path))

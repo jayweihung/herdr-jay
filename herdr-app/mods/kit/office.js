@@ -524,7 +524,7 @@ export class OfficeNav {
       const bot = def.bot ?? pickBot(def.name), face = div().size(S.icon).flex_none().opacity(0.45)
         .child(botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { name: def.name }));
       // a click opens it (#570 行動 96); its page in the Agents panel on a right click
-      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.name, face, false, (cx) => openRole(def, cx), 0, false, tailOf(openingRole(def.name) ? "開啟中" : "沒開"))
+      return row(`kit-office-nav-tpl-${ch}-${def.name}`, def.title || def.name, face, false, (cx) => openRole(def, cx), 0, false, tailOf(openingRole(def.name) ? "開啟中" : "沒開"))
         .on_mouse_down("right", (_e, cx) => { stop(_e, cx); openAgentDef(def.name); });
     };
     const tasksOf = new Map(channelsOf(D.tasks)), chOn = page === "channel" ? viewOf("channel").ch : null, at = new Map();   // at: address -> its channels

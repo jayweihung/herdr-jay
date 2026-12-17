@@ -12,6 +12,11 @@ which) · **core** / **app** = rebuild · **keys** = see [docs/keys.md](docs/key
 Each mod also keeps its own `CHANGES.md` (shown in the mod as its version and 改動紀錄): when a change to a mod is
 user-visible, add a bullet under a new or current version at the top of that mod's `CHANGES.md`.
 
+## 2026-12-17: the 熱門 panel is gone (熱門 is in Nook now)
+
+- Herdr's 熱門 button and panel (`herdr-app/mods/trend`) are removed: Nook's 熱門 (desktop and phone) has all of it. The collector (`herdr-app/trend`, its two jobs) keeps running and feeding Nook. 熱門按鈕和面板拿掉了，改在 Nook 看；抓資料的照常跑。
+- Needs: **layout** (Windows: copy jay-win.json again), and delete `<Herdr home>/mods/trend` (your copy or link of the mod).
+
 ## 2026-11-28, kit mod 1.23, Gerrit 1.5, 熱門 1.10: kit place is gone (kit 0.18.0); an agent in a space is a kit open tab
 
 Needs: **mods**, **gerrit** (if you installed it). **kit** 0.17.0 or newer on the machines whose spaces you put agents

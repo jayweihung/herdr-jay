@@ -242,7 +242,7 @@ test("a preview window (kit-preview in its app home says preview): kit actions r
 test("CHANGES.md: versions newest first with date and bullets; every mod's own file reads (the other mods carry the same parser)", ({ common: C }) => {
   assert.deepEqual(C.parseChanges("# 改動紀錄\n\n## 1.2（2026-11-18）\n- 新的\n- 第二條\n## 1.1 (2026-11-10)\n- 舊的\n## 1.0\n"),
     [{ v: "1.2", date: "2026-11-18", items: ["新的", "第二條"] }, { v: "1.1", date: "2026-11-10", items: ["舊的"] }, { v: "1.0", date: "", items: [] }]);
-  for (const m of ["kit", "gerrit", "trend", "agent-page", "agent-files", "nvim-jay"]) {
+  for (const m of ["kit", "gerrit", "agent-page", "agent-files", "nvim-jay"]) {
     const list = C.parseChanges(readFileSync(join(MODS, m, "CHANGES.md"), "utf8"));
     assert.ok(list.length && list.every((c) => /^\d+\.\d+$/.test(c.v) && /^\d{4}-\d\d-\d\d$/.test(c.date) && c.items.length), m);
   }
@@ -5391,7 +5391,7 @@ test("更新版面: a layout with Kit's button but an older kit's kit-pane / kit
 
 // the files around the mod
 test("layouts: jay.json and jay-win.json are JSON, use mod kit with its roles; buttons right of the tabs (Mac), left (Windows); 辦公室's left column in the sidebar", () => {
-  for (const [f, order] of [["jay.json", ["tabs", "kit-agents-toggle", "kit-toggle", "gerrit-toggle", "trend-toggle"]], ["jay-win.json", ["kit-agents-toggle", "kit-toggle", "gerrit-toggle", "trend-toggle", "tabs"]]]) {
+  for (const [f, order] of [["jay.json", ["tabs", "kit-agents-toggle", "kit-toggle", "gerrit-toggle"]], ["jay-win.json", ["kit-agents-toggle", "kit-toggle", "gerrit-toggle", "tabs"]]]) {
     const text = readFileSync(join(ROOT, "herdr-app", "layouts", f), "utf8");
     const l = JSON.parse(text);
     assert.doesNotMatch(text, /"mod": "kit-(agents|pane|panel)"/, f);

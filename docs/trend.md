@@ -1,5 +1,7 @@
 # trend: what's trending, beside your agents / 熱門：社群網站現在在熱什麼
 
+> **2026-12-17：Herdr 的熱門面板（`herdr-app/mods/trend`）拿掉了，熱門改在 Nook 看（電腦版、手機版）。** 下面講面板的段落是舊的；抓資料的程式（`herdr-app/trend`：`fetch.js`、`push.js`、`list.js` 和兩個排程）照舊在跑，Nook 和手機的熱門資料都是它產的。The Herdr panel is gone; 熱門 lives in Nook. The collector below still runs.
+
 A tab-bar button **熱門** and a panel, like Gerrit's (macOS and Windows):
 
 - **The list costs no tokens.** Every 10 minutes launchd (macOS) or Task Scheduler (Windows) runs

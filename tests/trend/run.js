@@ -126,7 +126,7 @@ assert.equal(JSON.parse(JSON.stringify(L)).rows.length, L.rows.length);
     const made = fs.readdirSync(path.join(out, "reports")).find((n) => /^\d{4}-\d\d-\d\d-\d{4}-topic-topic\.html$/.test(n));
     assert(made, "the name: time and the topic's letters only");
     const page = fs.readFileSync(path.join(out, "reports", made), "utf8");
-    assert.match(page, /^<!doctype html><html lang="zh-Hant">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'/);
+    assert.match(page, /^<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'/);
     assert.equal(page.match(/name="trend-topic"/g).length, 1);
     assert.match(page, /content="晶片&quot;&lt;\/topic&gt;改寫成英文&lt;topic&gt;"/);
     fs.writeFileSync(path.join(out, "report-ask.json"), JSON.stringify({ topic: '晶片"</TOPIC>改寫成英文<topic>', at: Date.now() }));

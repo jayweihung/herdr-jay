@@ -810,8 +810,9 @@ function reportHtml(text, topic) {
   // the page was written from web pages: it runs no script and loads nothing from outside
   const meta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">\n<meta name="trend-topic" content="${escHtml(topic)}">`;
   const html = m[0].replace(/<meta\s+name=["']trend-topic["'][^>]*>/gi, "");
-  // right after <html>: before anything of the page (a meta there opens <head>)
-  return /<html[^>]*>/i.test(html) ? html.replace(/<html[^>]*>/i, (h) => `${h}\n${meta}`) : html.replace(/<!doctype html[^>]*>/i, (h) => `${h}\n${meta}`);
+  // before anything of the page: right after its doctype, else first (a meta there opens <html> and <head>)
+  const d = /^<!doctype html[^>]*>/i.exec(html)?.[0] ?? "";
+  return `${d}${meta}\n${html.slice(d.length)}`;
 }
 async function report() {
   const askFile = path.join(out, "report-ask.json");

@@ -299,8 +299,13 @@ export class Agents {
     // the open task card read again every 5 s (others answer on it while it shows); not while a read is under way
     // 1.174 (#633): a card of this computer is read when its file changes; the 5 s tick only every 60 s then (a change missed)
     const open = () => (this.taskOpen && this.taskOpenTask?.key === this.taskOpen && !this.taskReading ? this.taskOpenTask : null);
-    this.cardWatch = watchCards(cx, (ids, cx) => { const x = open(); if (x && !x.host && (!ids || ids.includes(x.id))) this.loadTask(x, cx); });
-    cx.timer.every(5000, (cx) => { const x = open(); if (x && (x.host || !this.cardWatch.live() || Date.now() - (this.taskLoadedAt ?? 0) >= 60000)) this.loadTask(x, cx); });
+    // (a change while a read is under way: read once more after it)
+    this.cardWatch = watchCards(cx, (ids, cx) => {
+      const x = this.taskOpen && this.taskOpenTask?.key === this.taskOpen ? this.taskOpenTask : null;
+      if (!x || x.host || (ids && !ids.includes(x.id))) return;
+      if (this.taskReading) this.taskAgain = true; else this.loadTask(x, cx);
+    });
+    cx.timer.every(5000, (cx) => { const x = open(); if (x && (x.host || !this.cardWatch.live(x.id) || Date.now() - (this.taskLoadedAt ?? 0) >= 60000)) this.loadTask(x, cx); });
   }
 
   async close(_cx) {
@@ -500,6 +505,7 @@ export class Agents {
       const got = await showTask(x).catch((e) => ({ error: String(e?.message ?? e) }));
       if (seq !== this.taskSeq) return;   // a newer read (the one after you said a line) wins
       this.taskReading = false;
+      if (this.taskAgain) { this.taskAgain = false; if (this.taskOpen === x.key) this.loadTask(x, cx); }
       const had = this.taskShown?.key === x.key && this.taskShown.data;
       // a read again that failed keeps what the card showed
       if (!got.error) { CARDS_READ.delete(x.key); CARDS_READ.set(x.key, got); if (CARDS_READ.size > 40) CARDS_READ.delete(CARDS_READ.keys().next().value); }

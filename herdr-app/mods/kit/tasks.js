@@ -781,8 +781,9 @@ export class TaskPart {
     this.load(cx); refreshWho();
     // kit mod 1.105 (#253): read again every 5 s, as the panel's open card (agents.js loadTask); 1.110: names every 2 s
     // 1.174 (#633): a card of this computer is read when its file changes; the 5 s tick only every 60 s then (a change missed)
-    this.watch = this.host ? null : watchCards(cx, (ids, cx) => { if ((!ids || ids.includes(this.id)) && !this.reading) this.load(cx); });
-    cx.timer.every(5000, (cx) => { if (!this.reading && (!this.watch?.live() || Date.now() - (this.loadedAt ?? 0) >= 60000)) this.load(cx); });
+    // (a change while a read is under way: read once more after it)
+    this.watch = this.host ? null : watchCards(cx, (ids, cx) => { if (!ids || ids.includes(this.id)) { if (this.reading) this.again = true; else this.load(cx); } });
+    cx.timer.every(5000, (cx) => { if (!this.reading && (!this.watch?.live(this.id) || Date.now() - (this.loadedAt ?? 0) >= 60000)) this.load(cx); });
     cx.timer.every(2000, (cx) => { refreshWho(); cx.notify(); });
   }
   // as the list has it (title, state), else enough to ask its machine
@@ -798,6 +799,7 @@ export class TaskPart {
       const got = await showTask(this.task()).catch((e) => ({ error: String(e?.message ?? e) }));
       if (seq !== this.seq) return;   // a newer read (the one after you said a line) wins
       this.reading = false;
+      if (this.again) { this.again = false; this.load(cx); }
       if (!(got.error && this.shown?.data)) this.shown = got.error ? { error: got.error } : { data: got };   // a read again that failed keeps the card
       if (got.shots?.length) cx.spawn(async (cx) => { if (await loadShots(this.task(), got.shots)) cx.notify(); });   // kit mod 1.114 (#234)
       cx.notify();

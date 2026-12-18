@@ -650,6 +650,11 @@ test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usag
   t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n\n❯ ";
   skew += 6000; await relaunchStep(M);
   assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to");
+  // another error past the 30 minutes: given up and said, as any queued one (not read every 5 s for ever)
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
+  t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];
+  await relaunchStep(M); skew += 31 * 60000; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3, H.notes.at(-1).title, /等了 30 分鐘/.test(H.notes.at(-1).body)], [[], undefined, "沒有重開接回", true]);
 });
 test("自動重開接回 (relaunch.js): to the supervisor, several tabs in one line: names and why only, at most 300 bytes, those cut off counted", async (M) => {
   const enc = (x) => new TextEncoder().encode(x).length, id = "6d3b5c1e-1111-2222-3333-444455556666";
@@ -4823,29 +4828,39 @@ test("卡片視窗 (kit mod 1.105, #253): the card's own window (from a pane hea
   assert.match(render(w), /第二版/, "a failed read again keeps it");
 });
 
-test("卡片視窗 (kit mod 1.174, #633): a card of this computer is read again when its file changes; watched, the 5 s tick reads only every 60 s; another card's change: not read", async (M) => {
+test("卡片視窗 (kit mod 1.174, #633): a card whose file changes here is read again then; once seen so, the 5 s tick reads only every 60 s; not seen (kit reads it from another machine): every 5 s; a change during a read: read once more", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   const base = H.answer, fire = [], dirs = [], flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
-  let title = "第一版", shows = 0;
+  let title = "第一版", shows = 0, hold = null;
+  const card = () => ({ code: 0, stdout: JSON.stringify({ id: 3, title, state: "doing", thread: [], acts: [] }), stderr: "" });
   H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
-    if (a[0] === "task" && a[1] === "show") { shows++; return { code: 0, stdout: JSON.stringify({ id: 3, title, state: "doing", thread: [], acts: [] }), stderr: "" }; }
+    if (a[0] === "task" && a[1] === "show") { shows++; return hold ? new Promise((r) => { hold = () => r(card()); }) : card(); }
     return base(argv, on); };
   H.watchFolder = (p) => { dirs.push(p); return new Promise((r) => fire.push(r)); };
   try {
-    const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await flush();
+    const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }), tick5 = async () => { timers.filter((f) => f.ms === 5000).at(-1)(cx); await flush(); };
+    await flush();
     assert.deepEqual([shows, dirs], [1, ["/Users/amy/.config/agentkit/notes/tasks"]], "read once; its folder watched");
-    title = "第二版"; timers.filter((f) => f.ms === 5000).at(-1)(cx); await flush();
-    assert.equal(shows, 1, "watched: the 5 s tick does not read");
+    await tick5();
+    assert.equal(shows, 2, "its file not seen here yet (on another machine kit reads it there): the 5 s tick reads");
     fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/4.tsv"]); await flush();
-    assert.equal(shows, 1, "another card changed: not read");
-    fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/3.tsv"]); await flush();
-    assert.equal(shows, 2, "its file changed: read at once");
+    assert.equal(shows, 2, "another card changed: not read");
+    title = "第二版"; fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/3.tsv"]); await flush();
+    assert.equal(shows, 3, "its file changed: read at once");
     assert.match(render(w), /第二版/);
-    skew += 60000; timers.filter((f) => f.ms === 5000).at(-1)(cx); await flush();
-    assert.equal(shows, 3, "60 s on: the tick reads (a change the watch missed)");
+    await tick5();
+    assert.equal(shows, 3, "seen here: the 5 s tick does not read");
+    skew += 60000; await tick5();
+    assert.equal(shows, 4, "60 s on: the tick reads (a change the watch missed)");
+    // a change while a read is under way: once it ends, read again (not left to the 60 s)
+    hold = true; fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/3.tsv"]); await flush();
+    assert.equal(shows, 5, "read started");
+    fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/3.tsv"]); await flush();
+    assert.equal(shows, 5, "not a second read at a time");
+    const done = hold; hold = null; done(); await flush();
+    assert.equal(shows, 6, "read once more after it");
   } finally { H.watchFolder = undefined; while (fire.length) fire.shift()([]); await settle(); }
 });
-
 // ---------- kit mod 1.124 (#390): what needs the fingerprint on top of 任務 (any channel) and of 等你 ----------
 test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channel's to sign): 要你簽 on top of 任務 and 等你, the newest first, its channel and task under it; 任務 three and the rest a press away", async (M) => {
   const sg = (i) => ({ kind: "owner", id: `key-s${i}`, what: `要你簽章同意（#276）：第${i}題`, since: Date.now() - i * 3600000, choices: ["同意"], sign: true, task: 276 });

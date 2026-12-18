@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 23:30:52 +0800
+Subject: [PATCH 93/93] fmt: tests/remote reply-reach test
+
+Task: 622
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/tests/remote.rs | 23 ++++++++++++++++++++---
+ 1 file changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 065693b..836e712 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -650,7 +650,14 @@ fn a_terminal_that_sent_there_may_be_answered_with_send_alone() {
+     let there = run(&rohan, &["sh", "-c", &script(&rohan, "r state=idle; cat")]);
+     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
+     let back = |to: &str, args: &[&str]| {
+-        rohan.cmd().env("HC_TERMINAL_ID", &there).args(args).arg(format!("{core_id}/{to}")).args(["answer"]).output().unwrap()
++        rohan
++            .cmd()
++            .env("HC_TERMINAL_ID", &there)
++            .args(args)
++            .arg(format!("{core_id}/{to}"))
++            .args(["answer"])
++            .output()
++            .unwrap()
+     };
+     let denied = |out: std::process::Output| {
+         assert!(!out.status.success(), "went through");
+@@ -660,7 +667,12 @@ fn a_terminal_that_sent_there_may_be_answered_with_send_alone() {
+     // not asked yet: nothing back
+     denied(back(&asker, &["--json", "send", "--force"]));
+ 
+-    let asked = s.cmd().env("HC_TERMINAL_ID", &asker).args(["send", "--force", &format!("rohan/{there}"), "question"]).output().unwrap();
++    let asked = s
++        .cmd()
++        .env("HC_TERMINAL_ID", &asker)
++        .args(["send", "--force", &format!("rohan/{there}"), "question"])
++        .output()
++        .unwrap();
+     assert!(asked.status.success(), "{}", String::from_utf8_lossy(&asked.stderr));
+     wait_until("the question there", || text(&rohan, &there).contains("question"));
+ 
+@@ -668,7 +680,12 @@ fn a_terminal_that_sent_there_may_be_answered_with_send_alone() {
+     let said = back(&asker, &["--json", "send", "--force"]);
+     assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+     wait_until("the answer here", || text(&s, &asker).contains("answer"));
+-    let got = rohan.cmd().env("HC_TERMINAL_ID", &there).args(["--json", "get", &format!("{core_id}/{asker}")]).output().unwrap();
++    let got = rohan
++        .cmd()
++        .env("HC_TERMINAL_ID", &there)
++        .args(["--json", "get", &format!("{core_id}/{asker}")])
++        .output()
++        .unwrap();
+     denied(got);
+     denied(back(&quiet, &["--json", "send", "--force"]));
+ }

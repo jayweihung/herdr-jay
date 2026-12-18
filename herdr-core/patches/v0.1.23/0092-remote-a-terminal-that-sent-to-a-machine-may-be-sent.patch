@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 23:17:03 +0800
+Subject: [PATCH 92/93] remote: a terminal that sent to a machine may be sent
+ back to by it for 24 hours (send only)
+
+Task: 622
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs   | 22 ++++++++++++++++++---
+ crates/herdr-core/src/runtime.rs  |  3 +++
+ crates/herdr-core/tests/remote.rs | 32 +++++++++++++++++++++++++++++++
+ 3 files changed, 54 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 80c5664..0cd336a 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -14,7 +14,7 @@ use std::collections::HashMap;
+ use std::io::{self, Write};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ use tokio::io::AsyncWriteExt;
+ use tokio::sync::{mpsc, oneshot};
+ 
+@@ -632,6 +632,9 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
+ 
+ /// What a machine may ask of terminals here that are parents of its own.
+ const CALLS_BACK: &[&str] = &["terminal.send", "terminal.get", "terminal.read", "terminal.wait"];
++/// How long a terminal here that sent to a machine may be sent back to by it
++/// (an answer can come after a long task).
++pub(crate) const REPLY_FOR: Duration = Duration::from_secs(24 * 3600);
+ 
+ /// A call or a note from a machine we dialed. It reaches only terminals here
+ /// that started work there, and those its owner named in `reach`: adding a
+@@ -652,7 +655,12 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+         let parent = target.filter(|(_, t)| t.afar.contains(&m.id)).map(|(id, _)| id);
+         // as it is now: a machine removed while its line still runs gets nothing
+         let now = st.machines.iter().find(|x| x.id == m.id);
+-        let reach: Vec<u32> = now.iter().flat_map(|n| &n.reach).filter_map(|r| here(r).map(|(id, _)| id)).collect();
++        let mut reach: Vec<u32> = now.iter().flat_map(|n| &n.reach).filter_map(|r| here(r).map(|(id, _)| id)).collect();
++        // a terminal here that sent there lately may be answered: sending alone, never read or wait
++        if matches!(method, "terminal.send" | "terminal.unqueue") {
++            let asked = |id: &u32| st.asked_afar.get(&(m.id.clone(), *id)).is_some_and(|t| t.elapsed() < REPLY_FOR);
++            reach.extend(target.map(|(id, _)| id).filter(asked));
++        }
+         calls_back(&m.name, now, method, parent, target.map(|(id, _)| id), &reach)
+     };
+     if method == "notes" {
+@@ -1159,7 +1167,7 @@ pub fn machine_named(core: &Core, on: &str) -> Result<Option<Machine>, RpcError>
+ /// Where a call goes: here (`None`), or elsewhere with the params to send,
+ /// addresses as they are seen there.
+ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Value)>, RpcError> {
+-    let st = core.lock();
++    let mut st = core.lock();
+     let mut params = params.clone();
+     let to = if matches!(
+         method,
+@@ -1189,6 +1197,14 @@ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Va
+         None
+     };
+     let Some(to) = to else { return Ok(None) };
++    // a terminal here sending there: that machine may answer it (`from_machine`)
++    if let (To::Machine(m), Some(caller), "terminal.send") = (&to, params["caller"].as_str(), method) {
++        let me = crate::addr::local(caller, &core.info.id, &core.info.name).ok().and_then(|a| st.reg.resolve(a).ok());
++        if let Some(id) = me.filter(|id| st.reg.terminals.contains_key(id)) {
++            st.asked_afar.retain(|_, t| t.elapsed() < REPLY_FOR);
++            st.asked_afar.insert((m.id.clone(), id), Instant::now());
++        }
++    }
+     // Our callers travel by our id (the machine names them; see `from_peer`);
+     // a peer names callers from here itself.
+     if let (To::Machine(_), Some(caller)) = (&to, params["caller"].as_str()) {
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index 43b1b45..4329e08 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -103,6 +103,9 @@ pub struct State {
+     pub machine_outbox: HashMap<String, Vec<serde_json::Value>>,
+     /// When each holder was last reconnected to after our reading of it failed.
+     pub relinked: HashMap<String, Instant>,
++    /// Terminals here that sent to a machine, by (machine, terminal): when; that
++    /// machine may send back to them for a while (`remote::REPLY_FOR`).
++    pub asked_afar: HashMap<(String, u32), Instant>,
+     /// Failed relinks still own programs; explicit stop must tell them to exit.
+     pub disconnected: HashMap<String, PathBuf>,
+     /// Each connected machine's terminals as seen from here, kept current by
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 8997c74..065693b 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -641,6 +641,38 @@ fn a_child_on_another_machine_reports_back_to_its_parent() {
+     });
+ }
+ 
++#[test]
++fn a_terminal_that_sent_there_may_be_answered_with_send_alone() {
++    let (rohan, s) = with_rohan_env(&[("HC_QUIET_MS", "0")]);
++    s.json(&["machine", "set", "rohan", "--calls-back", "send,get"]);
++    let asker = run(&s, &["sh", "-c", &script(&s, "r state=idle; cat")]);
++    let quiet = run(&s, &["sh", "-c", &script(&s, "r state=idle; cat")]);
++    let there = run(&rohan, &["sh", "-c", &script(&rohan, "r state=idle; cat")]);
++    let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
++    let back = |to: &str, args: &[&str]| {
++        rohan.cmd().env("HC_TERMINAL_ID", &there).args(args).arg(format!("{core_id}/{to}")).args(["answer"]).output().unwrap()
++    };
++    let denied = |out: std::process::Output| {
++        assert!(!out.status.success(), "went through");
++        let e: Value = serde_json::from_slice(&out.stderr).unwrap();
++        assert_eq!(e["error"]["kind"], "denied", "{e}");
++    };
++    // not asked yet: nothing back
++    denied(back(&asker, &["--json", "send", "--force"]));
++
++    let asked = s.cmd().env("HC_TERMINAL_ID", &asker).args(["send", "--force", &format!("rohan/{there}"), "question"]).output().unwrap();
++    assert!(asked.status.success(), "{}", String::from_utf8_lossy(&asked.stderr));
++    wait_until("the question there", || text(&rohan, &there).contains("question"));
++
++    // the one that asked: an answer goes back; nothing else (get), and no other terminal here
++    let said = back(&asker, &["--json", "send", "--force"]);
++    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
++    wait_until("the answer here", || text(&s, &asker).contains("answer"));
++    let got = rohan.cmd().env("HC_TERMINAL_ID", &there).args(["--json", "get", &format!("{core_id}/{asker}")]).output().unwrap();
++    denied(got);
++    denied(back(&quiet, &["--json", "send", "--force"]));
++}
++
+ #[test]
+ fn a_machine_calls_back_with_send_only_until_it_is_given_more() {
+     let (rohan, s) = with_rohan_env(&[("HC_QUIET_MS", "0")]);

@@ -19,7 +19,7 @@ import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAt
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 import { claudeInFront } from "./names.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
-  resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, RELAUNCH_QUEUED } from "./context.js";
+  resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, screenLimited, RELAUNCH_QUEUED } from "./context.js";
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
 // it ends), Claude's "session <sessions/<pid>.json>" and "transcript" (its conversation file is there and not empty),
@@ -386,6 +386,17 @@ export function relaunchTick(now = Date.now()) {
         screen(addr).then((text) => {
           if (all()[addr]?.lock !== lock) return;
           const step = relaunchStep(e, { status: screenWaits(text) ? "idle" : null, busy, typing }, now);
+          if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: now + 5000 });
+        });
+        continue;
+      }
+      // (1.173, #601) stopped at its usage limit (error): its screen says so -> restarted as if it waited (kit switched its account)
+      if (e.state === "queued" && status === "error" && !typing && !busy) {
+        const lock = now + 30000;
+        put(addr, { ...e, lock });
+        screen(addr).then((text) => {
+          if (all()[addr]?.lock !== lock) return;
+          const step = screenLimited(text) ? relaunchStep(e, { status: "idle", busy, typing }, now) : null;
           if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: now + 5000 });
         });
         continue;

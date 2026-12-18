@@ -636,6 +636,19 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   const head = view(M, { role: "header", pane: "p3", terminal: "t3" });
   assert.match(render(head), /接不回/);
 });
+test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usage limit (error) is restarted once its screen says so; another error is not", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);
+  H.agents = [{ address: "t3", app: "claude-code", status: "error", tab_name: "api", focused: false }];
+  H.terminals = [{ address: "t3", cwd: "/p" }];
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
+  t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];
+  await relaunchStep(M); skew += 6000; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[], "queued"], "another error: left");
+  t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n\n❯ ";
+  skew += 6000; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to");
+});
 test("自動重開接回 (relaunch.js): to the supervisor, several tabs in one line: names and why only, at most 300 bytes, those cut off counted", async (M) => {
   const enc = (x) => new TextEncoder().encode(x).length, id = "6d3b5c1e-1111-2222-3333-444455556666";
   const it = (n) => Array.from({ length: n }, (_, i) => ({ who: `agent-${i}（t${i}）`, why: "接回指令沒打進去", line: `接回失敗：agent-${i}（t${i}）接回指令沒打進去。在那一格打：claude --resume ${id}` }));

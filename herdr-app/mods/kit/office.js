@@ -510,6 +510,10 @@ export class OfficeNav {
   render() {
     const t = theme(), S = sizes(), D = officeData(), page = shownPage();
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);
+    // 1.163 (#588): a channel's fold mark, its own click target inside the row: folds only, never opens the channel's page
+    const chev = (id, shut, flip) => div().id(id).size(S.icon).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
+      .text_size(S.body).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); flip(); cx.notify(); }).child(shut ? "›" : "⌄");
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .on_mouse_down("left", stop).on_click((_e, cx) => go(cx))
@@ -600,15 +604,18 @@ export class OfficeNav {
       if (folded.ch || hide) return seen;
       const hot = list.some((x) => x.asks > 0);
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
-      // 1.161 (#588): a parent folds too: a click goes to its page, a click there folds its cells and sub-channels (open until then)
-      const shut = sub ? localGet(`kit.office.sub.${ch}`) !== "open" : ch !== NONE && localGet(`kit.office.fold.${ch}`) === "shut";
-      if (sub) root.child(under(movable(row(`kit-office-nav-ch-${ch}`, ch, glyph(shut ? "›" : "⌄"), chOn === ch, (cx) => {
-        localSet(`kit.office.sub.${ch}`, shut ? "open" : ""); cx?.notify(); goView({ v: "channel", ch });
-      }, list.length, hot, busy ? liveMark(t, "working", 10) : null), `kit-order-sub-${parentOf.get(ch)}`, ch, `#${ch}`)));
-      else root.child(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, (cx) => {
-        if (ch !== NONE) localSet(`kit.office.fold.${ch}`, chOn === ch && !shut ? "shut" : ""); cx?.notify(); goView({ v: "channel", ch });
-      }, list.length, hot,
-        busy ? liveMark(t, "working", 10) : null)));
+      // 1.163 (#588, jay 12/18 11:32 「主channel可以是這種 > 符號嗎 這樣我就不用點進去主頁」「只是單純收攏」): a channel with
+      // cells, roles or sub-channels under it has a › / ⌄ that only folds them; its name only opens its page (1.161 folded on a
+      // second click of the name). A sub-channel starts folded, a parent open; one with nothing under it keeps its #
+      const key = sub ? `kit.office.sub.${ch}` : `kit.office.fold.${ch}`;
+      const shut = sub ? localGet(key) !== "open" : ch !== NONE && localGet(key) === "shut";
+      const kids = ch !== NONE && (mine.length + defs.length + rootsOf.length > 0 || [...parentOf.values()].includes(ch));
+      const face = !kids ? glyph(ch === NONE ? "·" : "#") : chev(`kit-office-nav-chev-${ch}`, shut, () => localSet(key, sub ? (shut ? "open" : "") : (shut ? "" : "shut")));
+      const go = (cx) => { cx?.notify(); goView({ v: "channel", ch }); };
+      if (sub) root.child(under(movable(row(`kit-office-nav-ch-${ch}`, ch, face, chOn === ch, go, list.length, hot, busy ? liveMark(t, "working", 10) : null),
+        `kit-order-sub-${parentOf.get(ch)}`, ch, `#${ch}`)));
+      else root.child(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, face, chOn === ch, go,
+        list.length, hot, busy ? liveMark(t, "working", 10) : null)));
       if (shut) return { ...seen, shut };
       // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after as before
       const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];

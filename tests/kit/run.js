@@ -7136,16 +7136,19 @@ test("kit mod 1.155 (#575): a sub-channel (kit's parent) right under its parent,
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|tpl|loose|fold)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
   assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t3", "ch-attic", "ch-classroom", "ch-library"],
     "under #nook, folded (#attic: no cell, no card, still there); a parent kit does not list (nope): flat; t1 (#loner and #nook, no role file) once, the first down; t2 (only in #classroom, folded) not under 沒在頻道的格");
-  H.clicks["kit-office-nav-ch-classroom"]({}, cx);
-  assert.equal(localStorage.getItem("kit.office.sub.classroom"), "open"); assert.equal(H.store["kit.office.view"]?.channel?.ch, "classroom", "a click opens it and shows its page");
+  H.clicks["kit-office-nav-chev-classroom"]({}, cx);
+  assert.equal(localStorage.getItem("kit.office.sub.classroom"), "open", "its › opens it (1.163)");
   assert.deepEqual(rows(), ["fold-ch", "ch-loner", "in-loner-t1", "ch-nook", "in-nook-t3", "ch-attic", "ch-classroom", "in-classroom-t2", "tpl-classroom-lang-teacher", "ch-library"],
     "open: its own cells and roles; natasha (t3, in #nook too) under #nook only");
-  H.clicks["kit-office-nav-ch-classroom"]({}, cx); assert.ok(!rows().includes("in-classroom-t2"), "a second click folds it");
+  H.clicks["kit-office-nav-chev-classroom"]({}, cx); assert.ok(!rows().includes("in-classroom-t2"), "its ⌄ folds it");
+  H.clicks["kit-office-nav-ch-classroom"]({}, cx); assert.equal(H.store["kit.office.view"]?.channel?.ch, "classroom", "its name shows its page");
+  assert.ok(!rows().includes("in-classroom-t2"), "and folds nothing");
+  assert.ok(!H.ids.includes("kit-office-nav-chev-library") && !H.ids.includes("kit-office-nav-chev-attic"), "nothing under it: no ›");
   M.common.setShared("kit.agents.data.v1", null);
   assert.deepEqual([...M.office.subParents([{ name: "a", parent: "b" }, { name: "b", parent: "c" }, { name: "c" }, { name: "d", parent: "d" }])], [["b", "c"]], "one level: a parent that has a parent, or itself: flat");
   for (const k of ["kit.office.sub.classroom", "kit.office.sub.library"]) localStorage.removeItem(k);
 });
-test("kit mod 1.161 (#588): a parent channel folds too: a click goes to its page, a click there folds its cells and sub-channels, again opens", async (M) => {
+test("kit mod 1.163 (#588): a parent channel's › / ⌄ only folds its cells and sub-channels; its name only opens its page", async (M) => {
   fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
   for (const k of ["kit.office.fold.nook", "kit.office.sub.classroom"]) localStorage.removeItem(k);
   H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "nook-app", live: true }, { tab: "t2", agent: "math-teacher", live: true }]));
@@ -7160,12 +7163,14 @@ test("kit mod 1.161 (#588): a parent channel folds too: a click goes to its page
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|loose)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
   assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "open until folded");
-  H.clicks["kit-office-nav-ch-nook"]({}, cx);
-  assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "first click: its page, still open"); assert.equal(H.store["kit.office.view"]?.channel?.ch, "nook");
-  H.clicks["kit-office-nav-ch-nook"]({}, cx);
+  H.clicks["kit-office-nav-ch-nook"]({}, cx); H.clicks["kit-office-nav-ch-nook"]({}, cx);
+  assert.equal(H.store["kit.office.view"]?.channel?.ch, "nook"); assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "its name, even twice on its page: its page, nothing folded");
+  M.common.setShared("kit.office.view", { home: { v: "home" } });
+  H.clicks["kit-office-nav-chev-nook"]({}, cx);
   assert.equal(localStorage.getItem("kit.office.fold.nook"), "shut");
-  assert.deepEqual(rows(), ["ch-nook"], "on its page, a click folds its cells and #classroom; t2 not put under 沒在頻道的格");
-  H.clicks["kit-office-nav-ch-nook"]({}, cx); assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "again: open");
+  assert.deepEqual(rows(), ["ch-nook"], "its ›: folds its cells and #classroom; t2 not put under 沒在頻道的格");
+  assert.ok(!H.store["kit.office.view"]?.channel, "and does not open its page");
+  H.clicks["kit-office-nav-chev-nook"]({}, cx); assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "again: open");
   await nav.close?.(cx); localStorage.removeItem("kit.office.fold.nook");
 });
 

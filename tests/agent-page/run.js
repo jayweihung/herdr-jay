@@ -18,6 +18,8 @@ const el = new Proxy(function () {}, {
     if (k === "then") return undefined;
     return (...args) => {
       if (String(k) === "when") { if (args[0]) args[1](el); return el; }
+      if (String(k) === "id") H.lastId = args[0];   // on_click kept by the element's id: a test can press it
+      if (String(k) === "on_click") (H.clicks ??= {})[H.lastId] = args[0];
       if (String(k) === "child" && args[0] === undefined) throw new Error("child(value) expects an element or a string");
       if (String(k) === "child" && typeof args[0] === "string") H.strings.push(args[0]);
       return el;
@@ -26,7 +28,7 @@ const el = new Proxy(function () {}, {
   apply: () => el,
 });
 globalThis.__stubs = {
-  View: class {}, div: () => el, v_flex: () => el, h_flex: () => el, TextView: { html: (_id, h) => { H.strings.push(h.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")); return el; } },
+  View: class {}, div: () => el, ScrollHandle: { new: () => H.scroll ?? (() => { throw new Error("no handle"); })() }, v_flex: () => el, h_flex: () => el, TextView: { html: (_id, h) => { H.strings.push(h.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")); return el; } },
   theme: () => H.theme ?? new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
   settings: () => H.settings ?? { ui_font_size: 13 }, appHome: () => H.home,
   props: () => H.props, panes: () => H.panes, spaces: () => H.spaces ?? [], run: (name, args) => { H.runs.push([name, args]); }, notify: (n) => { H.notes.push(n); },
@@ -89,7 +91,7 @@ function world({ props = { dir: "t63", beside: "pA", pane: "pM" }, panes, shared
 }
 const write = (folder, name, text = `<p>${name}</p>`) => { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, name), text); };
 async function open(V) { const v = new V(); v.init({}, cx); await settle(); return v; }
-function render(v) { H.strings = []; H.web = []; v.render(cx); return H.strings.join("\n"); }
+function render(v) { H.strings = []; H.web = []; H.clicks = {}; v.render(cx); return H.strings.join("\n"); }
 async function changed(folder, names) { H.wake(names.map((n) => join(folder, n))); await settle(); }
 // A busy machine (CI under load) can take longer than settle's 100 ms: wait for what is expected, 2 s at most
 async function until(f) { for (let i = 0; i < 200 && !f(); i++) await new Promise((r) => setTimeout(r, 10)); }
@@ -462,6 +464,44 @@ test("Windows paths become file:///C:/…", async (V) => {
   v.tab = "a b#1.html";
   render(v);
   assert.equal(H.web[0][1].split("#")[0], "file:///C:/Users/amy/.config/herdr-app/mods/agent-page/pages/t63/a%20b%231.html");
+});
+
+test("1.10 (#660): a tab row wider than its place shows 全部 N 頁 ▾; open, it lists every tab, one picked shows it and scrolls the row to it", async (V) => {
+  const folder = world();
+  for (const n of ["2026-11-16-0400-a.html", "2026-11-16-0410-b.html", "2026-11-16-0420-c.html"]) write(folder, n);
+  const shown = [];
+  H.scroll = { w: 300, content_size: () => ({ width: H.scroll.w, height: 22 }), viewport_size: () => ({ width: 400, height: 22 }), scroll_to_item: (i) => shown.push(i) };
+  try {
+    const v = await open(V);
+    v.measure(cx);
+    assert.doesNotMatch(render(v), /全部/, "all in sight: no button");
+    H.scroll.w = 640;   // narrower pane, or more pages
+    v.measure(cx);
+    let s = render(v);
+    assert.match(s, /全部 4 頁 ▾/);
+    const rowOnly = s.split("進度").length;
+    H.clicks["ap-all"](null, cx);
+    s = render(v);
+    assert.match(s, /全部 4 頁 ▴/);
+    assert.equal(s.split("進度").length, rowOnly + 1, "open: every tab again under the row");
+    H.clicks["ap-all-2026-11-16-0400-a.html"](null, cx);   // the last one, out of sight in the row
+    assert.equal(v.tab, "2026-11-16-0400-a.html");
+    assert.deepEqual(shown, [3], "the row scrolls to it (進度 is item 0)");
+    assert.doesNotMatch(render(v), /全部 4 頁 ▴/, "picked: closed");
+    H.scroll.w = 300;   // wider again: no button, and the list doesn't come back open
+    v.allOpen = true;
+    v.measure(cx);
+    assert.doesNotMatch(render(v), /全部/);
+    assert.equal(v.allOpen, false);
+  } finally { H.scroll = null; }
+});
+test("1.10: no scroll handle (an older Herdr): the row as before, no button", async (V) => {
+  const folder = world();
+  write(folder, "2026-11-16-0400-a.html");
+  const v = await open(V);
+  v.measure(cx);
+  assert.equal(v.tabScroll, null);
+  assert.doesNotMatch(render(v), /全部/);
 });
 
 // ---------- run ----------

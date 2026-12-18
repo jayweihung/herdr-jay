@@ -18,7 +18,7 @@
 // Opening it again for the same dir while one is open closes the new copy (props.pane is the copy's own pane,
 // shared "agent-page/<dir>" the one that's open). Either way the keyboard goes back to the agent's pane.
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex, TextView, ScrollHandle } from "gpui-base";
 import { appHome, exec, nextWebEvent, notify, panes, props, run, settings, setShared, shared, spaces, theme, watchFolder, web, webCall, window } from "herdr";
 import * as fs from "fs/promises";
 
@@ -154,6 +154,10 @@ export default class AgentPage extends View {
     this.folder = `${this.root}/.pages/${this.dir}`;
     cx.spawn(async (cx) => { this.changes = await readChanges("agent-page"); cx.notify(); });
     this.names = [];
+    // 1.10 (#660): the tab row scrolls sideways, which a mouse can't do: when it overflows, 全部 N 頁 ▾ lists every tab
+    try { this.tabScroll = ScrollHandle.new(); } catch { this.tabScroll = null; }
+    this.over = false;
+    this.allOpen = false;
     // The tab last shown for this dir (shared: a reopened pane is a new copy); read() checks its page is still there.
     const kept = shared(`agent-page/${this.dir}/tab`);
     this.tab = typeof kept === "string" ? kept : "status";
@@ -372,14 +376,28 @@ export default class AgentPage extends View {
     });
   }
 
+  // whether the tab row is wider than its place (the handle's last layout; read after layout, in a size event)
+  measure(cx) {
+    let over = false;
+    try { const s = this.tabScroll; over = Boolean(s) && s.content_size().width > s.viewport_size().width + 1; } catch {}
+    if (over !== this.over) { this.over = over; if (!over) this.allOpen = false; cx.notify(); }
+  }
+
   render() {
     const t = theme(), z = size();
     const tabs = h_flex().id("ap-tabs").flex_1().min_w(0).gap(2).items_center().overflow_x_scroll()
+      .when(Boolean(this.tabScroll), (el) => el.track_scroll(this.tabScroll))
+      .on_size_change((_s, cx) => this.measure(cx))
       .child(this.tabButton(t, "status", "進度"));
     for (const n of this.names) tabs.child(this.tabButton(t, n, title(n)));
+    // a new id when the tabs or the size change: its first size event measures the row again
+    tabs.child(div().id(`ap-tabs-end-${this.names.length}-${this.names.join("").length}-${z}`).w(1).h(1).flex_none().on_size_change((_s, cx) => this.measure(cx)));
     const page = this.tab !== "status";
+    const unseen = shared(`agent-page/${this.dir}/unseen`) ?? [];
     const bar = h_flex().h(30).px(6).gap(4).flex_none().items_center().bg(t.chrome).border_b(1).border_color(t.border).text_size(z - 1)
       .child(tabs)
+      .when(this.over, (el) => el.child(this.tool(t, "ap-all", `全部 ${this.names.length + 1} 頁 ${this.allOpen ? "▴" : "▾"}`, () => { this.allOpen = !this.allOpen; },
+        this.names.some((n) => n !== this.tab && unseen.includes(n)))))
       .when(page, (el) => el.child(this.tool(t, "ap-reload", "⟳", () => webCall(CELL, "reload"))))
       .child(versionLabel(t, z, "agent-page", this.changes));
     const body = page ? web.new(CELL, { src: fileUrl(`${this.folder}/${this.tab}`) + pageTheme(t, settings()), persist: true }) : this.renderStatus(t, z);
@@ -388,6 +406,7 @@ export default class AgentPage extends View {
         .cursor_pointer().text_size(z).font_semibold().text_color(t.muted).hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
         .on_click(() => this.goBack()).child(div().min_w(0).truncate().child(`‹ ${this.back}`))))
       .child(bar)
+      .when(this.over && this.allOpen, (el) => el.child(this.allTabs(t, z)))
       .when(changesOpen("agent-page", this.changes), (el) => el.child(changesBox(t, z, "agent-page", this.changes)))
       .when(this.missing(), (el) => el.child(div().px(10).py(6).whitespace_normal().text_size(z - 1).text_color(t.blocked)
         .child(`找不到這一頁：${title(this.page)}。檔案不在 ${this.folder}（刪了，或那一格換過位置）。`)))
@@ -469,16 +488,26 @@ export default class AgentPage extends View {
       .when(Boolean(i?.project), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(z - 2).text_color(t.muted).child(String(i.project))));
   }
 
-  tabButton(t, id, label) {
+  // 全部 N 頁 open: every tab, wrapped under the row; one picked closes it and scrolls the row to it
+  allTabs(t, z) {
+    const box = h_flex().id("ap-all-tabs").flex_none().flex_wrap().gap(4).px(6).py(6).bg(t.chrome).border_b(1).border_color(t.border).text_size(z - 1);
+    ["status", ...this.names].forEach((id, i) => box.child(this.tabButton(t, id, id === "status" ? "進度" : title(id), "ap-all-", () => {
+      this.allOpen = false;
+      try { this.tabScroll?.scroll_to_item(i); } catch {}
+    })));
+    return box;
+  }
+
+  tabButton(t, id, label, prefix = "ap-tab-", picked = null) {
     const on = this.tab === id;
     // a red dot: a page this computer hasn't shown yet (the kit mod's header keeps which)
     const fresh = !on && (shared(`agent-page/${this.dir}/unseen`) ?? []).includes(id);
-    return div().id(`ap-tab-${id}`).relative().h(22).px(8).flex_none().max_w(180).truncate().flex().items_center().rounded(5)
+    return div().id(`${prefix}${id}`).relative().h(22).px(8).flex_none().max_w(180).truncate().flex().items_center().rounded(5)
       .when(fresh, (el) => el.child(div().absolute().top(2).right(2).size(5).rounded(3).bg(t.blocked)))
       .bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
       .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop)
-      .on_click((_e, cx) => { this.tab = id; this.keepTab(); cx.notify(); })
+      .on_click((_e, cx) => { this.tab = id; this.keepTab(); picked?.(); cx.notify(); })
       // drag a page's tab onto another to put it there; 進度 isn't dragged, a page dropped on it goes first
       .when(id !== "status", (el) => el.on_drag(`agent-page/${this.dir}/${id}`, label))
       .drag_over((s) => s.bg(t.hover).text_color(t.accent))
@@ -489,8 +518,9 @@ export default class AgentPage extends View {
       .child(label);
   }
 
-  tool(t, id, label, on) {
-    return div().id(id).h(22).px(7).flex_none().flex().items_center().rounded(5).text_color(t.muted)
+  tool(t, id, label, on, dot = false) {
+    return div().id(id).relative().h(22).px(7).flex_none().flex().items_center().rounded(5).text_color(t.muted)
+      .when(dot, (el) => el.child(div().absolute().top(2).right(2).size(5).rounded(3).bg(t.blocked)))
       .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { on(); cx.notify(); })

@@ -9,8 +9,9 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
 import { placeAgent } from "./place.js";
-import { sayOffice, channelShow, channelSay, doneTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
+import { sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
+import { whenText } from "./context.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
@@ -377,6 +378,9 @@ export const chanSideW = (width) => Math.max(340, Math.round((width || 1200) * 0
 // kit mod 1.120: the tasks done in the last 7 days on the channels' machine (host -> { at, busy, byCh: channel -> { n,
 // list } }), read on the channel page's tick, not while drawing
 export const DONE = new Map();
+// kit mod 1.177 (#656): the cards with recurring rules on the cards' machine (host -> { at, busy, list, error }), read on
+// 任務's tick while 定期 is picked, a minute apart
+export const EVERY = new Map();
 export function liveMark(t, status, size = 10) {
   if (status === "working") return spin(size, t.working);
   if (status === "blocked") return dotEl(t.accent, 8);
@@ -835,6 +839,7 @@ export class Office extends Agents {
     if (look && this.kind === "home") this.typeBoxes(cx);
     if (look) this.sayBox(cx);
     if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); this.stickyDay(cx); }
+    if (this.kind === "tasks" && look && viewOf("tasks").f === "every") this.loadEvery(cx);
     this.lateDraw(cx, look);
   }
   // kit mod 1.114: drawn again when a loading page's first second is over (its skeleton), a card's read is a second
@@ -1174,6 +1179,21 @@ export class Office extends Agents {
       if (!got.error) cx.notify();
     });
   }
+  // kit mod 1.177 (#656): the cards with recurring rules (kit task list --every), on the cards' machine (as loadDone's)
+  loadEvery(cx) {
+    const rows = machinesData()?.rows, C = chanSource(rows), r = (rows ?? []).find((y) => Array.isArray(y.channels) && y.channels.length) ?? (rows ?? []).find((y) => y.here);
+    if (!r) return;
+    const host = r.here ? null : r.machine ?? null, k = C.chanHost ?? "", was = EVERY.get(k);
+    if (was && (was.busy || Date.now() - was.at < 60000)) return;
+    EVERY.set(k, { ...was, at: Date.now(), busy: true });
+    cx.spawn(async (cx) => {
+      const got = await everyTasks(C.chanHost).catch((e) => ({ error: String(e?.message ?? e) }));
+      // shortcut: tasksOf keeps 30 cards; more cards with rules than that: page them
+      const list = got.error ? was?.list ?? null : (tasksOf(got.list) ?? []).filter((y) => y.every.length).map((y) => ({ ...y, key: `${r.key}#${y.id}`, where: rowLabel(r), host }));
+      EVERY.set(k, { at: Date.now(), busy: false, list, error: got.error ?? null });
+      cx.notify();
+    });
+  }
 
   // the page's head (kit mod 1.119, #295 §3 頁首: components.js pageHead): one line, its name (or ‹ the page, a card open
   // on 等你 / 任務), its filters as one row of pills (the first 「跟你有關｜全部」 where it lists tasks), 「N 分鐘前更新」 in
@@ -1197,7 +1217,8 @@ export class Office extends Agents {
       if (!back) chips = filterChips(t, S, "kit-office-chips", [...this.relChips(t, S, D),
         ...channelsOf(D.cards).map(([ch, l]) => ({ id: `kit-office-chip-${ch}`, label: ch === NONE ? NONE : `#${ch}`, n: l.length, on: v.ch === ch, dot: ch === NONE ? null : chanColor(t, ch), click: pick({}, v.ch === ch ? null : ch) })),
         sN ? { id: "kit-office-chip-stuck", label: "卡住", n: sN, on: v.f === "stuck", dot: t.ansi1, click: pick({ f: v.f === "stuck" ? null : "stuck" }) } : null,
-        c ? { id: "kit-office-chip-ci", label: red ? "CI 紅" : "CI 全綠", n: red || null, on: v.f === "ci", dot: red ? t.ansi1 : t.done, click: pick({ f: v.f === "ci" ? null : "ci" }) } : null]);
+        c ? { id: "kit-office-chip-ci", label: red ? "CI 紅" : "CI 全綠", n: red || null, on: v.f === "ci", dot: red ? t.ansi1 : t.done, click: pick({ f: v.f === "ci" ? null : "ci" }) } : null,
+        { id: "kit-office-chip-every", label: "定期", on: v.f === "every", click: pick({ f: v.f === "every" ? null : "every" }) }]);
       side().child(Input.new(this.find).w(180).h(28).px(10).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(S.small).text_color(t.foreground));
     } else if (v.v === "channel") {
       title ??= h_flex().flex_none().gap(6).items_center().when(Boolean(v.ch) && v.ch !== NONE, (el) => el.child(chanDot(t, "kit-office-ch-dot", v.ch)))
@@ -1697,11 +1718,30 @@ export class Office extends Agents {
       for (const i of ci) box.child(this.mineRow(t, S, D, i, true));
     }
     if (v.f === "ci") return ci.length ? box : box.child(emptyState(t, S, "kit-office-ci-none", "CI 全綠 ✓"));
+    if (v.f === "every") return this.everyBox(t, S, D, box);
     const q = this.find.value().trim().toLowerCase().replace(/^#(?=\d)/, "");
     const hit = (x) => !q || String(x.id) === q || [x.title, x.channel, whoText(x, D)].some((s) => String(s ?? "").toLowerCase().includes(q));
     // #575: a parent picked: its sub-channels' cards too, from the same list (what you could see already, nothing more)
     const up = subParents(D.chans);
     return this.groupsBox(t, S, D, D.cards.filter((x) => (v.ch == null || chOf(x) === v.ch || up.get(chOf(x)) === v.ch) && (v.f !== "stuck" || groupOf(x, D.stuckKeys) === "stuck") && hit(x)), box);
+  }
+  // kit mod 1.177 (#656) 任務 › 定期: every recurring rule on a card not done, by channel: the card (a click opens it), then
+  // 「<kit's words> 叫醒 <cell> · 下次 <time>」 (停了：why) and its words, then the card's members (group work: who else is on it)
+  everyBox(t, S, D, box) {
+    const ev = EVERY.get(D.chanHost ?? "");
+    if (!ev?.list) return box.child(ev?.error ? emptyState(t, S, "kit-office-every-old", `讀不到定期規則（kit task list --every）：${cut(ev.error, 80)}；舊的 kit 要 self-update`) : loadingState(t, 3));
+    if (!ev.list.length) return box.child(emptyState(t, S, "kit-office-every-none", "沒有定期規則（卡上記一條：kit task act N 「…」 --every 07:00 --agent <格>）"));
+    const name = (x, a) => D.names[tabAddr(x, a)] ?? a;
+    for (const [ch, l] of channelsOf(ev.list)) {
+      box.child(band(t, S, `kit-office-every-ch-${ch}`, ch === NONE ? NONE : `#${ch}`, { n: l.reduce((n, x) => n + x.every.length, 0) }));
+      for (const x of l) {
+        box.child(listRow(t, S, `kit-office-every-${x.key}`, { name: `#${x.id} ${x.title || "（沒有標題）"}`, right: `成員 ${whoText(x, D)}`, on: this.taskOpen === x.key, click: (cx) => this.openTask(x, cx) }));
+        for (const e of x.every) box.child(listRow(t, S, `kit-office-every-${x.key}-${e.r}`, { mark: e.stopped != null ? statusMark(t, "idle") : "↻",
+          name: `${e.words} 叫醒 ${e.agent ? name(x, e.agent) : "—"}${e.fresh ? "（先清脈絡）" : ""}`,
+          right: e.stopped != null ? "停了" : e.next ? `下次 ${whenText(e.next, D.now)}` : null, sub: e.stopped ? `${e.text} · 停了：${e.stopped}` : e.text, click: (cx) => this.openTask(x, cx) }));
+      }
+    }
+    return box;
   }
   // 主管早報 on 任務 (#283): one line (the report's first line, else what the patrol found), a click opens all of it
   briefLine(t, S, D) {

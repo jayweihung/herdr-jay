@@ -534,9 +534,15 @@ export function tasksOf(list) {
     const y = { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
       agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
       asks: Array.isArray(x.asks) ? x.asks.length : 0, acts, meets: own ? [] : meetsOf(x.meets),
-      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length, ...forYouOf(x) };
+      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length, every: rulesOf(x.every), ...forYouOf(x) };
     return { ...y, pill: pillOf(y) };
   });
+}
+// kit mod 1.177 (#656): a card's recurring rules as kit gives them (kit task list --every --json): words (the spec in words),
+// agent (the cell each round wakes), next (ms; null: on an event or stopped), stopped (why; null: running)
+export function rulesOf(v) {
+  return (Array.isArray(v) ? v : []).filter((e) => e && Number.isInteger(e.r)).slice(0, 20).map((e) => ({ r: e.r, text: str(e.text, 300) ?? "",
+    words: str(e.words, 64) ?? str(e.spec, 64) ?? "", agent: str(e.agent, 64), fresh: e.fresh === true, next: ms(e.next), stopped: typeof e.stopped === "string" ? e.stopped.slice(0, 300) : null }));
 }
 // the task cards of every machine whose kit has them (not a report file's: its task commands are another account's
 // kit), each with where it was read and the Herdr machine to run kit task there on (host: null is this computer);

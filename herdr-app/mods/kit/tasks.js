@@ -308,6 +308,12 @@ export async function doneTasks(host) {
   const j = kitJson(await kit(["task", "list", "--state", "done", "--since", "7d", "--json"], 15000, host), "kit task list");
   return j.error ? { error: j.error.message } : { list: Array.isArray(j.data?.tasks) ? j.data.tasks : [] };
 }
+// kit mod 1.177 (#656): the cards with a recurring rule (kit task list --every --json, kit 0.32.x of #656); an older kit
+// refuses --every: { error }
+export async function everyTasks(host) {
+  const j = kitJson(await kit(["task", "list", "--every", "--json"], 15000, host), "kit task list --every");
+  return j.error ? { error: j.error.message } : { list: Array.isArray(j.data?.tasks) ? j.data.tasks : [] };
+}
 export async function channelSay(host, ch, text) {
   const j = kitJson(await kit(["channel", "say", ch, "--json", "--", text], SAY_TTL, host), "kit channel say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };

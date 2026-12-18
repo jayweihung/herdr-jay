@@ -180,7 +180,7 @@ function logoPath(M, name) {
 // the agents' whole kit lists (common.js AGENT_LISTS: module state, not shared), as a header keeps them
 const lists = (M, o) => { M.common.AGENT_LISTS.clear(); for (const [k, d] of Object.entries(o)) M.common.AGENT_LISTS.set(k, d); };
 function fresh() {
-  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.office.DONE.clear(); M.header.lead.pane = null; M.header.HEADERS.clear(); M.header.forgetKept(); M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear(); M.relaunch.forgetKept(); LIVE.length = 0;   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
+  M.common.AGENT_LISTS.clear(); M.agents.CARDS_READ.clear(); M.office.TALKS.clear(); M.office.DONE.clear(); M.office.EVERY.clear(); M.header.lead.pane = null; M.header.HEADERS.clear(); M.header.forgetKept(); M.office.asksMark.at = 0; M.said.clearBook(); M.relaunch.LOCKS.clear(); M.relaunch.forgetKept(); LIVE.length = 0;   // kit mod 1.113: module state (cards and talks read before, the header lead, the Dock's turn, what said.js asked when, relaunch's locks)
   H.store = {}; H.revFor = {}; H.calls = []; H.runs = []; H.overlays = []; H.closed = []; H.notes = []; H.texts = []; H.strings = []; H.tasks = []; H.timeouts = []; H.files = null; H.writes = []; H.runFail = null; H.runAnswer = null; H.agents = null; H.terminals = null;
   H.props = {}; H.layout = { id: "root", children: [] }; H.window = { platform: "macos" }; H.panes = []; H.spaces = [];
   H.machines = []; H.hcAnswer = null; H.reads = []; H.clipboard = []; H.appHome = null; H.drags = []; H.afters = []; H.writeFail = null;
@@ -2207,7 +2207,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.match(out, /#5\n修 CI\nherdr\n·\n剛剛\nci\n/, "its question answered above: no 等你 line");
   assert.match(out, /\n#8\n還沒人接的\nqt-app\n·\n剛剛\n/, "#198 行動 5: nobody, no acts: no 誰, no face");
   assert.match(out, /\n!\n#5\n這台的 #5\nqt-app\n·\n剛剛\n!\n卡住：很久沒動靜\n主管\n/, "kit mod 1.119: 卡住 here (the patrol's words, red ! in front), not on 等你");
-  assert.match(out, /^任務\n#herdr\n1\n#qt-app\n3\n還沒分\n1\n卡住\n1\n剛剛更新\n/, "the head: 任務, a pill a channel, 卡住 N; no CI pill without kit office mine");
+  assert.match(out, /^任務\n#herdr\n1\n#qt-app\n3\n還沒分\n1\n卡住\n1\n定期\n剛剛更新\n/, "the head: 任務, a pill a channel, 卡住 N; no CI pill without kit office mine; 定期 (kit mod 1.177) last");
   assert.match(out, /主管早報\n巡邏發現 1 個卡住\n›/, "主管早報 one line on top (#283)");
   H.clicks["kit-office-brief-line"]({}, cx); out = render(wk);
   assert.match(out, /巡邏發現\n#5 這台的 #5：很久沒動靜/); assert.match(out, /主管在做\n排早報；下一步巡邏/); assert.match(out, /動態\nci\n#5\n剛剛\n等 CI（a3f91c2）\nfront\n#6\n剛剛\n送審了（7c2e1d4）\n/, "opened: the patrol, the supervisor's note, 動態");
@@ -7564,6 +7564,41 @@ let fail = 0;
 // KIT_TEST=<regex>: only the tests whose name matches (and no real kit)
 const only = process.env.KIT_TEST ? new RegExp(process.env.KIT_TEST) : null;
 if (only) tests.splice(0, tests.length, ...tests.filter(([name]) => only.test(name)));
+test("kit mod 1.177 (#656): 任務 › 定期 lists every recurring rule kit gives (kit task list --every --json) by channel: the card and its members, kit's words, who it wakes, next or stopped; a click opens the card; an older kit: why", async (M) => {
+  fresh(); fakeKit({ api: "1.74" });
+  const now = Date.now(), at7 = new Date(now + 86400000); at7.setHours(7, 0, 0, 0);
+  const asked = [], base = H.answer;
+  let old = false;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "list") { asked.push(a); return old ? { code: 2, stdout: JSON.stringify({ error: { code: "usage", message: "用法：kit task list" } }), stderr: "" } : { code: 0, stdout: JSON.stringify({ tasks: [
+      { id: 655, title: "每日選片", channel: "library", state: "doing", agents: ["librarian", "curator"], tabs: ["t3f", "t9"], since: now, at: now, private: false,
+        every: [{ r: 1, text: "選今天的片", spec: "07:00", words: "每天 07:00", agent: "t9", fresh: true, next: at7.getTime(), stopped: null },
+          { r: 2, text: "舊的", spec: "7d", words: "每週", agent: "t3f", fresh: false, next: null, stopped: "不用了" }] },
+      { id: 12, title: "沒規則的", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }] }), stderr: "" }; }
+    return base(argv, on); };
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.74", hasStatus: true, pending: [],
+    tasks: [], channels: M.machines.channelsOf([{ name: "library", agents: ["t3f"], configured: true, lead: "t3f" }]) }] };
+  H.spaces = [{ id: "s1", name: "mac", tabs: [{ id: "tab9", name: "選片格", named: true }] }];
+  H.agents = [{ address: "t9", tab: "tab9", space_name: "mac", status: "idle", title: "curator" }];
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.office.view"] = { tasks: { v: "tasks", f: "every" } };
+  const w = view(M, { role: "office", page: "tasks" }); await settle(); await tick();
+  assert.deepEqual(asked, [["task", "list", "--every", "--json"]], "read once, only while 定期 is picked");
+  let out = render(w);
+  assert.match(out, /#library\n2\n\n#655 每日選片\n成員 [^\n]+\n↻\n每天 07:00 叫醒 選片格（先清脈絡）\n下次 明天 07:00\n選今天的片\n/, "the channel, the card and its members, kit's words, the cell by its Herdr name, when");
+  assert.match(out, /每週 叫醒 t3f\n停了\n舊的 · 停了：不用了\n/, "a stopped one says why");
+  assert.doesNotMatch(out, /沒規則的/, "only cards with a rule");
+  H.clicks["kit-office-every-here#655-1"]({}, cx); await settle();
+  assert.equal(w.part.taskOpen, "here#655", "a rule opens its card");
+  await tick(); assert.equal(asked.length, 1, "a minute apart");
+  await w.close(cx);
+  // an older kit refuses --every: why, no rows
+  M.office.EVERY.clear(); old = true;
+  const w2 = view(M, { role: "office", page: "tasks" }); await settle(); await tick();
+  out = render(w2);
+  assert.match(out, /讀不到定期規則（kit task list --every）/);
+  await w2.close(cx); H.answer = base; H.store["kit.office.view"] = null;
+});
 for (const [name, fn] of tests) {
   try { await fn(M); console.log(`ok    ${name}`); }
   catch (e) { fail++; console.log(`FAIL  ${name}\n      ${String(e.stack ?? e).split("\n").slice(0, 14).join("\n      ")}`); }

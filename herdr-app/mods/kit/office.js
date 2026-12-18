@@ -535,14 +535,14 @@ export class OfficeNav {
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod)))
-      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "換了之後這格閒著時重開，接回同一個對話"));
+      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "閒著時重開：換模型接回同一個對話，換帳號開新的（舊的留著）"));
   }
   claudeSet(addr, c, key, v, label, cx) {
     this.claudeBusy = { addr, key, v }; this.claudeSaid = null; cx.notify();
     cx.spawn(async (cx) => {
       const r = await kit(["tab", "claude", c.id, `--${key}`, v], 30000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
       this.claudeBusy = null;
-      this.claudeSaid = r.code === 0 ? { addr, text: `換成 ${label}：這格閒著時重開，接回同一個對話` }
+      this.claudeSaid = r.code === 0 ? { addr, text: `換成 ${label}：這格閒著時重開，${key === "model" ? "接回同一個對話" : "換了帳號就開新的對話（舊的留著）"}` }
         : { addr, bad: true, text: `沒換成：${clean(r.err || r.out) || "kit 沒說原因"}` };
       if (r.code === 0) refreshPending(cx, c.machine ? "all" : "here");
       cx.notify();

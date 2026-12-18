@@ -7197,7 +7197,7 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
   assert.ok(!H.clicks["kit-office-claude-account-3"] && !H.clicks["kit-office-claude-account-auto"] && !H.clicks["kit-office-claude-model-default"], "a slot not stored, and the ones in use: no click");
   H.calls = []; H.clicks["kit-office-claude-model-sonnet"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((a) => a[1] === "claude"), [["tab", "claude", "t1", "--model", "sonnet"]]);
-  assert.ok(render(nav).includes("換成 Sonnet"), "said what it changed to");
+  assert.ok(render(nav).includes("換成 Sonnet：這格閒著時重開，接回同一個對話"), "said what it changed to: a model, the same conversation");
   H.rights["kit-office-nav-in-zeta-t1"]({}, cx); render(nav);
   assert.ok(!H.ids.includes("kit-office-claude-t1"), "a right click again folds it");
   await nav.close?.(cx);

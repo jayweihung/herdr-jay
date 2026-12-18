@@ -597,7 +597,8 @@ export class OfficeNav {
       // #570: the channel's agents (their file's channels:) with no cell open anywhere, grey: a click opens one (1.156).
       // A root role (server-root) runs on root's own core, never one jay opens here: not listed
       // shortcut: a root role told by its name (server-root), as ROOT_CELL; when agent files say which account runs them, use that
-      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && roleHome.get(d?.name) === ch && !anyRole.has(d.name) && !/(^|-)root(-|$)/.test(d.name));
+      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && roleHome.get(d?.name) === ch && !anyRole.has(d.name) && !/(^|-)root(-|$)/.test(d.name)
+        && !d.on_demand);   // 1.164 (#613): a role something opens when it needs it (the Gerrit panel its gerrit): not listed while none is open
       const rootsOf = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6)) && cellHome.get(y) === ch);
       const seen = { addrs: new Set([...mine, ...rootsOf.map((y) => y.slice(6))]), roles: new Set([...mine.map((x) => roleOfA(byAddr.get(x))), ...defs.map((d) => d.name)]) };
       for (const x of [...live, ...mine]) at.set(x, [...(at.get(x) ?? []), ch]);

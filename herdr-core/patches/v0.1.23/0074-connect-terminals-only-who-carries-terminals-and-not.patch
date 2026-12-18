@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 14:18:04 +0800
-Subject: [PATCH 74/96] connect: --terminals-only <who> carries terminals and
+Subject: [PATCH 74/97] connect: --terminals-only <who> carries terminals and
  nothing else, logs typing, ends on its own
 
 For the forced command of a gate a person's phone comes through: a framed hello

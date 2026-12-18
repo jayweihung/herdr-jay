@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 18:49:19 +0800
-Subject: [PATCH 84/96] fix: file read keeps at most the cap of a line; a file
+Subject: [PATCH 84/97] fix: file read keeps at most the cap of a line; a file
  with no newline never comes into memory whole
 
 Task: 468

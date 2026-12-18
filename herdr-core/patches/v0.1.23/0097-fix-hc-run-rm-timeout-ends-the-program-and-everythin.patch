@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 06:06:53 +0800
+Subject: [PATCH 97/97] fix: hc run --rm --timeout ends the program and
+ everything it started on the machine that runs it
+
+Task: 622
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md     |  2 ++
+ crates/herdr-core/src/api/run.rs   | 11 ++++++++++-
+ crates/herdr-core/src/api/types.rs |  3 ++-
+ crates/herdr-core/src/cli/run.rs   |  1 +
+ crates/herdr-core/src/wait.rs      |  3 ++-
+ crates/herdr-core/tests/run.rs     | 29 ++++++++++++++++++++++++++++-
+ docs/commands.md                   |  2 +-
+ schema/hc.openrpc.json             |  6 +++---
+ 8 files changed, 49 insertions(+), 8 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index f7bb8fc..a00dc1e 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -202,6 +202,8 @@ asked for each kill.
+ `run` times out after 180 seconds by default (`--timeout S`): it prints
+ `[hc] still running as t3` and exits 124, but the program keeps running.
+ Use the returned address to wait/read it; don't launch a duplicate.
++With `--rm --timeout S` a program (not a template) is ended at S instead, with
++everything it started (`[hc] t3 ran past --timeout: ended`, exit 124), like `timeout(1)`.
+ `hc attach <t>` lets a person interact directly; Ctrl+\ detaches.
+ `hc put <t> <file>` sends a file beside a terminal and prints its destination.
+ A direct link with chunk support times out per piece. On a multi-hop route,
+diff --git a/crates/herdr-core/src/api/run.rs b/crates/herdr-core/src/api/run.rs
+index 12e4c18..11cde91 100644
+--- a/crates/herdr-core/src/api/run.rs
++++ b/crates/herdr-core/src/api/run.rs
+@@ -21,6 +21,8 @@ pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunR
+     let quiet_ready = template.as_ref().is_some_and(|t| t.ready_when_quiet);
+     let caller = p.caller.clone();
+     let timeout = if p.wait { Some(wait_timeout(core, p.timeout)?) } else { None }; // checked before it starts
++    // --rm and --timeout on a program: nobody comes back for it, so it ends there (an agent's template is checked in on).
++    let ends_at_timeout = p.rm && p.timeout.is_some() && template.is_none();
+     if p.wait {
+         // A pager in a real terminal waits for a person: a waited run would hang on it.
+         for pager in ["PAGER", "GIT_PAGER", "GH_PAGER"] {
+@@ -45,7 +47,7 @@ pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunR
+         Some(timeout) => {
+             // A template's task: wait for the turn it started, not the idle before it.
+             let after_turn = first_message.as_ref().and_then(|f| f.turn);
+-            let r = watch(core, caller.clone(), id, WaitSpec { output: None, timeout, after_turn }).await;
++            let mut r = watch(core, caller.clone(), id, WaitSpec { output: None, timeout, after_turn }).await;
+             let full_screen = core.lock().screens.get(&id).is_some_and(|s| s.alt_screen());
+             let read = ReadParams {
+                 terminal: crate::terminals::address(id),
+@@ -53,6 +55,13 @@ pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunR
+                 lines: if full_screen { 0 } else { FINISHED_LINES },
+             };
+             let text = tail(terminal_read(core, read).await.map(|r| r.text).unwrap_or_default(), id);
++            // Its output as it was at the timeout, read before it ends.
++            if ends_at_timeout && r.reason == "timeout" {
++                let _ = writeln!(io::stderr(), "core: {} killed at its --timeout at_ms={}", r.terminal, now_ms());
++                core.lock().killing.insert(id);
++                core.kill(&[id]).await;
++                r.ended = true;
++            }
+             has_seen(core, caller.as_deref(), id);
+             (Some(r), Some(text))
+         }
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 5b85d6c..88f2bab 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -308,7 +308,8 @@ pub struct RunParams {
+     #[schemars(skip)]
+     pub bg: bool,
+     /// Seconds before a wait checks in, leaving it running (default: config
+-    /// `wait_timeout`, else 180).
++    /// `wait_timeout`, else 180). With `rm`, a program (not a template) is
++    /// ended then instead, with everything it started.
+     #[arg(long, value_parser = cli_seconds)]
+     pub timeout: Option<f64>,
+     /// Who is calling (`HC_TERMINAL_ID` inside a terminal).
+diff --git a/crates/herdr-core/src/cli/run.rs b/crates/herdr-core/src/cli/run.rs
+index 050fa8f..cebaa1d 100644
+--- a/crates/herdr-core/src/cli/run.rs
++++ b/crates/herdr-core/src/cli/run.rs
+@@ -79,6 +79,7 @@ pub(super) fn ran(r: &Value) -> Result<Option<Out>, RpcError> {
+     let w = &r["wait"];
+     let status = w["status"].as_str().unwrap_or("no status");
+     let (note, code) = match w["reason"].as_str() {
++        Some("timeout") if w["ended"] == true => (Some(format!("{t} ran past --timeout: ended")), 124),
+         Some("timeout") => (Some(format!("still running as {t}: hc wait {t}, hc read {t}")), 124),
+         Some("exit") => match (w["exit_code"].as_i64(), w["signal"].as_i64()) {
+             (Some(0), _) => (None, 0),
+diff --git a/crates/herdr-core/src/wait.rs b/crates/herdr-core/src/wait.rs
+index 85939ee..a6fbf47 100644
+--- a/crates/herdr-core/src/wait.rs
++++ b/crates/herdr-core/src/wait.rs
+@@ -22,7 +22,8 @@ pub struct WaitSpec {
+ #[derive(Serialize, Deserialize, JsonSchema, Debug)]
+ pub struct WaitResult {
+     pub terminal: String,
+-    /// False on timeout: a check-in, the terminal is still running.
++    /// False on timeout: a check-in, the terminal is still running (true: `run`
++    /// with `rm` ended it there).
+     pub ended: bool,
+     /// status, exit (including program loss in a kept terminal), output, timeout,
+     /// or not_started (after a send: it did not start working; a plain wait
+diff --git a/crates/herdr-core/tests/run.rs b/crates/herdr-core/tests/run.rs
+index edb5e84..c91d9df 100644
+--- a/crates/herdr-core/tests/run.rs
++++ b/crates/herdr-core/tests/run.rs
+@@ -1,6 +1,7 @@
+ //! `hc run` works like a bash tool: it waits until the program is not
+ //! working (it exits, or says it is idle, done, blocked or error) and hands
+-//! back the output, the exit code as its own. A timeout leaves it running.
++//! back the output, the exit code as its own. A timeout leaves it running,
++//! unless --rm: then it ends there with everything it started.
+ 
+ #![cfg(unix)] // Windows: tests/windows.rs
+ 
+@@ -168,3 +169,29 @@ fn a_program_that_says_it_stopped_working_returns_and_a_slow_one_keeps_running()
+         "{full}"
+     );
+ }
++
++#[test]
++fn rm_with_a_timeout_ends_the_program_and_what_it_started_here_and_on_a_machine() {
++    let rohan = Session::new();
++    let mut s = Session::new();
++    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
++    s.json(&["machine", "add", "rohan"]);
++    for (on, name) in [(&[][..], "here"), (&["--on", "rohan"][..], "there")] {
++        let file = s.root.join(name).display().to_string();
++        // Like git push and its git-remote-https: a child in its group, still going.
++        let body = format!("sleep 300 & echo $! > {file}.tmp; mv {file}.tmp {file}; echo started; sleep 100");
++        let out = s.hc(&[&["run", "--rm", "--timeout", "1"], on, &["sh", "-c", &body]].concat());
++        let stdout = String::from_utf8_lossy(&out.stdout);
++        assert_eq!(out.status.code(), Some(124), "{on:?}: {stdout}");
++        assert!(stdout.contains("started") && stdout.contains("ran past --timeout: ended"), "{on:?}: {stdout}");
++        let pid: i32 = std::fs::read_to_string(&file).unwrap().trim().parse().unwrap();
++        // A zombie waiting for its reaper counts as gone.
++        let running = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
++            Ok(stat) => !stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'),
++            Err(_) => cfg!(target_os = "macos") && pid_alive(pid as i64),
++        };
++        wait_until("what it started ended", || !running());
++    }
++    assert!(s.json(&["ls", "--all"])["terminals"].as_array().unwrap().is_empty(), "--rm: no record left here");
++    s.json(&["machine", "rm", "rohan"]);
++}
+diff --git a/docs/commands.md b/docs/commands.md
+index 92e2d4d..2edce7f 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -614,7 +614,7 @@ Options:
+       --rm                 Remove it right after it exits (once a waiting parent has the exit code)
+       --keep               Recover a lost terminal in place using its OSC 7577 resume command, if available, or a shell
+       --bg                 Start it and come back at once (a server, several workers)
+-      --timeout <TIMEOUT>  Seconds before a wait checks in, leaving it running (default: config `wait_timeout`, else 180)
++      --timeout <TIMEOUT>  Seconds before a wait checks in, leaving it running (default: config `wait_timeout`, else 180). With `rm`, a program (not a template) is ended then instead, with everything it started
+   -h, --help               Print help
+ ```
+ 
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index c9637e5..35ec598 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -2132,7 +2132,7 @@
+             "type": "array"
+           },
+           "ended": {
+-            "description": "False on timeout: a check-in, the terminal is still running.",
++            "description": "False on timeout: a check-in, the terminal is still running (true: `run`\nwith `rm` ended it there).",
+             "type": "boolean"
+           },
+           "exit_code": {
+@@ -2643,11 +2643,11 @@
+           }
+         },
+         {
+-          "description": "Seconds before a wait checks in, leaving it running (default: config\n`wait_timeout`, else 180).",
++          "description": "Seconds before a wait checks in, leaving it running (default: config\n`wait_timeout`, else 180). With `rm`, a program (not a template) is\nended then instead, with everything it started.",
+           "name": "timeout",
+           "required": false,
+           "schema": {
+-            "description": "Seconds before a wait checks in, leaving it running (default: config\n`wait_timeout`, else 180).",
++            "description": "Seconds before a wait checks in, leaving it running (default: config\n`wait_timeout`, else 180). With `rm`, a program (not a template) is\nended then instead, with everything it started.",
+             "format": "double",
+             "type": [
+               "number",

@@ -493,6 +493,17 @@ export function usageLines(u, now = Date.now()) {
   });
 }
 
+// kit api 1.74 (#601): a Claude account (machines.js claudeOf) as kit usage's windows, for usageLines; its name (the
+// mail kit has for it, else 第 N 份); how many Claude cells use each account (an auto one: the office's current)
+export const accountUsage = (a) => a && { at: a.seen, windows: [["5h", 300, a.five_h], ["7d", 10080, a.seven_d]]
+  .map(([id, minutes, w]) => ({ id, minutes, pct: w?.pct ?? null, resets_at: w?.resets ?? null })) };
+export const accountName = (a) => a?.name ?? `第 ${a?.slot} 份`;
+export function accountCells(c) {
+  const n = new Map();
+  for (const x of Object.values(c?.tabs ?? {})) { const s = x.account === "auto" ? c.current : Number(x.account); if (s) n.set(s, (n.get(s) ?? 0) + 1); }
+  return n;
+}
+
 // an omp agent's plan use (kit usage's "omp", kit 0.6.7): the provider of its model ("anthropic/claude-opus-5-5")
 export function ompUsage(usage, model) {
   const p = typeof model === "string" && model.includes("/") ? model.slice(0, model.indexOf("/")) : "";

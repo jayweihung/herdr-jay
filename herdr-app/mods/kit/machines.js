@@ -85,13 +85,18 @@ export function readStatus(j) {
     relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j),
   };
 }
+const windowOf = (w) => (w && Number.isFinite(w.pct) ? { pct: Math.max(0, Math.min(100, Math.round(w.pct))), resets: ms(w.resets) ? w.resets * 1000 : null } : null);
 // kit api 1.72 (#601): its Claude accounts (slots 1-3: stored, days kept; never a token) and each Claude tab's account
 // (auto: the office's current one) and model; null: an older kit
 export function claudeOf(j) {
   const tabs = j?.claude_tabs;
   if (!Array.isArray(j?.claude_accounts) || !tabs || typeof tabs !== "object" || Array.isArray(tabs)) return null;
   const accounts = j.claude_accounts.slice(0, 3).filter((a) => a && [1, 2, 3].includes(a.slot))
-    .map((a) => ({ slot: a.slot, has: a.has === true, days: Number.isInteger(a.days) && a.days >= 0 ? a.days : null }));
+    .map((a) => ({ slot: a.slot, has: a.has === true, days: Number.isInteger(a.days) && a.days >= 0 ? a.days : null,
+      // kit api 1.74: what it calls the account (its mail; only in this machine's status), its 5 小時 / 每週 ({ pct, resets
+      // ms } or null), stopped at a limit, when it was read (ms)
+      name: typeof a.name === "string" ? a.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120) || null : null,
+      five_h: windowOf(a.five_h), seven_d: windowOf(a.seven_d), limited: a.limited === true, seen: ms(a.seen) ? a.seen * 1000 : null }));
   const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "default"].includes(x.model));
   return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model }])) };
 }

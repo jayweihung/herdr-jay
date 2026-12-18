@@ -28,9 +28,9 @@ import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
-  copyOnRight, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared } from "./common.js";
+  copyOnRight, mono, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
-  catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
+  catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText, accountUsage,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
 import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry, relaunchNow } from "./relaunch.js";
@@ -39,7 +39,7 @@ import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
 import { whoOf, answerPending, WHO } from "./agents.js";
-import { openSay, asksTick } from "./office.js";
+import { openSay, asksTick, claudeTabs } from "./office.js";
 
 // kit mod 1.115: Herdr's lists and shared keys read once per render or tick (common.js held): each call copies the whole
 // answer into the script. A write forgets what was read of that key
@@ -1037,6 +1037,14 @@ export class Header {
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.msg = null; cx.notify(); }).child("✕"));
   }
 
+  // a Claude cell kit lists (kit api 1.74, #601): the account it uses ({ acc, auto }: an auto one uses the office's
+  // current); null: not listed (its own /login) or an older kit, kit usage's numbers (this machine's login) as before
+  cellAccount(tg) {
+    const x = claudeTabs(machinesData()?.rows).get(tg.machine ? `${tg.machine}/${tg.term}` : tg.term);
+    const slot = x && (x.account === "auto" ? x.current : Number(x.account)), acc = slot ? x.accounts.find((a) => a.slot === slot) : null;
+    return acc && (acc.five_h || acc.seven_d) ? { acc, auto: x.account === "auto" } : null;
+  }
+
   // 方案用量: the plan's windows for this agent's tool (kit usage), the limit it stopped at (kit context's limit, as the
   // header keeps it), and whether 繼續 is typed for it once the limit resets
   ctxUsage(t, z) {
@@ -1044,12 +1052,18 @@ export class Header {
     if (!tool) return null;
     const c = (shared(CTX) ?? {})[this.target.key];
     // omp: what omp says for the provider of the model it uses (it may be another account than Claude Code's or Codex's)
-    const om = tool === "omp" ? ompUsage(this.usage, this.d?.model ?? c?.model) : null, use = tool === "omp" ? om?.u : this.usage?.[tool];
+    const om = tool === "omp" ? ompUsage(this.usage, this.d?.model ?? c?.model) : null, ca = tool === "claude" ? this.cellAccount(this.target) : null;
+    const use = ca ? accountUsage(ca.acc) : tool === "omp" ? om?.u : this.usage?.[tool];
     const lines = usageLines(use), lim = limitOf(c), auto = autoContinue();
     if (!lines.length && !lim) return null;
     const who = tool === "claude" ? "Claude" : tool === "codex" ? "Codex" : `omp 的 ${om?.provider ?? "帳號"}`;
-    const box = v_flex().gap(4).p(8).rounded(6).bg(t.raised).border_1().border_color(lim && !lim.back ? t.blocked : t.border)
-      .child(div().font_semibold().child(`方案用量（${who}，這個帳號所有 agent 一起算）`));
+    const box = v_flex().gap(4).p(8).rounded(6).bg(t.raised).border_1().border_color(lim && !lim.back ? t.blocked : t.border);
+    // which of kit's accounts, by its mail (copied on a right click), and that it counts every agent on it
+    if (ca) box.child(h_flex().gap(6).items_baseline().min_w(0).child(div().flex_none().font_semibold().child("方案用量"))
+      .child(div().flex_none().font_family(mono()).text_color(t.dim).child(`· 第 ${ca.acc.slot} 份`))
+      .when(Boolean(ca.acc.name), (el) => el.child(copyOnRight(div().min_w(0).truncate().child(ca.acc.name), ca.acc.name))))
+      .child(div().text_size(z - 2.5).text_color(t.dim).child(`這份帳號的所有 agent 一起算 · ${ca.auto ? "跟著辦公室在用的那份（自動）" : "這格指定用它"}`));
+    else box.child(div().font_semibold().child(`方案用量（${who}，這個帳號所有 agent 一起算）`));
     if (lim) box.child(div().text_size(z - 1).text_color(lim.back ? t.working : t.blocked)
       .child(lim.back ? `${lim.name}上限已經恢復${auto ? `，會替它打「${CONTINUE_TEXT}」` : "，要自己叫它繼續"}` : `撞到${lim.name}上限停下來了，${whenText(lim.until)} 恢復`));
     // each window: its line, and under it a bar of how much is used (like the context bar below: the accent color, from 70 % working's, from 90 % red; a window that reset: empty)

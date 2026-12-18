@@ -7276,6 +7276,51 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
   await nav.close?.(cx);
 });
 
+
+test("kit mod 1.169 (#601): Claude 帳號 in Agents (kit api 1.74): each account's 5 小時 / 每週, the one in use, a limit, its cells; the context card names the cell's account and shows its numbers", async (M) => {
+  fresh(); const now = Date.now(), s = Math.floor(now / 1000);
+  const raw = { claude_current: 1, claude_accounts: [
+    { slot: 1, has: true, days: 0, name: null, five_h: null, seven_d: { pct: 2, resets: s + 86400 * 3 }, limited: false, seen: s - 600 },
+    { slot: 2, has: true, days: 0, name: "two@\u0007example.com", five_h: null, seven_d: { pct: 100, resets: s + 3600 }, limited: true, seen: s - 600 },
+    { slot: 3, has: true, days: 0, name: "three@example.com", five_h: { pct: 76.4, resets: s + 1800 }, seven_d: { pct: 99, resets: s + 86400 }, limited: false, seen: s - 600 }],
+    claude_tabs: { t1: { account: "auto", model: "default" }, t2: { account: "3", model: "opus" }, t3: { account: "auto", model: "opus" } } };
+  const claude = M.machines.claudeOf(raw);
+  assert.deepEqual([claude.accounts[1].name, claude.accounts[2].five_h, claude.accounts[0].five_h, claude.accounts[1].limited, claude.accounts[0].seen],
+    ["two@example.com", { pct: 76, resets: (s + 1800) * 1000 }, null, true, (s - 600) * 1000], "a control character out, pct whole, seconds to ms");
+  assert.deepEqual([...M.context.accountCells(claude)], [[1, 2], [3, 1]], "auto cells count for the office's current");
+  assert.deepEqual(M.context.usageLines(M.context.accountUsage(claude.accounts[2]), now).map((x) => x.pct), [76, 99], "as kit usage's windows");
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.74", hasStatus: true, pending: [], tasks: [], claude }] };
+  fakeKit({ api: "1.74", agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [] } });
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  const out = render(v);
+  assert.match(out, /Claude 帳號/); assert.match(out, /· 在用第 1 份/); assert.match(out, /第 1 份/); assert.match(out, /在用/);
+  assert.match(out, /two@example\.com/); assert.match(out, /撞到每週上限，/); assert.match(out, /76%/); assert.match(out, /99%/); assert.match(out, /—/);
+  assert.match(out, /2 格/); assert.match(out, /0 格/); assert.match(out, /10 分鐘前讀的/);
+  H.clicks["ag-acc"]({}, cx); assert.ok(!render(v).includes("two@example.com") && localStorage.getItem("kit.agents.acc.fold") === "1", "folds, kept");
+  localStorage.removeItem("kit.agents.acc.fold");
+  const rows = H.store["kit.machines.v1"].rows;
+  H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows: [{ ...rows[0], claude: M.machines.claudeOf({ ...raw, claude_accounts: raw.claude_accounts.map(({ slot, has, days }) => ({ slot, has, days })) }) }] };
+  assert.ok(!render(view(M, { role: "agents" })).includes("Claude 帳號"), "an older kit (1.72, no usage): no section");
+  H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows };
+  // the context card of t2 (account 3) and t1 (auto: the office's current, 1)
+  fakeKit({ api: "1.74" });
+  const plain = H.answer;
+  H.answer = (argv, on) => {
+    const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] !== "context") return plain(argv, on);
+    const d = { tool: "claude", used: 1000, window: 400000, pct: 1, source: "statusline", model: "m" };
+    return { code: 0, stdout: JSON.stringify(a.includes("--detail") ? { ...d, categories: [], groups: [], commands: [] } : d), stderr: "" };
+  };
+  const card = (term) => view(M, { role: "context", target: { key: `|/x|${term}`, pane: "p1", term, machine: null, cwd: "/x", tool: "claude", title: "Claude Code" } });
+  const c2 = card("t2"); await settle(); await tick();
+  const o2 = render(c2);
+  assert.match(o2, /· 第 3 份/); assert.match(o2, /three@example\.com/); assert.match(o2, /這格指定用它/); assert.match(o2, /5 小時：用了 76%/); assert.match(o2, /每週：用了 99%/);
+  const c1 = card("t1"); await settle(); await tick();
+  const o1 = render(c1);
+  assert.match(o1, /· 第 1 份/); assert.match(o1, /跟著辦公室在用的那份（自動）/); assert.match(o1, /每週：用了 2%/); assert.ok(!o1.includes("5 小時："), "a window not read: no line");
+  const c9 = card("t9"); await settle(); await tick();
+  assert.ok(!render(c9).includes("· 第 "), "a cell kit doesn't list: as before");
+});
 test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channels as listed, members by each one's order); a drop runs kit channel order; an older kit: by name, nothing dragged", async (M) => {
   fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
   H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "a1", live: true }, { tab: "t2", agent: "a2", live: true }, { tab: "t3", agent: "a3", live: true }]));

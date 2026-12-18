@@ -7,7 +7,7 @@
 // and the theme's surfaces.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { stop, mono, spin, sizes, chip, skeleton, btn, markEl } from "./common.js";
+import { stop, mono, spin, sizes, chip, skeleton, btn, markEl, copyOnRight } from "./common.js";
 import { agoText } from "./machines.js";
 
 // ---------- colors ----------
@@ -136,8 +136,8 @@ export function questionHead(t, S, { text, meta = null, metaEl = null, big = fal
     .when(blocking, (el) => el.child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.ansi1).child(statusMark(t, "stuck")).child("擋住上線：先做這件")))
     .child(h_flex().gap(8).items_start()
       .when(!big, (el) => el.child(div().pt(7).flex_none().child(statusMark(t, "you"))))
-      .child(div().flex_1().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(text)));
-  const m = metaEl ? metaEl() : meta ? div().truncate().text_size(S.small).text_color(t.dim).child(meta) : null;
+      .child(copyOnRight(div().flex_1().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(text), text)));   // 1.172: right-click copies it (jay 12/18)
+  const m = metaEl ? metaEl() : meta ? copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta) : null;
   return m ? head.child(div().pl(big ? 0 : 16).min_w(0).child(m)) : head;
 }
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·

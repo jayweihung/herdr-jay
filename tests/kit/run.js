@@ -641,7 +641,7 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
 test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usage limit (error) is restarted once its screen says so; another error is not", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);
-  H.agents = [{ address: "t3", app: "claude-code", status: "error", tab_name: "api", focused: false }];
+  H.agents = [{ address: "t3", app: "claude-code", status: "blocked", tab_name: "api", focused: false }];
   H.terminals = [{ address: "t3", cwd: "/p" }];
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
   t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];

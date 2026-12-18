@@ -390,9 +390,9 @@ export function relaunchTick(now = Date.now()) {
         });
         continue;
       }
-      // (1.173, #601) stopped at its usage limit (error): its screen says so -> restarted as if it waited (kit switched its account)
+      // (1.173, #601) stopped at its usage limit (core's error; Herdr shows it blocked): its screen says so -> restarted as if it waited (kit switched its account)
       // (past the 30 minutes: relaunchStep below says timeout, as for any other)
-      if (e.state === "queued" && status === "error" && !typing && !busy && now - (e.at ?? 0) <= RELAUNCH_QUEUED) {
+      if (e.state === "queued" && status === "blocked" && !typing && !busy && now - (e.at ?? 0) <= RELAUNCH_QUEUED) {
         const lock = now + 30000;
         put(addr, { ...e, lock });
         screen(addr).then((text) => {

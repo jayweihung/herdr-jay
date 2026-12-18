@@ -3406,6 +3406,23 @@ test("kit mod 1.166 (#615): 找到的工具 in Agents: kit recommend list, new o
   const v2 = view(M, { role: "agents" }); await settle(); await tick();
   render(v2); assert.ok(!H.clicks["ag-found"], "a kit without kit recommend: no section");
 });
+test("kit mod 1.167 (#615): an agent's detail lists what was found for it (推薦給它的工具), others' not; taken ones say 加上… applies them", async (M) => {
+  fresh();
+  const R = [{ id: 2, status: "new", role: "reviewer", url: "https://github.com/koalaman/shellcheck", saves: "送審前先掃引號漏掉", license: "", updated: "", task: "", by: "", time: 200 },
+    { id: 1, status: "take", role: "reviewer", url: "https://github.com/mozilla/sccache", saves: "重編 Rust 拿快取", license: "", updated: "", task: "615", by: "", time: 100 },
+    { id: 3, status: "new", role: "boss", url: "https://github.com/a/zed", saves: "別人的", license: "", updated: "", task: "", by: "", time: 300 }];
+  const ag = (name) => ({ name, description: "", rules: [], skills: [], mcp: [], source: "team", path: `/s/agents/${name}.md` });
+  fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [ag("reviewer"), ag("mac-main")] }, recommend: () => ({ recommend: R }) });
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  render(v); H.clicks["ag-reviewer"]({}, cx);
+  const out = render(v);
+  assert.match(out, /推薦給它的工具/); assert.match(out, /送審前先掃引號漏掉/); assert.match(out, /收進來了 · #615/);
+  assert.ok(!out.includes("別人的") && !out.includes("幫 reviewer"), "only its own, no 幫 <role>");
+  assert.match(out, /收好後出現在下面的「加上…」/);
+  assert.ok(H.clicks["ag-found-take-2"] && !H.clicks["ag-found"], "收進來 there; no fold");
+  H.clicks["back"]({}, cx); render(v); H.clicks["ag-mac-main"]({}, cx);
+  assert.ok(!render(v).includes("推薦給它的工具"), "nothing for it: no section");
+});
 test("agents: grouped by their main channel (#570), 其他 last; a group folds and stays folded; one group: no headers", async (M) => {
   fresh();
   const ag = (name, channels) => ({ name, description: "", rules: [], skills: [], mcp: [], source: "team", path: `/s/agents/${name}.md`, ...(channels ? { channels } : {}) });

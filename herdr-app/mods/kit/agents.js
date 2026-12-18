@@ -552,16 +552,17 @@ export class Agents {
     });
   }
   // ▾ 找到的工具 N · M 新: a row each (a 32 box with its first letter, not a role's 44 face), 收進來 / 不要 on a new one
-  foundBox(t, z, body) {
-    const list = this.found?.list ?? [], fresh = list.filter((x) => x.status === "new").length;
+  // role: only what was found for that role, in its detail (#615 行動 2); applying it is 加上… there once collected
+  foundBox(t, z, body, role = null) {
+    const list = (this.found?.list ?? []).filter((x) => !role || x.role === role), fresh = list.filter((x) => x.status === "new").length;
     if (!list.length) return;
     const shown = [...list.filter((x) => x.status === "new"), ...list.filter((x) => x.status === "take").slice(0, 5)];
     this.foundFold ??= localGet("kit.agents.found.fold") === "1";
-    const folded = this.foundFold;
-    body.child(h_flex().id("ag-found").gap(6).items_center().px(8).pt(4).pb(2).cursor_pointer()
+    const folded = !role && this.foundFold;
+    body.child(h_flex().id("ag-found").gap(6).items_center().px(8).pt(4).pb(2).when(!role, (el) => el.cursor_pointer()
       .on_mouse_down("left", stop).on_click((_e, cx) => { this.foundFold = !folded; localSet("kit.agents.found.fold", this.foundFold ? "1" : ""); cx.notify(); })
-      .child(div().text_size(z - 2).text_color(t.muted).child(folded ? "▸" : "▾"))
-      .child(div().text_size(z - 1.5).font_semibold().text_color(t.muted).child("找到的工具"))
+      .child(div().text_size(z - 2).text_color(t.muted).child(folded ? "▸" : "▾")))
+      .child(div().text_size(z - 1.5).font_semibold().text_color(t.muted).child(role ? "推薦給它的工具" : "找到的工具"))
       .child(div().text_size(z - 2).text_color(t.dim).child(String(shown.length)))
       .when(fresh > 0, (el) => el.child(div().text_size(z - 2).text_color(t.accent).child(`· ${fresh} 新`))));
     if (folded) return;
@@ -574,7 +575,7 @@ export class Agents {
           .child(h_flex().gap(6).items_center().min_w(0)
             .when(x.status === "new", (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.accent)))
             .child(copyOnRight(div().min_w(0).truncate().font_semibold().child(x.name), x.url)))
-          .child(div().text_size(z - 1.5).text_color(t.muted).child(x.role ? `幫 ${x.role}：${x.saves}` : x.saves))
+          .child(div().text_size(z - 1.5).text_color(t.muted).child(x.role && !role ? `幫 ${x.role}：${x.saves}` : x.saves))
           .child(copyOnRight(div().min_w(0).truncate().text_size(z - 2).text_color(t.dim).child(meta || x.url), x.url)))
         .child(x.status === "new"
           ? h_flex().flex_none().gap(4).items_center().pt(2)
@@ -582,6 +583,8 @@ export class Agents {
             .child(btn(t, z, `ag-found-drop-${x.id}`, "不要", { kind: "text", off: busy, on: (cx) => this.foundSet(x, "drop", cx) }))
           : div().flex_none().pt(2).text_size(z - 1.5).text_color(t.done).child(x.task ? `收進來了 · #${x.task}` : "收進來了")));
     }
+    if (role && list.some((x) => x.status === "take")) body.child(div().px(8).text_size(z - 2).text_color(t.dim)
+      .child("收好後出現在下面的「加上…」，按「加上」就套給這個角色"));
   }
 
   message(t, z, msg) { return messageBox(t, z, "agents", msg, () => setShared(AGENTS_MSG, null)); }
@@ -794,6 +797,7 @@ export class Agents {
       .child(div().font_semibold().text_size(z - 1).child("可以用的工具"))
       .child(div().text_color(t.muted).child(only.length ? textBlock(`kit-agents-only-${a.name}`, `只能用：${only.join("、")}`) : "不限（照工具本身的設定）"))
       .when(deny.length > 0, (el) => el.child(div().text_color(t.muted).child(textBlock(`kit-agents-deny-${a.name}`, `不准用：${deny.join("、")}`)))));
+    this.foundBox(t, z, body, a.name);
     // what it uses, per kind
     for (const [kind, key, title] of KINDS) {
       const used = a[key] ?? [], more = (avail[kind] ?? []).filter((x) => !used.includes(x)).sort();

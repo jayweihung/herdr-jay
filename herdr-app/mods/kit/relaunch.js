@@ -290,7 +290,7 @@ const STEPS = {
     if (g && helpersWork(g) && !e.now) return { ...e, helpers: true, lock: 0 };   // a helper of it still works: later (the header says so), unless asked for now
     if (e.helpers) e = { ...e, helpers: false };
     const f = await relaunchFacts(addr, e.tool, g);
-    if (f.p?.busy) return { ...e, lock: 0 };
+    if (f.p?.busy && !e.limited) return { ...e, lock: 0 };
     if (f.why) return skip(e, f.why);
     setShared(reloadKey(addr), null);   // what waited to be typed in: the resumed conversation reads it all anyway
     const first = e.tool === "codex" ? "/status" : QUIT_TEXT[e.tool];
@@ -398,8 +398,8 @@ export function relaunchTick(now = Date.now()) {
         screen(addr).then((text) => {
           if (all()[addr]?.lock !== lock) return;
           const lim = screenLimited(text), step = relaunchStep(e, { status: lim ? "idle" : status, busy, typing }, now);
-          // (1.175) its sub-agents run on the same used-up account: they never finish, not waited for (as kit tab relaunch --now)
-          if (step) act(addr, { ...e, lock: 0, ...(lim ? { now: true } : {}) }, step); else put(addr, { ...e, lock: now + 5000 });
+          // (1.175) its sub-agents run on the same used-up account: they never finish, nor does the turn Claude says is busy
+          if (step) act(addr, { ...e, lock: 0, ...(lim ? { now: true, limited: true } : {}) }, step); else put(addr, { ...e, lock: now + 5000 });
         });
         continue;
       }

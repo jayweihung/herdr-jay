@@ -640,7 +640,7 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
 });
 test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usage limit (error) is restarted once its screen says so; another error is not", async (M) => {
   fresh();
-  const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);
+  const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"busy"}\ntranscript\n`);
   H.agents = [{ address: "t3", app: "claude-code", status: "blocked", tab_name: "api", focused: false }];
   H.terminals = [{ address: "t3", cwd: "/p" }];
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
@@ -649,7 +649,7 @@ test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usag
   assert.deepEqual([t.sent, H.store[RL].t3.state], [[], "queued"], "another error: left");
   t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n\n❯ "; t.records = { h1: { state: "working" } };
   skew += 6000; await relaunchStep(M); t.records = {};
-  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to, its sub-agent (stopped too) not waited for");
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to, its sub-agent and its turn (Claude still says busy; stopped too) not waited for");
   // another error past the 30 minutes: given up and said, as any queued one (not read every 5 s for ever)
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
   t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];

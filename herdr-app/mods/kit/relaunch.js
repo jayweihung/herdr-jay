@@ -294,8 +294,18 @@ const STEPS = {
     if (f.why) return skip(e, f.why);
     setShared(reloadKey(addr), null);   // what waited to be typed in: the resumed conversation reads it all anyway
     const first = e.tool === "codex" ? "/status" : QUIT_TEXT[e.tool];
-    // (1.175) at its limit with that menu up already (an /exit before): not typed again, the enter step answers it
-    const up = e.limited && e.tool === "claude" && backgroundMenu(await screen(addr));
+    let up = false;
+    if (e.limited && e.tool === "claude") {
+      const s = await screen(addr);
+      // (1.176) Claude's limit menu "1. Stop and wait for limit to reset / 2. Switch to extra usage": Enter only with the cursor
+      // on 1 (2 spends money); the next tick finds its empty prompt
+      if (/❯ *1\. *Stop and wait for limit to reset/.test(s.split("\n").slice(-12).join("\n"))) { await keys(addr, "enter"); return { ...e, lock: 0 }; }
+      // (1.175) its /exit menu up already (an /exit before): not typed again, the enter step answers it
+      up = backgroundMenu(s);
+      // (1.176) the status says nothing at its limit: anything else than its empty prompt (a menu on another choice, words in
+      // its box) is not typed into (an Enter after /exit would pick that choice); held, given up after the 30 minutes
+      if (!up && !screenWaits(s)) return { ...e, lock: 0 };
+    }
     if (!up && !(await send(addr, first))) return skip(e, `${first} 沒送出去`);
     if (e.silent) tellBoss({ who: who(e, addr), why: "Claude 沒回報狀態，自動重開接回", line: `${who(e, addr)}：Claude 沒回報狀態 10 分鐘以上，自動重開接回同一個對話`, info: true });
     return { ...e, state: e.tool === "codex" ? "status" : "quitting", id: f.p.id, tab: await kitTab(addr), sent: Date.now(), build: BUILD, lock: 0 };

@@ -655,6 +655,19 @@ test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usag
   t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n" + "\n".repeat(3) + "Background work is running\n The following will stop when you exit:\n\n  shell · a\n  shell · b\n\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay\n\n  enter to confirm · esc to cancel\n"; t.sent = [];
   skew += 6000; await relaunchStep(M);
   assert.deepEqual([t.sent, H.store[RL].t3.state, H.store[RL].t3.limited], [[], "quitting", true], "the menu up: nothing typed, quitting");
+  // (1.176) its limit menu: Enter on 1. Stop and wait (never on 2, extra usage costs money), then /exit at its empty prompt
+  const ASK = "  Usage limit reached · limit resets 10am (Asia/Taipei)\n\n  ❯ 1. Stop and wait for limit to reset\n    2. Switch to extra usage\n";
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
+  t.screen = ASK.replace("❯ 1.", "  1.").replace("    2. Switch", "  ❯ 2. Switch"); t.sent = [];
+  skew += 6000; await relaunchStep(M); skew += 6000; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[], "queued"], "the cursor on 2: nothing typed, no Enter, held");
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
+  t.screen = ASK; t.sent = [];
+  skew += 6000; await relaunchStep(M);
+  assert.deepEqual(t.sent, [["keys", "enter"]], "the cursor on 1: Enter, nothing typed yet");
+  t.screen = "  Usage limit reached · limit resets 10am (Asia/Taipei)\n\n❯ "; t.sent = [];
+  skew += 6000; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "then its empty prompt: /exit");
   // another error past the 30 minutes: given up and said, as any queued one (not read every 5 s for ever)
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
   t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];

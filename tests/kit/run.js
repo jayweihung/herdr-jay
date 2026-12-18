@@ -7020,7 +7020,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   assert.match(ro, /這格在 root 自己的 core 上跑/); assert.match(ro, /#1 還沒做完的行動：1 驗派工；2 t2 的/); assert.doesNotMatch(ro, /現在不在/);
   await wr.close?.(cx); H.store["kit.office.view"] = null;
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
-  assert.match(out.split("沒在頻道的格\n")[0], /#\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385: under a channel a cell is its role, not its tab's name (herdr app)");
+  assert.match(out.split("沒在頻道的格\n")[0], /⌄\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385 (1.163: a channel with cells has its ⌄, not #): under a channel a cell is its role, not its tab's name (herdr app)");
   assert.match(out.split("沒在頻道的格\n")[0], /\nsrv\/t6\nreviewer\n/, "#385: a cell kit opened under a name (kit open --tab reviewer-qt-app): its kit tab by its name, its role");
   // kit mod 1.134: a cell's face is its role's logo (the Agents panel's), not its program's icon; a role with no agent here: the program's
   H.store["kit.agents.data.v1"] = { agents: [{ name: "boss", bot: { animal: "fox", color: "amber" } }] };

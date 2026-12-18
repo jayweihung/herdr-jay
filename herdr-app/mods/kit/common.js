@@ -822,6 +822,11 @@ export function readApi(r, machine = null) {
   const m = r.code === 0 ? String(r.out ?? "").trim().match(/^(\d+)(?:\.(\d+))?$/) : null;
   const major = m ? Number(m[1]) : null, minor = m ? Number(m[2] ?? 0) : null, api = m ? `${major}.${minor}` : null;
   if (major === KIT_API.major && minor >= KIT_API.minor) return { ok: true, kind: "ok", api, title: "", text: "" };
+  // (1.170) a kit that ran and failed (a dropped connection, kit being replaced by self-update) is not an old kit: an old
+  // one says it has no api command, or prints nothing on stderr
+  const err = clean(String(r.err ?? "")).trim();
+  if (!m && r.code !== 0 && err && !/沒有這個指令|unknown (sub)?command|not a kit command/i.test(err)) return { ok: false, kind: "error", api: null, title: "kit 不能用",
+    text: `${there}回了錯誤（結束碼 ${r.code}）：${err.slice(0, 200)}\n多半是那台剛好在更新 kit、或連線斷了一下：半分鐘後會自己再問。一直這樣就${machine ? `在 ${machine} 的終端機` : "在終端機"}打  kit api  看看。` };
   if (major != null && major > KIT_API.major) return { ok: false, kind: "newer", api, title: "Herdr 的 kit mod 太舊",
     text: `${there}比這個 Herdr kit mod 新（kit api 是 ${api}，這個 mod 只認得 ${KIT_API.major}.x）。\n請更新 herdr-jay 的 kit mod：照 herdr-jay 的 docs/kit.md 重新複製（或連結）herdr-app/mods/kit，再重開 Herdr。` };
   return { ok: false, kind: "old", api, title: "kit 太舊",

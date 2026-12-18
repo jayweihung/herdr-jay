@@ -1210,6 +1210,10 @@ test("kit api: 1.x is ok (a plain 1 is 1.0); 2.x: update herdr-jay's kit mod; fa
   const away = C.readApi({ code: -1, out: "", err: "連不到 box，或那台沒裝 kit", missing: true }, "box");
   assert.match(away.title, /box/); assert.match(away.text, /在 box/);
   assert.match(C.readApi({ code: 1, out: "" }, "box").text, /在 box 的終端機/);
+  for (const err of ["ssh: connect to host box: Connection reset", "sh: kit: Text file busy"]) {
+    const a = C.readApi({ code: 255, out: "", err }, "box");
+    assert.equal(a.kind, "error", err); assert.equal(a.title, "kit 不能用"); assert.match(a.text, /結束碼 255/); assert.doesNotMatch(a.text, /self-update/);
+  }
 });
 test("running kit: kit from PATH here (kit.cmd on Windows), else kit's install folder; another machine: sh (PATH, ~/.local/bin), then kit.cmd", async ({ common: C }) => {
   fresh(); fakeKit();

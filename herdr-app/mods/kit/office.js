@@ -279,9 +279,17 @@ export function officeData(now = Date.now()) {
     phase: (rows ?? []).some((r) => r.state === "ok") ? "ok" : d?.done ? "error" : "loading", why: (rows ?? []).find((r) => r.why)?.why ?? null,
     get who() { return (this.whoRead ??= [shared(WHO)])[0]; },   // kit mod 1.113: who asked (agents.js whoOf), read once when needed
     // kit api 1.49: agents kit restarts by itself once they stop (relaunch=auto), each machine's, addressed from here
+    claude: claudeTabs(rows),
     relaunch: (rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.relaunch ?? []).map((x) => ({ ...x, addr: r.here || !r.machine || x.address.includes("/") ? x.address : `${r.machine}/${x.address}` }))),
     // machines not read this time (kit too slow there): what was read before is shown, and said so
     stale: (rows ?? []).filter((r) => r.state === "ok" && r.stale).map((r) => ({ where: r.here ? "這台" : r.machine ?? r.label ?? "?", since: r.stale.since })), manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
+}
+// kit api 1.72 (#601): each Claude cell's account and model, addressed from here, with its machine's accounts
+export function claudeTabs(rows) {
+  const m = new Map();
+  for (const r of rows ?? []) if (r.state === "ok" && r.claude) for (const [id, x] of Object.entries(r.claude.tabs))
+    m.set(r.here || !r.machine ? id : `${r.machine}/${id}`, { ...x, id, machine: r.here ? null : r.machine ?? null, accounts: r.claude.accounts, current: r.claude.current });
+  return m;
 }
 // the channels (kit channel, kit api 1.38: members; 1.44: lead and talk) from the machine whose kit has them: chans,
 // host (that machine, null: this one), talk (its kit has kit channel say / show)
@@ -507,6 +515,39 @@ function orderDrop(d, group, before, host, cx) {
 export class OfficeNav {
   init(_p, cx) { this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx)); }
   roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
+  // #601: a Claude cell's account (自動: the office's current one; a slot not stored can't be picked) and model, each a
+  // row of segments; a click runs kit tab claude on its machine (kit restarts it once idle, the same conversation)
+  claudeMenu(t, S, addr, c) {
+    const busy = this.claudeBusy, said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
+    const seg = (key, items) => h_flex().flex_none().gap(2).p(2).rounded(6).bg(t.chrome).children(items.map(([v, label, on, off, tip]) =>
+      div().id(`kit-office-claude-${key}-${v}`).h(22).px(8).flex().items_center().rounded(4).text_size(S.meta)
+        .when(on, (el) => el.bg(t.raised).border_1().border_color(t.border).text_color(t.foreground))
+        .when(!on, (el) => el.text_color(off ? t.dim : t.muted))
+        .when(busy?.addr === addr && busy.key === key && busy.v === v, (el) => el.opacity(0.5))
+        .when(Boolean(tip), (el) => el.tooltip(tip))
+        .when(!on && !off && !busy, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+          .on_click((_e, cx) => this.claudeSet(addr, c, key, v, label, cx)))
+        .child(label)));
+    const acc = [["auto", c.current ? `自動 · ${c.current}` : "自動", c.account === "auto", false, "跟著全辦公室在用的那份"],
+      ...c.accounts.map((x) => [String(x.slot), x.has && x.days > 80 ? `${x.slot} 舊` : String(x.slot), c.account === String(x.slot), !x.has,
+        x.has ? `第 ${x.slot} 份，存了 ${x.days ?? "?"} 天` : `第 ${x.slot} 份沒登入`])];
+    const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
+    const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
+    return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
+      .child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod)))
+      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "換了之後這格閒著時重開，接回同一個對話"));
+  }
+  claudeSet(addr, c, key, v, label, cx) {
+    this.claudeBusy = { addr, key, v }; this.claudeSaid = null; cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await kit(["tab", "claude", c.id, `--${key}`, v], 30000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+      this.claudeBusy = null;
+      this.claudeSaid = r.code === 0 ? { addr, text: `換成 ${label}：這格閒著時重開，接回同一個對話` }
+        : { addr, bad: true, text: `沒換成：${clean(r.err || r.out) || "kit 沒說原因"}` };
+      if (r.code === 0) refreshPending(cx, c.machine ? "all" : "here");
+      cx.notify();
+    });
+  }
   render() {
     const t = theme(), S = sizes(), D = officeData(), page = shownPage();
     const glyph = (g) => div().size(S.icon).flex_none().flex().items_center().justify_center().text_size(S.body).text_color(t.muted).child(g);
@@ -516,7 +557,7 @@ export class OfficeNav {
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); flip(); cx.notify(); }).child(shut ? "›" : "⌄");
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_mouse_down("left", stop).on_click((_e, cx) => go(cx))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; go(cx); })
       .child(face)
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
@@ -546,7 +587,11 @@ export class OfficeNav {
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
-      return row(id, label, face, on, () => (a.as ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)));
+      // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
+      const cl = D.claude.get(a.address);
+      const el = row(id, label, face, on, () => (a.as ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)))
+        .when(Boolean(cl), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
+      return !cl ? el : this.claudeOpen === a.address ? v_flex().w_full().flex_none().child(el).child(this.claudeMenu(t, S, a.address, cl)) : el;
     };
     const under = (el) => div().w_full().flex_none().pl(16).child(el);
     const template = (ch, def) => {

@@ -82,8 +82,18 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
-    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered),
+    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j),
   };
+}
+// kit api 1.72 (#601): its Claude accounts (slots 1-3: stored, days kept; never a token) and each Claude tab's account
+// (auto: the office's current one) and model; null: an older kit
+export function claudeOf(j) {
+  const tabs = j?.claude_tabs;
+  if (!Array.isArray(j?.claude_accounts) || !tabs || typeof tabs !== "object" || Array.isArray(tabs)) return null;
+  const accounts = j.claude_accounts.slice(0, 3).filter((a) => a && [1, 2, 3].includes(a.slot))
+    .map((a) => ({ slot: a.slot, has: a.has === true, days: Number.isInteger(a.days) && a.days >= 0 ? a.days : null }));
+  const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "default"].includes(x.model));
+  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model }])) };
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
 // from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)
@@ -719,7 +729,7 @@ export function pendingDue() {
   if (now - all >= PEND_EVERY - SLACK) return "all";
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
-const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [] };
+const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null };   // claude: #601, a cell's account and model as soon as changed
 const pendPart = (s) => Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none]));
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped
 export function refreshPending(cx, which = "all") {

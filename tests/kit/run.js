@@ -5521,7 +5521,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [] });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [], claude: null });
   // kit api 1.6's pending: each field checked; root's report too
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
@@ -7173,6 +7173,34 @@ test("kit mod 1.163 (#588): a parent channel's › / ⌄ only folds its cells an
   assert.ok(!H.store["kit.office.view"]?.channel, "and does not open its page");
   H.clicks["kit-office-nav-chev-nook"]({}, cx); assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "again: open");
   await nav.close?.(cx); localStorage.removeItem("kit.office.fold.nook");
+});
+
+test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens its account and model under it; a click runs kit tab claude; a cell kit doesn't list: nothing", async (M) => {
+  fresh(); fakeKit({ api: "1.72" }); const now = Date.now();
+  H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "a1", live: true }, { tab: "t2", agent: "a2", live: true }]));
+  H.agents = ["t1", "t2"].map((address) => ({ address, title: "x", status: "done" }));
+  const claude = M.machines.claudeOf({ claude_accounts: [{ slot: 1, has: true, days: 3 }, { slot: 2, has: true, days: 90 }, { slot: 3, has: false, days: null }], claude_current: 1,
+    claude_tabs: { t1: { account: "auto", model: "default" }, "bad id!": { account: "1", model: "opus" }, t8: { account: "7", model: "opus" } } });
+  assert.deepEqual(Object.keys(claude.tabs), ["t1"], "a bad tab id or account left out");
+  assert.equal(M.machines.claudeOf({ kit: "0.32", api: "1.71" }), null, "an older kit: none");
+  const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.72", hasStatus: true, pending: [],
+    office: { boss: "boss", tab: "t9" }, tasks: [], channels: M.machines.channelsOf([ch("zeta", ["t1", "t2"])]), claude }] };
+  const nav = view(M, { role: "office-nav" }); await settle();
+  H.rights = {}; render(nav);
+  assert.ok(H.rights["kit-office-nav-in-zeta-t1"] && !H.rights["kit-office-nav-in-zeta-t2"], "t1 (a Claude kit lists) takes a right click, t2 not");
+  assert.ok(!H.ids.includes("kit-office-claude-t1"), "shut until right-clicked");
+  H.rights["kit-office-nav-in-zeta-t1"]({}, cx);
+  const text = render(nav);
+  assert.ok(text.includes("自動 · 1") && text.includes("2 舊") && text.includes("Sonnet") && text.includes("預設"), "自動 says the office's current one, a slot kept over 80 days 舊");
+  assert.ok(H.clicks["kit-office-claude-account-1"] && H.clicks["kit-office-claude-model-opus"], "the others take a click");
+  assert.ok(!H.clicks["kit-office-claude-account-3"] && !H.clicks["kit-office-claude-account-auto"] && !H.clicks["kit-office-claude-model-default"], "a slot not stored, and the ones in use: no click");
+  H.calls = []; H.clicks["kit-office-claude-model-sonnet"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((a) => a[1] === "claude"), [["tab", "claude", "t1", "--model", "sonnet"]]);
+  assert.ok(render(nav).includes("換成 Sonnet"), "said what it changed to");
+  H.rights["kit-office-nav-in-zeta-t1"]({}, cx); render(nav);
+  assert.ok(!H.ids.includes("kit-office-claude-t1"), "a right click again folds it");
+  await nav.close?.(cx);
 });
 
 test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channels as listed, members by each one's order); a drop runs kit channel order; an older kit: by name, nothing dragged", async (M) => {

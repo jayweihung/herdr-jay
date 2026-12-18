@@ -3,7 +3,7 @@
 // editors). See main.js for the parts.
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, TextView, EditorState } from "gpui-base";
-import { exec, home, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents, terminals, hc } from "herdr";
+import { exec, home, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents, terminals, hc, watchFolder } from "herdr";
 import { readFile } from "fs/promises";
 import { toolOf, sendArgs, compactStep, changeOfArgs, syncKinds, reloadTargets, reloadLine, reloadKey, RELOAD_TEXT, ruleText, pluginHooks, removedBy, reloadPlan, KIND_NAME } from "./context.js";
 import { offerRelaunch, agentName } from "./relaunch.js";
@@ -246,6 +246,25 @@ export const slash = (p) => String(p ?? "").replace(/\\/g, "/");
 // kit mod 1.132: once for good (Herdr's home doesn't change while it runs)
 let HOME = null;
 export const homeDir = () => (HOME ??= home());
+// (1.174, #633 action 8) this computer's cards (kit keeps one file a card, <id>.tsv, under notes/tasks): a change there calls
+// on(ids, cx) at once (ids: the card numbers changed; null: the whole folder), so a card shown is read again then, not on the next
+// 5 s tick. -> { live(): still watching, stop() }. Not watching (no such folder, the watch refused): live() false, the caller's timer reads
+export function watchCards(cx, on) {
+  const dir = `${slash(homeDir())}/.config/agentkit/notes/tasks`;
+  let w = null, live = true;
+  cx.spawn(async (cx) => {
+    while (live) {
+      try { w = watchFolder(dir); } catch { live = false; break; }
+      let got;
+      try { got = await w; } catch { live = false; break; }
+      if (!live) break;
+      if (!got?.length) continue;
+      const paths = got.map(slash), all = paths.some((x) => x === dir || x === `${dir}/`);
+      on(all ? null : paths.map((x) => /\/(\d+)\.tsv$/.exec(x)?.[1]).filter(Boolean).map(Number), cx);
+    }
+  });
+  return { live: () => live, stop: () => { live = false; w?.cancel(); } };
+}
 export const shortDir = (d) => { const h = slash(homeDir()), p = slash(d); return p && h && (p + "/").startsWith(h + "/") ? "~" + p.slice(h.length) : p; };
 // kit's own messages, without the "kit: " / "kit：" in front of each line
 export const clean = (s) => String(s).split("\n").map((l) => l.replace(/^kit[:：]\s?/, "")).join("\n").trim();

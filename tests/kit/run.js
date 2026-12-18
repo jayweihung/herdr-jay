@@ -108,6 +108,8 @@ globalThis.__stubs = {
   // (another machine's files are "<machine>:<path>" in H.files; with H.files, a file not in it is absent: null).
   // With H.files, as Herdr: a write whose expected isn't what is there is refused, and the text is stored as UTF-8
   // (a lone surrogate comes back as U+FFFD); H.writeFail(path, text): refuse this one
+  // H.watchFolder(path): a test's watch (a promise of the paths changed); none: refused, as a folder Herdr can't watch
+  watchFolder: (p) => { if (!H.watchFolder) throw new Error("no watch in this test"); return H.watchFolder(p); },
   readTextFile: async (p, o) => { H.reads.push([p, o?.on ?? null]); const k = o?.on ? `${o.on}:${p}` : p; return H.files ? (k in H.files ? H.files[k] : null) : ""; },
   writeTextFile: async (p, text, expected) => {
     H.writes.push([p, text, expected]);
@@ -4819,6 +4821,29 @@ test("卡片視窗 (kit mod 1.105, #253): the card's own window (from a pane hea
   assert.match(render(w), /第二版/, "read again");
   fail = true; await tick();
   assert.match(render(w), /第二版/, "a failed read again keeps it");
+});
+
+test("卡片視窗 (kit mod 1.174, #633): a card of this computer is read again when its file changes; watched, the 5 s tick reads only every 60 s; another card's change: not read", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const base = H.answer, fire = [], dirs = [], flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+  let title = "第一版", shows = 0;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] === "task" && a[1] === "show") { shows++; return { code: 0, stdout: JSON.stringify({ id: 3, title, state: "doing", thread: [], acts: [] }), stderr: "" }; }
+    return base(argv, on); };
+  H.watchFolder = (p) => { dirs.push(p); return new Promise((r) => fire.push(r)); };
+  try {
+    const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await flush();
+    assert.deepEqual([shows, dirs], [1, ["/Users/amy/.config/agentkit/notes/tasks"]], "read once; its folder watched");
+    title = "第二版"; timers.filter((f) => f.ms === 5000).at(-1)(cx); await flush();
+    assert.equal(shows, 1, "watched: the 5 s tick does not read");
+    fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/4.tsv"]); await flush();
+    assert.equal(shows, 1, "another card changed: not read");
+    fire.shift()(["/Users/amy/.config/agentkit/notes/tasks/3.tsv"]); await flush();
+    assert.equal(shows, 2, "its file changed: read at once");
+    assert.match(render(w), /第二版/);
+    skew += 60000; timers.filter((f) => f.ms === 5000).at(-1)(cx); await flush();
+    assert.equal(shows, 3, "60 s on: the tick reads (a change the watch missed)");
+  } finally { H.watchFolder = undefined; while (fire.length) fire.shift()([]); await settle(); }
 });
 
 // ---------- kit mod 1.124 (#390): what needs the fingerprint on top of 任務 (any channel) and of 等你 ----------

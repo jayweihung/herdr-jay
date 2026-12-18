@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -297,7 +297,10 @@ export class Agents {
     tick(cx);
     cx.timer.every(2000, tick);
     // the open task card read again every 5 s (others answer on it while it shows); not while a read is under way
-    cx.timer.every(5000, (cx) => { if (this.taskOpen && this.taskOpenTask?.key === this.taskOpen && !this.taskReading) this.loadTask(this.taskOpenTask, cx); });
+    // 1.174 (#633): a card of this computer is read when its file changes; the 5 s tick only every 60 s then (a change missed)
+    const open = () => (this.taskOpen && this.taskOpenTask?.key === this.taskOpen && !this.taskReading ? this.taskOpenTask : null);
+    this.cardWatch = watchCards(cx, (ids, cx) => { const x = open(); if (x && !x.host && (!ids || ids.includes(x.id))) this.loadTask(x, cx); });
+    cx.timer.every(5000, (cx) => { const x = open(); if (x && (x.host || !this.cardWatch.live() || Date.now() - (this.taskLoadedAt ?? 0) >= 60000)) this.loadTask(x, cx); });
   }
 
   async close(_cx) {
@@ -492,7 +495,7 @@ export class Agents {
     // kit mod 1.113: a card read before (here or in another copy) shows at once, read again behind it
     if (this.taskShown?.key !== x.key) this.taskShown = CARDS_READ.has(x.key) ? { key: x.key, data: CARDS_READ.get(x.key) } : { key: x.key, loading: true, since: Date.now() };
     const seq = (this.taskSeq = (this.taskSeq ?? 0) + 1);
-    this.taskReading = true;
+    this.taskReading = true; this.taskLoadedAt = Date.now();
     cx.spawn(async (cx) => {
       const got = await showTask(x).catch((e) => ({ error: String(e?.message ?? e) }));
       if (seq !== this.taskSeq) return;   // a newer read (the one after you said a line) wins

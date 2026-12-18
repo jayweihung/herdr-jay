@@ -8,7 +8,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, agents as hostAgents, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout } from "./common.js";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
 import { avatar, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
@@ -767,7 +767,7 @@ export async function newTask(host, text) {
 // role "task": one card in a window (props { host, id, msg }); role "newtask": 開成任務's dialog
 export class TaskPart {
   constructor(role) { this.role = role; }
-  close() {}
+  close() { this.watch?.stop(); }
   init(_p, cx) {
     const p = props() ?? {};
     this.host = typeof p.host === "string" ? p.host : null;
@@ -780,7 +780,9 @@ export class TaskPart {
     this.id = Number.isInteger(p.id) ? p.id : 0;
     this.load(cx); refreshWho();
     // kit mod 1.105 (#253): read again every 5 s, as the panel's open card (agents.js loadTask); 1.110: names every 2 s
-    cx.timer.every(5000, (cx) => { if (!this.reading) this.load(cx); });
+    // 1.174 (#633): a card of this computer is read when its file changes; the 5 s tick only every 60 s then (a change missed)
+    this.watch = this.host ? null : watchCards(cx, (ids, cx) => { if ((!ids || ids.includes(this.id)) && !this.reading) this.load(cx); });
+    cx.timer.every(5000, (cx) => { if (!this.reading && (!this.watch?.live() || Date.now() - (this.loadedAt ?? 0) >= 60000)) this.load(cx); });
     cx.timer.every(2000, (cx) => { refreshWho(); cx.notify(); });
   }
   // as the list has it (title, state), else enough to ask its machine
@@ -791,7 +793,7 @@ export class TaskPart {
   load(cx) {
     this.shown ??= { loading: true };
     const seq = (this.seq = (this.seq ?? 0) + 1);
-    this.reading = true;
+    this.reading = true; this.loadedAt = Date.now();
     cx.spawn(async (cx) => {
       const got = await showTask(this.task()).catch((e) => ({ error: String(e?.message ?? e) }));
       if (seq !== this.seq) return;   // a newer read (the one after you said a line) wins

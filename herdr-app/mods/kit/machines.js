@@ -680,11 +680,18 @@ async function mineNow() {
   return mineLast.data;
 }
 // one machine (null: this computer), the way the mod always runs kit there
+// the last patrol read here: when, for which kit status hash, its stuck list
+const PATROL_EVERY = 30000;
+let patrolLast = { at: 0, hash: null, stuck: null };
+export const patrolAged = (ms = PATROL_EVERY) => { patrolLast = { ...patrolLast, at: patrolLast.at - ms }; };   // (tests: time passing)
 const statusSeen = new Map();   // machine ("": this one) → { hash, data }: kit status's last full answer
 export async function askKit(machine) {
   // kit mod 1.113: this computer's patrol and 找我的 asked with kit status, not after it, once its kit is known to have them
   const early = !machine && apiAtLeast(null, 31), patrol = () => kit(["office", "patrol", "--json"], ASK_TTL);
-  const ahead = early ? [patrol(), apiAtLeast(null, 60) ? mineNow() : null] : null;
+  // (1.171, #633) the patrol takes about 2 s of a core: run every 5 s it kept a third of the Mac's CPU busy. Asked at most
+  // every PATROL_EVERY, or at once when kit status changed (a card, a question, a cell): its last stuck list is kept meanwhile
+  const due = early && Date.now() - patrolLast.at >= PATROL_EVERY;
+  const ahead = early ? [due ? patrol() : null, apiAtLeast(null, 60) ? mineNow() : null] : null;
   // kit api 1.67: --since-hash, the last answer's hash: unchanged, kit says {"same": true} and the last one is used (285 KB not read and parsed every 5 s)
   const key = machine ?? "", seen = apiAtLeast(machine, 67) ? statusSeen.get(key) : null;
   const r = await kit(["status", "--json", ...(apiAtLeast(machine, 67) ? ["--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
@@ -694,8 +701,12 @@ export async function askKit(machine) {
   else if (typeof j.data?.hash === "string") statusSeen.set(key, { hash: j.data.hash, data: j.data });
   const s = j.data ? readStatus(j.data) : null;
   // this computer's kit api 1.31: what its office's patrol finds stuck (a read: kit office patrol without --nudge)
-  const stuck = s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0
-    ? stuckOf(kitJson(await (ahead?.[0] ?? patrol()), "kit office patrol").data?.stuck) : null;
+  let stuck = null;
+  if (s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0) {
+    const h = typeof j.data?.hash === "string" ? j.data.hash : null, again = ahead?.[0] ?? (!early || !h || h !== patrolLast.hash ? patrol() : null);
+    if (again) patrolLast = { at: Date.now(), hash: h, stuck: stuckOf(kitJson(await again, "kit office patrol").data?.stuck) };
+    stuck = patrolLast.stuck;
+  }
   const mine = s && !machine && apiCmp(apiOf(s.api), [1, 60]) >= 0 ? await (ahead?.[1] ?? mineNow()) : null;
   if (s) noteHold(machine, j.data.hold);   // (offerRelaunch: none inside office.conf hold=)
   if (s) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto); none listed: no patrol rows either

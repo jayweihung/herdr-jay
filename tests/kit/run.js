@@ -1796,9 +1796,23 @@ test("kit api 1.31: the office (kit status), 卡住的 from kit office patrol (a
       if (a[0] !== "status" || on) return prev(argv, on);
       const i = a.indexOf("--since-hash"); seen.push(i < 0 ? null : a[i + 1]);
       return { code: 0, stdout: JSON.stringify(i >= 0 && a[i + 1] === "h1" ? { same: true, hash: "h1" } : { ...st, ...(i >= 0 ? { hash: "h1" } : {}) }), stderr: "" }; };
+    M.machines.patrolAged(); H.calls = [];
+    const pat = () => kitCalls("office").filter((c) => c.argv.includes("patrol")).length;
     const a1 = await askKit(null); await new Promise((r) => setTimeout(r, 1)); const a2 = await askKit(null);
     assert.equal(a1.office.tab, "t3"); assert.equal(a2.office.tab, "t3", "same: the last answer");
     assert.deepEqual(seen, ["", "h1"], "first with an empty hash, then the one kit gave");
+    // kit mod 1.171 (#633): kit status the same: the patrol (2 s of a core) not asked again within 30 s, its stuck list kept
+    assert.equal(pat(), 1, "status unchanged within 30 s: one patrol, not two");
+    assert.deepEqual(a2.stuck.map((x) => x.id), [5], "the kept stuck list");
+    // nothing changes (no event): the patrol is still asked once 30 s passed
+    M.machines.patrolAged(); await askKit(null);
+    assert.equal(pat(), 2, "no change for 30 s: asked again");
+    // a change (a new hash): asked at once
+    st.tasks = [{ id: 1 }]; seen.length = 0;
+    H.answer = ((inner) => (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+      if (a[0] === "status" && !on) return { code: 0, stdout: JSON.stringify({ ...st, hash: "h2" }), stderr: "" }; return inner(argv, on); })(H.answer);
+    await askKit(null);
+    assert.equal(pat(), 3, "kit status changed: the patrol asked at once");
     H.answer = prev; H.store["kit.api.v1"] = api0; M.common.forget("s:kit.api.v1"); }
   H.calls = [];
   await Promise.all([M.common.kit(["office", "patrol", "--json"], 5000), M.common.kit(["office", "patrol", "--json"], 5000)]);

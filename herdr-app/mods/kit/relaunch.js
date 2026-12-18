@@ -306,6 +306,8 @@ const STEPS = {
   },
   async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94); its background work: kept (#155)
     const s = await screen(addr);
+    // (1.175) at its usage limit its background work is stuck as it is: its first choice, Exit and stop tasks (only that one)
+    if (backgroundMenu(s) && e.limited && /❯ *1\. *Exit and stop tasks/.test(s)) { await keys(addr, "enter"); return { ...e, menu: true, lock: 0 }; }
     if (backgroundMenu(s)) return kept(addr, e);
     if (feedbackMenu(s)) return stopped(addr, e);
     // it got a message between the check and /exit and asks (a permission, trust): an Enter here is jay's Yes (t10v, #492)

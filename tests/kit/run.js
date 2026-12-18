@@ -744,6 +744,16 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3, t.sent[0], t.sent.length, /背景工作/.test(t.sent[1]?.[1] ?? ""), H.notes.at(-1).title], [undefined, ["keys", "esc"], 2, true, "沒有重開接回"], "Esc, told, dropped; never Enter");
   assert.equal(M.context.backgroundMenu("❯ "), false);
+  // (1.175, #601) the same menu for a tab at its usage limit: Exit and stop tasks (Enter on its first choice), closed
+  const BG = "Background work is running\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay";
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "帳號", id: SID, build: M.common.BUILD, limited: true } };
+  t.screen = BG; t.sent = [];
+  skew += 1501; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.menu, H.store[RL].t3.state], [[["keys", "enter"]], true, "quitting"], "at its limit: Enter on Exit and stop tasks");
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "帳號", id: SID, build: M.common.BUILD, limited: true } };
+  t.screen = BG.replace("❯ 1.", "  1.").replace("    3. Stay", "  ❯ 3. Stay"); t.sent = [];
+  skew += 1501; await relaunchStep(M);
+  assert.deepEqual([t.sent[0], H.store[RL].t3], [["keys", "esc"], undefined], "at its limit, another choice under the cursor: kept as before");
   // a permission prompt up after /exit (it got a message meanwhile): never Entered, left to you (t10v, #492)
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: M.common.BUILD } };
   t.screen = "⏺ Bash(rm -rf build)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel · Tab to amend"; t.sent = [];

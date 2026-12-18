@@ -391,12 +391,13 @@ export function relaunchTick(now = Date.now()) {
         continue;
       }
       // (1.173, #601) stopped at its usage limit (error): its screen says so -> restarted as if it waited (kit switched its account)
-      if (e.state === "queued" && status === "error" && !typing && !busy) {
+      // (past the 30 minutes: relaunchStep below says timeout, as for any other)
+      if (e.state === "queued" && status === "error" && !typing && !busy && now - (e.at ?? 0) <= RELAUNCH_QUEUED) {
         const lock = now + 30000;
         put(addr, { ...e, lock });
         screen(addr).then((text) => {
           if (all()[addr]?.lock !== lock) return;
-          const step = screenLimited(text) ? relaunchStep(e, { status: "idle", busy, typing }, now) : null;
+          const step = relaunchStep(e, { status: screenLimited(text) ? "idle" : status, busy, typing }, now);
           if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: now + 5000 });
         });
         continue;

@@ -309,7 +309,7 @@ const STEPS = {
   async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94); its background work: kept (#155)
     const s = await screen(addr);
     // (1.175) at its usage limit its background work is stuck as it is: its first choice, Exit and stop tasks (only that one)
-    if (backgroundMenu(s) && e.limited && /❯ *1\. *Exit and stop tasks/.test(s)) { await keys(addr, "enter"); return { ...e, menu: true, lock: 0 }; }
+    if (backgroundMenu(s) && e.limited && /❯ *1\. *Exit and stop tasks/.test(s)) { await keys(addr, "enter"); return { ...e, menu: true, bgStopped: true, lock: 0 }; }
     if (backgroundMenu(s)) return kept(addr, e);
     if (feedbackMenu(s)) return stopped(addr, e);
     // it got a message between the check and /exit and asks (a permission, trust): an Enter here is jay's Yes (t10v, #492)
@@ -343,7 +343,7 @@ const STEPS = {
     if (resumeFailed(text)) return failed(addr, e, "它說找不到這個對話", e.cmd);
     if (q != null) return asking(addr, e, q);
     if (e.silent) unsee(addr);
-    notify({ title: "已接回", level: "success", timeout: 5000, body: `${e.name} 已接回同一個對話，${e.silent ? "又會回報狀態了" : `新的${e.what}已經可以用`}` });
+    notify({ title: "已接回", level: "success", timeout: 5000, body: `${e.name} 已接回同一個對話，${e.silent ? "又會回報狀態了" : `新的${e.what}已經可以用`}${e.bgStopped ? "；它停在額度上時的背景工作（背景 shell、子 agent）關的時候停掉了，要的話叫它重跑" : ""}` });
     return { state: "done", at: Date.now(), tool: e.tool, name: e.name, what: e.what };
   },
   async fail(addr, e) {

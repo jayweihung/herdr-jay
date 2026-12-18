@@ -343,9 +343,10 @@ export function screenWaits(text) {
   return p != null && p.slice(1).trim() === "" && !/esc to interrupt/i.test(s);
 }
 // (1.173, #601) a Claude stopped at its usage limit (status error, its last lines say …limit… reset…): kit moved it to another
-// account, so it may restart though it is no idle prompt (kit-rs relaunch.rs limited(), same lines)
+// account, so it may restart though it is no idle prompt (kit-rs relaunch.rs limited()). 30 lines: Claude's /exit menu
+// for its background work (13 lines) may sit under it
 export function screenLimited(text) {
-  return String(text ?? "").split("\n").slice(-15).some((l) => /limit/i.test(l) && /reset/i.test(l));
+  return String(text ?? "").split("\n").slice(-30).some((l) => /limit/i.test(l) && /reset/i.test(l));
 }
 // One relaunch per agent (shared kit.relaunch.v1: address -> { state, at, tool, name, what, silent?, id?, cmd?, sent?, menu?, esc?, why?, question?,
 // lock?, build? }), stepped by any header's tick (relaunch.js). -> what to do now:

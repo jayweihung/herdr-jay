@@ -294,7 +294,9 @@ const STEPS = {
     if (f.why) return skip(e, f.why);
     setShared(reloadKey(addr), null);   // what waited to be typed in: the resumed conversation reads it all anyway
     const first = e.tool === "codex" ? "/status" : QUIT_TEXT[e.tool];
-    if (!(await send(addr, first))) return skip(e, `${first} 沒送出去`);
+    // (1.175) at its limit with that menu up already (an /exit before): not typed again, the enter step answers it
+    const up = e.limited && e.tool === "claude" && backgroundMenu(await screen(addr));
+    if (!up && !(await send(addr, first))) return skip(e, `${first} 沒送出去`);
     if (e.silent) tellBoss({ who: who(e, addr), why: "Claude 沒回報狀態，自動重開接回", line: `${who(e, addr)}：Claude 沒回報狀態 10 分鐘以上，自動重開接回同一個對話`, info: true });
     return { ...e, state: e.tool === "codex" ? "status" : "quitting", id: f.p.id, tab: await kitTab(addr), sent: Date.now(), build: BUILD, lock: 0 };
   },

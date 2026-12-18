@@ -650,6 +650,11 @@ test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usag
   t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n\n❯ "; t.records = { h1: { state: "working" } };
   skew += 6000; await relaunchStep(M); t.records = {};
   assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to, its sub-agent and its turn (Claude still says busy; stopped too) not waited for");
+  // its /exit menu up already under the limit line (16 lines up): not typed again, quitting (the enter step answers the menu)
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
+  t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n" + "\n".repeat(3) + "Background work is running\n The following will stop when you exit:\n\n  shell · a\n  shell · b\n\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay\n\n  enter to confirm · esc to cancel\n"; t.sent = [];
+  skew += 6000; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state, H.store[RL].t3.limited], [[], "quitting", true], "the menu up: nothing typed, quitting");
   // another error past the 30 minutes: given up and said, as any queued one (not read every 5 s for ever)
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
   t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 03:48:15 +0800
+Subject: [PATCH 96/96] fix(macos): a core an ssh client starts while a gui
+ login exists goes through launchd, so its programs keep the keychain
+
+Task: 622
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../herdr-core/src/platform/macos_launchd.rs   | 18 ++++++++++++++++--
+ 1 file changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/platform/macos_launchd.rs b/crates/herdr-core/src/platform/macos_launchd.rs
+index c6c5d24..62b8017 100644
+--- a/crates/herdr-core/src/platform/macos_launchd.rs
++++ b/crates/herdr-core/src/platform/macos_launchd.rs
+@@ -180,12 +180,26 @@ pub fn prepare_core() {
+     }
+ }
+ 
++/// Started over SSH with no GUI login to join: keep the SSH lifetime. With
++/// one, an SSH client racing the GUI to start the core (after a restart) must
++/// not leave it outside the login session: its programs lose the keychain.
+ fn ssh() -> bool {
+-    std::env::var_os("SSH_CONNECTION").is_some()
++    std::env::var_os("SSH_CONNECTION").is_some() && !gui_domain()
++}
++
++fn gui_domain() -> bool {
++    let domain = format!("gui/{}", unsafe { libc::getuid() });
++    Command::new(LAUNCHCTL)
++        .args(["print", &domain])
++        .stdin(Stdio::null())
++        .stdout(Stdio::null())
++        .stderr(Stdio::null())
++        .status()
++        .is_ok_and(|s| s.success())
+ }
+ 
+ /// Only `serve` uses this path. Holders and programs inherit its coalition.
+-/// SSH is already outside the app, and must retain its existing lifetime.
++/// SSH with no GUI login is already outside the app and keeps its lifetime.
+ pub fn spawn(cmd: &mut Command, log: &Path, clean: bool) -> bool {
+     if ssh() {
+         return false;

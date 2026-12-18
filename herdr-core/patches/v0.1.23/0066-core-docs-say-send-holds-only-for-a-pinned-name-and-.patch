@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 23:18:59 +0800
-Subject: [PATCH 66/93] core: docs say send holds only for a pinned name and
+Subject: [PATCH 66/96] core: docs say send holds only for a pinned name and
  that typed keys are logged as typed
 
 Task: 297

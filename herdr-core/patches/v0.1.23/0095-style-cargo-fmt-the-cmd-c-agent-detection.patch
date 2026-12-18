@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 02:19:31 +0800
+Subject: [PATCH 95/96] style: cargo fmt the cmd /c agent detection
+
+Task: 598
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 9c9fd37..8a2c1fe 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -688,8 +688,11 @@ pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+     }
+     // cmd /c "kit.cmd open claude …": a Windows relaunch runs the command line as one argument (win-build/t18 12/19: an
+     // agent in front, every message held for hours). shortcut: a quoted path with spaces is split, fine for kit's own lines
+-    if argv.get(i).is_some_and(|a| base(a) == "cmd") && argv.get(i + 1).is_some_and(|a| a.eq_ignore_ascii_case("/c") || a.eq_ignore_ascii_case("/k")) {
+-        let line: Vec<String> = argv[i + 2..].join(" ").split_whitespace().map(|w| w.trim_matches('"').to_string()).collect();
++    if argv.get(i).is_some_and(|a| base(a) == "cmd")
++        && argv.get(i + 1).is_some_and(|a| a.eq_ignore_ascii_case("/c") || a.eq_ignore_ascii_case("/k"))
++    {
++        let line: Vec<String> =
++            argv[i + 2..].join(" ").split_whitespace().map(|w| w.trim_matches('"').to_string()).collect();
+         return program_of(&line);
+     }
+     // kit open TOOL, kit run AGENT [--tool TOOL] (Claude by default): kit waits in front of the agent it started, to
+@@ -732,7 +735,11 @@ mod tests {
+             Some("claude")
+         );
+         assert_eq!(super::program_of(&s(&["C:\\bin\\kit.cmd", "open", "codex"])).as_deref(), Some("codex"));
+-        let relaunch = ["C:\\WINDOWS\\system32\\cmd.exe", "/c", "C:\\Users\\b\\kit.cmd open claude --tab-env HC_TERMINAL_ID -- --resume x"];
++        let relaunch = [
++            "C:\\WINDOWS\\system32\\cmd.exe",
++            "/c",
++            "C:\\Users\\b\\kit.cmd open claude --tab-env HC_TERMINAL_ID -- --resume x",
++        ];
+         assert_eq!(super::program_of(&s(&relaunch)).as_deref(), Some("claude"));
+         assert_eq!(super::program_of(&s(&["cmd.exe", "/C", "\"C:\\bin\\omp.exe\""])).as_deref(), Some("omp"));
+         assert_eq!(super::program_of(&s(&["cmd.exe", "/c", "dir"])).as_deref(), Some("dir"));

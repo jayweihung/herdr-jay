@@ -397,8 +397,9 @@ export function relaunchTick(now = Date.now()) {
         put(addr, { ...e, lock });
         screen(addr).then((text) => {
           if (all()[addr]?.lock !== lock) return;
-          const step = relaunchStep(e, { status: screenLimited(text) ? "idle" : status, busy, typing }, now);
-          if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: now + 5000 });
+          const lim = screenLimited(text), step = relaunchStep(e, { status: lim ? "idle" : status, busy, typing }, now);
+          // (1.175) its sub-agents run on the same used-up account: they never finish, not waited for (as kit tab relaunch --now)
+          if (step) act(addr, { ...e, lock: 0, ...(lim ? { now: true } : {}) }, step); else put(addr, { ...e, lock: now + 5000 });
         });
         continue;
       }

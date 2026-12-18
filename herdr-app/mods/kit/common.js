@@ -720,8 +720,8 @@ const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].inclu
   || (args[0] === "task" && args[1] === "shot")   // kit mod 1.114 (#234): a card's screenshot
   || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"))
   || (args[0] === "office" && ["report", "mine"].includes(args[1]) && args.slice(2).every((a) => a === "--json"))   // reading the morning report, 找我的
-  || (args[0] === "push" && args[1] === "--status")
-  || (args[0] === "recommend" && args[1] === "list");   // #615: what the tool scout found   // kit api 1.62: how far a push is (the panel asks every 2 s)
+  || (args[0] === "push" && args[1] === "--status")   // kit api 1.62: how far a push is (the panel asks every 2 s)
+  || (args[0] === "recommend" && args[1] === "list");   // #615: what the tool scout found
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);
 export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes up after each kit change there (not a read)

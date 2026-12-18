@@ -756,7 +756,7 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([t.sent, H.store[RL].t3.menu, H.store[RL].t3.state], [[["keys", "enter"]], true, "quitting"], "at its limit: Enter on Exit and stop tasks");
   assert.equal(H.store[RL].t3.bgStopped, true, "its background work stopped: said when it is back");
-  assert.deepEqual([M.context.screenLimited("  ⎿  You've hit your weekly limit · resets Dec 23 at 2pm"), M.context.screenLimited("  Usage limit reached · limit resets 10am"), M.context.screenLimited("the rate limit middleware resets the counter")], [true, true, false]);
+  assert.deepEqual([M.context.screenLimited("  ⎿  You've hit your weekly limit · resets Dec 23 at 2pm"), M.context.screenLimited("  Usage limit reached · limit resets 10am"), M.context.screenLimited("  5-hour limit reached ∙ resets 3pm"), M.context.screenLimited("the rate limit middleware resets the counter")], [true, true, true, false]);
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "帳號", id: SID, build: M.common.BUILD, limited: true } };
   t.screen = BG.replace("❯ 1.", "  1.").replace("    3. Stay", "  ❯ 3. Stay"); t.sent = [];
   skew += 1501; await relaunchStep(M);

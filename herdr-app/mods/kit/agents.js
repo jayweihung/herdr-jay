@@ -210,6 +210,22 @@ export const CARDS_READ = new Map();
 // what is typed for a role's new name as kit's name: lower case, spaces and _ as - (「herdr-kit Architecture」 is
 // herdr-kit-architecture), no - at either end; anything else left in it is refused (kit mod 1.147)
 export const roleName = (x) => String(x ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+// #615 (kit recommend list --json): the tools the tool scout found for a role, kept where the cards are; each written by
+// another cell, so drawn as plain words, the address only https. -> [{ id, status, role, url, name, src, saves, license,
+// updated, task, by, time }] (new first, then taken, the newest first; set aside ones left out); not a list: null
+export function foundOf(j) {
+  if (!Array.isArray(j?.recommend)) return null;
+  const s = (x, n) => (typeof x === "string" ? x.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, n) : "");
+  return j.recommend.slice(0, 200).filter((r) => r && Number.isInteger(r.id) && r.id > 0 && ["new", "take"].includes(r.status)
+    && /^https:\/\/[^\s]{1,400}$/.test(r.url ?? "") && s(r.saves, 300)).map((r) => {
+    const u = r.url.replace(/^https:\/\//, "").replace(/[?#].*$/, "").replace(/\/+$/, ""), gh = u.match(/^github\.com\/([^/]+)\/([^/]+)/);
+    return { id: r.id, status: r.status, url: r.url, role: /^[A-Za-z0-9._-]{1,64}$/.test(r.role ?? "") ? r.role : "",
+      name: gh ? gh[2].replace(/\.git$/, "") : u.split("/").pop() || u, src: gh ? `${gh[1]}/${gh[2].replace(/\.git$/, "")}` : u.split("/")[0],
+      saves: s(r.saves, 300), license: s(r.license, 40), updated: s(r.updated, 40), task: /^\d{1,9}$/.test(r.task ?? "") ? r.task : "",
+      by: s(r.by, 64), time: Number.isFinite(Number(r.time)) ? Number(r.time) : 0 };
+  }).sort((a, b) => (a.status !== b.status ? (a.status === "new" ? -1 : 1) : b.time - a.time));
+}
+
 export class Agents {
   constructor(role) { this.role = role; }
 
@@ -275,6 +291,8 @@ export class Agents {
       if (a.ok && (this.first || stale()) && !this.busy && !this.loading) this.refresh(cx);
     };
     this.first = true;     // loads once when it opens, whatever is in AGENTS_DATA
+    this.loadFound(cx);
+    cx.timer.every(60000, (cx) => { if (!this.office) this.loadFound(cx); });   // #615: what the scout found since
     tick(cx);
     cx.timer.every(2000, tick);
     // the open task card read again every 5 s (others answer on it while it shows); not while a read is under way
@@ -298,6 +316,7 @@ export class Agents {
     if (apiState(null)?.ok === false) return checkApi(null, cx, true);   // ⟳ while kit can't be used: ask kit api again
     this.first = false;
     cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents); this.liveBot(); cx.notify(); });
+    this.loadFound(cx);
   }
   // the agent page's logo, drawn live: one view, made on the first agent opened (cx: an event's), told when the agent
   // shown or its logo changes
@@ -506,6 +525,65 @@ export class Agents {
     cx.notify();
   }
 
+  // #615: kit recommend list on this computer, else the cards' machine kit names (推薦清單在任務卡那台（home）); a kit
+  // without it, or nothing found: no section
+  loadFound(cx) {
+    if (this.role !== "agents" || this.foundLoading) return;
+    this.foundLoading = true;
+    cx.spawn(async (cx) => {
+      const read = (m) => kit(["recommend", "list", "--all", "--json"], 30000, m).then((r) => kitJson(r, "kit recommend list"));
+      let m = this.found?.m ?? null, got = await read(m);
+      const far = got.error?.message?.match(/任務卡那台（([A-Za-z0-9._-]{1,64})）/);
+      if (far && far[1] !== m) { m = far[1]; got = await read(m); }
+      this.foundLoading = false;
+      const list = got.data ? foundOf(got.data) : null;
+      if (got.data || !this.found) this.found = { m, list: list ?? [] };
+      cx.notify();
+    });
+  }
+  foundSet(x, w, cx) {
+    this.foundBusy = x.id; cx.notify();
+    cx.spawn(async (cx) => {
+      const r = kitJson(await kit(["recommend", w, String(x.id), "--json"], 30000, this.found?.m ?? null), `kit recommend ${w}`);
+      this.foundBusy = null;
+      setShared(AGENTS_MSG, { ok: !r.error, label: "找到的工具", at: Date.now(),
+        text: r.error ? `${x.name} 沒${w === "take" ? "收進來" : "拿掉"}：${r.error.message}` : w === "take" ? `${x.name} 要收進來：${x.task ? `卡 #${x.task} 開了一項` : "開了一項"}給 kit 架構格（kit collect、資安看過，再套給角色）` : `${x.name} 不要了：清單上拿掉` });
+      this.loadFound(cx);
+    });
+  }
+  // ▾ 找到的工具 N · M 新: a row each (a 32 box with its first letter, not a role's 44 face), 收進來 / 不要 on a new one
+  foundBox(t, z, body) {
+    const list = this.found?.list ?? [], fresh = list.filter((x) => x.status === "new").length;
+    if (!list.length) return;
+    const shown = [...list.filter((x) => x.status === "new"), ...list.filter((x) => x.status === "take").slice(0, 5)];
+    this.foundFold ??= localGet("kit.agents.found.fold") === "1";
+    const folded = this.foundFold;
+    body.child(h_flex().id("ag-found").gap(6).items_center().px(8).pt(4).pb(2).cursor_pointer()
+      .on_mouse_down("left", stop).on_click((_e, cx) => { this.foundFold = !folded; localSet("kit.agents.found.fold", this.foundFold ? "1" : ""); cx.notify(); })
+      .child(div().text_size(z - 2).text_color(t.muted).child(folded ? "▸" : "▾"))
+      .child(div().text_size(z - 1.5).font_semibold().text_color(t.muted).child("找到的工具"))
+      .child(div().text_size(z - 2).text_color(t.dim).child(String(shown.length)))
+      .when(fresh > 0, (el) => el.child(div().text_size(z - 2).text_color(t.accent).child(`· ${fresh} 新`))));
+    if (folded) return;
+    for (const x of shown) {
+      const busy = this.foundBusy === x.id, meta = [x.src, x.license, x.updated && `${x.updated}`, x.by && `${x.by} 找的`].filter(Boolean).join(" · ");
+      body.child(h_flex().id(`ag-found-${x.id}`).gap(10).items_start().px(8).py(6).rounded(6).hover((s) => s.bg(t.hover))
+        .child(div().size(32).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().text_color(t.muted).font_semibold()
+          .child((x.name[0] ?? "?").toUpperCase()))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(h_flex().gap(6).items_center().min_w(0)
+            .when(x.status === "new", (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.accent)))
+            .child(copyOnRight(div().min_w(0).truncate().font_semibold().child(x.name), x.url)))
+          .child(div().text_size(z - 1.5).text_color(t.muted).child(x.role ? `幫 ${x.role}：${x.saves}` : x.saves))
+          .child(copyOnRight(div().min_w(0).truncate().text_size(z - 2).text_color(t.dim).child(meta || x.url), x.url)))
+        .child(x.status === "new"
+          ? h_flex().flex_none().gap(4).items_center().pt(2)
+            .child(btn(t, z, `ag-found-take-${x.id}`, busy ? spin(z - 2, t.dim) : "收進來", { kind: "primary", tiny: true, off: busy, on: (cx) => this.foundSet(x, "take", cx) }))
+            .child(btn(t, z, `ag-found-drop-${x.id}`, "不要", { kind: "text", off: busy, on: (cx) => this.foundSet(x, "drop", cx) }))
+          : div().flex_none().pt(2).text_size(z - 1.5).text_color(t.done).child(x.task ? `收進來了 · #${x.task}` : "收進來了")));
+    }
+  }
+
   message(t, z, msg) { return messageBox(t, z, "agents", msg, () => setShared(AGENTS_MSG, null)); }
 
   badge(t, z, text, color) {
@@ -520,6 +598,7 @@ export class Agents {
     body.child(h_flex().px(8).pb(4).child(div().flex_1())
       .child(btn(t, z, "new-agent", "＋ 新增 agent", { small: true, on: (cx) => { this.making = this.making ? null : { source: (readShared(DATA)?.sources ?? [])[0]?.name ?? null }; if (this.making) this.nameInput().focus(); cx.notify(); } })));
     if (this.making) body.child(this.maker(t, z));
+    this.foundBox(t, z, body);   // #615: above the agents, what the tool scout found for them
     if (!ags.length) return body.child(div().p(8).text_color(t.muted).child("來源裡還沒有 agent：按上面的「＋ 新增 agent」寫一個。"));
     // opening an agent in a space: drag (a newer Herdr), or the button (an older one only)
     body.child(div().px(8).pb(4).text_size(z - 2).text_color(t.dim).child(canDrag()

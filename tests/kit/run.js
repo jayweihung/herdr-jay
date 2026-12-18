@@ -192,7 +192,7 @@ function fresh() {
 // one: on PATH or in kit's install folder); list / agents: their JSON, or kitError(code, message); push(args): an answer
 const kitError = (code, message) => ({ code: 1, stdout: `${JSON.stringify({ error: { code, message } })}\n`, stderr: `kit：${message}\n` });
 const KIT_LIST = { kit: "0.3.0", sources: [], tools: ["claude"], items: [], kit_version_wanted: "" };
-function fakeKit({ api = "1.0", missing = false, list = KIT_LIST, agents = { kit: "0.3.0", tools: ["claude"], available: {}, agents: [] }, push = null } = {}) {
+function fakeKit({ api = "1.0", missing = false, list = KIT_LIST, agents = { kit: "0.3.0", tools: ["claude"], available: {}, agents: [] }, push = null, recommend = null } = {}) {
   const answer = (x) => (x && typeof x.code === "number" && "stdout" in x ? x : { code: 0, stdout: `${JSON.stringify(x)}\n`, stderr: "" });
   H.answer = (argv) => {
     if (missing && /(^|[\/\\])kit(\.cmd)?$/.test(argv[0])) return new Error(`cannot run ${argv[0]}: No such file or directory`);
@@ -201,6 +201,7 @@ function fakeKit({ api = "1.0", missing = false, list = KIT_LIST, agents = { kit
     if (a[0] === "list") return answer(list);
     if (a[0] === "agents") return answer(agents);
     if (a[0] === "push" && push) return push(a);
+    if (a[0] === "recommend" && recommend) return answer(recommend(a));
     if (a[0] === "context") return { code: 0, stdout: JSON.stringify({ tool: "claude", used: 1000, window: 200000, pct: 1 }), stderr: "" };
     return { code: 0, stdout: "", stderr: "" };
   };
@@ -3377,6 +3378,33 @@ test("Kit's search words and the context popup's open lists come back after a re
   localStorage.setItem("kit.ctx.open", "[1]");
   assert.deepEqual(view(M, { role: "context", target }).part.open, { msgs: true }, "not what it keeps: the default");
   localStorage.removeItem("kit.ctx.open");
+});
+test("kit mod 1.166 (#615): 找到的工具 in Agents: kit recommend list, new ones first with 收進來 / 不要, taken ones after; plain words, https only; none: no section", async (M) => {
+  fresh();
+  const R = [{ id: 2, status: "new", role: "reviewer", url: "https://github.com/koalaman/shellcheck", saves: "送審前先掃引號漏掉", license: "GPL-3.0", updated: "2 週前", task: "615", by: "t7s3", time: 200 },
+    { id: 1, status: "take", role: "", url: "https://github.com/mozilla/sccache.git", saves: "重編 Rust 拿快取", license: "", updated: "", task: "615", by: "", time: 100 },
+    { id: 3, status: "drop", role: "", url: "https://x.dev/a", saves: "拿掉的", license: "", updated: "", task: "", by: "", time: 300 },
+    { id: 4, status: "new", role: "", url: "http://plain.dev/b", saves: "不是 https", license: "", updated: "", task: "", by: "", time: 400 },
+    { id: 5, status: "new", role: "bad role;", url: "https://example.com/tools/zed", saves: "a\u0007b", license: "", updated: "", task: "x", by: "", time: 50 }];
+  const list = M.agents.foundOf({ recommend: R });
+  assert.deepEqual(list.map((x) => [x.id, x.name, x.src]), [[2, "shellcheck", "koalaman/shellcheck"], [5, "zed", "example.com"], [1, "sccache", "mozilla/sccache"]], "new first (newest first), then taken; drop and http left out");
+  assert.deepEqual([list[1].role, list[1].saves, list[1].task], ["", "a b", ""], "a bad role, control character, card number: dropped");
+  assert.equal(M.agents.foundOf({ error: { code: "usage" } }), null);
+  const calls = [];
+  fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [] }, recommend: (a) => { calls.push(a); return a[1] === "list" ? { recommend: R } : { id: Number(a[2]), status: a[1] }; } });
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  const out = render(v);
+  assert.match(out, /找到的工具/); assert.match(out, /· 2 新/); assert.match(out, /幫 reviewer：送審前先掃引號漏掉/); assert.match(out, /koalaman\/shellcheck · GPL-3.0 · 2 週前 · t7s3 找的/);
+  assert.match(out, /收進來了 · #615/);
+  assert.ok(H.clicks["ag-found-take-2"] && H.clicks["ag-found-drop-2"] && !H.clicks["ag-found-take-1"], "buttons on a new one only");
+  H.clicks["ag-found-take-2"]({ }, cx); await settle();
+  assert.deepEqual(calls.find((a) => a[1] === "take"), ["recommend", "take", "2", "--json"]);
+  assert.match(render(v), /shellcheck 要收進來：卡 #615 開了一項/);
+  H.clicks["ag-found"]({}, cx); assert.ok(!render(v).includes("送審前先掃") && localStorage.getItem("kit.agents.found.fold") === "1", "folds, kept");
+  localStorage.removeItem("kit.agents.found.fold");
+  fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [] } });
+  const v2 = view(M, { role: "agents" }); await settle(); await tick();
+  render(v2); assert.ok(!H.clicks["ag-found"], "a kit without kit recommend: no section");
 });
 test("agents: grouped by their main channel (#570), 其他 last; a group folds and stays folded; one group: no headers", async (M) => {
   fresh();

@@ -104,10 +104,10 @@ function queue(x) {
   const e = all()[x.address];
   if (e?.state === "failed" && e.stop) return;   // it waits on your pick (#94): never closed and resumed again until you do
   if (e && e.state !== "done" && e.state !== "failed") {
-    if (e.state === "queued") put(x.address, { ...e, what: [...new Set([...e.what.split("、"), ...x.what.split("、")])].join("、") });
+    if (e.state === "queued") put(x.address, { ...e, what: [...new Set([...e.what.split("、"), ...x.what.split("、")])].join("、"), ...(x.now ? { now: true } : {}) });
     return;
   }
-  put(x.address, { state: "queued", at: Date.now(), tool: x.tool, name: x.name, what: x.what, ...(x.silent ? { silent: true } : {}) });
+  put(x.address, { state: "queued", at: Date.now(), tool: x.tool, name: x.name, what: x.what, ...(x.silent ? { silent: true } : {}), ...(x.now ? { now: true } : {}) });
 }
 // After a kit change (common.js reloadAfter): the agents it needs closed and opened again (list: [{ address, tool, name,
 // what }]). Each is looked at first (relaunchFacts: one kit run started, one the phone drives … is only told);
@@ -156,7 +156,7 @@ export async function relaunchFromKit(rows, machine) {
     if (e && !(e.state === "done" && Date.now() - e.at > 120000) && e.state !== "queued") continue;
     if (!(await relaunchFacts(address, r.tool)).why) {
       const a = agents().find((x) => x.address === address);
-      queue({ address, tool: r.tool, name: a ? agentName(a) : address, what: r.what || "設定" });
+      queue({ address, tool: r.tool, name: a ? agentName(a) : address, what: r.what || "設定", now: r.now === true });   // now: kit tab relaunch --now (kit api 1.74)
     }
   }
 }
@@ -287,7 +287,8 @@ const STEPS = {
   clear: () => null,
   async begin(addr, e) {
     const g = await getJson(addr);
-    if (g && helpersWork(g)) return { ...e, lock: 0 };   // a helper of it still works: later
+    if (g && helpersWork(g) && !e.now) return { ...e, helpers: true, lock: 0 };   // a helper of it still works: later (the header says so), unless asked for now
+    if (e.helpers) e = { ...e, helpers: false };
     const f = await relaunchFacts(addr, e.tool, g);
     if (f.p?.busy) return { ...e, lock: 0 };
     if (f.why) return skip(e, f.why);
@@ -375,7 +376,8 @@ export function relaunchTick(now = Date.now()) {
       continue;
     }
     if (e.state === "queued" || e.state === "done") {
-      const typing = Boolean(a?.focused || focused()?.terminal === addr) && window()?.active !== false, busy = compactLive(shared(compactKey(addr)));
+      // now (kit tab relaunch --now): asked for at once, not held for your being in that pane
+      const typing = !e.now && Boolean(a?.focused || focused()?.terminal === addr) && window()?.active !== false, busy = compactLive(shared(compactKey(addr)));
       if (e.silent && e.state === "queued" && status) { put(addr, null); unsee(addr); continue; }   // it speaks again: nothing to do
       // silent: no status to wait for; its screen says whether it waits (not read while you type there, nor past the 30 min)
       if (e.silent && e.state === "queued" && !typing && now - (e.at ?? 0) <= RELAUNCH_QUEUED) {
@@ -401,6 +403,19 @@ export function relaunchTick(now = Date.now()) {
       if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: 0 });
     });
   }
+}
+// 現在重開 (#492 actions 144, 145): kit tab relaunch TAB --now on its machine (kit keeps the asking, kit status says it
+// back as now), and marked here at once: not held for your being in that pane nor for its subagents at work. A prompt,
+// words in its box, work of its own still hold it. -> words, or null when asked
+export async function relaunchNow(addr) {
+  if (all()[addr]?.state !== "queued") return "它沒有在等重開";
+  const m = machineOf(addr);
+  if (!apiAtLeast(m, 74)) return "那台的 kit 太舊（要 kit api 1.74），先 kit self-update";
+  const r = await kit(["tab", "relaunch", String(addr).split("/").pop(), "--now"], 30000, m).catch((x) => ({ code: 1, err: String(x?.message ?? x) }));
+  if (r?.code !== 0) return String(r?.err || r?.out || "").trim().split("\n")[0] || "kit tab relaunch 沒成功";
+  const e = all()[addr];
+  if (e?.state === "queued") put(addr, { ...e, now: true });
+  return null;
 }
 // 接不回's click: type the line again in that pane (only while its shell is in front) -> words, or null when typed
 export async function relaunchRetry(addr) {

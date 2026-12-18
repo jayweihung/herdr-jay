@@ -33,7 +33,7 @@ import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctx
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
 import { unsentTick } from "./repo.js";
-import { relaunchTick, relaunchRetry } from "./relaunch.js";
+import { relaunchTick, relaunchRetry, relaunchNow } from "./relaunch.js";
 import { tabTick } from "./place.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
@@ -662,6 +662,14 @@ export class Header {
     const el = div().id(`kit-rl-${p.pane}`).flex_none().max_w(320).truncate().px(bad ? 6 : 0).rounded(4)
       .text_color(bad ? t.background : w.level === "ok" ? t.done : w.level === "ask" ? t.blocked : t.dim).when(bad, (d) => d.bg(t.blocked).font_semibold())
       .tooltip(w.tip).child(w.text);
+    if (w.canNow) return h_flex().flex_none().gap(6).items_center().child(el).child(div().id(`kit-rl-now-${p.pane}`).flex_none().h(20).px(6)
+      .flex().items_center().rounded(6).border_1().border_color(t.border).text_size(11).text_color(t.foreground).cursor_pointer()
+      .hover((st) => st.bg(t.hover).border_color(t.accent)).on_mouse_down("left", stop).child("現在重開")
+      .tooltip("不等子 agent 做完、不等你離開這格，停在空的輸入框就關掉再接回同一個對話（kit tab relaunch --now）")
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        cx.spawn(async () => { const why = await relaunchNow(p.terminal); if (why) notify({ title: "沒有排現在重開", body: why, level: "warning", timeout: 5000 }); });
+      }));
     if (!(bad || e?.stop) || !e?.cmd) return el;   // 等你選 (#94): after you pick, the same click resumes it
     return copyOnRight(el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => {
       cx.stop_propagation();
@@ -744,7 +752,10 @@ export class Header {
     const asking = asks.length > 0 || Boolean(said);
     // (kit mod 1.132: Herdr's window state only when there is a relaunch to say something about)
     const re = p.terminal ? (shared(RELAUNCH) ?? {})[p.terminal] : null;
-    const rw = re ? relaunchWords(re, { status: st, typing: Boolean(p.focused) && window()?.active !== false }) : null;
+    const typing = Boolean(p.focused) && window()?.active !== false;
+    const rw = re ? relaunchWords(re, { status: st, typing }) : null;
+    // 現在重開 (#492 actions 144, 145): held only for you in it or its subagents at work; kit api 1.74 on its machine
+    if (rw && re.state === "queued" && !re.now && (re.helpers || typing) && apiAtLeast(placeOf(p).machine, 74)) rw.canNow = true;
     const ctxOn = agent && apiState(placeOf(p).machine)?.ok !== false, rl = rw && (more || rw.level === "bad") ? rw : null;   // off: only 接不回
     // the status in a small box of one width (a red "!" for Needs you, a dot when done, else nothing): the header never moves
     const status = div().flex_none().w(16).h(22).flex().items_center().justify_center()

@@ -455,7 +455,7 @@ function fakeTerm(tool, probe = "ok\n") {
   H.hcAnswer = (args0) => {
     const force = args0[0] === "send" && args0[1] === "--force", args = force ? [args0[0], ...args0.slice(2)] : args0;
     const [cmd, addr, ...rest] = args;
-    if (cmd === "get") return { code: 0, stderr: "", stdout: JSON.stringify({ address: addr, pid: 10, keep: true, argv: ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", tool], records: {},
+    if (cmd === "get") return { code: 0, stderr: "", stdout: JSON.stringify({ address: addr, pid: 10, keep: true, argv: ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", tool], records: t.records ?? {},
       foreground: t.front === "tool" ? { pid: 50, argv: [tool] } : { pid: 10, argv: ["-zsh"] } }) };
     if (cmd === "read") return { code: 0, stdout: t.screen, stderr: "" };
     // as herdr-core (95dcb07): text to a terminal with its shell in front only with --force (not_agent)
@@ -842,6 +842,34 @@ test("kit status relaunch rows by kit's patrol (\"by\": \"patrol\", #492): never
   assert.deepEqual(M.machines.relaunchOf([{ address: "t4", what: "規則", by: "patrol" }]), [{ address: "t4", tool: null, what: "規則", by: "patrol" }]);
   await M.relaunch.relaunchFromKit([], null);   // kit no longer lists it: the mod's again
   assert.notEqual((await M.relaunch.offerRelaunch([{ address: "t4", tool: "claude", name: "t4", what: "MCP" }])).t4, "patrol");
+});
+test("現在重開 (relaunch.js, kit api 1.74, #492 actions 144, 145): a subagent at work holds it (等子 agent 做完才重開); the button runs kit tab relaunch --now on its machine and it goes, you in that pane or not; kit's now row does the same", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH, X = M.context, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);
+  t.records = { h1: { state: "working" } };
+  H.agents = [{ address: "t3", app: "claude-code", status: "idle", tab_name: "api", focused: true }];
+  H.terminals = [{ address: "t3", cwd: "/p" }];
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "MCP" } };
+  H.agents[0].focused = false; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state, H.store[RL].t3.helpers], [[], "queued", true], "its subagent works: not closed");
+  assert.equal(X.relaunchWords(H.store[RL].t3, { status: "idle" }).text, "等子 agent 做完才重開");
+  H.agents[0].focused = true;
+  assert.equal(await M.relaunch.relaunchNow("t3"), "那台的 kit 太舊（要 kit api 1.74），先 kit self-update");
+  assert.deepEqual(kitCalls("tab"), [], "an older kit: not asked");
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.74", at: Date.now() } }; M.common.forget("s:kit.api.v1");
+  assert.equal(await M.relaunch.relaunchNow("t3"), null);
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(-4)), [["tab", "relaunch", "t3", "--now"]]);
+  assert.equal(X.relaunchWords(H.store[RL].t3, { status: "idle", typing: true }).text, "現在重開：等它停在空的輸入框");
+  await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "you in that pane, its subagent at work: closed all the same");
+  // kit status's row with now (asked on another computer, or by the agent itself): queued as now
+  H.store[RL] = {}; t.sent = [];
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則", now: true }], null);
+  assert.equal(H.store[RL].t3.now, true);
+  await relaunchStep(M);
+  assert.deepEqual(t.sent, [["send", "/exit"]]);
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), tool: "claude" } };
+  assert.equal(await M.relaunch.relaunchNow("t3"), "它沒有在等重開");
 });
 test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the printed line, Esc on its update menu", async (M) => {
   fresh();

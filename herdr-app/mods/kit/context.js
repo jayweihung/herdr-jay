@@ -386,6 +386,9 @@ export function relaunchStep(e, f, now = Date.now()) {
 // pane now (typing: it has the focus in the front window, relaunchStep's "someone types in it")
 export function relaunchWords(e, f = {}) {
   if (!e?.state) return null;
+  // (#492 actions 144, 145) asked for now: neither you in it nor its subagents hold it
+  if (e.state === "queued" && e.now) return { text: "現在重開：等它停在空的輸入框", level: "dim", tip: "有人要它現在重開（kit tab relaunch --now）：不等子 agent、不管你在不在這格；停在提示上、輸入框有字、有背景 shell 或還在忙時照舊等" };
+  if (e.state === "queued" && e.helpers) return { text: "等子 agent 做完才重開", level: "dim", tip: `kit 改了${e.what ?? ""}：它的子 agent 還在做事，做完才關掉再接回同一個對話。要馬上換：按「現在重開」` };
   if (e.state === "queued" && f.typing && (f.status === "idle" || f.status === "done"))
     return { text: "你在這格：切到別格就重開接回", level: "dim", tip: `${e.silent ? "它 10 分鐘以上沒回報狀態" : `kit 改了${e.what ?? ""}`}：你可能正在這格打字，先等；切到別格（或別的程式）就自動關掉再接回同一個對話` };
   if (e.state === "queued") return { text: "等它停下來就重開接回", level: "dim", tip: `${e.silent ? "它 10 分鐘以上沒回報狀態" : `kit 改了${e.what ?? ""}`}：等它這一輪做完，自動關掉再接回同一個對話` };

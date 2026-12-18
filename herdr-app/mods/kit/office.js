@@ -288,7 +288,8 @@ export function officeData(now = Date.now()) {
 export function chanSource(rows) {
   const r = (rows ?? []).find((x) => Array.isArray(x.channels) && x.channels.length);
   return { chans: r?.channels ?? [], chanHost: r?.machine ?? null, talk: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 44]) >= 0,
-    talkWho: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 };   // kit api 1.46: every line says who (for) and where it went
+    talkWho: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0,   // kit api 1.46: every line says who (for) and where it went
+    canOrder: Boolean(r) && apiCmp(apiOf(r.api) ?? [0, 0], [1, 71]) >= 0 };   // kit api 1.71 (#599): channels in kit channel order's order, kit channel order
 }
 export { shortNames };
 // a channel's lead as an address: kit may name it by the agent's name (herdr-design), the office by its address (t56k)
@@ -476,6 +477,30 @@ function openRole(def, cx) {
   cx.notify();
 }
 
+// #599: the left column's channels and members dragged into an order kept by kit (kit channel order on the channels'
+// machine, kit api 1.71), every computer and the phone the same. A row dropped on another goes before it; on the 12-high
+// slot under a list, last (Herdr gives no pointer position on a row). Only within its own list: top channels among
+// themselves, a parent's sub-channels under it, a channel's members in it (the other lists' drop_keys refused). Nothing
+// kept here: the column draws kit's order, read again after the move. A Herdr without on_drag_drop / drop_key: no dragging
+const ORDER = "kit-office-order:";
+const canDrop = (el) => ["on_drag", "on_drag_drop", "drop_key", "drag_over", "active"].every((k) => typeof el?.[k] === "function");
+// a member's place in its channel's order (kit's names: its role, else its tab): the first of its names listed; none: after
+const rankIn = (order, keys) => { const i = keys.map((k) => order.indexOf(k)).filter((x) => x >= 0); return i.length ? Math.min(...i) : Infinity; };
+const byRank = (a, b) => (a === b ? 0 : a - b);
+function orderDrop(d, group, before, host, cx) {
+  const s = String(d?.payload ?? "");
+  if (!s.startsWith(ORDER)) return;
+  let p = null;
+  try { p = JSON.parse(s.slice(ORDER.length)); } catch { return; }
+  if (p?.group !== group || !p.it || p.it === before) return;
+  const args = [...(p.ch ? ["channel", "order", p.ch, "--member", p.it] : ["channel", "order", p.it]), ...(before ? ["--before", before] : [])];
+  cx.spawn(async (cx) => {
+    const r = await kit(args, 30000, host).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+    if (r.code !== 0) notify({ title: "沒排成", body: clean([r.err, r.out].filter(Boolean).join("\n")) || `kit ${args.join(" ")} 失敗`, level: "error", timeout: 6000 });
+    refreshPending(cx);
+  });
+}
+
 // the left column, as a chat app's: the office's name, 等你 and 任務, then 頻道 with each one's cells under it (kit mod
 // 1.127, #385), and 沒在頻道的格: the cells under no channel, flat (kit mod 1.130: 角色 grouped them all again, the
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
@@ -533,7 +558,9 @@ export class OfficeNav {
     const parentOf = subParents(D.chans);
     const chs = [...new Set([...tasksOf.keys(), ...(D.chans ?? []).filter((c) => c.configured && (c.agents.length || parentOf.has(c.name))).map((c) => c.name)])];   // #575: a sub-channel with no cell yet (only its roles): still under its parent
     for (const c of [...chs]) if (parentOf.has(c) && !chs.includes(parentOf.get(c))) chs.push(parentOf.get(c));
-    chs.sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b));
+    // #599: kit api 1.71 lists them in kit channel order's order (the rest after, by name): drawn so; an older kit: by name
+    const pos = (c) => { const i = (D.chans ?? []).findIndex((x) => x.name === c); return i < 0 ? Infinity : i; };
+    chs.sort((a, b) => (a === NONE) - (b === NONE) || (D.canOrder ? byRank(pos(a), pos(b)) : 0) || a.localeCompare(b));
     const byAddr = new Map(D.ags.map((a) => [a.address, a]));
     if (chs.length) root.child(fold("ch", "頻道"));
     // #570 行動 115 (jay 12/18: researcher listed under #classroom and #library read as two of them): each cell and role
@@ -548,6 +575,16 @@ export class OfficeNav {
     for (const ch of order) if (ch !== NONE) for (const x of chanMembers(D, ch).keys()) inChs.set(x, [...(inChs.get(x) ?? []), ch]);
     for (const [x, cs] of inChs) { const a = byAddr.get(x), own = a && roleHome.get(roleOfA(a)); cellHome.set(x, own && cs.includes(own) ? own : cs[0]); }
     for (const a of D.ags) { const own = roleHome.get(roleOfA(a)); if (!cellHome.has(a.address) && own) cellHome.set(a.address, own); }
+    // #599: each list a drop_key (top: the top channels; sub-<p>: p's sub-channels; mem-<ch>: ch's members); a row dragged
+    // refuses every other list's
+    const keys = ["kit-order-top", ...order.filter((c) => parentOf.has(c)).map((c) => `kit-order-sub-${parentOf.get(c)}`), ...order.filter((c) => c !== NONE).map((c) => `kit-order-mem-${c}`)];
+    const dnd = D.canOrder && canDrop(div());
+    const dropOn = (el, group, before) => el.drop_key(group).drag_over((s) => s.border_t(2).border_color(t.accent)).on_drag_drop((d, cx) => orderDrop(d, group, before, D.chanHost, cx));
+    const movable = (el, group, it, label, ch = null) => (!dnd || !canDrop(el) ? el
+      : dropOn(el.on_drag(`${ORDER}${JSON.stringify({ group, it, ch })}`, label, [...new Set(keys)].filter((k) => k !== group).join("\n"), ch ? `只能在 #${ch} 裡排` : "只能在同一層排").active((s) => s.opacity(0.4)), group, it));
+    const endSlot = (group) => dropOn(div().id(`kit-office-nav-end-${group}`).h(12).mx(8).flex_none(), group, "");
+    // a cell's name in kit's lists: its tab (machine/tab on another machine than the channels')
+    const kitName = (x) => (D.chanHost && x.startsWith(`${D.chanHost}/`) ? x.slice(D.chanHost.length + 1) : x);
     // one channel's row and its cells; upper: what its parent listed (a cell or role in both, natasha: under the parent only)
     const drawCh = (ch, upper, hide = false) => {
       const sub = Boolean(upper), put = (el) => root.child(sub ? under(under(el)) : under(el));
@@ -565,25 +602,34 @@ export class OfficeNav {
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
       // 1.161 (#588): a parent folds too: a click goes to its page, a click there folds its cells and sub-channels (open until then)
       const shut = sub ? localGet(`kit.office.sub.${ch}`) !== "open" : ch !== NONE && localGet(`kit.office.fold.${ch}`) === "shut";
-      if (sub) root.child(under(row(`kit-office-nav-ch-${ch}`, ch, glyph(shut ? "›" : "⌄"), chOn === ch, (cx) => {
+      if (sub) root.child(under(movable(row(`kit-office-nav-ch-${ch}`, ch, glyph(shut ? "›" : "⌄"), chOn === ch, (cx) => {
         localSet(`kit.office.sub.${ch}`, shut ? "open" : ""); cx?.notify(); goView({ v: "channel", ch });
-      }, list.length, hot, busy ? liveMark(t, "working", 10) : null)));
-      else root.child(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, (cx) => {
+      }, list.length, hot, busy ? liveMark(t, "working", 10) : null), `kit-order-sub-${parentOf.get(ch)}`, ch, `#${ch}`)));
+      else root.child(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, glyph(ch === NONE ? "·" : "#"), chOn === ch, (cx) => {
         if (ch !== NONE) localSet(`kit.office.fold.${ch}`, chOn === ch && !shut ? "shut" : ""); cx?.notify(); goView({ v: "channel", ch });
       }, list.length, hot,
-        busy ? liveMark(t, "working", 10) : null));
+        busy ? liveMark(t, "working", 10) : null)));
       if (shut) return { ...seen, shut };
-      for (const x of mine) if (!upper?.addrs.has(x)) put(cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true));
-      for (const def of defs) if (!upper?.roles.has(def.name)) put(template(ch, def));
+      // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after as before
+      const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];
+      const items = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: [roleOfA(byAddr.get(x)), kitName(x)].filter(Boolean), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true) })),
+        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], el: () => template(ch, d) }))];
+      if (mo.length) items.sort((a, b) => byRank(rankIn(mo, a.keys), rankIn(mo, b.keys)));
+      const mg = `kit-order-mem-${ch}`, many = dnd && ch !== NONE && items.length > 1;
+      for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.keys[0], ch) : it.el());
+      if (many) put(endSlot(mg));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }, null, true));
       return seen;
     };
-    for (const ch of chs.filter((c) => !parentOf.has(c))) {
-      const seen = drawCh(ch, null);
-      for (const s of chs.filter((c) => parentOf.get(c) === ch)) drawCh(s, seen, seen.shut);   // a folded parent: its subs' cells still placed (not 沒在頻道的格), not drawn
+    const tops = chs.filter((c) => !parentOf.has(c));
+    for (const ch of tops) {
+      const seen = drawCh(ch, null), subs = chs.filter((c) => parentOf.get(c) === ch);
+      for (const s of subs) drawCh(s, seen, seen.shut);   // a folded parent: its subs' cells still placed (not 沒在頻道的格), not drawn
+      if (dnd && subs.length > 1 && !seen.shut && !folded.ch) root.child(under(endSlot(`kit-order-sub-${ch}`)));
     }
+    if (dnd && tops.filter((c) => c !== NONE).length > 1 && !folded.ch) root.child(endSlot("kit-order-top"));
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));
     if (!loose.length) return root;

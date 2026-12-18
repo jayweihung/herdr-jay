@@ -111,7 +111,7 @@ export function channelsOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.slice(0, 100).map((x) => str(x, 128)).filter(Boolean) : []);
   return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true, lead: str(c.lead, 128),
-    leadTab: str(c.lead_tab, 128), parent: str(c.parent, 64) }));   // kit api 1.46: the lead's tab, as kit matched it; #575: parent, a sub-channel's
+    leadTab: str(c.lead_tab, 128), parent: str(c.parent, 64), order: names(c.order) }));   // kit api 1.46: the lead's tab, as kit matched it; #575: parent, a sub-channel's; #599 (kit api 1.71): its members' order
 }
 // kit channel show <ch> --json (kit api 1.44): its messages (an array, or { messages }) -> [{ id, from, at (ms), text,
 // replyTo, answered }], each checked, oldest first; anything else: null

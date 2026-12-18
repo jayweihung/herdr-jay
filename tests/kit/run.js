@@ -55,6 +55,8 @@ const el = new Proxy(function () {}, {
       if (String(k) === "w" && H.lastId && H.widths) H.widths[H.lastId] ??= args[0];   // an element's own width, by its id (H.widths = {} to record)
       if (String(k) === "on_size_change" || String(k) === "on_scroll_wheel") ((H.handlers ??= {})[String(k)] ??= {})[H.lastId] = args[0];   // kit mod 1.131: Herdr's layout and wheel, by the element's id
       if (String(k) === "on_drag") H.drags.push([H.lastId, ...args]);   // a newer Herdr: what the element carries when dragged
+      if (String(k) === "drop_key") (H.dropKeys ??= []).push(args[0]);   // #599: a drop target's list, then its on_drag_drop below
+      if (String(k) === "on_drag_drop") (H.dropOn ??= []).push({ key: H.dropKeys?.at(-1) ?? null, fn: args[0] });
       if (String(k) === "spin") H.spinCount = (H.spinCount ?? 0) + 1;   // a native spinner drawn (kit mod 1.117)
       return el;
     };
@@ -1736,7 +1738,7 @@ test("kit api 1.31: the office (kit status), 卡住的 from kit office patrol (a
   assert.deepEqual(officeOf({ boss: "boss", tab: null }), { boss: "boss", tab: null }); assert.equal(officeOf(undefined), null);
   { const { channelsOf } = M.machines;
     assert.deepEqual(channelsOf([{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d", 3], configured: true }, { repos: [] }]),
-      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true, lead: null, leadTab: null, parent: null }], "kit status channels: kept, bad entries and names dropped");
+      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true, lead: null, leadTab: null, parent: null, order: [] }], "kit status channels: kept, bad entries and names dropped");
     assert.equal(channelsOf([{ name: "qt-app", lead: "t1d6" }])[0].lead, "t1d6", "kit api 1.44: its lead");
     assert.equal(channelsOf(undefined), null); }
   assert.deepEqual(stuckOf([{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }, { id: "x" }, null]), [{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }]);
@@ -7165,6 +7167,33 @@ test("kit mod 1.161 (#588): a parent channel folds too: a click goes to its page
   assert.deepEqual(rows(), ["ch-nook"], "on its page, a click folds its cells and #classroom; t2 not put under 沒在頻道的格");
   H.clicks["kit-office-nav-ch-nook"]({}, cx); assert.deepEqual(rows(), ["ch-nook", "in-nook-t1", "ch-classroom"], "again: open");
   await nav.close?.(cx); localStorage.removeItem("kit.office.fold.nook");
+});
+
+test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channels as listed, members by each one's order); a drop runs kit channel order; an older kit: by name, nothing dragged", async (M) => {
+  fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
+  H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "a1", live: true }, { tab: "t2", agent: "a2", live: true }, { tab: "t3", agent: "a3", live: true }]));
+  H.agents = ["t1", "t2", "t3"].map((address) => ({ address, title: "x", status: "done" }));
+  const ch = (name, agents, order) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null, ...(order ? { order } : {}) });
+  const rowsOf = (api) => [{ key: "here", machine: null, here: true, state: "ok", api, hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" }, tasks: [],
+    channels: M.machines.channelsOf([ch("zeta", ["t1", "t2"], ["a2"]), ch("alpha", ["t3"])]) }];
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: rowsOf("1.71") };
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => { H.ids = []; H.drags = []; H.dropKeys = []; H.dropOn = []; render(nav); return H.ids.filter((x) => /^kit-office-nav-(ch|in|end)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
+  assert.deepEqual(rows(), ["ch-zeta", "in-zeta-t2", "in-zeta-t1", "end-kit-order-mem-zeta", "ch-alpha", "in-alpha-t3", "end-kit-order-top"],
+    "#zeta first as kit lists it, a2 (t2) first by its order, t1 after; an end slot under a list of two or more");
+  const drag = (it) => H.drags.map((d) => d[1]).find((p) => String(p).includes(`"it":"${it}"`));
+  assert.ok(drag("alpha") && drag("a1"), "channels and members draggable");
+  assert.ok(H.drags.find((d) => d[1] === drag("a1"))[3].split("\n").includes("kit-order-top"), "a member refuses the channels' list");
+  const top = H.dropOn.filter((d) => d.key === "kit-order-top");
+  H.calls = []; top[0].fn({ payload: drag("alpha"), label: "#alpha", source: "herdr" }, cx); top.at(-1).fn({ payload: drag("zeta"), label: "#zeta", source: "herdr" }, cx);
+  H.dropOn.find((d) => d.key === "kit-order-mem-zeta").fn({ payload: drag("a1"), label: "a1", source: "herdr" }, cx);
+  H.dropOn.find((d) => d.key === "kit-order-mem-zeta").fn({ payload: drag("alpha"), label: "#alpha", source: "herdr" }, cx);   // another list's: nothing
+  await settle();
+  assert.deepEqual(kitCalls("channel").map((c) => c.argv.slice(1)), [["channel", "order", "alpha", "--before", "zeta"], ["channel", "order", "zeta"], ["channel", "order", "zeta", "--member", "a1", "--before", "a2"]]);
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: rowsOf("1.69") };
+  assert.deepEqual(rows(), ["ch-alpha", "in-alpha-t3", "ch-zeta", "in-zeta-t2", "in-zeta-t1"], "an older kit: by name, no end slots");
+  assert.ok(!H.drags.some((d) => String(d[1]).startsWith("kit-office-order:")), "nothing dragged");
+  await nav.close?.(cx);
 });
 
 test("kit mod 1.160 (#570 行動 115, jay: researcher under #classroom and #library read as two): each cell and role once in the left column", async (M) => {

@@ -2207,7 +2207,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.match(out, /#5\n修 CI\nherdr\n·\n剛剛\nci\n/, "its question answered above: no 等你 line");
   assert.match(out, /\n#8\n還沒人接的\nqt-app\n·\n剛剛\n/, "#198 行動 5: nobody, no acts: no 誰, no face");
   assert.match(out, /\n!\n#5\n這台的 #5\nqt-app\n·\n剛剛\n!\n卡住：很久沒動靜\n主管\n/, "kit mod 1.119: 卡住 here (the patrol's words, red ! in front), not on 等你");
-  assert.match(out, /^任務\n#herdr\n1\n#qt-app\n3\n還沒分\n1\n卡住\n1\n定期\n剛剛更新\n/, "the head: 任務, a pill a channel, 卡住 N; no CI pill without kit office mine; 定期 (kit mod 1.177) last");
+  assert.match(out, /^任務\n定期\n#herdr\n1\n#qt-app\n3\n還沒分\n1\n卡住\n1\n剛剛更新\n/, "the head: 任務, a pill a channel, 卡住 N; no CI pill without kit office mine; 定期 first, by 全部 (kit mod 1.178: last, a narrow window cut it off)");
   assert.match(out, /主管早報\n巡邏發現 1 個卡住\n›/, "主管早報 one line on top (#283)");
   H.clicks["kit-office-brief-line"]({}, cx); out = render(wk);
   assert.match(out, /巡邏發現\n#5 這台的 #5：很久沒動靜/); assert.match(out, /主管在做\n排早報；下一步巡邏/); assert.match(out, /動態\nci\n#5\n剛剛\n等 CI（a3f91c2）\nfront\n#6\n剛剛\n送審了（7c2e1d4）\n/, "opened: the patrol, the supervisor's note, 動態");

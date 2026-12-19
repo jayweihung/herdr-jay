@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 14:35:03 +0800
+Subject: [PATCH 99/99] fix: only sudo root-claude attach, exactly, counts as
+ claude (no other runner, no other subcommand)
+
+Task: 681
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index ab16a77..3fbdc7c 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -681,6 +681,11 @@ pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+             .iter()
+             .fold(s, |s, x| s.strip_suffix(x).map(str::to_string).unwrap_or(s))
+     };
++    // sudo root-claude attach ID, exactly: root's Claude, attached (home/t2 12/19: kit's notices refused "runs no agent
++    // now", 36 held 9 hours). An agent's messages are still refused there (refuse_root: the program runs as root)
++    if argv.len() >= 3 && base(&argv[0]) == "sudo" && base(&argv[1]) == "root-claude" && argv[2] == "attach" {
++        return Some("claude".into());
++    }
+     // a flag after a runner (sudo -i, python3 -c) ends it there: the runner itself is the program
+     let mut i = 0;
+     while i + 1 < argv.len() && RUNNERS.contains(&base(&argv[i]).as_str()) && !argv[i + 1].starts_with('-') {
+@@ -708,11 +713,6 @@ pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+             _ => {}
+         }
+     }
+-    // sudo root-claude attach ID: root's Claude, attached (home/t2 12/19: kit's notices refused "runs no agent now", 36
+-    // held 9 hours). An agent's messages are still refused there (refuse_root: the program runs as root)
+-    if argv.get(i).is_some_and(|a| base(a) == "root-claude") {
+-        return Some("claude".into());
+-    }
+     argv.get(i).map(|a| base(a))
+ }
+ 
+@@ -756,6 +756,9 @@ mod tests {
+         assert_eq!(super::program_of(&s(&["kit", "run", "dev", "--tool", "omp"])).as_deref(), Some("omp"));
+         assert_eq!(super::program_of(&s(&["kit", "sync"])).as_deref(), Some("kit"));
+         assert_eq!(super::program_of(&s(&["sudo", "root-claude", "attach", "2ed3d2a4"])).as_deref(), Some("claude"));
++        assert_eq!(super::program_of(&s(&["sudo", "root-claude", "shell"])).as_deref(), Some("root-claude"));
++        assert_eq!(super::program_of(&s(&["python3", "root-claude", "attach"])).as_deref(), Some("root-claude"));
++        assert_eq!(super::program_of(&s(&["root-claude", "attach", "x"])).as_deref(), Some("root-claude"));
+         // status: whether the program printed an OSC 7501 status; it never makes an agent (any shown text can carry one)
+         for (argv, status, ok) in [
+             (vec!["claude"], false, true),

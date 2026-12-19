@@ -1731,17 +1731,22 @@ export class Office extends Agents {
   everyBox(t, S, D, box) {
     const ev = EVERY.get(D.chanHost ?? "");
     if (!ev?.list) return box.child(ev?.error ? emptyState(t, S, "kit-office-every-old", `讀不到定期規則（kit task list --every）：${cut(ev.error, 80)}；舊的 kit 要 self-update`) : loadingState(t, 3));
-    if (!ev.list.length) return box.child(emptyState(t, S, "kit-office-every-none", "沒有定期規則（卡上記一條：kit task act N 「…」 --every 07:00 --agent <格>）"));
     const name = (x, a) => D.names[tabAddr(x, a)] ?? a;
-    for (const [ch, l] of channelsOf(ev.list)) {
+    // kit mod 1.179: the running ones only (stopped ones were most of the list; they stay on their card), how many stopped at the end
+    const live = ev.list.map((x) => ({ ...x, every: x.every.filter((e) => e.stopped == null) })).filter((x) => x.every.length);
+    const stopped = ev.list.reduce((n, x) => n + x.every.filter((e) => e.stopped != null).length, 0);
+    if (!live.length) box.child(emptyState(t, S, "kit-office-every-none", "沒有在跑的定期規則（卡上記一條：kit task act N 「…」 --every 07:00 --agent <格>）"));
+    for (const [ch, l] of channelsOf(live)) {
       box.child(band(t, S, `kit-office-every-ch-${ch}`, ch === NONE ? NONE : `#${ch}`, { n: l.reduce((n, x) => n + x.every.length, 0) }));
       for (const x of l) {
         box.child(listRow(t, S, `kit-office-every-${x.key}`, { name: `#${x.id} ${x.title || "（沒有標題）"}`, right: `成員 ${whoText(x, D)}`, on: this.taskOpen === x.key, click: (cx) => this.openTask(x, cx) }));
-        for (const e of x.every) box.child(listRow(t, S, `kit-office-every-${x.key}-${e.r}`, { mark: e.stopped != null ? statusMark(t, "idle") : "↻",
+        // the words cut: a few hundred characters on one line drew nothing (kit mod 1.179)
+        for (const e of x.every) box.child(listRow(t, S, `kit-office-every-${x.key}-${e.r}`, { mark: "↻",
           name: `${e.words} 叫醒 ${e.agent ? name(x, e.agent) : "—"}${e.fresh ? "（先清脈絡）" : ""}`,
-          right: e.stopped != null ? "停了" : e.next ? `下次 ${whenText(e.next, D.now)}` : null, sub: e.stopped ? `${e.text} · 停了：${e.stopped}` : e.text, click: (cx) => this.openTask(x, cx) }));
+          right: e.next ? `下次 ${whenText(e.next, D.now)}` : null, sub: cut(e.text, 120), click: (cx) => this.openTask(x, cx) }));
       }
     }
+    if (stopped) box.child(div().id("kit-office-every-stopped").px(14).py(8).text_size(S.small).text_color(t.muted).child(`另有 ${stopped} 條停了（在各自的卡上）`));
     return box;
   }
   // 主管早報 on 任務 (#283): one line (the report's first line, else what the patrol found), a click opens all of it

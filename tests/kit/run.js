@@ -7585,8 +7585,9 @@ test("kit mod 1.177 (#656): 任務 › 定期 lists every recurring rule kit giv
   const w = view(M, { role: "office", page: "tasks" }); await settle(); await tick();
   assert.deepEqual(asked, [["task", "list", "--every", "--json"]], "read once, only while 定期 is picked");
   let out = render(w);
-  assert.match(out, /#library\n2\n\n#655 每日選片\n成員 [^\n]+\n↻\n每天 07:00 叫醒 選片格（先清脈絡）\n下次 明天 07:00\n選今天的片\n/, "the channel, the card and its members, kit's words, the cell by its Herdr name, when");
-  assert.match(out, /每週 叫醒 t3f\n停了\n舊的 · 停了：不用了\n/, "a stopped one says why");
+  assert.match(out, /#library\n1\n\n#655 每日選片\n成員 [^\n]+\n↻\n每天 07:00 叫醒 選片格（先清脈絡）\n下次 明天 07:00\n選今天的片\n/, "the channel, the card and its members, kit's words, the cell by its Herdr name, when");
+  assert.doesNotMatch(out, /每週 叫醒 t3f|舊的/, "a stopped one is not listed");
+  assert.match(out, /另有 1 條停了（在各自的卡上）/, "how many stopped");
   assert.doesNotMatch(out, /沒規則的/, "only cards with a rule");
   H.clicks["kit-office-every-here#655-1"]({}, cx); await settle();
   assert.equal(w.part.taskOpen, "here#655", "a rule opens its card");

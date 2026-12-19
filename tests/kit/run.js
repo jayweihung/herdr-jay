@@ -791,6 +791,12 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: "old" } };
   t.front = "tool"; skew += 1501; await relaunchStep(M); await settle();
   assert.equal(H.store[RL].t3.state, "done", "back at its prompt across a reload: 已接回");
+  // (#707, t56k) quit to its shell, its resume line not typed when the mod reloaded: carried on, typed as usual
+  H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: "old" } };
+  t.front = "shell"; t.screen = `claude --resume ${SID}\n% `; t.sent = []; skew += 1501; await relaunchStep(M); await settle();
+  assert.equal(H.store[RL].t3.build, M.common.BUILD, "taken up by this build");
+  skew += 1501; await relaunchStep(M); await settle();
+  assert.deepEqual([t.sent.at(-1)?.[0], H.store[RL].t3.state], ["send", "starting"], "its resume line typed: not 接不回");
   // its shell in front (a prompt that looks like one: ❯ ), no status: still 接不回, never counted back (t1h, #91)
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: M.common.BUILD } };
   t.front = "shell"; t.screen = "─\n❯ \n─"; skew += 3001; await relaunchStep(M); skew += 7001; await relaunchStep(M);

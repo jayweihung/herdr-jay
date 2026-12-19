@@ -1215,10 +1215,11 @@ export class Office extends Agents {
       head("任務");
       const c = D.mine?.counts, sN = c ? c.stuck.n : D.stuck.length, red = c ? c.red.n : 0, pick = (k, ch) => () => goView({ ...v, v: "tasks", ...k, ...(ch !== undefined ? { ch } : {}) });
       if (!back) chips = filterChips(t, S, "kit-office-chips", [...this.relChips(t, S, D),
+        // kit mod 1.178: 定期 by 全部, not after every channel, where a narrow window cut it off
+        { id: "kit-office-chip-every", label: "定期", on: v.f === "every", click: pick({ f: v.f === "every" ? null : "every" }) },
         ...channelsOf(D.cards).map(([ch, l]) => ({ id: `kit-office-chip-${ch}`, label: ch === NONE ? NONE : `#${ch}`, n: l.length, on: v.ch === ch, dot: ch === NONE ? null : chanColor(t, ch), click: pick({}, v.ch === ch ? null : ch) })),
         sN ? { id: "kit-office-chip-stuck", label: "卡住", n: sN, on: v.f === "stuck", dot: t.ansi1, click: pick({ f: v.f === "stuck" ? null : "stuck" }) } : null,
-        c ? { id: "kit-office-chip-ci", label: red ? "CI 紅" : "CI 全綠", n: red || null, on: v.f === "ci", dot: red ? t.ansi1 : t.done, click: pick({ f: v.f === "ci" ? null : "ci" }) } : null,
-        { id: "kit-office-chip-every", label: "定期", on: v.f === "every", click: pick({ f: v.f === "every" ? null : "every" }) }]);
+        c ? { id: "kit-office-chip-ci", label: red ? "CI 紅" : "CI 全綠", n: red || null, on: v.f === "ci", dot: red ? t.ansi1 : t.done, click: pick({ f: v.f === "ci" ? null : "ci" }) } : null]);
       side().child(Input.new(this.find).w(180).h(28).px(10).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(S.small).text_color(t.foreground));
     } else if (v.v === "channel") {
       title ??= h_flex().flex_none().gap(6).items_center().when(Boolean(v.ch) && v.ch !== NONE, (el) => el.child(chanDot(t, "kit-office-ch-dot", v.ch)))

@@ -384,9 +384,16 @@ export function relaunchTick(now = Date.now()) {
     // one half done when Herdr (or this mod) started again: never carried on by itself
     if (["status", "quitting", "starting"].includes(e.state) && e.build !== BUILD) {
       if (e.state === "status") { put(addr, skip(e, "Herdr 重開了")); continue; }
-      // its screen first: stopped on the feedback menu it is 等你選, not 重試 (#94)
+      // its screen first: stopped on the feedback menu it is 等你選, not 重試 (#94); its resume line typed and its own
+      // program at its prompt or saying its status (not its shell): back while this mod reloaded, 已接回, not 接不回
+      // (#707: 8 at once when the kit mod updated mid-relaunch, all of them back)
       const lock = now + 30000; put(addr, { ...e, lock });
-      screen(addr).then((s) => { if (all()[addr]?.lock === lock) put(addr, feedbackMenu(s) ? stopped(addr, e) : failed(addr, e, "Herdr 重開了，做到一半停下來", e.cmd ?? byHand(e))); });
+      Promise.all([screen(addr), e.state === "starting" ? getJson(addr) : null]).then(async ([s, g]) => {
+        if (all()[addr]?.lock !== lock) return;
+        if (feedbackMenu(s)) return put(addr, stopped(addr, e));
+        if (e.state === "starting" && g && shellBack(g) === false && (status || screenWaits(s))) { const r = await STEPS.check(addr, e); if (all()[addr]?.lock === lock) put(addr, r); return; }
+        put(addr, failed(addr, e, "Herdr 重開了，做到一半停下來", e.cmd ?? byHand(e)));
+      });
       continue;
     }
     if (e.state === "queued" || e.state === "done") {

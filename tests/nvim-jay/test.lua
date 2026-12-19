@@ -1018,9 +1018,11 @@ test("reply hook: agent-page 進度", function()
   local mcp = vim.json.encode({ type = "assistant", message = { content = { { type = "tool_use", name = "mcp__kit-task__show", input = { task = 1 } } } } }) .. "\n"
   add(mcp .. mcp .. mcp)
   check("3 MCP tool calls, no shell command: quiet (it cannot run kit note)", run() == nil)
-  add(tool("ls") .. tool("ls") .. tool("ls"))
+  add(tool("ls") .. tool("kit task show 5") .. tool("kit task say 5 --kind reply '收到'"))
+  check("3 tool calls that only read and answer: quiet (#693)", run() == nil)
+  add(tool("ls") .. tool("ls") .. tool("git commit -m x"))
   local out = run()
-  check("3 tool calls, no status.json: reminded, with its file under .pages", out and out.decision == "block"
+  check("3 tool calls, one a write, no status.json: reminded, with its file under .pages", out and out.decision == "block"
     and out.reason:find("[Herdr 進度頁]", 1, true) and out.reason:find(file, 1, true) and out.reason:find("還沒有", 1, true), out)
   check("kept going once already: quiet", run(true) == nil)
   vim.uv.sleep(1100)
@@ -1031,7 +1033,8 @@ test("reply hook: agent-page 進度", function()
   add(tool("ls") .. tool("ls") .. tool("ls"))
   check("written in this turn: quiet", run() == nil)
   vim.uv.sleep(1100)
-  add(tool("ls") .. tool("ls") .. tool("ls") .. vim.json.encode({ type = "user", message = { content = '<hc from="t3 lead">Review y.rs</hc>' } }) .. "\n")
+  add(tool("ls") .. tool("ls") .. vim.json.encode({ type = "assistant", message = { content = { { type = "tool_use", name = "Edit", input = { file_path = "y.rs" } } } } }) .. "\n"
+    .. vim.json.encode({ type = "user", message = { content = '<hc from="t3 lead">Review y.rs</hc>' } }) .. "\n")
   out = run()
   check("not written since the last stop, and a message unanswered: one block with both", out and out.reason:find("從上一輪到現在沒更新", 1, true)
     and out.reason:find("[Herdr 回覆檢查]", 1, true) and out.reason:find("t3 lead", 1, true), out)

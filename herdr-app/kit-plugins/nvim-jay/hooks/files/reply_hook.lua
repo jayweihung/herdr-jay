@@ -249,17 +249,31 @@ pcall(function()
   -- Only what really came in: a prompt that starts with the tag (typed in by herdr-core, or queued while the agent
   -- worked); never the tag inside a tool's output or the agent's own code. Answers: hc send in a command it ran.
   -- Each transcript line is one JSON record; the first one may be cut off (it then doesn't decode and is skipped).
-  local wants, order, n, worked, shelled = {}, {}, 0, 0, false
+  local wants, order, n, worked, shelled, wrote = {}, {}, 0, 0, false, false
+  -- (#693, three tabs 12/19: a turn that only read and answered was asked for kit note too) what changes something: a file
+  -- edited, or a command that moves a card or the code on; kit task say / meet (an answer) and reads are not
+  local EDITS = { Edit = true, MultiEdit = true, Write = true, NotebookEdit = true, edit = true, write = true, apply_patch = true }
+  local WRITES = { "kit task act", "kit task done", "kit task new", "kit task take", "git commit", "git push" }
+  local function writes(cmd)
+    for _, w in ipairs(WRITES) do if cmd:find(w, 1, true) then return true end end
+    return false
+  end
   -- tool calls in this turn (the agent-page check below): Claude Code tool_use, omp toolCall, Codex's calls
   local function tools(rec)
     local m, k = type(rec.message) == "table" and rec.message, 0
     if m and (rec.type == "assistant" or (rec.type == "message" and m.role == "assistant")) then
       for _, b in ipairs(type(m.content) == "table" and m.content or {}) do
-        if type(b) == "table" and (b.type == "tool_use" or b.type == "toolCall") then k = k + 1 end
+        if type(b) == "table" and (b.type == "tool_use" or b.type == "toolCall") then
+          k = k + 1
+          wrote = wrote or EDITS[b.name] == true
+        end
       end
     end
     local p = rec.type == "response_item" and type(rec.payload) == "table" and rec.payload
-    if p and (p.type == "function_call" or p.type == "custom_tool_call" or p.type == "local_shell_call") then k = k + 1 end
+    if p and (p.type == "function_call" or p.type == "custom_tool_call" or p.type == "local_shell_call") then
+      k = k + 1
+      wrote = wrote or EDITS[p.name] == true
+    end
     return k
   end
   local function texts(c, kinds)
@@ -336,6 +350,7 @@ pcall(function()
       end
       for _, cmd in ipairs(commands(rec)) do
         shelled = true
+        wrote = wrote or writes(cmd)
         -- answered on the card instead: kit task say N --to <it>, or kit task say N --kind reply on the card its message named
         -- its card: the number right after it; whom: every --to (a,b; machine/tab or an agent name), looked for up to the next
         -- kit task say or hc send, so a quoted ; or a message of several lines before --to doesn't hide it (#152)
@@ -393,13 +408,13 @@ pcall(function()
     reasons[#reasons + 1] = "[Herdr 回覆檢查] 這段時間有別的 agent 傳訊息給你，你還沒用 hc send 回："
       .. table.concat(left, "；") .. "。要回就用 hc send <它的位址> 回給它；只是通知或報告、不用回的話，直接結束就好（這個提醒只出現一次）。"
   end
-  -- Its 進度 for agent-page (docs/agent-page.md): a turn that did work (3 tool calls or more) in a Herdr terminal, and
+  -- Its 進度 for agent-page (docs/agent-page.md): a turn that did work (3 tool calls or more, one of them a write) in a Herdr terminal, and
   -- its status.json not written since the last stop (or never written): keep it going once to write it. Only where
   -- this user has Herdr's folder (~/.config/herdr-app, or HERDR_APP_HOME; pages_here above).
   local tid, root = pages_here()
   -- kit writes the page (kit note --page): a tab with no kit (an account it is not installed for) is not asked (win-trade/t5, #152)
   -- and it ran a shell command: a tab with only MCP tools cannot run kit note (#492)
-  if worked >= 3 and shelled and tid and vim.fn.executable("kit") == 1 then
+  if worked >= 3 and wrote and shelled and tid and vim.fn.executable("kit") == 1 then
     local file = root .. "/" .. tid .. "/status.json"
     local s = vim.uv.fs_stat(file)
     local function at(x) return x.mtime.sec + (x.mtime.nsec or 0) / 1e9 end

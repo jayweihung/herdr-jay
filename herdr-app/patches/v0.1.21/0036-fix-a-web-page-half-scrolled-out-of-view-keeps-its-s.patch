@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 02:52:59 +0800
-Subject: [PATCH 36/65] fix: a web page half scrolled out of view keeps its
+Subject: [PATCH 36/69] fix: a web page half scrolled out of view keeps its
  size and is cut to the visible part (it shrank, and pages refit to the
  smaller size)
 
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 56 insertions(+), 26 deletions(-)
 
 diff --git a/Cargo.toml b/Cargo.toml
-index d2c0a67..e1011ee 100644
+index d2c0a67d..e1011ee2 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -81,7 +81,7 @@ uds_windows = "1.2"
@@ -29,7 +29,7 @@ index d2c0a67..e1011ee 100644
  windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia"] }
  
 diff --git a/src/web.rs b/src/web.rs
-index fd96d5d..4bf2231 100644
+index fd96d5d2..4bf22310 100644
 --- a/src/web.rs
 +++ b/src/web.rs
 @@ -240,8 +240,10 @@ pub fn store_id(name: &str, id: &str) -> [u8; 16] {
@@ -73,7 +73,7 @@ index fd96d5d..4bf2231 100644
                  view.zoom = view.spec.zoom * zoom;
                  view.page.zoom(view.zoom);
 diff --git a/src/web/macos.rs b/src/web/macos.rs
-index 8c358d1..1046b26 100644
+index 8c358d1e..1046b268 100644
 --- a/src/web/macos.rs
 +++ b/src/web/macos.rs
 @@ -76,6 +76,9 @@ fn url_of(view: &WKWebView) -> Option<String> {
@@ -189,7 +189,7 @@ index 8c358d1..1046b26 100644
  }
  
 diff --git a/src/web/win.rs b/src/web/win.rs
-index 6922839..05305e4 100644
+index 69228394..05305e44 100644
 --- a/src/web/win.rs
 +++ b/src/web/win.rs
 @@ -35,6 +35,7 @@ use webview2_com::{

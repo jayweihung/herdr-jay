@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 04:37:06 +0800
+Subject: [PATCH 68/69] fix: the notification cap closes plain notifications
+ before errors and warnings, and never the one just opened
+
+Task: 736
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md |  2 +-
+ src/window.rs      | 30 +++++++++++++++++++++++-------
+ 2 files changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 5a1b6f87..fc37bb4f 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -370,7 +370,7 @@ Properties any node can have:
+   is optional). A mod that hands them to the system instead
+   (`exec("notify-send", ...)`) closes itself at once
+   with `closeOverlay(props().overlay)`. At most two notifications show at
+-  once: a third closes the oldest.
++  once: a third closes the oldest, plain ones before errors and warnings.
+ - Colors are theme names (`border`, `accent`, `surface`, ...) or `#rrggbb[aa]`.
+ 
+ A personal terminal menu replaces the whole menu; it doesn't merge items.
+diff --git a/src/window.rs b/src/window.rs
+index 771fcc50..c00df0dc 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -403,6 +403,8 @@ struct Overlay {
+     /// As designed; drawn at the current zoom. Up to 1: a share of the window.
+     size: Size<f32>,
+     expires: Option<Instant>,
++    /// An error or warning toast: closed for newer ones only after the plain ones.
++    urgent: bool,
+     focus: FocusHandle,
+     /// Blocks instead of one mod (terminals too), ids prefixed with the overlay's.
+     layout: Option<Node>,
+@@ -4443,10 +4445,8 @@ impl AppWindow {
+         if kind == OverlayKind::Window && place.is_none() && spec.get("at").is_some_and(|v| v.get("x").is_some()) {
+             place = Some(at);
+         }
+-        let timeout = props.get("timeout").and_then(Value::as_f64).unwrap_or(match props.get("level").and_then(Value::as_str) {
+-            Some("error" | "warning") => 8000.0,
+-            _ => 5000.0,
+-        });
++        let urgent = matches!(props.get("level").and_then(Value::as_str), Some("error" | "warning"));
++        let timeout = props.get("timeout").and_then(Value::as_f64).unwrap_or(if urgent { 8000.0 } else { 5000.0 });
+         let slot = format!("overlay:{id}");
+         // The frame takes the keyboard first, so a mod that focuses itself while loading wins.
+         let focus = cx.focus_handle();
+@@ -4472,6 +4472,7 @@ impl AppWindow {
+             at,
+             size,
+             expires: (kind == OverlayKind::Toast).then(|| Instant::now() + Duration::from_millis(timeout as u64)),
++            urgent,
+             focus,
+             layout,
+             top,
+@@ -4491,9 +4492,14 @@ impl AppWindow {
+         }
+         if kind == OverlayKind::Toast {
+             // Many agents finishing at once stacked a column of toasts over the
+-            // terminals' input lines: the newest few stay, older ones go now.
+-            let older: Vec<String> = self.overlays.iter().filter(|o| o.kind == OverlayKind::Toast).map(|o| o.id.clone()).collect();
+-            for old in &older[..older.len().saturating_sub(MAX_TOASTS)] {
++            // terminals' input lines: the newest few stay, older ones go now,
++            // plain ones before errors and warnings (oldest first within each).
++            // The one just opened always shows.
++            let mut older: Vec<(bool, String)> = self.overlays.iter().filter(|o| o.kind == OverlayKind::Toast).map(|o| (o.urgent, o.id.clone())).collect();
++            older.pop();
++            let extra = (older.len() + 1).saturating_sub(MAX_TOASTS);
++            older.sort_by_key(|o| o.0);
++            for (_, old) in &older[..extra] {
+                 self.close_overlay(old, window, cx);
+             }
+             self.toast_scroll.set_offset(Point::default());
+@@ -9873,6 +9879,16 @@ export default class SystemToast extends View {
+         let shown: Vec<String> = view.update(cx, |this, _| this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast && ["a", "b", "c"].contains(&o.id.as_str())).map(|o| o.id.clone()).collect());
+         assert_eq!(shown, ["b", "c"], "the oldest toast closed for the third");
+         assert!(!view.update(cx, |this, _| this.copies.contains_key("overlay:a")), "and its mod went with it");
++        // An error outlasts the plain ones that come after it; the newest always shows.
++        view.update_in(cx, |this, window, cx| {
++            this.open_overlay("e".into(), json!({ "kind": "toast", "notification": { "title": "e failed", "level": "error" } }), window, cx);
++            for id in ["d", "f"] {
++                this.open_overlay(id.into(), json!({ "kind": "toast", "notification": { "title": format!("{id} finished") } }), window, cx);
++            }
++        });
++        cx.run_until_parked();
++        let shown: Vec<String> = view.update(cx, |this, _| this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast && ["b", "c", "d", "e", "f"].contains(&o.id.as_str())).map(|o| o.id.clone()).collect());
++        assert_eq!(shown, ["e", "f"], "plain toasts closed before the error");
+     }
+ 
+     #[test]

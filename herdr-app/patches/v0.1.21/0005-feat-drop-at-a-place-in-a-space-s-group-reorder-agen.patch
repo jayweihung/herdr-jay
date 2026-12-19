@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 13 Nov 2026 21:38:18 +0800
-Subject: [PATCH 05/65] feat: drop at a place in a space's group; reorder
+Subject: [PATCH 05/69] feat: drop at a place in a space's group; reorder
  agents by dragging
 
 In the agents panel grouped by space, every agent row under a space's
@@ -22,7 +22,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 79 insertions(+), 18 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 165373b..6ddcadc 100644
+index 165373b5..6ddcadc6 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1360,8 +1360,11 @@ Paths containing control characters are rejected, including clipboard files.
@@ -40,7 +40,7 @@ index 165373b..6ddcadc 100644
  `cx.spawn(async (cx) => { for (;;) { const d = await nextDrop(); this.make(d); cx.notify(); } })`.
  A press that starts such a drag doesn't move a `window` overlay or a `window_drag` area.
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 764ea11..033b1dd 100644
+index 764ea116..033b1ddf 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -549,6 +549,10 @@ export interface SpaceDrop {
@@ -69,7 +69,7 @@ index 764ea11..033b1dd 100644
  /**
   * Waits for changes under a folder and returns absolute paths in batches.
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index cf1b356..8c3b20b 100644
+index cf1b356b..8c3b20b5 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -4,6 +4,16 @@ import { View, div, image, svg } from "gpui-kit";
@@ -158,7 +158,7 @@ index cf1b356..8c3b20b 100644
          .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
          .child(div().flex_1())
 diff --git a/src/mods/drops.rs b/src/mods/drops.rs
-index c35f2b8..5d1065c 100644
+index c35f2b89..5d1065c2 100644
 --- a/src/mods/drops.rs
 +++ b/src/mods/drops.rs
 @@ -68,13 +68,18 @@ pub(super) fn register(module: HostModule, inst: &Instance) -> HostModule {
@@ -206,7 +206,7 @@ index c35f2b8..5d1065c 100644
      }
  }
 diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
-index d7619a3..5ce5e15 100644
+index d7619a31..5ce5e159 100644
 --- a/src/mods/lifecycle_tests.rs
 +++ b/src/mods/lifecycle_tests.rs
 @@ -1125,14 +1125,25 @@ export default class extends View {

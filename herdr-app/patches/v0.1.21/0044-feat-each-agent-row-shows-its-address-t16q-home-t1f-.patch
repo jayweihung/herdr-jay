@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:58:10 +0800
-Subject: [PATCH 44/65] feat: each agent row shows its address (t16q,
+Subject: [PATCH 44/69] feat: each agent row shows its address (t16q,
  home/t1f), not only the machine, so a message naming an agent can be found in
  the list
 
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 2 insertions(+), 3 deletions(-)
 
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index c9f40b4..236a111 100644
+index c9f40b4a..236a1112 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -527,8 +527,6 @@ export default class Agents extends View {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 03:30:54 +0800
-Subject: [PATCH 55/65] quickjs-jit-sys: Windows bindings use a 64-bit size_t,
+Subject: [PATCH 55/69] quickjs-jit-sys: Windows bindings use a 64-bit size_t,
  so Buffer bytes reach native modules
 
 Upstream's x86_64/aarch64-pc-windows-msvc bindings are a copy of the Linux
@@ -151,7 +151,7 @@ Task: 204
  create mode 100644 vendor/quickjs-jit-sys/src/lib.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 2af578e..ddca939 100644
+index 2af578ee..ddca939d 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -6727,7 +6727,6 @@ dependencies = [
@@ -163,7 +163,7 @@ index 2af578e..ddca939 100644
   "cc",
  ]
 diff --git a/Cargo.toml b/Cargo.toml
-index 6f3ecb7..17fa7f5 100644
+index 6f3ecb7b..17fa7f5f 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -1,6 +1,6 @@
@@ -184,7 +184,7 @@ index 6f3ecb7..17fa7f5 100644
  # With --target (CI builds Intel Macs on Apple Silicon), stripping a macOS
  # proc-macro loses what rustc loads from it: "can't find crate". Build-time
 diff --git a/crates/herdr-shell/src/tests/standard_runtime.rs b/crates/herdr-shell/src/tests/standard_runtime.rs
-index 4075912..d59a41d 100644
+index 40759120..d59a41d1 100644
 --- a/crates/herdr-shell/src/tests/standard_runtime.rs
 +++ b/crates/herdr-shell/src/tests/standard_runtime.rs
 @@ -69,6 +69,31 @@ fn llrt_pure_modules_execute_inside_the_shell_runtime(cx: &mut TestAppContext) {
@@ -221,7 +221,7 @@ index 4075912..d59a41d 100644
      let runtime = ShellRuntime::new_isolated().expect("runtime");
 diff --git a/vendor/quickjs-jit-sys/Cargo.toml b/vendor/quickjs-jit-sys/Cargo.toml
 new file mode 100644
-index 0000000..8754909
+index 00000000..8754909f
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/Cargo.toml
 @@ -0,0 +1,96 @@
@@ -323,7 +323,7 @@ index 0000000..8754909
 +disable-assertions = []
 diff --git a/vendor/quickjs-jit-sys/LICENSE b/vendor/quickjs-jit-sys/LICENSE
 new file mode 100644
-index 0000000..3aa726b
+index 00000000..3aa726b7
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/LICENSE
 @@ -0,0 +1,22 @@
@@ -351,7 +351,7 @@ index 0000000..3aa726b
 +SOFTWARE.
 diff --git a/vendor/quickjs-jit-sys/README.md b/vendor/quickjs-jit-sys/README.md
 new file mode 100644
-index 0000000..828086c
+index 00000000..828086cd
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/README.md
 @@ -0,0 +1,34 @@
@@ -391,7 +391,7 @@ index 0000000..828086c
 +  and instead the `CC`, `AR`, and `CFLAGS` environment variables must be appropriately set.
 diff --git a/vendor/quickjs-jit-sys/build.rs b/vendor/quickjs-jit-sys/build.rs
 new file mode 100644
-index 0000000..1439549
+index 00000000..14395495
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/build.rs
 @@ -0,0 +1,709 @@
@@ -1106,7 +1106,7 @@ index 0000000..1439549
 +}
 diff --git a/vendor/quickjs-jit-sys/build_support/patch.rs b/vendor/quickjs-jit-sys/build_support/patch.rs
 new file mode 100644
-index 0000000..edb2fc1
+index 00000000..edb2fc1f
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/build_support/patch.rs
 @@ -0,0 +1,363 @@
@@ -1475,7 +1475,7 @@ index 0000000..edb2fc1
 +}
 diff --git a/vendor/quickjs-jit-sys/patches/0001-rquickjs-jit.patch b/vendor/quickjs-jit-sys/patches/0001-rquickjs-jit.patch
 new file mode 100644
-index 0000000..fc8803d
+index 00000000..fc8803d3
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0001-rquickjs-jit.patch
 @@ -0,0 +1,2791 @@
@@ -4272,7 +4272,7 @@ index 0000000..fc8803d
 + 
 diff --git a/vendor/quickjs-jit-sys/patches/0002-runtime-feedback.patch b/vendor/quickjs-jit-sys/patches/0002-runtime-feedback.patch
 new file mode 100644
-index 0000000..bfc1c76
+index 00000000..bfc1c765
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0002-runtime-feedback.patch
 @@ -0,0 +1,1357 @@
@@ -5635,7 +5635,7 @@ index 0000000..bfc1c76
 ++                if (pc < next_pc && !rt->jit_suspended && rt->jit_backend_vtable &&
 diff --git a/vendor/quickjs-jit-sys/patches/0003-element-layout.patch b/vendor/quickjs-jit-sys/patches/0003-element-layout.patch
 new file mode 100644
-index 0000000..ea586d8
+index 00000000..ea586d84
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0003-element-layout.patch
 @@ -0,0 +1,155 @@
@@ -5796,7 +5796,7 @@ index 0000000..ea586d8
 +     copy_size = caller_size;
 diff --git a/vendor/quickjs-jit-sys/patches/0004-tier1-globals.patch b/vendor/quickjs-jit-sys/patches/0004-tier1-globals.patch
 new file mode 100644
-index 0000000..622ce73
+index 00000000..622ce73f
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0004-tier1-globals.patch
 @@ -0,0 +1,73 @@
@@ -5875,7 +5875,7 @@ index 0000000..622ce73
 + /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 diff --git a/vendor/quickjs-jit-sys/patches/0005-tier1-constructors.patch b/vendor/quickjs-jit-sys/patches/0005-tier1-constructors.patch
 new file mode 100644
-index 0000000..7e02f7e
+index 00000000..7e02f7ee
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0005-tier1-constructors.patch
 @@ -0,0 +1,90 @@
@@ -5971,7 +5971,7 @@ index 0000000..7e02f7e
 + /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 diff --git a/vendor/quickjs-jit-sys/patches/0006-tier1-regexp.patch b/vendor/quickjs-jit-sys/patches/0006-tier1-regexp.patch
 new file mode 100644
-index 0000000..c626e50
+index 00000000..c626e501
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0006-tier1-regexp.patch
 @@ -0,0 +1,75 @@
@@ -6052,7 +6052,7 @@ index 0000000..c626e50
 + /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 diff --git a/vendor/quickjs-jit-sys/patches/0007-msan-slot-boundary.patch b/vendor/quickjs-jit-sys/patches/0007-msan-slot-boundary.patch
 new file mode 100644
-index 0000000..8a23b8b
+index 00000000..8a23b8bb
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0007-msan-slot-boundary.patch
 @@ -0,0 +1,59 @@
@@ -6117,7 +6117,7 @@ index 0000000..8a23b8b
 +     }
 diff --git a/vendor/quickjs-jit-sys/patches/0008-tier1-atom-values.patch b/vendor/quickjs-jit-sys/patches/0008-tier1-atom-values.patch
 new file mode 100644
-index 0000000..6c30ebd
+index 00000000..6c30ebd1
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0008-tier1-atom-values.patch
 @@ -0,0 +1,94 @@
@@ -6217,7 +6217,7 @@ index 0000000..6c30ebd
 + /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 diff --git a/vendor/quickjs-jit-sys/patches/0009-tier1-arith-slow.patch b/vendor/quickjs-jit-sys/patches/0009-tier1-arith-slow.patch
 new file mode 100644
-index 0000000..b62ce6c
+index 00000000..b62ce6c1
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0009-tier1-arith-slow.patch
 @@ -0,0 +1,206 @@
@@ -6429,7 +6429,7 @@ index 0000000..b62ce6c
 + /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
 diff --git a/vendor/quickjs-jit-sys/patches/0010-native-entry-cache.patch b/vendor/quickjs-jit-sys/patches/0010-native-entry-cache.patch
 new file mode 100644
-index 0000000..8e64c67
+index 00000000..8e64c67b
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0010-native-entry-cache.patch
 @@ -0,0 +1,182 @@
@@ -6617,7 +6617,7 @@ index 0000000..8e64c67
 + enum {
 diff --git a/vendor/quickjs-jit-sys/patches/0011-helper-pc-cursor.patch b/vendor/quickjs-jit-sys/patches/0011-helper-pc-cursor.patch
 new file mode 100644
-index 0000000..23f9490
+index 00000000..23f9490d
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0011-helper-pc-cursor.patch
 @@ -0,0 +1,39 @@
@@ -6662,7 +6662,7 @@ index 0000000..23f9490
 +             return false;
 diff --git a/vendor/quickjs-jit-sys/patches/0012-shape-retention.patch b/vendor/quickjs-jit-sys/patches/0012-shape-retention.patch
 new file mode 100644
-index 0000000..474ba18
+index 00000000..474ba186
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0012-shape-retention.patch
 @@ -0,0 +1,183 @@
@@ -6851,7 +6851,7 @@ index 0000000..474ba18
 + static no_inline int resize_properties(JSContext *ctx, JSShape **psh,
 diff --git a/vendor/quickjs-jit-sys/patches/0013-feedback-gate.patch b/vendor/quickjs-jit-sys/patches/0013-feedback-gate.patch
 new file mode 100644
-index 0000000..05909d5
+index 00000000..05909d55
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0013-feedback-gate.patch
 @@ -0,0 +1,185 @@
@@ -7042,7 +7042,7 @@ index 0000000..05909d5
 + #define QJSJIT_CMP_CAPTURE(op1, op2)
 diff --git a/vendor/quickjs-jit-sys/patches/0014-inactive-probes.patch b/vendor/quickjs-jit-sys/patches/0014-inactive-probes.patch
 new file mode 100644
-index 0000000..3bc56bb
+index 00000000..3bc56bbf
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0014-inactive-probes.patch
 @@ -0,0 +1,265 @@
@@ -7313,7 +7313,7 @@ index 0000000..3bc56bb
 +             BREAK;
 diff --git a/vendor/quickjs-jit-sys/patches/0015-cold-object-probes.patch b/vendor/quickjs-jit-sys/patches/0015-cold-object-probes.patch
 new file mode 100644
-index 0000000..8029930
+index 00000000..80299309
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0015-cold-object-probes.patch
 @@ -0,0 +1,82 @@
@@ -7401,7 +7401,7 @@ index 0000000..8029930
 +                         goto put_field_slow_path;
 diff --git a/vendor/quickjs-jit-sys/patches/0017-shape-generation.patch b/vendor/quickjs-jit-sys/patches/0017-shape-generation.patch
 new file mode 100644
-index 0000000..fe5b59a
+index 00000000..fe5b59a3
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0017-shape-generation.patch
 @@ -0,0 +1,286 @@
@@ -7693,7 +7693,7 @@ index 0000000..fe5b59a
 + typedef struct JSJitHelperCounters {
 diff --git a/vendor/quickjs-jit-sys/patches/0018-inline-frame-recovery.patch b/vendor/quickjs-jit-sys/patches/0018-inline-frame-recovery.patch
 new file mode 100644
-index 0000000..a7281c5
+index 00000000..a7281c58
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0018-inline-frame-recovery.patch
 @@ -0,0 +1,618 @@
@@ -8317,7 +8317,7 @@ index 0000000..a7281c5
 + #endif
 diff --git a/vendor/quickjs-jit-sys/patches/0019-array-feedback.patch b/vendor/quickjs-jit-sys/patches/0019-array-feedback.patch
 new file mode 100644
-index 0000000..85d5ba5
+index 00000000..85d5ba58
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0019-array-feedback.patch
 @@ -0,0 +1,144 @@
@@ -8467,7 +8467,7 @@ index 0000000..85d5ba5
 + #define JS_JIT_FEEDBACK_NAN (1U << 2)
 diff --git a/vendor/quickjs-jit-sys/patches/0020-typed-array-guard.patch b/vendor/quickjs-jit-sys/patches/0020-typed-array-guard.patch
 new file mode 100644
-index 0000000..8083eed
+index 00000000..8083eed3
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0020-typed-array-guard.patch
 @@ -0,0 +1,182 @@
@@ -8655,7 +8655,7 @@ index 0000000..8083eed
 + #define JS_JIT_FEEDBACK_ARRAY_EXOTIC (1U << 8)
 diff --git a/vendor/quickjs-jit-sys/patches/0021-helper-boundary.patch b/vendor/quickjs-jit-sys/patches/0021-helper-boundary.patch
 new file mode 100644
-index 0000000..fad15f3
+index 00000000..fad15f3b
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0021-helper-boundary.patch
 @@ -0,0 +1,288 @@
@@ -8949,7 +8949,7 @@ index 0000000..fad15f3
 +     if (rt->gc_phase == JS_GC_PHASE_REMOVE_CYCLES && b->header.ref_count != 0) {
 diff --git a/vendor/quickjs-jit-sys/patches/0022-inline-refcount.patch b/vendor/quickjs-jit-sys/patches/0022-inline-refcount.patch
 new file mode 100644
-index 0000000..2d72c55
+index 00000000..2d72c554
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0022-inline-refcount.patch
 @@ -0,0 +1,39 @@
@@ -8994,7 +8994,7 @@ index 0000000..2d72c55
 + 
 diff --git a/vendor/quickjs-jit-sys/patches/0023-fast-native-entry.patch b/vendor/quickjs-jit-sys/patches/0023-fast-native-entry.patch
 new file mode 100644
-index 0000000..145e655
+index 00000000..145e6558
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0023-fast-native-entry.patch
 @@ -0,0 +1,316 @@
@@ -9316,7 +9316,7 @@ index 0000000..145e655
 + enum {
 diff --git a/vendor/quickjs-jit-sys/patches/0025-tier1-closures.patch b/vendor/quickjs-jit-sys/patches/0025-tier1-closures.patch
 new file mode 100644
-index 0000000..dc32906
+index 00000000..dc32906d
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0025-tier1-closures.patch
 @@ -0,0 +1,224 @@
@@ -9546,7 +9546,7 @@ index 0000000..dc32906
 +     uint32_t function, uint32_t new_target, uint32_t argv, uint32_t argc)
 diff --git a/vendor/quickjs-jit-sys/patches/0026-tier1-generic-ops.patch b/vendor/quickjs-jit-sys/patches/0026-tier1-generic-ops.patch
 new file mode 100644
-index 0000000..e7d07c2
+index 00000000..e7d07c27
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0026-tier1-generic-ops.patch
 @@ -0,0 +1,348 @@
@@ -9900,7 +9900,7 @@ index 0000000..e7d07c2
 +                                    "unconsumed inline activation at native exit");
 diff --git a/vendor/quickjs-jit-sys/patches/0027-tier1-exception-regions.patch b/vendor/quickjs-jit-sys/patches/0027-tier1-exception-regions.patch
 new file mode 100644
-index 0000000..ed83ac7
+index 00000000..ed83ac73
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0027-tier1-exception-regions.patch
 @@ -0,0 +1,219 @@
@@ -10125,7 +10125,7 @@ index 0000000..ed83ac7
 +     }
 diff --git a/vendor/quickjs-jit-sys/patches/0028-tier1-iteration.patch b/vendor/quickjs-jit-sys/patches/0028-tier1-iteration.patch
 new file mode 100644
-index 0000000..7e7029d
+index 00000000..7e7029d7
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0028-tier1-iteration.patch
 @@ -0,0 +1,240 @@
@@ -10371,7 +10371,7 @@ index 0000000..7e7029d
 + static JSValue js_typed_array_get_buffer(JSContext *ctx, JSValueConst this_val)
 diff --git a/vendor/quickjs-jit-sys/patches/0029-native-call-convention.patch b/vendor/quickjs-jit-sys/patches/0029-native-call-convention.patch
 new file mode 100644
-index 0000000..daeff2e
+index 00000000..daeff2ec
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0029-native-call-convention.patch
 @@ -0,0 +1,207 @@
@@ -10584,7 +10584,7 @@ index 0000000..daeff2e
 ++#endif /* CONFIG_JIT_ABI */
 diff --git a/vendor/quickjs-jit-sys/patches/0032-object-fast-paths.patch b/vendor/quickjs-jit-sys/patches/0032-object-fast-paths.patch
 new file mode 100644
-index 0000000..02c9e96
+index 00000000..02c9e962
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/0032-object-fast-paths.patch
 @@ -0,0 +1,347 @@
@@ -10937,7 +10937,7 @@ index 0000000..02c9e96
 + {
 diff --git a/vendor/quickjs-jit-sys/patches/README.md b/vendor/quickjs-jit-sys/patches/README.md
 new file mode 100644
-index 0000000..b9237ee
+index 00000000..b9237eee
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/patches/README.md
 @@ -0,0 +1,203 @@
@@ -11146,7 +11146,7 @@ index 0000000..b9237ee
 +unpublished submodule commit.
 diff --git a/vendor/quickjs-jit-sys/quickjs.bind.h b/vendor/quickjs-jit-sys/quickjs.bind.h
 new file mode 100644
-index 0000000..9deb8d7
+index 00000000..9deb8d70
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs.bind.h
 @@ -0,0 +1,26 @@
@@ -11178,7 +11178,7 @@ index 0000000..9deb8d7
 +#endif
 diff --git a/vendor/quickjs-jit-sys/quickjs/LICENSE b/vendor/quickjs-jit-sys/quickjs/LICENSE
 new file mode 100644
-index 0000000..fae6573
+index 00000000..fae65732
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/LICENSE
 @@ -0,0 +1,24 @@
@@ -11208,7 +11208,7 @@ index 0000000..fae6573
 +THE SOFTWARE.
 diff --git a/vendor/quickjs-jit-sys/quickjs/api-test.c b/vendor/quickjs-jit-sys/quickjs/api-test.c
 new file mode 100644
-index 0000000..a45dfb3
+index 00000000..a45dfb3a
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/api-test.c
 @@ -0,0 +1,1157 @@
@@ -12371,7 +12371,7 @@ index 0000000..a45dfb3
 +}
 diff --git a/vendor/quickjs-jit-sys/quickjs/builtin-array-fromasync.h b/vendor/quickjs-jit-sys/quickjs/builtin-array-fromasync.h
 new file mode 100644
-index 0000000..4901aaf
+index 00000000..4901aaf1
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/builtin-array-fromasync.h
 @@ -0,0 +1,119 @@
@@ -12496,7 +12496,7 @@ index 0000000..4901aaf
 +
 diff --git a/vendor/quickjs-jit-sys/quickjs/builtin-iterator-zip-keyed.h b/vendor/quickjs-jit-sys/quickjs/builtin-iterator-zip-keyed.h
 new file mode 100644
-index 0000000..fd47c4a
+index 00000000..fd47c4a0
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/builtin-iterator-zip-keyed.h
 @@ -0,0 +1,332 @@
@@ -12834,7 +12834,7 @@ index 0000000..fd47c4a
 +
 diff --git a/vendor/quickjs-jit-sys/quickjs/builtin-iterator-zip.h b/vendor/quickjs-jit-sys/quickjs/builtin-iterator-zip.h
 new file mode 100644
-index 0000000..190faaa
+index 00000000..190faaa3
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/builtin-iterator-zip.h
 @@ -0,0 +1,337 @@
@@ -13177,7 +13177,7 @@ index 0000000..190faaa
 +
 diff --git a/vendor/quickjs-jit-sys/quickjs/cutils.h b/vendor/quickjs-jit-sys/quickjs/cutils.h
 new file mode 100644
-index 0000000..c45009e
+index 00000000..c45009e1
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/cutils.h
 @@ -0,0 +1,1997 @@
@@ -15180,7 +15180,7 @@ index 0000000..c45009e
 +#endif  /* CUTILS_H */
 diff --git a/vendor/quickjs-jit-sys/quickjs/dtoa.c b/vendor/quickjs-jit-sys/quickjs/dtoa.c
 new file mode 100644
-index 0000000..a89e824
+index 00000000..a89e824f
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/dtoa.c
 @@ -0,0 +1,1619 @@
@@ -16805,7 +16805,7 @@ index 0000000..a89e824
 +}
 diff --git a/vendor/quickjs-jit-sys/quickjs/dtoa.h b/vendor/quickjs-jit-sys/quickjs/dtoa.h
 new file mode 100644
-index 0000000..85be040
+index 00000000..85be0406
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/dtoa.h
 @@ -0,0 +1,87 @@
@@ -16898,7 +16898,7 @@ index 0000000..85be040
 +#endif /* DTOA_H */
 diff --git a/vendor/quickjs-jit-sys/quickjs/libregexp-opcode.h b/vendor/quickjs-jit-sys/quickjs/libregexp-opcode.h
 new file mode 100644
-index 0000000..5c1714a
+index 00000000..5c1714ab
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/libregexp-opcode.h
 @@ -0,0 +1,58 @@
@@ -16962,7 +16962,7 @@ index 0000000..5c1714a
 +#endif /* DEF */
 diff --git a/vendor/quickjs-jit-sys/quickjs/libregexp.c b/vendor/quickjs-jit-sys/quickjs/libregexp.c
 new file mode 100644
-index 0000000..ec558a4
+index 00000000..ec558a41
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/libregexp.c
 @@ -0,0 +1,2610 @@
@@ -19578,7 +19578,7 @@ index 0000000..ec558a4
 +#endif
 diff --git a/vendor/quickjs-jit-sys/quickjs/libregexp.h b/vendor/quickjs-jit-sys/quickjs/libregexp.h
 new file mode 100644
-index 0000000..7d24c11
+index 00000000..7d24c114
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/libregexp.h
 @@ -0,0 +1,96 @@
@@ -19680,7 +19680,7 @@ index 0000000..7d24c11
 +#endif /* LIBREGEXP_H */
 diff --git a/vendor/quickjs-jit-sys/quickjs/libunicode-table.h b/vendor/quickjs-jit-sys/quickjs/libunicode-table.h
 new file mode 100644
-index 0000000..c75e9e3
+index 00000000..c75e9e38
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/libunicode-table.h
 @@ -0,0 +1,4707 @@
@@ -24393,7 +24393,7 @@ index 0000000..c75e9e3
 +
 diff --git a/vendor/quickjs-jit-sys/quickjs/libunicode.c b/vendor/quickjs-jit-sys/quickjs/libunicode.c
 new file mode 100644
-index 0000000..09a76a7
+index 00000000..09a76a72
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/libunicode.c
 @@ -0,0 +1,1746 @@
@@ -26145,7 +26145,7 @@ index 0000000..09a76a7
 +}
 diff --git a/vendor/quickjs-jit-sys/quickjs/libunicode.h b/vendor/quickjs-jit-sys/quickjs/libunicode.h
 new file mode 100644
-index 0000000..8e6f2a0
+index 00000000..8e6f2a01
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/libunicode.h
 @@ -0,0 +1,126 @@
@@ -26277,7 +26277,7 @@ index 0000000..8e6f2a0
 +#endif /* LIBUNICODE_H */
 diff --git a/vendor/quickjs-jit-sys/quickjs/list.h b/vendor/quickjs-jit-sys/quickjs/list.h
 new file mode 100644
-index 0000000..b8dd716
+index 00000000..b8dd7168
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/list.h
 @@ -0,0 +1,107 @@
@@ -26390,7 +26390,7 @@ index 0000000..b8dd716
 +#endif /* LIST_H */
 diff --git a/vendor/quickjs-jit-sys/quickjs/quickjs-atom.h b/vendor/quickjs-jit-sys/quickjs/quickjs-atom.h
 new file mode 100644
-index 0000000..6b8dde8
+index 00000000..6b8dde84
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/quickjs-atom.h
 @@ -0,0 +1,280 @@
@@ -26676,7 +26676,7 @@ index 0000000..6b8dde8
 +#endif /* DEF */
 diff --git a/vendor/quickjs-jit-sys/quickjs/quickjs-c-atomics.h b/vendor/quickjs-jit-sys/quickjs/quickjs-c-atomics.h
 new file mode 100644
-index 0000000..8fc6b72
+index 00000000..8fc6b720
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/quickjs-c-atomics.h
 @@ -0,0 +1,54 @@
@@ -26736,7 +26736,7 @@ index 0000000..8fc6b72
 +#endif
 diff --git a/vendor/quickjs-jit-sys/quickjs/quickjs-opcode.h b/vendor/quickjs-jit-sys/quickjs/quickjs-opcode.h
 new file mode 100644
-index 0000000..ec2a5ad
+index 00000000..ec2a5ad9
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/quickjs-opcode.h
 @@ -0,0 +1,377 @@
@@ -27119,7 +27119,7 @@ index 0000000..ec2a5ad
 +#endif  /* DEF */
 diff --git a/vendor/quickjs-jit-sys/quickjs/quickjs.c b/vendor/quickjs-jit-sys/quickjs/quickjs.c
 new file mode 100644
-index 0000000..11caae0
+index 00000000..11caae0e
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/quickjs.c
 @@ -0,0 +1,63426 @@
@@ -90551,7 +90551,7 @@ index 0000000..11caae0
 +#undef realloc
 diff --git a/vendor/quickjs-jit-sys/quickjs/quickjs.h b/vendor/quickjs-jit-sys/quickjs/quickjs.h
 new file mode 100644
-index 0000000..68d6f38
+index 00000000..68d6f38b
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/quickjs/quickjs.h
 @@ -0,0 +1,1424 @@
@@ -91981,7 +91981,7 @@ index 0000000..68d6f38
 +#endif /* QUICKJS_H */
 diff --git a/vendor/quickjs-jit-sys/src/bindings/aarch64-apple-darwin.rs b/vendor/quickjs-jit-sys/src/bindings/aarch64-apple-darwin.rs
 new file mode 100644
-index 0000000..7fd4cd6
+index 00000000..7fd4cd69
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/bindings/aarch64-apple-darwin.rs
 @@ -0,0 +1,4506 @@
@@ -96493,7 +96493,7 @@ index 0000000..7fd4cd6
 +pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 diff --git a/vendor/quickjs-jit-sys/src/bindings/aarch64-pc-windows-msvc.rs b/vendor/quickjs-jit-sys/src/bindings/aarch64-pc-windows-msvc.rs
 new file mode 100644
-index 0000000..bc451e4
+index 00000000..bc451e40
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/bindings/aarch64-pc-windows-msvc.rs
 @@ -0,0 +1,4506 @@
@@ -101005,7 +101005,7 @@ index 0000000..bc451e4
 +pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 diff --git a/vendor/quickjs-jit-sys/src/bindings/aarch64-unknown-linux-gnu.rs b/vendor/quickjs-jit-sys/src/bindings/aarch64-unknown-linux-gnu.rs
 new file mode 100644
-index 0000000..7fd4cd6
+index 00000000..7fd4cd69
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/bindings/aarch64-unknown-linux-gnu.rs
 @@ -0,0 +1,4506 @@
@@ -105517,7 +105517,7 @@ index 0000000..7fd4cd6
 +pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 diff --git a/vendor/quickjs-jit-sys/src/bindings/x86_64-apple-darwin.rs b/vendor/quickjs-jit-sys/src/bindings/x86_64-apple-darwin.rs
 new file mode 100644
-index 0000000..7fd4cd6
+index 00000000..7fd4cd69
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/bindings/x86_64-apple-darwin.rs
 @@ -0,0 +1,4506 @@
@@ -110029,7 +110029,7 @@ index 0000000..7fd4cd6
 +pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 diff --git a/vendor/quickjs-jit-sys/src/bindings/x86_64-pc-windows-msvc.rs b/vendor/quickjs-jit-sys/src/bindings/x86_64-pc-windows-msvc.rs
 new file mode 100644
-index 0000000..bc451e4
+index 00000000..bc451e40
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/bindings/x86_64-pc-windows-msvc.rs
 @@ -0,0 +1,4506 @@
@@ -114541,7 +114541,7 @@ index 0000000..bc451e4
 +pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 diff --git a/vendor/quickjs-jit-sys/src/bindings/x86_64-unknown-linux-gnu.rs b/vendor/quickjs-jit-sys/src/bindings/x86_64-unknown-linux-gnu.rs
 new file mode 100644
-index 0000000..7fd4cd6
+index 00000000..7fd4cd69
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/bindings/x86_64-unknown-linux-gnu.rs
 @@ -0,0 +1,4506 @@
@@ -119053,7 +119053,7 @@ index 0000000..7fd4cd6
 +pub type _bindgen_ty_7 = ::core::ffi::c_uint;
 diff --git a/vendor/quickjs-jit-sys/src/inlines/common.rs b/vendor/quickjs-jit-sys/src/inlines/common.rs
 new file mode 100644
-index 0000000..2ae5c6e
+index 00000000..2ae5c6ef
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/inlines/common.rs
 @@ -0,0 +1,117 @@
@@ -119176,7 +119176,7 @@ index 0000000..2ae5c6e
 +}
 diff --git a/vendor/quickjs-jit-sys/src/inlines/ptr_32_nan_boxing.rs b/vendor/quickjs-jit-sys/src/inlines/ptr_32_nan_boxing.rs
 new file mode 100644
-index 0000000..83f2dc4
+index 00000000..83f2dc4b
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/inlines/ptr_32_nan_boxing.rs
 @@ -0,0 +1,98 @@
@@ -119280,7 +119280,7 @@ index 0000000..83f2dc4
 +}
 diff --git a/vendor/quickjs-jit-sys/src/inlines/ptr_64.rs b/vendor/quickjs-jit-sys/src/inlines/ptr_64.rs
 new file mode 100644
-index 0000000..4493877
+index 00000000..44938778
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/inlines/ptr_64.rs
 @@ -0,0 +1,76 @@
@@ -119362,7 +119362,7 @@ index 0000000..4493877
 +}
 diff --git a/vendor/quickjs-jit-sys/src/lib.rs b/vendor/quickjs-jit-sys/src/lib.rs
 new file mode 100644
-index 0000000..66c7b59
+index 00000000..66c7b597
 --- /dev/null
 +++ b/vendor/quickjs-jit-sys/src/lib.rs
 @@ -0,0 +1,73 @@

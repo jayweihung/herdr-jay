@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 15 Nov 2026 23:06:05 +0800
-Subject: [PATCH 13/65] chore: drop the type files herdr-app check generated in
+Subject: [PATCH 13/69] chore: drop the type files herdr-app check generated in
  the agents mod
 
 ---
@@ -13,7 +13,7 @@ Subject: [PATCH 13/65] chore: drop the type files herdr-app check generated in
 
 diff --git a/defaults/mods/agents/gpui-kit.d.ts b/defaults/mods/agents/gpui-kit.d.ts
 deleted file mode 100644
-index 109faeb..0000000
+index 109faebe..00000000
 --- a/defaults/mods/agents/gpui-kit.d.ts
 +++ /dev/null
 @@ -1,22703 +0,0 @@
@@ -22722,7 +22722,7 @@ index 109faeb..0000000
 -declare const sessionStorage: import("gpui-kit").Storage;
 diff --git a/defaults/mods/agents/jsconfig.json b/defaults/mods/agents/jsconfig.json
 deleted file mode 100644
-index f131959..0000000
+index f1319591..00000000
 --- a/defaults/mods/agents/jsconfig.json
 +++ /dev/null
 @@ -1,32 +0,0 @@

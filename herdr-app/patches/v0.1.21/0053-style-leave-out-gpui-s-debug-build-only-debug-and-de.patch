@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 02:00:29 +0800
-Subject: [PATCH 53/65] style: leave out gpui's debug-build-only debug and
+Subject: [PATCH 53/69] style: leave out gpui's debug-build-only debug and
  debug_below, so release and debug offer the same methods
 
 Windows CI tests a release build: gpui reflected 3146 methods there and 3148 in the
@@ -15,7 +15,7 @@ Task: 88
  2 files changed, 8 insertions(+), 5 deletions(-)
 
 diff --git a/api/gpui-kit.d.ts b/api/gpui-kit.d.ts
-index 3314cb8..3dea2f1 100644
+index 3314cb8e..3dea2f12 100644
 --- a/api/gpui-kit.d.ts
 +++ b/api/gpui-kit.d.ts
 @@ -1504,7 +1504,7 @@ declare module "gpui-kit" {
@@ -39,7 +39,7 @@ index 3314cb8..3dea2f1 100644
      debug_green<Self extends Element>(this: Self): Self;
      debug_pink<Self extends Element>(this: Self): Self;
 diff --git a/crates/herdr-shell/src/style.rs b/crates/herdr-shell/src/style.rs
-index 8817b6f..0a7b890 100644
+index 8817b6f0..0a7b890b 100644
 --- a/crates/herdr-shell/src/style.rs
 +++ b/crates/herdr-shell/src/style.rs
 @@ -233,6 +233,10 @@ const EXTRA_NULLARY: &[(&str, NullaryFn)] = &[

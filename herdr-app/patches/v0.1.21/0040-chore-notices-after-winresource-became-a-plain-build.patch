@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:13:29 +0800
-Subject: [PATCH 40/65] chore: notices after winresource became a plain
+Subject: [PATCH 40/69] chore: notices after winresource became a plain
  build-dependency (same crate, same license)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -10,7 +10,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/THIRD-PARTY-NOTICES b/THIRD-PARTY-NOTICES
-index 1c9937f..448ca24 100644
+index 1c9937f5..448ca24b 100644
 --- a/THIRD-PARTY-NOTICES
 +++ b/THIRD-PARTY-NOTICES
 @@ -3,7 +3,7 @@ Herdr third-party notices

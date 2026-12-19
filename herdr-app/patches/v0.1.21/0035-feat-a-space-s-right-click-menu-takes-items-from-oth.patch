@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 02:17:37 +0800
-Subject: [PATCH 35/65] feat: a space's right-click menu takes items from other
+Subject: [PATCH 35/69] feat: a space's right-click menu takes items from other
  mods (spaces.menu), opened as a popup with the space, its folder and machine
 
 Like the agents list's agents.menu: shared "spaces.menu" = { <mod>: { at, items: [{ id, label, labels?, width?, height?, props? }] } }; labels gives a space its own label. scripts/menu.test.ts, in just test.
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 scripts/menu.test.ts
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 4ce161e..a8fd6ad 100644
+index 4ce161e3..a8fd6ad8 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -188,6 +188,14 @@ the highlighted line shows where it will land.
@@ -36,7 +36,7 @@ index 4ce161e..a8fd6ad 100644
    `setAgentOrder(list.map(a => a.address))` on render so `agent.next`,
    `agent.prev` and `agent.select {index}` (1 = first) use that order. Herdr
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 292e922..71fad36 100644
+index 292e922c..71fad367 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -529,7 +529,8 @@ export type HandleLink = (click: LinkClick) => "handled" | "pass" | Promise<"han
@@ -50,7 +50,7 @@ index 292e922..71fad36 100644
  
  /** Sets a shared value; every mod re-renders so it can react. */
 diff --git a/defaults/mods/menu/main.js b/defaults/mods/menu/main.js
-index 06d0913..2c829e6 100644
+index 06d09130..2c829e6e 100644
 --- a/defaults/mods/menu/main.js
 +++ b/defaults/mods/menu/main.js
 @@ -1,11 +1,25 @@
@@ -126,7 +126,7 @@ index 06d0913..2c829e6 100644
              .id(`mi-${i}`)
              .h(31)
 diff --git a/package.json b/package.json
-index 63502db..2c15c97 100644
+index 63502db3..2c15c977 100644
 --- a/package.json
 +++ b/package.json
 @@ -2,7 +2,7 @@
@@ -140,7 +140,7 @@ index 63502db..2c15c97 100644
      "typescript": "5.9.3"
 diff --git a/scripts/menu.test.ts b/scripts/menu.test.ts
 new file mode 100644
-index 0000000..54c445f
+index 00000000..54c445f1
 --- /dev/null
 +++ b/scripts/menu.test.ts
 @@ -0,0 +1,43 @@

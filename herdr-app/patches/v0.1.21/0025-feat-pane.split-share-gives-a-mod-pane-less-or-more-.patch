@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 05:47:26 +0800
-Subject: [PATCH 25/65] feat: pane.split share gives a mod pane less (or more)
+Subject: [PATCH 25/69] feat: pane.split share gives a mod pane less (or more)
  than half
 
 ---
@@ -15,7 +15,7 @@ Subject: [PATCH 25/65] feat: pane.split share gives a mod pane less (or more)
  7 files changed, 52 insertions(+), 6 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index f6a149d..355d29e 100644
+index f6a149d8..355d29e2 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -133,7 +133,7 @@ the highlighted line shows where it will land.
@@ -28,7 +28,7 @@ index f6a149d..355d29e 100644
    the keyboard when clicked, and is saved with its tab; its `props` tell
    it what to show (a file, a folder), and object props also get its own
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 1cd4878..7c8f382 100644
+index 1cd4878e..7c8f382e 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -521,7 +521,7 @@ export interface LinkClick {
@@ -41,7 +41,7 @@ index 1cd4878..7c8f382 100644
   *  Target names the clicked pane/terminal, not necessarily the focused one; pass it to actions.
   *  Close the popup with closeOverlay(props().overlay). */
 diff --git a/docs/commands.md b/docs/commands.md
-index 87d1058..ae05c93 100644
+index 87d1058c..ae05c938 100644
 --- a/docs/commands.md
 +++ b/docs/commands.md
 @@ -105,7 +105,7 @@ Move a tab (the active one if no id) to a position in its space (1 = first), or
@@ -77,7 +77,7 @@ index 87d1058..ae05c93 100644
  
  Size a layout node.
 diff --git a/src/commands.rs b/src/commands.rs
-index 60633f6..d2bdc05 100644
+index 60633f6d..d2bdc058 100644
 --- a/src/commands.rs
 +++ b/src/commands.rs
 @@ -39,7 +39,7 @@ pub const COMMANDS: &[Command] = &[
@@ -90,7 +90,7 @@ index 60633f6..d2bdc05 100644
      cmd("terminal.open", &[opt("argv"), opt("folder"), opt("place"), opt("name")], "Start a terminal: as a new tab (place \"tab\", default), or \"right\"/\"down\" of the focused pane."),
      cmd("terminal.keep", &[req("terminal"), opt("place")], "Give a running terminal without a pane (a sub-agent) a pane: a new tab, or \"right\"/\"down\"."),
 diff --git a/src/layout.rs b/src/layout.rs
-index c7d2107..a23600b 100644
+index c7d21078..a23600b3 100644
 --- a/src/layout.rs
 +++ b/src/layout.rs
 @@ -879,6 +879,23 @@ impl Node {
@@ -139,7 +139,7 @@ index c7d2107..a23600b 100644
      fn swapping_keeps_sizes_with_places() {
          let mut n = Node::container("r", Axis::Row, vec![term("a"), term("b"), term("c")]);
 diff --git a/src/model.rs b/src/model.rs
-index c27edee..e445ede 100644
+index c27edee8..e445ede5 100644
 --- a/src/model.rs
 +++ b/src/model.rs
 @@ -347,6 +347,11 @@ impl Model {
@@ -155,7 +155,7 @@ index c27edee..e445ede 100644
      /// No edge swaps their places; an edge places the source beside the target.
      pub fn move_pane(&mut self, source: &str, target: &str, edge: Option<crate::layout::Edge>) -> bool {
 diff --git a/src/window.rs b/src/window.rs
-index 19a94ed..28a428d 100644
+index 19a94ed9..28a428d6 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -3025,7 +3025,7 @@ impl AppWindow {

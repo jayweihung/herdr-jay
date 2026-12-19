@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 13 Nov 2026 13:26:34 +0800
-Subject: [PATCH 01/65] feat: drag from a mod onto a space in the sidebar
+Subject: [PATCH 01/69] feat: drag from a mod onto a space in the sidebar
 
 A mod element can start a drag inside the window with .on_drag(payload, label?).
 Space groups in the agents panel and space rows in the spaces panel take it
@@ -29,7 +29,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 
 diff --git a/crates/herdr-shell/src/drag.rs b/crates/herdr-shell/src/drag.rs
 new file mode 100644
-index 0000000..f9441f2
+index 00000000..f9441f2f
 --- /dev/null
 +++ b/crates/herdr-shell/src/drag.rs
 @@ -0,0 +1,84 @@
@@ -118,7 +118,7 @@ index 0000000..f9441f2
 +    element
 +}
 diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
-index 440631b..ad743c4 100644
+index 440631be..ad743c42 100644
 --- a/crates/herdr-shell/src/engine/quickjs/mod.rs
 +++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
 @@ -4371,6 +4371,24 @@ impl ShellRuntime {
@@ -242,7 +242,7 @@ index 440631b..ad743c4 100644
          "on_pinch" => "on_pinch",
          "on_item_click" => "on_item_click",
 diff --git a/crates/herdr-shell/src/lib.rs b/crates/herdr-shell/src/lib.rs
-index 475939d..458d49e 100644
+index 475939de..458d49e7 100644
 --- a/crates/herdr-shell/src/lib.rs
 +++ b/crates/herdr-shell/src/lib.rs
 @@ -69,6 +69,8 @@ pub(crate) mod dependencies;
@@ -255,7 +255,7 @@ index 475939d..458d49e 100644
  pub(crate) mod entities;
  pub(crate) mod error;
 diff --git a/crates/herdr-shell/src/materialize.rs b/crates/herdr-shell/src/materialize.rs
-index 01bc0dd..2d85b30 100644
+index 01bc0dd2..2d85b301 100644
 --- a/crates/herdr-shell/src/materialize.rs
 +++ b/crates/herdr-shell/src/materialize.rs
 @@ -297,6 +297,8 @@ struct StateStyles {
@@ -352,7 +352,7 @@ index 01bc0dd..2d85b30 100644
                  "on_pinch" => behavior.on_pinch = Some(*id),
                  "on_resize" => behavior.on_resize = Some(*id),
 diff --git a/crates/herdr-shell/src/typings.rs b/crates/herdr-shell/src/typings.rs
-index 3ec7ca4..7a3cabe 100644
+index 3ec7ca4c..7a3cabe3 100644
 --- a/crates/herdr-shell/src/typings.rs
 +++ b/crates/herdr-shell/src/typings.rs
 @@ -1494,6 +1494,19 @@ const ELEMENT_METHODS: &str = r#"    /**
@@ -402,7 +402,7 @@ index 3ec7ca4..7a3cabe 100644
  
      /// Every method name declared in the `Element` interface, in order.
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 272d5f9..32fbed7 100644
+index 272d5f98..32fbed77 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1352,6 +1352,15 @@ A terminal on the source machine receives quoted paths without Enter.
@@ -422,7 +422,7 @@ index 272d5f9..32fbed7 100644
  and other interactive controls too.
  `.on_mouse_move` and `.on_mouse_up` fire only over the element. For a drag that
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 635dcc0..0af9c8c 100644
+index 635dcc02..0af9c8c9 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -541,6 +541,28 @@ export function setShared(key: string, value: unknown): null;
@@ -455,7 +455,7 @@ index 635dcc0..0af9c8c 100644
   * Waits for changes under a folder and returns absolute paths in batches.
   * On Linux, Git-ignored directories and Git's object database are skipped; trees
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index f94e71d..0daf641 100644
+index f94e71de..0daf6417 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -2,7 +2,7 @@
@@ -487,7 +487,7 @@ index f94e71d..0daf641 100644
          .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
          .child(div().flex_1())
 diff --git a/defaults/mods/spaces/main.js b/defaults/mods/spaces/main.js
-index 910b478..fd4d5fc 100644
+index 910b4786..fd4d5fc3 100644
 --- a/defaults/mods/spaces/main.js
 +++ b/defaults/mods/spaces/main.js
 @@ -5,7 +5,7 @@
@@ -519,7 +519,7 @@ index 910b478..fd4d5fc 100644
        .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
        .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
 diff --git a/src/mods.rs b/src/mods.rs
-index fcbe5c5..73e82f2 100644
+index fcbe5c59..73e82f29 100644
 --- a/src/mods.rs
 +++ b/src/mods.rs
 @@ -1366,6 +1366,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
@@ -619,7 +619,7 @@ index fcbe5c5..73e82f2 100644
  pub fn init(cx: &mut App) {
      herdr_shell::init(cx);
 diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
-index 1e22c78..14befb7 100644
+index 1e22c789..14befb71 100644
 --- a/src/mods/lifecycle_tests.rs
 +++ b/src/mods/lifecycle_tests.rs
 @@ -1040,3 +1040,96 @@ export default class extends View {
@@ -720,7 +720,7 @@ index 1e22c78..14befb7 100644
 +    SHARED.with_borrow_mut(|slot| *slot = None);
 +}
 diff --git a/src/mods/render_tests.rs b/src/mods/render_tests.rs
-index 8a8a7f8..173886f 100644
+index 8a8a7f8e..173886fb 100644
 --- a/src/mods/render_tests.rs
 +++ b/src/mods/render_tests.rs
 @@ -208,7 +208,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
@@ -741,7 +741,7 @@ index 8a8a7f8..173886f 100644
      module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
      for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback"] {
 diff --git a/src/window/movable.rs b/src/window/movable.rs
-index 7b4a4c7..ae92ca9 100644
+index 7b4a4c70..ae92ca94 100644
 --- a/src/window/movable.rs
 +++ b/src/window/movable.rs
 @@ -152,7 +152,8 @@ impl AppWindow {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:02:00 +0800
-Subject: [PATCH 62/65] window: closing a tab, pane or terminal whose agent is
+Subject: [PATCH 62/69] window: closing a tab, pane or terminal whose agent is
  working asks first
 
 Task: 386
@@ -14,7 +14,7 @@ Task: 386
  5 files changed, 79 insertions(+), 11 deletions(-)
 
 diff --git a/api/herdr.d.ts b/api/herdr.d.ts
-index dde4a9b..dd6f279 100644
+index dde4a9be..dd6f2791 100644
 --- a/api/herdr.d.ts
 +++ b/api/herdr.d.ts
 @@ -69,11 +69,11 @@ export function playSound(sound: string): null;
@@ -32,7 +32,7 @@ index dde4a9b..dd6f279 100644
   *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
   *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 667e13e..1156d2b 100644
+index 667e13eb..1156d2b5 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -815,7 +815,8 @@ The main ones:
@@ -64,7 +64,7 @@ index 667e13e..1156d2b 100644
    `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,
    `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index dde4a9b..dd6f279 100644
+index dde4a9be..dd6f2791 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -69,11 +69,11 @@ export function playSound(sound: string): null;
@@ -82,7 +82,7 @@ index dde4a9b..dd6f279 100644
   *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
   *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
 diff --git a/src/commands.rs b/src/commands.rs
-index 1153638..d953724 100644
+index 11536389..d953724e 100644
 --- a/src/commands.rs
 +++ b/src/commands.rs
 @@ -36,18 +36,18 @@ pub const COMMANDS: &[Command] = &[
@@ -108,7 +108,7 @@ index 1153638..d953724 100644
      cmd("space.select", &[opt("index"), opt("id")], "Show a space (by position or id)."),
      cmd("space.next", &[], "Show the next space."),
 diff --git a/src/window.rs b/src/window.rs
-index 45095e5..64462fe 100644
+index 45095e5e..64462fed 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -3201,6 +3201,24 @@ impl AppWindow {

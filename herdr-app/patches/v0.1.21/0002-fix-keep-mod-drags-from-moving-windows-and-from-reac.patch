@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 13 Nov 2026 14:56:40 +0800
-Subject: [PATCH 02/65] fix: keep mod drags from moving windows, and from
+Subject: [PATCH 02/69] fix: keep mod drags from moving windows, and from
  reaching the wrong mod
 
 A drag started in a window overlay or a window_drag area never moves the
@@ -26,7 +26,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 src/mods/drops.rs
 
 diff --git a/crates/herdr-shell/src/drag.rs b/crates/herdr-shell/src/drag.rs
-index f9441f2..876993f 100644
+index f9441f2f..876993f2 100644
 --- a/crates/herdr-shell/src/drag.rs
 +++ b/crates/herdr-shell/src/drag.rs
 @@ -12,7 +12,9 @@ use gpui::{
@@ -67,7 +67,7 @@ index f9441f2..876993f 100644
  struct Chip {
      label: SharedString,
 diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
-index ad743c4..c80de5c 100644
+index ad743c42..c80de5c0 100644
 --- a/crates/herdr-shell/src/engine/quickjs/mod.rs
 +++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
 @@ -8584,39 +8584,10 @@ impl ShellRuntime {
@@ -114,7 +114,7 @@ index ad743c4..c80de5c 100644
              }
              "disabled"
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 32fbed7..ccd1c99 100644
+index 32fbed77..ccd1c996 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1359,6 +1359,7 @@ spaces panel, it reaches this mod's `nextDrop()` as `{ payload, space }` (`space
@@ -126,7 +126,7 @@ index 32fbed7..ccd1c99 100644
  `.on_drag_drop((drop) => dropOnSpace(drop, space.id))`.
  `.on_hover((hovered, cx) => …)` reports pointer entry and exit on buttons
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 0daf641..8fd3d13 100644
+index 0daf6417..8fd3d132 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -2,7 +2,8 @@
@@ -167,7 +167,7 @@ index 0daf641..8fd3d13 100644
          .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
          .child(div().flex_1())
 diff --git a/defaults/mods/spaces/main.js b/defaults/mods/spaces/main.js
-index fd4d5fc..68fd1c5 100644
+index fd4d5fc3..68fd1c56 100644
 --- a/defaults/mods/spaces/main.js
 +++ b/defaults/mods/spaces/main.js
 @@ -5,7 +5,8 @@
@@ -181,7 +181,7 @@ index fd4d5fc..68fd1c5 100644
  function find(node, id) {
    if (node?.id === id) return node;
 diff --git a/src/mods.rs b/src/mods.rs
-index 73e82f2..8e57c15 100644
+index 73e82f29..8e57c15d 100644
 --- a/src/mods.rs
 +++ b/src/mods.rs
 @@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime};
@@ -292,7 +292,7 @@ index 73e82f2..8e57c15 100644
      herdr_shell::init(cx);
 diff --git a/src/mods/drops.rs b/src/mods/drops.rs
 new file mode 100644
-index 0000000..c35f2b8
+index 00000000..c35f2b89
 --- /dev/null
 +++ b/src/mods/drops.rs
 @@ -0,0 +1,117 @@
@@ -414,7 +414,7 @@ index 0000000..c35f2b8
 +    }
 +}
 diff --git a/src/window.rs b/src/window.rs
-index 6a83add..efcda71 100644
+index 6a83addc..efcda716 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -6276,7 +6276,7 @@ impl Render for AppWindow {
@@ -427,7 +427,7 @@ index 6a83add..efcda71 100644
                      return;
                  }
 diff --git a/src/window/movable.rs b/src/window/movable.rs
-index ae92ca9..563fae1 100644
+index ae92ca94..563fae1e 100644
 --- a/src/window/movable.rs
 +++ b/src/window/movable.rs
 @@ -90,7 +90,7 @@ impl AppWindow {
@@ -449,7 +449,7 @@ index ae92ca9..563fae1 100644
          }
          let at = d.pointer - d.grab;
 diff --git a/src/window/titlebar.rs b/src/window/titlebar.rs
-index d45981e..b138937 100644
+index d45981e6..b1389376 100644
 --- a/src/window/titlebar.rs
 +++ b/src/window/titlebar.rs
 @@ -120,9 +120,10 @@ impl AppWindow {

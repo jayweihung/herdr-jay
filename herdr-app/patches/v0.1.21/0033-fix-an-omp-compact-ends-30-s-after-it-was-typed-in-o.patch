@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 15:41:04 +0800
-Subject: [PATCH 33/65] fix: an omp compact ends 30 s after it was typed in
+Subject: [PATCH 33/69] fix: an omp compact ends 30 s after it was typed in
  (omp's status doesn't move while it compacts, so no turn ends it)
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH 33/65] fix: an omp compact ends 30 s after it was typed in
  3 files changed, 33 insertions(+), 11 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 72335b0..97e38ae 100644
+index 72335b02..97e38ae0 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -179,9 +179,10 @@ the highlighted line shows where it will land.
@@ -29,7 +29,7 @@ index 72335b0..97e38ae 100644
    `{ <mod>: { at, items: [{ id, label }] } }` (`at` in ms; entries older than
    10 minutes are left out, so say it again now and then). Picking one focuses
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 2d7a9b7..c9f40b4 100644
+index 2d7a9b77..c9f40b4a 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -108,11 +108,12 @@ export const sendTo = (a, text) => ["send", a.address, text];
@@ -79,7 +79,7 @@ index 2d7a9b7..c9f40b4 100644
        body: `${name}：${e.state === "sent" ? "3 分鐘還沒看到它壓縮完，不再等（看一下它的畫面）" : "等了 30 分鐘它還沒停下來，沒有送出"}` });
    }
 diff --git a/scripts/agents.test.ts b/scripts/agents.test.ts
-index 5287485..ed01555 100644
+index 52874852..ed015551 100644
 --- a/scripts/agents.test.ts
 +++ b/scripts/agents.test.ts
 @@ -410,3 +410,22 @@ test("pressing 壓縮 again, here or in the kit mod, sends one /compact per agen

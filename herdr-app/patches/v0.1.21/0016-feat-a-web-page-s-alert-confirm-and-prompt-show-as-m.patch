@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 02:36:53 +0800
-Subject: [PATCH 16/65] feat: a web page's alert, confirm and prompt show as
+Subject: [PATCH 16/69] feat: a web page's alert, confirm and prompt show as
  macos dialogs
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 16/65] feat: a web page's alert, confirm and prompt show as
  2 files changed, 49 insertions(+), 3 deletions(-)
 
 diff --git a/Cargo.toml b/Cargo.toml
-index 9a57bae..1fffa64 100644
+index 9a57baef..1fffa642 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -71,7 +71,7 @@ raw-window-handle = "0.6"
@@ -23,7 +23,7 @@ index 9a57bae..1fffa64 100644
  
  [target.'cfg(windows)'.dependencies]
 diff --git a/src/web/macos.rs b/src/web/macos.rs
-index 73ae416..04a6d99 100644
+index 73ae4166..04a6d99f 100644
 --- a/src/web/macos.rs
 +++ b/src/web/macos.rs
 @@ -6,7 +6,8 @@

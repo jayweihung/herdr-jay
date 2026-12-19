@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 14 Nov 2026 23:11:23 +0800
-Subject: [PATCH 10/65] feat: the Agents list shows an agent another mod says
+Subject: [PATCH 10/69] feat: the Agents list shows an agent another mod says
  waits for you as needing you, red when long
 
 A mod that knows an agent waits for a person outside its own dialog (an OK it
@@ -15,7 +15,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index e6be801..8167b3b 100644
+index e6be8011..8167b3bf 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -240,8 +240,10 @@ export default class Agents extends View {

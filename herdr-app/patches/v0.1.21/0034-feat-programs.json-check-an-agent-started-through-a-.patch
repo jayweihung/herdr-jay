@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 27 Nov 2026 00:07:51 +0800
-Subject: [PATCH 34/65] feat: programs.json check: an agent started through a
+Subject: [PATCH 34/69] feat: programs.json check: an agent started through a
  launcher (run: kit open claude ...) counts as installed when check is, not
  run's first word
 
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 42 insertions(+), 7 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 97e38ae..4ce161e 100644
+index 97e38ae0..4ce161e3 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1121,7 +1121,10 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
@@ -41,7 +41,7 @@ index 97e38ae..4ce161e 100644
    rejects if the check fails (failed checks are not cached); start one with `argv: agent.run`.
    `pickFolder({ prompt })`: the system's folder picker (here only),
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 7c8f382..292e922 100644
+index 7c8f382e..292e922c 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -35,7 +35,7 @@ export function writeTextFile(path: string, text: string, expected: string | nul
@@ -54,7 +54,7 @@ index 7c8f382..292e922 100644
  /** Opens the system's folder picker (this machine). Resolves with the chosen folder, or null
   *  when the person cancels. `prompt`: the confirm button's text (default "Open"). */
 diff --git a/src/mods.rs b/src/mods.rs
-index e4bf731..901e517 100644
+index e4bf731a..901e517f 100644
 --- a/src/mods.rs
 +++ b/src/mods.rs
 @@ -1204,7 +1204,8 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
@@ -93,7 +93,7 @@ index e4bf731..901e517 100644
  
      #[test]
 diff --git a/src/programs.rs b/src/programs.rs
-index 1692d8a..015af83 100644
+index 1692d8ac..015af83b 100644
 --- a/src/programs.rs
 +++ b/src/programs.rs
 @@ -43,6 +43,10 @@ struct Entry {

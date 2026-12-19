@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 14 Nov 2026 16:45:18 +0800
-Subject: [PATCH 07/65] feat: edits in a linked mod, layout or settings file
+Subject: [PATCH 07/69] feat: edits in a linked mod, layout or settings file
  reload it
 
 The home folder's OS watcher (FSEvents, inotify) doesn't follow symlinks, so a
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 107 insertions(+), 6 deletions(-)
 
 diff --git a/src/files.rs b/src/files.rs
-index be3653d..1756217 100644
+index be3653dd..1756217c 100644
 --- a/src/files.rs
 +++ b/src/files.rs
 @@ -59,7 +59,54 @@ impl FileEvents {

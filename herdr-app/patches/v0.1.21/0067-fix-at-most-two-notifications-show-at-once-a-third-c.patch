@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 04:26:48 +0800
+Subject: [PATCH 67/69] fix: at most two notifications show at once: a third
+ closes the oldest, so a burst of agents finishing no longer covers the
+ terminals' input lines
+
+Task: 736
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md |  3 ++-
+ src/window.rs      | 35 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 1156d2b5..5a1b6f87 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -369,7 +369,8 @@ Properties any node can have:
+   `props()`: `{title, body, level, icon, action, timeout, overlay}` (`timeout`
+   is optional). A mod that hands them to the system instead
+   (`exec("notify-send", ...)`) closes itself at once
+-  with `closeOverlay(props().overlay)`.
++  with `closeOverlay(props().overlay)`. At most two notifications show at
++  once: a third closes the oldest.
+ - Colors are theme names (`border`, `accent`, `surface`, ...) or `#rrggbb[aa]`.
+ 
+ A personal terminal menu replaces the whole menu; it doesn't merge items.
+diff --git a/src/window.rs b/src/window.rs
+index fbf7afbb..771fcc50 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -4490,6 +4490,12 @@ impl AppWindow {
+             }
+         }
+         if kind == OverlayKind::Toast {
++            // Many agents finishing at once stacked a column of toasts over the
++            // terminals' input lines: the newest few stay, older ones go now.
++            let older: Vec<String> = self.overlays.iter().filter(|o| o.kind == OverlayKind::Toast).map(|o| o.id.clone()).collect();
++            for old in &older[..older.len().saturating_sub(MAX_TOASTS)] {
++                self.close_overlay(old, window, cx);
++            }
+             self.toast_scroll.set_offset(Point::default());
+         }
+         if has_layout {
+@@ -5716,6 +5722,8 @@ impl AppWindow {
+ }
+ 
+ const TOAST_STACK_ID: &str = "toast-stack";
++/// The most toasts shown at once.
++const MAX_TOASTS: usize = 2;
+ 
+ // Measure cards in the scrollable stack, then draw and hit-test each card in
+ // opening order with the other overlays.
+@@ -9840,6 +9848,33 @@ export default class SystemToast extends View {
+         assert!(shown(&id, cx), "an unknown mod falls back to the shipped toast, which stays");
+     }
+ 
++    #[test]
++    fn at_most_two_toasts_show_at_once() {
++        in_own_process("toast_cap");
++    }
++
++    /// Agents finishing together don't stack a column of toasts over the
++    /// terminals: a third one closes the oldest.
++    #[gpui::test]
++    fn toast_cap(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("toast_cap") {
++            return;
++        }
++        let (view, cx) = open_window(cx, "probe", "import { View, div } from \"gpui-kit\";\nexport default class P extends View { render() { return div(); } }", json!({ "id": "probe", "type": "block", "content": { "mod": "probe" } }));
++        cx.run_until_parked();
++        view.update_in(cx, |this, window, cx| {
++            for id in ["a", "b", "c"] {
++                this.open_overlay(id.into(), json!({ "kind": "toast", "notification": { "title": format!("{id} finished") } }), window, cx);
++            }
++        });
++        cx.run_until_parked();
++        // Herdr's own notes ("Your edits are in …") may show up too.
++        let shown: Vec<String> = view.update(cx, |this, _| this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast && ["a", "b", "c"].contains(&o.id.as_str())).map(|o| o.id.clone()).collect());
++        assert_eq!(shown, ["b", "c"], "the oldest toast closed for the third");
++        assert!(!view.update(cx, |this, _| this.copies.contains_key("overlay:a")), "and its mod went with it");
++    }
++
+     #[test]
+     fn overlapping_toasts_and_dialogs_route_input_in_opening_order() {
+         in_own_process("toast_dialog_order");

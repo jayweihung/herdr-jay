@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 03:06:07 +0800
+Subject: [PATCH 66/69] test: the git grouping test gets 30 s: on a busy CI
+ machine it passed 5 s and had its git killed mid-step
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ scripts/spaces.test.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/spaces.test.ts b/scripts/spaces.test.ts
+index 168a619d..7c3c47f3 100644
+--- a/scripts/spaces.test.ts
++++ b/scripts/spaces.test.ts
+@@ -105,7 +105,7 @@ test("git grouping reads refs for normal, detached, unborn and bare worktrees",
+   } finally {
+     rmSync(root, { recursive: true, force: true });
+   }
+-});
++}, 30_000); // ~30 git processes: a busy CI machine passes 5 s, and a timed-out test has its git killed mid-step
+ 
+ test.each(["--show-toplevel", "--git-common-dir"])("a failed %s keeps worktrees nested until git can answer again", async (failedRead) => {
+   let failure: string | null = null;

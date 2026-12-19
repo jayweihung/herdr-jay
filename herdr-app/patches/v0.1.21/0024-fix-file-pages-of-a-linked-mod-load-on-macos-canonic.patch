@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 04:31:54 +0800
-Subject: [PATCH 24/65] fix: file pages of a linked mod load on macos
+Subject: [PATCH 24/69] fix: file pages of a linked mod load on macos
  (canonical path, as the allow check uses)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 24/65] fix: file pages of a linked mod load on macos
  1 file changed, 10 insertions(+)
 
 diff --git a/src/web/macos.rs b/src/web/macos.rs
-index 8e78d0b..dc97ce9 100644
+index 8e78d0b8..dc97ce94 100644
 --- a/src/web/macos.rs
 +++ b/src/web/macos.rs
 @@ -259,6 +259,16 @@ fn load_into(view: &WKWebView, url: &str, rules: &Rules) {

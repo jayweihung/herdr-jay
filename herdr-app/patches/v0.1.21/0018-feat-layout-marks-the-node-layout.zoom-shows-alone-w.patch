@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 02:49:49 +0800
-Subject: [PATCH 18/65] feat: layout() marks the node layout.zoom shows alone
+Subject: [PATCH 18/69] feat: layout() marks the node layout.zoom shows alone
  with zoomed: true
 
 ---
@@ -12,7 +12,7 @@ Subject: [PATCH 18/65] feat: layout() marks the node layout.zoom shows alone
  4 files changed, 22 insertions(+), 6 deletions(-)
 
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index ddaa275..f441463 100644
+index ddaa2752..f4414633 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -310,7 +310,8 @@ export function focused(): ({ space: string; tab: string; pane: string | null; t
@@ -26,7 +26,7 @@ index ddaa275..f441463 100644
  
  /** The active layout's declared defaults with valid choices from settings.json
 diff --git a/src/mods.rs b/src/mods.rs
-index 797c93a..e4bf731 100644
+index 797c93a6..e4bf731a 100644
 --- a/src/mods.rs
 +++ b/src/mods.rs
 @@ -763,8 +763,23 @@ fn publish_changed(key: &'static str, set: impl FnOnce(&mut Snapshot) -> bool) -
@@ -56,7 +56,7 @@ index 797c93a..e4bf731 100644
          layout.get("options").and_then(Value::as_object).into_iter().flat_map(|options| options.keys())
      }
 diff --git a/src/window.rs b/src/window.rs
-index 317704a..0251cb9 100644
+index 317704a1..0251cb93 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -1747,7 +1747,7 @@ impl AppWindow {
@@ -78,7 +78,7 @@ index 317704a..0251cb9 100644
          }
          self.publish_model(cx);
 diff --git a/src/window/floats.rs b/src/window/floats.rs
-index b7aee39..2e9142b 100644
+index b7aee39e..2e9142bd 100644
 --- a/src/window/floats.rs
 +++ b/src/window/floats.rs
 @@ -302,7 +302,7 @@ impl AppWindow {

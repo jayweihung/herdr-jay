@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 15 Nov 2026 23:05:32 +0800
-Subject: [PATCH 12/65] feat: right-click an agent in the agents list for a
+Subject: [PATCH 12/69] feat: right-click an agent in the agents list for a
  menu: compact, clear, stop, continue, pin, close, and items other mods add
 
 ---
@@ -14,7 +14,7 @@ Subject: [PATCH 12/65] feat: right-click an agent in the agents list for a
  create mode 100644 defaults/mods/agents/jsconfig.json
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index a630b24..82220f3 100644
+index a630b24b..82220f38 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -173,6 +173,14 @@ the highlighted line shows where it will land.
@@ -34,7 +34,7 @@ index a630b24..82220f3 100644
    `agent.prev` and `agent.select {index}` (1 = first) use that order. Herdr
 diff --git a/defaults/mods/agents/gpui-kit.d.ts b/defaults/mods/agents/gpui-kit.d.ts
 new file mode 100644
-index 0000000..109faeb
+index 00000000..109faebe
 --- /dev/null
 +++ b/defaults/mods/agents/gpui-kit.d.ts
 @@ -0,0 +1,22703 @@
@@ -22743,7 +22743,7 @@ index 0000000..109faeb
 +declare const sessionStorage: import("gpui-kit").Storage;
 diff --git a/defaults/mods/agents/jsconfig.json b/defaults/mods/agents/jsconfig.json
 new file mode 100644
-index 0000000..f131959
+index 00000000..f1319591
 --- /dev/null
 +++ b/defaults/mods/agents/jsconfig.json
 @@ -0,0 +1,32 @@
@@ -22780,7 +22780,7 @@ index 0000000..f131959
 +  }
 +}
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 8167b3b..79982f6 100644
+index 8167b3bf..79982f6e 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -2,7 +2,7 @@

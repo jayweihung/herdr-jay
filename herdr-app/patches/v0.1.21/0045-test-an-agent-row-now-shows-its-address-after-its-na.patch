@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 23:59:36 +0800
-Subject: [PATCH 45/65] test: an agent row now shows its address after its name
+Subject: [PATCH 45/69] test: an agent row now shows its address after its name
  (0b177bb); the kept sub-agent test checks the name comes first instead of no
  address at all
 
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/scripts/agents.test.ts b/scripts/agents.test.ts
-index ed01555..e8275c5 100644
+index ed015551..e8275c57 100644
 --- a/scripts/agents.test.ts
 +++ b/scripts/agents.test.ts
 @@ -241,7 +241,8 @@ function keptRender(sort: string, { width = 268, kept = [{ address: "t3", parent

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 02:55:13 +0800
-Subject: [PATCH 19/65] fix: a zoomed layout node fills its row or column, and
+Subject: [PATCH 19/69] fix: a zoomed layout node fills its row or column, and
  quitting with a web page open no longer aborts
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH 19/65] fix: a zoomed layout node fills its row or column, and
  3 files changed, 41 insertions(+), 18 deletions(-)
 
 diff --git a/src/web.rs b/src/web.rs
-index 2f59c80..4eb0c83 100644
+index 2f59c809..4eb0c83a 100644
 --- a/src/web.rs
 +++ b/src/web.rs
 @@ -241,8 +241,19 @@ struct View {
@@ -97,7 +97,7 @@ index 2f59c80..4eb0c83 100644
              let layer = frame.layer.get(&key.copy).copied().unwrap_or(0);
              let shown = frame.shown.contains(&key.copy) && view.painter != 0;
 diff --git a/src/window.rs b/src/window.rs
-index 0251cb9..d08e33b 100644
+index 0251cb93..d08e33b0 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -502,7 +502,7 @@ pub struct AppWindow {
@@ -178,7 +178,7 @@ index 0251cb9..d08e33b 100644
          }
          n
 diff --git a/src/window/floats.rs b/src/window/floats.rs
-index 2e9142b..27e75dd 100644
+index 2e9142bd..27e75dd7 100644
 --- a/src/window/floats.rs
 +++ b/src/window/floats.rs
 @@ -302,7 +302,7 @@ impl AppWindow {

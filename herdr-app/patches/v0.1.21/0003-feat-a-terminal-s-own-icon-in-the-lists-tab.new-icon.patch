@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 13 Nov 2026 20:11:58 +0800
-Subject: [PATCH 03/65] feat: a terminal's own icon in the lists (tab.new icon,
+Subject: [PATCH 03/69] feat: a terminal's own icon in the lists (tab.new icon,
  terminal.icon)
 
 A mod that opens an agent (a kit agent, say) can show that agent's own
@@ -22,7 +22,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 110 insertions(+), 10 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index ccd1c99..e01c30e 100644
+index ccd1c996..e01c30e7 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -783,8 +783,9 @@ The main ones:
@@ -51,7 +51,7 @@ index ccd1c99..e01c30e 100644
    with no terminal holding keyboard focus, they use the focused pane or block.
    Dragging a text selection past the terminal's top or bottom scrolls while held;
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 0af9c8c..bf1135b 100644
+index 0af9c8c9..bf1135b4 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -61,7 +61,8 @@ export function playSound(sound: string): null;
@@ -65,7 +65,7 @@ index 0af9c8c..bf1135b 100644
   *   tab.close {id?}, tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
   *   tab.next, tab.prev.
 diff --git a/docs/commands.md b/docs/commands.md
-index a08d2ab..aa72d06 100644
+index a08d2ab2..aa72d06b 100644
 --- a/docs/commands.md
 +++ b/docs/commands.md
 @@ -60,7 +60,7 @@ Move a space to a position (1 = first).
@@ -102,7 +102,7 @@ index a08d2ab..aa72d06 100644
  
  End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules.
 diff --git a/docs/labels.md b/docs/labels.md
-index a810c8a..a91803d 100644
+index a810c8a2..a91803d7 100644
 --- a/docs/labels.md
 +++ b/docs/labels.md
 @@ -2,7 +2,7 @@
@@ -136,7 +136,7 @@ index a810c8a..a91803d 100644
  
  Labels suit small values that change at human speed. Use the `herdr.`
 diff --git a/src/commands.rs b/src/commands.rs
-index 3a753ec..95b036e 100644
+index 3a753ecb..95b036e1 100644
 --- a/src/commands.rs
 +++ b/src/commands.rs
 @@ -34,8 +34,8 @@ pub const COMMANDS: &[Command] = &[
@@ -159,7 +159,7 @@ index 3a753ec..95b036e 100644
      // What you see.
      cmd("space.select", &[opt("index"), opt("id")], "Show a space (by position or id)."),
 diff --git a/src/window.rs b/src/window.rs
-index efcda71..b2f174c 100644
+index efcda716..b2f174c0 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -2123,7 +2123,20 @@ impl AppWindow {

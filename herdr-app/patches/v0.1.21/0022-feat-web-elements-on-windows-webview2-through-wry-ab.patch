@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 03:36:43 +0800
-Subject: [PATCH 22/65] feat: web elements on windows (webview2 through wry),
+Subject: [PATCH 22/69] feat: web elements on windows (webview2 through wry),
  above gpui's drawing; untested on windows
 
 ---
@@ -17,7 +17,7 @@ Subject: [PATCH 22/65] feat: web elements on windows (webview2 through wry),
  create mode 100644 src/web/win.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index f0c25b6..2af578e 100644
+index f0c25b67..2af578ee 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -3724,6 +3724,8 @@ dependencies = [
@@ -30,7 +30,7 @@ index f0c25b6..2af578e 100644
   "winresource",
   "wry",
 diff --git a/Cargo.toml b/Cargo.toml
-index 1fffa64..d2c0a67 100644
+index 1fffa642..d2c0a67d 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -77,6 +77,11 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
@@ -46,7 +46,7 @@ index 1fffa64..d2c0a67 100644
  windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia"] }
  
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index a6b2e28..741b3f8 100644
+index a6b2e28b..741b3f86 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1521,8 +1521,9 @@ All of it is in `herdr.d.ts`. In short:
@@ -80,7 +80,7 @@ index a6b2e28..741b3f8 100644
    | "loading" | "loaded" | "failed" | "blocked" | "crashed", url?, title?, error? }`.
    No scripts into the page, no messages out of it, no inspector.
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 00eb3b3..9bff468 100644
+index 00eb3b3d..9bff468a 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -606,7 +606,7 @@ export interface WebProps {
@@ -106,7 +106,7 @@ index 00eb3b3..9bff468 100644
  export const web: { new(id: string, props: WebProps): import("gpui-kit").NativeElement };
  
 diff --git a/src/web.rs b/src/web.rs
-index 4eb0c83..fd96d5d 100644
+index 4eb0c83a..fd96d5d2 100644
 --- a/src/web.rs
 +++ b/src/web.rs
 @@ -1,5 +1,6 @@
@@ -308,7 +308,7 @@ index 4eb0c83..fd96d5d 100644
  }
 diff --git a/src/web/win.rs b/src/web/win.rs
 new file mode 100644
-index 0000000..35c2c30
+index 00000000..35c2c305
 --- /dev/null
 +++ b/src/web/win.rs
 @@ -0,0 +1,466 @@
@@ -779,7 +779,7 @@ index 0000000..35c2c30
 +    }
 +}
 diff --git a/src/window.rs b/src/window.rs
-index ea07ebb..c99df2a 100644
+index ea07ebb0..c99df2a0 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -6444,7 +6444,12 @@ impl Render for AppWindow {
@@ -797,7 +797,7 @@ index ea07ebb..c99df2a 100644
                  this.drag_window(ev, window, cx);
                  if this.drag.is_none() {
 diff --git a/vendor/gpui-pre-windows/src/directx_renderer.rs b/vendor/gpui-pre-windows/src/directx_renderer.rs
-index a723d10..6368354 100644
+index a723d10d..63683546 100644
 --- a/vendor/gpui-pre-windows/src/directx_renderer.rs
 +++ b/vendor/gpui-pre-windows/src/directx_renderer.rs
 @@ -1048,6 +1048,7 @@ impl DirectXRenderPipelines {

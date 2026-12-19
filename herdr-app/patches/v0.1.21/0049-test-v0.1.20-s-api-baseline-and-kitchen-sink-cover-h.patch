@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 13:43:57 +0800
-Subject: [PATCH 49/65] test: v0.1.20's api baseline and kitchen-sink cover
+Subject: [PATCH 49/69] test: v0.1.20's api baseline and kitchen-sink cover
  herdr-jay's own exports
 
 v0.1.19/20 added api_lock (api/ must match the declarations) and the
@@ -20,7 +20,7 @@ Task: 88
  4 files changed, 130 insertions(+), 5 deletions(-)
 
 diff --git a/api/gpui-kit.d.ts b/api/gpui-kit.d.ts
-index 2bb9a64..3314cb8 100644
+index 2bb9a64e..3314cb8e 100644
 --- a/api/gpui-kit.d.ts
 +++ b/api/gpui-kit.d.ts
 @@ -818,6 +818,25 @@ declare module "gpui-kit" {
@@ -59,7 +59,7 @@ index 2bb9a64..3314cb8 100644
       * Displays the tab at `index` in `group` when this element is clicked.
       *
 diff --git a/api/herdr.d.ts b/api/herdr.d.ts
-index 635dcc0..dde4a9b 100644
+index 635dcc02..dde4a9be 100644
 --- a/api/herdr.d.ts
 +++ b/api/herdr.d.ts
 @@ -35,7 +35,7 @@ export function writeTextFile(path: string, text: string, expected: string | nul
@@ -215,7 +215,7 @@ index 635dcc0..dde4a9b 100644
 + */
 +export function nextWebEvent(): Promise<WebEvent>;
 diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
-index ce5d08d..13a00fc 100644
+index ce5d08da..13a00fcf 100644
 --- a/tests/fixtures/kitchen-sink/main.js
 +++ b/tests/fixtures/kitchen-sink/main.js
 @@ -143,6 +143,10 @@ import {
@@ -248,7 +248,7 @@ index ce5d08d..13a00fc 100644
        this.events.push("async-done");
        acx.notify(this.childEntity);
 diff --git a/tests/kitchen_sink.rs b/tests/kitchen_sink.rs
-index d6728bc..c033289 100644
+index d6728bc8..c0332897 100644
 --- a/tests/kitchen_sink.rs
 +++ b/tests/kitchen_sink.rs
 @@ -294,6 +294,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 18:16:10 +0800
-Subject: [PATCH 28/65] fix: agents, files and changes panels remember folds,
+Subject: [PATCH 28/69] fix: agents, files and changes panels remember folds,
  open folders, the picked file and the unsent message across reloads and
  restarts
 
@@ -13,7 +13,7 @@ Subject: [PATCH 28/65] fix: agents, files and changes panels remember folds,
  4 files changed, 96 insertions(+), 13 deletions(-)
 
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 555944d..3c38ef5 100644
+index 555944df..3c38ef5c 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -127,7 +127,8 @@ export default class Agents extends View {
@@ -65,7 +65,7 @@ index 555944d..3c38ef5 100644
          })
          // A space's group takes a mod's drag (`on_drag`), for that mod: on its header, first in the space.
 diff --git a/defaults/mods/changes/main.js b/defaults/mods/changes/main.js
-index 618d3a4..4547761 100644
+index 618d3a45..45477618 100644
 --- a/defaults/mods/changes/main.js
 +++ b/defaults/mods/changes/main.js
 @@ -1,5 +1,5 @@
@@ -161,7 +161,7 @@ index 618d3a4..4547761 100644
          return h_flex().id(`change-${f.path}`).h(28).flex_none().px(8).gap(8).items_center().rounded(7).cursor_pointer().when(this.open === f.path, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.pick(f.path, cx))
            .child(div().w(14).text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "D" ? t.ansi1 : f.status === "U" ? t.ansi1 : t.blocked).child(f.status))
 diff --git a/defaults/mods/files/main.js b/defaults/mods/files/main.js
-index 586d4d2..2899b45 100644
+index 586d4d25..2899b452 100644
 --- a/defaults/mods/files/main.js
 +++ b/defaults/mods/files/main.js
 @@ -85,7 +85,12 @@ async function directory(path, on) {
@@ -221,7 +221,7 @@ index 586d4d2..2899b45 100644
          .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
        .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
 diff --git a/scripts/mod-storage.test.ts b/scripts/mod-storage.test.ts
-index ad348d9..128a253 100644
+index ad348d9c..128a2534 100644
 --- a/scripts/mod-storage.test.ts
 +++ b/scripts/mod-storage.test.ts
 @@ -4,16 +4,17 @@ import { readFile } from "node:fs/promises";

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 17:28:56 +0800
-Subject: [PATCH 43/65] build: prebuilt shaders committed in the repo, not read
+Subject: [PATCH 43/69] build: prebuilt shaders committed in the repo, not read
  from beside the build
 
 t10v: hlsl.sha256 beside shaders_bytes.rs let whoever can change that folder swap both, and shaders_bytes.rs is Rust that include! puts in the app. Both now live in vendor/gpui-pre-windows/prebuilt/, so a change is a reviewed diff; GPUI_PREBUILT_SHADERS is gone. The file is win-build's fxc output for these exact sources (two release builds, 11/27 and today, byte-identical; byte arrays only).
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 vendor/gpui-pre-windows/prebuilt/shaders_bytes.rs
 
 diff --git a/vendor/gpui-pre-windows/build.rs b/vendor/gpui-pre-windows/build.rs
-index 404989c..c094e26 100644
+index 404989ce..c094e269 100644
 --- a/vendor/gpui-pre-windows/build.rs
 +++ b/vendor/gpui-pre-windows/build.rs
 @@ -18,16 +18,19 @@ fn main() {
@@ -96,7 +96,7 @@ index 404989c..c094e26 100644
      }
 diff --git a/vendor/gpui-pre-windows/prebuilt/hlsl.sha256 b/vendor/gpui-pre-windows/prebuilt/hlsl.sha256
 new file mode 100644
-index 0000000..bcecc9c
+index 00000000..bcecc9cb
 --- /dev/null
 +++ b/vendor/gpui-pre-windows/prebuilt/hlsl.sha256
 @@ -0,0 +1,3 @@
@@ -105,7 +105,7 @@ index 0000000..bcecc9c
 +8b3dacab2dfcf48841d14cbc0db7e45b6c5495d1a484defd7d2482d663df2c85  shaders_bytes.rs
 diff --git a/vendor/gpui-pre-windows/prebuilt/shaders_bytes.rs b/vendor/gpui-pre-windows/prebuilt/shaders_bytes.rs
 new file mode 100644
-index 0000000..586e066
+index 00000000..586e0666
 --- /dev/null
 +++ b/vendor/gpui-pre-windows/prebuilt/shaders_bytes.rs
 @@ -0,0 +1,10902 @@

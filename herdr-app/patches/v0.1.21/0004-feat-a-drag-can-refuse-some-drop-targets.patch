@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 13 Nov 2026 20:34:21 +0800
-Subject: [PATCH 04/65] feat: a drag can refuse some drop targets
+Subject: [PATCH 04/69] feat: a drag can refuse some drop targets
 
 on_drag(payload, label, refuse, refused_label): refuse names the drop
 targets (a target's drop_key) that won't take the drag, one per line.
@@ -24,7 +24,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  9 files changed, 217 insertions(+), 38 deletions(-)
 
 diff --git a/crates/herdr-shell/src/drag.rs b/crates/herdr-shell/src/drag.rs
-index 876993f..a31993a 100644
+index 876993f2..a31993a0 100644
 --- a/crates/herdr-shell/src/drag.rs
 +++ b/crates/herdr-shell/src/drag.rs
 @@ -3,13 +3,22 @@
@@ -260,7 +260,7 @@ index 876993f..a31993a 100644
                  runtime.dispatch_script_drop(callback, drag, window, cx);
              }
 diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
-index c80de5c..aeea63c 100644
+index c80de5c0..aeea63cc 100644
 --- a/crates/herdr-shell/src/engine/quickjs/mod.rs
 +++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
 @@ -7522,6 +7522,7 @@ impl ShellRuntime {
@@ -300,7 +300,7 @@ index c80de5c..aeea63c 100644
                      let Some(target) = bridged.first().and_then(|value| value.as_str().ok()) else {
                          return Err(Exception::throw_type(ctx, "href(url) expects a string"));
 diff --git a/crates/herdr-shell/src/materialize.rs b/crates/herdr-shell/src/materialize.rs
-index 2d85b30..6caf3b9 100644
+index 2d85b301..6caf3b9d 100644
 --- a/crates/herdr-shell/src/materialize.rs
 +++ b/crates/herdr-shell/src/materialize.rs
 @@ -299,6 +299,8 @@ struct StateStyles {
@@ -385,7 +385,7 @@ index 2d85b30..6caf3b9 100644
                  if let [Bridged::Number(ms)] = args.as_slice() {
                      behavior.spin = Some(ms.max(100.0));
 diff --git a/crates/herdr-shell/src/typings.rs b/crates/herdr-shell/src/typings.rs
-index 7a3cabe..b0a5f47 100644
+index 7a3cabe3..b0a5f476 100644
 --- a/crates/herdr-shell/src/typings.rs
 +++ b/crates/herdr-shell/src/typings.rs
 @@ -1498,8 +1498,12 @@ const ELEMENT_METHODS: &str = r#"    /**
@@ -420,7 +420,7 @@ index 7a3cabe..b0a5f47 100644
          "on_pinch",
          "on_action",
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index e01c30e..165373b 100644
+index e01c30e7..165373b5 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1365,8 +1365,11 @@ as `spaces()` lists it): one copy that is waiting gets it, any copy, so a popup
@@ -438,7 +438,7 @@ index e01c30e..165373b 100644
  and other interactive controls too.
  `.on_mouse_move` and `.on_mouse_up` fire only over the element. For a drag that
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index bf1135b..764ea11 100644
+index bf1135b4..764ea116 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -561,7 +561,9 @@ export interface SpaceDrop {
@@ -453,7 +453,7 @@ index bf1135b..764ea11 100644
  
  /**
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 8fd3d13..cf1b356 100644
+index 8fd3d132..cf1b356b 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -412,7 +412,7 @@ export default class Agents extends View {
@@ -466,7 +466,7 @@ index 8fd3d13..cf1b356 100644
          .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
          .child(div().flex_1())
 diff --git a/defaults/mods/spaces/main.js b/defaults/mods/spaces/main.js
-index 68fd1c5..29e69c0 100644
+index 68fd1c56..29e69c06 100644
 --- a/defaults/mods/spaces/main.js
 +++ b/defaults/mods/spaces/main.js
 @@ -481,6 +481,7 @@ export default class Spaces extends View {
@@ -486,7 +486,7 @@ index 68fd1c5..29e69c0 100644
        .on_click(() => run("space.select", { id: w.id }))
        .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
 diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
-index 14befb7..d7619a3 100644
+index 14befb71..d7619a31 100644
 --- a/src/mods/lifecycle_tests.rs
 +++ b/src/mods/lifecycle_tests.rs
 @@ -1052,7 +1052,9 @@ impl Render for Beside {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 07:20:08 +0800
-Subject: [PATCH 26/65] feat: text in mod panels can be selected and copied
+Subject: [PATCH 26/69] feat: text in mod panels can be selected and copied
 
 ---
  crates/herdr-shell/src/materialize.rs         | 185 +++++++++++++++---
@@ -18,7 +18,7 @@ Subject: [PATCH 26/65] feat: text in mod panels can be selected and copied
  11 files changed, 347 insertions(+), 46 deletions(-)
 
 diff --git a/crates/herdr-shell/src/materialize.rs b/crates/herdr-shell/src/materialize.rs
-index 6caf3b9..5a4424d 100644
+index 6caf3b9d..5a4424d7 100644
 --- a/crates/herdr-shell/src/materialize.rs
 +++ b/crates/herdr-shell/src/materialize.rs
 @@ -73,6 +73,102 @@ thread_local! {
@@ -271,7 +271,7 @@ index 6caf3b9..5a4424d 100644
  }
  
 diff --git a/crates/herdr-shell/src/materialize/components/virtual_list.rs b/crates/herdr-shell/src/materialize/components/virtual_list.rs
-index b4e5e58..42410e6 100644
+index b4e5e581..42410e67 100644
 --- a/crates/herdr-shell/src/materialize/components/virtual_list.rs
 +++ b/crates/herdr-shell/src/materialize/components/virtual_list.rs
 @@ -366,7 +366,10 @@ fn clickable(
@@ -287,7 +287,7 @@ index b4e5e58..42410e6 100644
                  runtime.dispatch_item_key(callback, &key, window, cx);
              }
 diff --git a/crates/herdr-shell/src/tests/render.rs b/crates/herdr-shell/src/tests/render.rs
-index ff20707..6a8f802 100644
+index ff20707e..6a8f8023 100644
 --- a/crates/herdr-shell/src/tests/render.rs
 +++ b/crates/herdr-shell/src/tests/render.rs
 @@ -2361,6 +2361,109 @@ export default class ClickableFlexes extends View {
@@ -401,7 +401,7 @@ index ff20707..6a8f802 100644
  fn a_full_color_image_survives_script_render_and_materialize(cx: &mut TestAppContext) {
      cx.update(crate::init);
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 355d29e..1ad9aaa 100644
+index 355d29e2..1ad9aaab 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -847,7 +847,8 @@ The main ones:
@@ -432,7 +432,7 @@ index 355d29e..1ad9aaa 100644
  keyboard to the dialog or pane, and the field stays usable. `release()` frees
  the state. Text: `TextView.markdown(id, text)` renders Markdown.
 diff --git a/docs/commands.md b/docs/commands.md
-index ae05c93..b5b0f3a 100644
+index ae05c938..b5b0f3ac 100644
 --- a/docs/commands.md
 +++ b/docs/commands.md
 @@ -354,7 +354,7 @@ Clear a terminal's selection (default: the focused one).
@@ -445,7 +445,7 @@ index ae05c93..b5b0f3a 100644
  No arguments.
  
 diff --git a/src/commands.rs b/src/commands.rs
-index d2bdc05..1153638 100644
+index d2bdc058..11536389 100644
 --- a/src/commands.rs
 +++ b/src/commands.rs
 @@ -69,7 +69,7 @@ pub const COMMANDS: &[Command] = &[
@@ -458,7 +458,7 @@ index d2bdc05..1153638 100644
      cmd("terminal.send_key", &[req("keys"), opt("terminal")], "Send one key in keys.json syntax, such as ctrl-b, to a terminal (default: the focused one). It uses the program's current keyboard mode and goes through the same connection as typing. The terminal must have a view."),
      cmd("terminal.paste", &[], "Paste into the focused terminal (copied files as if dropped; an image alone as terminal.paste_image pastes it)."),
 diff --git a/src/window.rs b/src/window.rs
-index 28a428d..443b254 100644
+index 28a428d6..443b2542 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -6410,6 +6410,13 @@ impl Render for AppWindow {
@@ -513,7 +513,7 @@ index 28a428d..443b254 100644
      /// notes every value it renders with while the window is focused and
      /// blurred, and the poll that checks the focus runs in between.
 diff --git a/src/window/floats.rs b/src/window/floats.rs
-index b6201d1..903fc5f 100644
+index b6201d10..903fc5f3 100644
 --- a/src/window/floats.rs
 +++ b/src/window/floats.rs
 @@ -379,9 +379,16 @@ impl AppWindow {
@@ -536,7 +536,7 @@ index b6201d1..903fc5f 100644
                      });
                      let t = this.clone();
 diff --git a/src/window/movable.rs b/src/window/movable.rs
-index 563fae1..cebcd44 100644
+index 563fae1e..cebcd445 100644
 --- a/src/window/movable.rs
 +++ b/src/window/movable.rs
 @@ -193,9 +193,16 @@ impl AppWindow {
@@ -559,7 +559,7 @@ index 563fae1..cebcd44 100644
                      });
                      let t = this.clone();
 diff --git a/src/window/titlebar.rs b/src/window/titlebar.rs
-index b138937..234ada6 100644
+index b1389376..234ada6c 100644
 --- a/src/window/titlebar.rs
 +++ b/src/window/titlebar.rs
 @@ -120,7 +120,7 @@ impl AppWindow {
@@ -582,7 +582,7 @@ index b138937..234ada6 100644
              win::start_move(window);
              #[cfg(not(windows))]
 diff --git a/vendor/gpui-kit/crates/base/src/selectable_text.rs b/vendor/gpui-kit/crates/base/src/selectable_text.rs
-index bd5b6f2..69b59f8 100644
+index bd5b6f2b..69b59f81 100644
 --- a/vendor/gpui-kit/crates/base/src/selectable_text.rs
 +++ b/vendor/gpui-kit/crates/base/src/selectable_text.rs
 @@ -23,7 +23,10 @@ pub struct SelectableText {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 17 Nov 2026 00:40:54 +0800
-Subject: [PATCH 29/65] fix: a hidden web page no longer takes files dropped on
+Subject: [PATCH 29/69] fix: a hidden web page no longer takes files dropped on
  the terminal under it
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 29/65] fix: a hidden web page no longer takes files dropped on
  2 files changed, 7 insertions(+)
 
 diff --git a/src/web/macos.rs b/src/web/macos.rs
-index dc97ce9..8c358d1 100644
+index dc97ce94..8c358d1e 100644
 --- a/src/web/macos.rs
 +++ b/src/web/macos.rs
 @@ -171,6 +171,10 @@ impl Page {
@@ -25,7 +25,7 @@ index dc97ce9..8c358d1 100644
          }
      }
 diff --git a/src/web/win.rs b/src/web/win.rs
-index 35c2c30..6922839 100644
+index 35c2c305..69228394 100644
 --- a/src/web/win.rs
 +++ b/src/web/win.rs
 @@ -337,6 +337,9 @@ impl Page {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 02:31:20 +0800
-Subject: [PATCH 15/65] feat: a web element for mods: a real web page (macos,
+Subject: [PATCH 15/69] feat: a web element for mods: a real web page (macos,
  wry) on the origins mod.json allows, with webCall and nextWebEvent
 
 ---
@@ -23,7 +23,7 @@ Subject: [PATCH 15/65] feat: a web element for mods: a real web page (macos,
  create mode 100644 src/web/macos.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index dda3c73..f0c25b6 100644
+index dda3c731..f0c25b67 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -649,6 +649,12 @@ version = "0.22.1"
@@ -885,7 +885,7 @@ index dda3c73..f0c25b6 100644
   "float-ord",
   "freetype-sys",
 diff --git a/Cargo.toml b/Cargo.toml
-index a8d2dac..9a57bae 100644
+index a8d2dac6..9a57baef 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -35,6 +35,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -917,7 +917,7 @@ index a8d2dac..9a57bae 100644
  [target.'cfg(windows)'.dependencies]
  gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14", features = ["render-to-image"] }
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 82220f3..12fd013 100644
+index 82220f38..12fd013d 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -1136,6 +1136,7 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
@@ -955,7 +955,7 @@ index 82220f3..12fd013 100644
  Mods are trusted code: commands and network access (including `fetch`) are unrestricted.
  Other built-ins: `localStorage` (shared by mod and props), `console.log`, `fetch`,
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 033b1dd..0778276 100644
+index 033b1ddf..07782768 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -592,3 +592,54 @@ export interface FolderWatch extends Promise<string[]> {
@@ -1014,7 +1014,7 @@ index 033b1dd..0778276 100644
 + */
 +export function nextWebEvent(): Promise<WebEvent>;
 diff --git a/licenses/inventory.json b/licenses/inventory.json
-index 1101cec..2c03696 100644
+index 1101cec9..2c03696b 100644
 --- a/licenses/inventory.json
 +++ b/licenses/inventory.json
 @@ -203,6 +203,13 @@
@@ -1032,7 +1032,7 @@ index 1101cec..2c03696 100644
    ]
  }
 diff --git a/scripts/install-macos b/scripts/install-macos
-index 4caf153..0604f9e 100755
+index 4caf153b..0604f9ea 100755
 --- a/scripts/install-macos
 +++ b/scripts/install-macos
 @@ -27,6 +27,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -1044,7 +1044,7 @@ index 4caf153..0604f9e 100755
      <key>NSPrincipalClass</key><string>NSApplication</string>
      <key>NSHighResolutionCapable</key><true/>
 diff --git a/scripts/package b/scripts/package
-index e51a914..3c85b7a 100755
+index e51a9142..3c85b7a5 100755
 --- a/scripts/package
 +++ b/scripts/package
 @@ -90,6 +90,7 @@ else
@@ -1056,7 +1056,7 @@ index e51a914..3c85b7a 100755
      <key>NSPrincipalClass</key><string>NSApplication</string>
      <key>NSHighResolutionCapable</key><true/>
 diff --git a/src/main.rs b/src/main.rs
-index 87b64aa..d92f95a 100644
+index 87b64aa8..d92f95a6 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -38,6 +38,7 @@ mod terminal;
@@ -1068,7 +1068,7 @@ index 87b64aa..d92f95a 100644
  mod window;
  mod wsl;
 diff --git a/src/mods.rs b/src/mods.rs
-index 8e57c15..797c93a 100644
+index 8e57c15d..797c93a6 100644
 --- a/src/mods.rs
 +++ b/src/mods.rs
 @@ -556,6 +556,8 @@ pub enum Request {
@@ -1117,7 +1117,7 @@ index 8e57c15..797c93a 100644
      if settings_frame {
          module
 diff --git a/src/mods/render_tests.rs b/src/mods/render_tests.rs
-index 173886f..59740b1 100644
+index 173886fb..59740b1c 100644
 --- a/src/mods/render_tests.rs
 +++ b/src/mods/render_tests.rs
 @@ -235,8 +235,14 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
@@ -1139,7 +1139,7 @@ index 173886f..59740b1 100644
          let calls = calls.clone();
 diff --git a/src/web.rs b/src/web.rs
 new file mode 100644
-index 0000000..2f59c80
+index 00000000..2f59c809
 --- /dev/null
 +++ b/src/web.rs
 @@ -0,0 +1,636 @@
@@ -1781,7 +1781,7 @@ index 0000000..2f59c80
 +}
 diff --git a/src/web/macos.rs b/src/web/macos.rs
 new file mode 100644
-index 0000000..73ae416
+index 00000000..73ae4166
 --- /dev/null
 +++ b/src/web/macos.rs
 @@ -0,0 +1,553 @@
@@ -2339,7 +2339,7 @@ index 0000000..73ae416
 +    }
 +}
 diff --git a/src/window.rs b/src/window.rs
-index 81a9388..e4708f2 100644
+index 81a9388e..e4708f27 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -4498,6 +4498,11 @@ impl AppWindow {

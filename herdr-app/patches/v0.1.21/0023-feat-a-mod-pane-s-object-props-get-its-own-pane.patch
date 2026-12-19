@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 04:31:54 +0800
-Subject: [PATCH 23/65] feat: a mod pane's object props get its own pane
+Subject: [PATCH 23/69] feat: a mod pane's object props get its own pane
 
 ---
  defaults/AGENTS.md  | 3 ++-
@@ -10,7 +10,7 @@ Subject: [PATCH 23/65] feat: a mod pane's object props get its own pane
  3 files changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 741b3f8..f6a149d 100644
+index 741b3f86..f6a149d8 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -136,7 +136,8 @@ the highlighted line shows where it will land.
@@ -24,7 +24,7 @@ index 741b3f8..f6a149d 100644
    Terminal panes are kept by their machine's core (`keep: true`). A lost
    terminal (core crash, reboot, logout) gets a shell in its last folder,
 diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
-index 9bff468..1cd4878 100644
+index 9bff468a..1cd4878e 100644
 --- a/defaults/herdr.d.ts
 +++ b/defaults/herdr.d.ts
 @@ -521,6 +521,7 @@ export interface LinkClick {
@@ -36,7 +36,7 @@ index 9bff468..1cd4878 100644
   *  Target names the clicked pane/terminal, not necessarily the focused one; pass it to actions.
   *  Close the popup with closeOverlay(props().overlay). */
 diff --git a/src/window.rs b/src/window.rs
-index c99df2a..19a94ed 100644
+index c99df2a0..19a94ed9 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -3036,6 +3036,9 @@ impl AppWindow {

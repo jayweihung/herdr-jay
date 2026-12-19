@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 15:09:35 +0800
-Subject: [PATCH 32/65] feat: the agents menu's compact is queued while the
+Subject: [PATCH 32/69] feat: the agents menu's compact is queued while the
  agent works, says compacting on its row and menu until it finishes, and goes
  once per agent (shared compact/<address>)
 
@@ -12,7 +12,7 @@ Subject: [PATCH 32/65] feat: the agents menu's compact is queued while the
  3 files changed, 153 insertions(+), 13 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 1ad9aaa..72335b0 100644
+index 1ad9aaab..72335b02 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -177,6 +177,11 @@ the highlighted line shows where it will land.
@@ -28,7 +28,7 @@ index 1ad9aaa..72335b0 100644
    `{ <mod>: { at, items: [{ id, label }] } }` (`at` in ms; entries older than
    10 minutes are left out, so say it again now and then). Picking one focuses
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 3c38ef5..2d7a9b7 100644
+index 3c38ef5c..2d7a9b77 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -102,16 +102,45 @@ const TOOLS = { "claude-code": "claude", claude: "claude", codex: "codex", omp:
@@ -193,7 +193,7 @@ index 3c38ef5..2d7a9b7 100644
      };
  
 diff --git a/scripts/agents.test.ts b/scripts/agents.test.ts
-index 71f1178..5287485 100644
+index 71f11786..52874852 100644
 --- a/scripts/agents.test.ts
 +++ b/scripts/agents.test.ts
 @@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";

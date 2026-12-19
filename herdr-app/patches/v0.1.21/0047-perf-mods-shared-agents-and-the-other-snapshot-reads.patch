@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 7 Dec 2026 16:04:06 +0800
-Subject: [PATCH 47/65] perf: mods' shared(), agents() and the other snapshot
+Subject: [PATCH 47/69] perf: mods' shared(), agents() and the other snapshot
  reads convert a value once per change, shared.json is encoded off the UI
  thread, and `herdr-app status` shows each mod's renders, host calls and bytes
  per second
@@ -35,7 +35,7 @@ Task: 24
  8 files changed, 267 insertions(+), 36 deletions(-)
 
 diff --git a/crates/herdr-shell/src/engine/quickjs/host_modules.rs b/crates/herdr-shell/src/engine/quickjs/host_modules.rs
-index 9507b99..0eeb3aa 100644
+index 9507b996..0eeb3aac 100644
 --- a/crates/herdr-shell/src/engine/quickjs/host_modules.rs
 +++ b/crates/herdr-shell/src/engine/quickjs/host_modules.rs
 @@ -150,10 +150,10 @@ fn host_async_call<'js>(
@@ -125,7 +125,7 @@ index 9507b99..0eeb3aa 100644
  }
  
 diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
-index aeea63c..4256dce 100644
+index aeea63cc..4256dce6 100644
 --- a/crates/herdr-shell/src/engine/quickjs/mod.rs
 +++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
 @@ -3302,6 +3302,7 @@ impl ShellRuntime {
@@ -146,7 +146,7 @@ index aeea63c..4256dce 100644
                  payload,
                  context_object(ctx, ContextBinding::Call(generation))?,
 diff --git a/crates/herdr-shell/src/host_modules.rs b/crates/herdr-shell/src/host_modules.rs
-index b0f6300..11a2f3b 100644
+index b0f6300d..11a2f3bb 100644
 --- a/crates/herdr-shell/src/host_modules.rs
 +++ b/crates/herdr-shell/src/host_modules.rs
 @@ -114,7 +114,7 @@ use crate::component::ComponentFactory;
@@ -245,7 +245,7 @@ index b0f6300..11a2f3b 100644
      }
  }
 diff --git a/crates/herdr-shell/src/metrics.rs b/crates/herdr-shell/src/metrics.rs
-index 34cd617..f2051d0 100644
+index 34cd617c..f2051d0b 100644
 --- a/crates/herdr-shell/src/metrics.rs
 +++ b/crates/herdr-shell/src/metrics.rs
 @@ -39,7 +39,41 @@
@@ -292,7 +292,7 @@ index 34cd617..f2051d0 100644
  /// A reading of the runtime's counters.
  ///
 diff --git a/src/mods.rs b/src/mods.rs
-index 901e517..d25acaa 100644
+index 901e517f..d25acaa7 100644
 --- a/src/mods.rs
 +++ b/src/mods.rs
 @@ -620,9 +620,11 @@ pub fn finish_shared() {
@@ -510,7 +510,7 @@ index 901e517..d25acaa 100644
      fn corrupt_shared_file_is_kept_before_starting_empty() {
          let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
 diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
-index 5ce5e15..3dad10d 100644
+index 5ce5e159..3dad10d6 100644
 --- a/src/mods/lifecycle_tests.rs
 +++ b/src/mods/lifecycle_tests.rs
 @@ -711,6 +711,56 @@ export default class extends View {
@@ -579,7 +579,7 @@ index 5ce5e15..3dad10d 100644
          writable: false,
          writer: None,
 diff --git a/src/window.rs b/src/window.rs
-index 07fc2ac..b1bc8e0 100644
+index 07fc2ac3..b1bc8e0d 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -4618,6 +4618,7 @@ impl AppWindow {
@@ -591,7 +591,7 @@ index 07fc2ac..b1bc8e0 100644
          }
          json!({ "error": "expected { do }, { ls }, { commands } or { status }" })
 diff --git a/tests/kitchen_sink.rs b/tests/kitchen_sink.rs
-index c97aa5e..d6728bc 100644
+index c97aa5ed..d6728bc8 100644
 --- a/tests/kitchen_sink.rs
 +++ b/tests/kitchen_sink.rs
 @@ -120,6 +120,7 @@ fn from_host(value: &HostValue) -> Value {

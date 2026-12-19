@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 14 Nov 2026 15:39:45 +0800
-Subject: [PATCH 06/65] feat: tab.new shell: false runs argv by itself, so its
+Subject: [PATCH 06/69] feat: tab.new shell: false runs argv by itself, so its
  tab closes with it
 
 tab.new runs an agent in your shell, which stays after the agent exits. A
@@ -17,7 +17,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 17 insertions(+), 8 deletions(-)
 
 diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
-index 6ddcadc..a630b24 100644
+index 6ddcadc6..a630b24b 100644
 --- a/defaults/AGENTS.md
 +++ b/defaults/AGENTS.md
 @@ -786,7 +786,8 @@ The main ones:
@@ -31,7 +31,7 @@ index 6ddcadc..a630b24 100644
    toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
    props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
 diff --git a/docs/commands.md b/docs/commands.md
-index aa72d06..87d1058 100644
+index aa72d06b..87d1058c 100644
 --- a/docs/commands.md
 +++ b/docs/commands.md
 @@ -60,7 +60,7 @@ Move a space to a position (1 = first).
@@ -52,7 +52,7 @@ index aa72d06..87d1058 100644
  | `props` | no |
  | `focus` | no |
 diff --git a/src/commands.rs b/src/commands.rs
-index 95b036e..4d7cd8e 100644
+index 95b036e1..4d7cd8ee 100644
 --- a/src/commands.rs
 +++ b/src/commands.rs
 @@ -34,8 +34,8 @@ pub const COMMANDS: &[Command] = &[
@@ -76,7 +76,7 @@ index 95b036e..4d7cd8e 100644
  
      #[test]
 diff --git a/src/window.rs b/src/window.rs
-index b2f174c..81a9388 100644
+index b2f174c0..81a9388e 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -2954,7 +2954,7 @@ impl AppWindow {

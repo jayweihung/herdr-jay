@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 26 Nov 2026 02:10:09 +0800
-Subject: [PATCH 30/65] test: the agents and changes harnesses take the
+Subject: [PATCH 30/69] test: the agents and changes harnesses take the
  patches' exports, host namespace, ScrollHandle and localStorage
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -11,7 +11,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 5 insertions(+), 2 deletions(-)
 
 diff --git a/scripts/agents.test.ts b/scripts/agents.test.ts
-index eabfd54..71f1178 100644
+index eabfd548..71f11786 100644
 --- a/scripts/agents.test.ts
 +++ b/scripts/agents.test.ts
 @@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
@@ -24,7 +24,7 @@ index eabfd54..71f1178 100644
  function harness(pins: string[], globals: Record<string, unknown> = {}) {
    const data = new Map([["pins", JSON.stringify(pins)]]);
 diff --git a/scripts/changes.test.ts b/scripts/changes.test.ts
-index 118fdb6..1c43653 100644
+index 118fdb63..1c43653d 100644
 --- a/scripts/changes.test.ts
 +++ b/scripts/changes.test.ts
 @@ -27,7 +27,9 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:43:18 +0800
-Subject: [PATCH 64/65] test: closing a working agent: the window has a layout
+Subject: [PATCH 64/69] test: closing a working agent: the window has a layout
  document, only dialogs count; docs/commands.md regenerated
 
 Task: 386
@@ -11,7 +11,7 @@ Task: 386
  2 files changed, 8 insertions(+), 4 deletions(-)
 
 diff --git a/docs/commands.md b/docs/commands.md
-index b5b0f3a..aa0a9b5 100644
+index b5b0f3ac..aa0a9b50 100644
 --- a/docs/commands.md
 +++ b/docs/commands.md
 @@ -77,7 +77,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
@@ -52,7 +52,7 @@ index b5b0f3a..aa0a9b5 100644
  ## `space.select`
  
 diff --git a/src/window.rs b/src/window.rs
-index 9c0007e..a885f94 100644
+index 9c0007ed..a885f941 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -8494,13 +8494,15 @@ export default class Probe extends View {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 03:04:59 +0800
-Subject: [PATCH 21/65] fix: layout.zoom lifts the node's largest size while
+Subject: [PATCH 21/69] fix: layout.zoom lifts the node's largest size while
  zoomed, so it fills its row
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 21/65] fix: layout.zoom lifts the node's largest size while
  2 files changed, 11 insertions(+), 8 deletions(-)
 
 diff --git a/src/window.rs b/src/window.rs
-index d08e33b..ea07ebb 100644
+index d08e33b0..ea07ebb0 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -502,7 +502,7 @@ pub struct AppWindow {
@@ -91,7 +91,7 @@ index d08e33b..ea07ebb 100644
          }
          n
 diff --git a/src/window/floats.rs b/src/window/floats.rs
-index 27e75dd..b6201d1 100644
+index 27e75dd7..b6201d10 100644
 --- a/src/window/floats.rs
 +++ b/src/window/floats.rs
 @@ -302,7 +302,7 @@ impl AppWindow {

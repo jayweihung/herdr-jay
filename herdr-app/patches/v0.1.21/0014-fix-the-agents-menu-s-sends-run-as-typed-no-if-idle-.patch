@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 00:57:45 +0800
-Subject: [PATCH 14/65] fix: the agents menu's sends run as typed (no --if
+Subject: [PATCH 14/69] fix: the agents menu's sends run as typed (no --if
  idle, closed once sent), say when sent, show short reasons and the row's name
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 14/65] fix: the agents menu's sends run as typed (no --if
  1 file changed, 25 insertions(+), 21 deletions(-)
 
 diff --git a/defaults/mods/agents/main.js b/defaults/mods/agents/main.js
-index 79982f6..555944d 100644
+index 79982f6e..555944df 100644
 --- a/defaults/mods/agents/main.js
 +++ b/defaults/mods/agents/main.js
 @@ -101,20 +101,20 @@ const TOOLS = { "claude-code": "claude", claude: "claude", codex: "codex", omp:

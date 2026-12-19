@@ -5972,10 +5972,37 @@ async function realKit(M) {
         said.push(`kit ${args.join(" ")} -> ${j.data ? "JSON" : j.error.code}`);
       }
       json = `; in an empty home: ${said.join(", ")}`;
+      if (!win) json += await realFar(M, exe, home, env);
       if (!win) json += await realRepo(M, exe, home, env);
     } finally { rmSync(home, { recursive: true, force: true }); }
   }
   return `ok    real kit (${process.env.KIT ? `KIT=${process.env.KIT}` : exe}): kit api -> ${JSON.stringify(direct.stdout.trim() || direct.stderr.trim())}, the mod says: ${a.ok ? "ok" : a.title}${json}`;
+}
+
+// kit mod 1.180 (#492): what the mod asks of another machine's kit, as that kit sees it (HC_PEER: core's hc exec from another
+// machine), is not refused there: twice a read the mod added (kit api, status; then an agent's list, context, note) was
+// off kit's list for other machines and every far cell's chip said 出錯了 with nothing red. A new far ask goes in here.
+async function realFar(M, exe, home, env) {
+  const pid = "12345", far = "far1";
+  // (core passes on only the env names its [peers.X] env lists: none of this machine's KIT_*, HC_*)
+  const farEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]) => !/^(KIT_|HC_)/i.test(k))), HC_PEER: far };
+  H.answer = (argv, on) => {
+    if (argv[0] === "hc" && argv[1] === "get") return { code: 0, stdout: JSON.stringify({ foreground: { pid: Number(pid) } }), stderr: "" };
+    const remote = on && argv[0] === "sh";
+    const cmd = remote || /^kit(\.cmd)?$/.test(argv[0]) ? exe : argv[0];
+    const r = spawnSync(cmd, remote ? argv.slice(4) : argv.slice(1), { encoding: "utf8", timeout: 40000, cwd: home, env: remote ? farEnv : env });
+    return r.error ? r.error : { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const asks = [["api"], ["status", "--json", "--since-hash", ""], ["tab", "list", "--json"], ["tab", "show", "t5", "--json"],
+    ["list", "--json", "--dir", home, "--pid", pid, "--tool", "claude"], M.context.ctxArgs(pid, "claude", home), M.context.noteArgs(pid)];
+  for (const a of asks) {
+    const r = await M.common.kit(a, 40000, far);
+    assert.doesNotMatch(`${r.out}${r.err}`, /這台不做|別台叫的|far1 叫的/, `kit ${a.join(" ")} from another machine`);
+  }
+  // the header's own read of a far agent, with its flags
+  const d = await M.header.loadAgent(far, home, `${far}/t5`, "claude");
+  assert.doesNotMatch(String(d.error ?? ""), /這台不做|別台叫的|far1 叫的/, "the header's kit list of a far agent");
+  return `; from another machine (HC_PEER): ${asks.length + 1} of the mod's asks taken`;
 }
 
 // The repository panel with that real kit, all in the empty home: a source of your own (push: direct, a bare repo

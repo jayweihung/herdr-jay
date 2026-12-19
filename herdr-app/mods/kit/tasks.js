@@ -64,6 +64,8 @@ export async function showTask(task) {
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
     goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
+    proof: typeof d.proof === "string" && d.proof.trim() ? d.proof.trim().slice(0, 600) : null,   // #731: 驗證結果 (kit task done --proof)
+    members: membersIn(d.members), verified: verifiedIn(d.verified),   // #731: kit's own (kit f42bbe6b); older kit: null
     thread, said: saidBy(thread, acts), next: nextOf(acts),   // kit mod 1.101 (#250): each cell's last word here; 接著
     owners: [...new Set(acts.filter((a) => !a.done).map(cellOfAct).filter(Boolean))],   // kit mod 1.104 (#250): 誰在做 has them too
     // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
@@ -341,9 +343,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // (a row an act), 討論串 N; elsewhere one column as before (cur and the acts' list are v itself)
   const cur = plain ? v_flex().px(14).py(12).gap(8) : v;
   // a labelled row: the label in a narrow column, what it says beside it
-  const field = (label, body) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+  // missing: kit has nothing for it (#731: 還沒寫 in dim, so what is missing shows)
+  const field = (label, body, missing = false) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
     .child(div().flex_none().w(plain ? 88 : 64).text_size(S.small).text_color(t.muted).child(label))
-    .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(t.foreground).child(body) : body);
+    .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(missing ? t.dim : t.foreground).child(body) : body);
   // not read yet, or kit didn't answer (a busy machine): what the list already has (acts, meetings, asks), a grey line
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
@@ -374,11 +377,20 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     else if (!plain && !d.part && d.stuck) cur.children([whereLine(t, S, `kit-task-where-${x.key}`, whereOf({ ...x, ...d, stuckYou: false, asks: 0 }, { acts: d.acts, steps, flag, last: d.thread?.at(-1) ?? x.last, now }), now)].filter(Boolean));   // whereOf has nothing to say: no line (child(null) breaks the page)
     if (steps.length) cur.child(flowEl(t, S, x, flow, now));
     if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners, d.acts, onTask)));
+    // #731 (jay 12/20: 任務 目標 行動 狀態 驗證結果 邊界條件，寫清楚點): the same four always, 還沒寫／還沒驗 when kit has none,
+    // so what is missing shows; 為什麼 only when written
     if (!d.part) {
-      if (d.goal) cur.child(field("目標", d.goal));   // not written yet: left out (jay 12/7 太擠)
+      cur.child(field("目標", d.goal ?? "還沒寫", !d.goal));
+      cur.child(field("邊界條件", d.bounds ?? "還沒寫", !d.bounds));
+      cur.child(field("驗收方式", d.verify ?? "還沒寫", !d.verify));
+      const vf = d.verified ? verifiedText(d.verified) : d.proof;   // kit's verified; an older kit: the card's proof
+      cur.child(field("驗證結果", vf ?? (d.state === "done" ? "收卡時沒寫" : "還沒驗"), !vf));
       if (d.why) cur.child(field("為什麼", d.why));
-      if (d.bounds) cur.child(field("邊界", d.bounds));
-      if (d.verify) cur.child(field("怎麼證明", d.verify));
+      // #731 (jay: 誰有參與、哪些人負責哪個行動): a row a member, who took the card, the acts each owns
+      const ms = d.members ?? membersOf(x, d.acts);
+      if (ms.length) cur.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.map((m) => h_flex().id(`kit-task-member-${x.key}-${m.name}`).gap(8).items_center().min_w(0)
+        .child(div().w(168).flex_none().truncate().text_color(t.foreground).child(m.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(memberText(m)))))));
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
     // 13 to go showed the 37 first: kit mod 1.48)
@@ -410,7 +422,8 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
           .when(!st && Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
             return el.child(div().text_size(S.meta).text_color(w.over ? t.ansi1 : w.met ? t.done : t.muted).child(w.text)); }))
         // an older kit (no now): who and what it comes after on the right, as before
-        .when(!st && Boolean(a.agent), (el) => el.child(div().flex_none().text_color(t.muted).child(a.agent)))
+        // #731: who owns it, on the right of every act
+        .when(Boolean(a.agent), (el) => el.child(div().flex_none().max_w(160).truncate().text_size(S.small).text_color(t.muted).child(a.agent)))
         .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());
@@ -606,6 +619,31 @@ function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts
     .children(lines.map(([f, w]) => go(f, `kit-task-doing-${x.key}-${f.tb}`, div().min_w(0).truncate().rounded(4).hover((st) => st.bg(t.hover))
       .text_size(S.small).text_color(t.muted).child(`${f.name}：${w}`))));
 }
+// #731: a card's members -> [{ name, took, todo: [k], done: [k] }]: kit's (kit task show's members: { tab, agent, took,
+// open, done }); an older kit: who took it, then each act's owner as kit wrote it (not Herdr's pane titles: a far tab
+// would be named after a pane here)
+const ks = (l) => (Array.isArray(l) ? l.filter((k) => Number.isInteger(k) && k > 0).slice(0, 50) : []);
+export function membersIn(l) {
+  if (!Array.isArray(l)) return null;
+  return l.slice(0, 30).map((m) => ({ name: [m?.agent, m?.tab].find((s) => typeof s === "string" && s.trim())?.trim().slice(0, 64), took: m?.took === true, todo: ks(m?.open), done: ks(m?.done) })).filter((m) => m.name);
+}
+// kit's verified { state: done|answered|asking|none, by, how, result, at } -> its words, null: none
+export function verifiedIn(v) {
+  if (!v || typeof v !== "object" || !["done", "answered", "asking"].includes(v.state)) return null;
+  const s = (x, n) => (typeof x === "string" && x.trim() ? x.trim().slice(0, n) : null);
+  return { state: v.state, by: s(v.by, 64), how: s(v.how, 600), result: s(v.result, 600) };
+}
+export const verifiedText = (v) => (v.state === "asking" ? `驗收題還沒答${v.how ? `（怎麼驗的：${v.how}）` : ""}`
+  : [v.result, v.by ? `— ${v.by}` : null, v.how ? `怎麼驗的：${v.how}` : null].filter(Boolean).join("　")) || null;
+export function membersOf(x, acts) {
+  const m = new Map();
+  const add = (who, f) => { const name = typeof who === "string" && who.trim() ? who.trim() : null; if (!name) return; f(m.get(name) ?? m.set(name, { name, took: false, todo: [], done: [] }).get(name)); };
+  for (const a of x.agents ?? []) add(a, (e) => { e.took = true; });
+  for (const a of acts ?? []) add(a.agent ?? cellOfAct(a), (e) => (a.done ? e.done : e.todo).push(a.k));
+  return [...m.values()];
+}
+export const memberText = (m) => [m.took ? "接的" : null, m.todo.length ? `負責 ${m.todo.map((k) => `#${k}`).join("、")}` : null,
+  m.done.length ? `做完 ${m.done.map((k) => `#${k}`).join("、")}` : null].filter(Boolean).join(" · ") || "參與";
 // a cell's face (誰在做): its name on a round chip, a yellow ring while Herdr says it works now
 export const faceEl = (t, S, name, on) => div().h(24).min_w(24).px(5).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
   .text_size(S.meta - 1).font_semibold().text_color(on ? t.foreground : t.muted).when(on, (el) => el.border_2().border_color(t.working)).child(name.slice(0, 8));

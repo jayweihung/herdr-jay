@@ -47,6 +47,15 @@ export function pageHead(t, S, id, { title = null, chips = null, right = null, n
 export function filterChips(t, S, id, list) {
   return h_flex().id(id).flex_none().flex_wrap().gap(6).items_center().children(list.filter(Boolean).map((c) => chip(t, S, c.id, c.label, c)));
 }
+// #731: one choice of a few (全部｜題目｜回你, 跟你有關｜全部): segments in one hairline box, the picked one a surface
+// step; the same { id, label, n, on, click } as filterChips
+export function segChips(t, S, id, list) {
+  return h_flex().id(id).flex_none().h(28).p(2).gap(2).items_center().rounded(8).border_1().border_color(t.border)
+    .children(list.filter(Boolean).map((c) => h_flex().id(c.id).flex_none().h(22).px(10).gap(6).items_center().rounded(6).cursor_pointer()
+      .text_size(S.small).font_semibold().bg(c.on ? t.selected : t.background).text_color(c.on ? t.foreground : t.muted)
+      .hover((st) => st.bg(c.on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => c.click(cx))
+      .child(c.label).when(c.n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().child(String(c.n))))));
+}
 // 「‹ <the page before>」 at the top left; a click goes back there (where it was scrolled: the page keeps its place)
 export const backLink = (t, S, id, label, click, tip = null) => h_flex().id(id).flex_none().min_w(0).max_w(480).cursor_pointer().text_size(S.body).font_semibold()
   .text_color(t.muted).hover((s) => s.text_color(t.foreground)).when(Boolean(tip), (el) => el.tooltip(tip))
@@ -143,8 +152,10 @@ export function questionHead(t, S, { text, meta = null, metaEl = null, big = fal
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·
 // 誰問 · 4 天前」; what it needs (steps, a page, 按了之後); the answers in a row (the recommended one solid, the rest
 // outlined, 你自己決定 as words) with 自己打… folded at the end (typed). big: 帶我走's; picked: the keyboard is on it
-export function questionCard(t, S, id, { head, body = [], buttons = null, typed = null, hint = null, big = false, picked = false, blocking = false, inset = 30, press = null }) {
-  return v_flex().id(id).flex_none().pl(big ? 16 : inset).pr(big ? 16 : 14).py(big ? 16 : 8).gap(6)
+// fresh (#731): just came (剛來的): a 3px accent bar down its left edge
+export function questionCard(t, S, id, { head, body = [], buttons = null, typed = null, hint = null, big = false, picked = false, blocking = false, inset = 30, press = null, fresh = false }) {
+  return v_flex().id(id).flex_none().pl(big ? 16 : inset).pr(big ? 16 : 14).py(big ? 16 : 12).gap(6)
+    .when(fresh && !big, (el) => el.relative().child(div().absolute().left(0).top(12).bottom(12).w(3).rounded(2).bg(t.accent)))
     .when(big, (el) => el.rounded(8).bg(t.background).border_1().border_color(blocking ? t.ansi1 : t.border))
     .when(!big, (el) => el.border_b(1).border_color(t.border))
     .when(picked, (el) => el.bg(t.selected))

@@ -214,6 +214,7 @@ export function pendingOf(list) {
     steps: stepsOf(p.steps), check: str(p.check, 200), check_result: checkOf(p.check_result),   // #198
     asker: str(p.agent, 64) ?? str(p.tab, 64),   // #564: the agent or cell that asked (home/natasha): 3 or more from one are one row on 等你
     then: str(p.then, 300),   // kit 0.32.34 (kit mod 1.106, #256): what happens once answered (帶我走 says 按了之後：…); older: none
+    how: str(p.how, 600),   // kit mod 1.180 (#703): a 驗收's 身分／在哪／跑了 (kit pending add --how); older kit or other questions: none
   })).filter((p) => p.what || p.name);
 }
 // the pages a question or a card points to (kit e410398, #180: kit pending add --page, a card's pages, or 說明頁 <name> in

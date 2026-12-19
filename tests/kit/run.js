@@ -4971,7 +4971,7 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
     if (a[0] === "pending" && a[1] === "answer") { ran.push([a[2], a.at(-1)]); return { code: 0, stdout: JSON.stringify({ id: a[2], answer: a.at(-1), sent: true }), stderr: "" }; }
     return base(argv, on);
   };
-  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5, { then: "web 上線，網址寄給你", task: 7 }), gq("q2", 50), gq("q3", 1, { blocking: true, steps: [{ text: "打開設定頁" }], choices: ["做好了"] })]);
+  H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5, { then: "web 上線，網址寄給你", how: "身分：nook-app；在哪：Mac 的 App；跑了：開晶片頁按跑模擬", task: 7 }), gq("q2", 50), gq("q3", 1, { blocking: true, steps: [{ text: "打開設定頁" }], choices: ["做好了"] })]);
   // 等你 (kit mod 1.119: 找我的 is 等你): 帶我走（3）, the head's one solid button, opens it on the first
   const wm = view(M, { role: "office", page: "mine" }); await settle();
   assert.match(render(wm), /帶我走（3）/); H.overlays = []; H.clicks["kit-office-guide"]({}, cx);
@@ -4980,12 +4980,12 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
   const g = view(M, { role: "guide", overlay: "o1" }); await settle();
   let out = render(g);
   assert.match(out, /第 1 題／共 3 題/); assert.match(out, /擋住上線：先做這件\n題q3/); assert.match(out, /打開設定頁/);
-  assert.doesNotMatch(out, /按了之後/, "no then: no line"); assert.ok(H.clicks["kit-guide-skip"], "跳過，下一題");
+  assert.doesNotMatch(out, /按了之後|怎麼驗的/, "no then, no how: no line"); assert.ok(H.clicks["kit-guide-skip"], "跳過，下一題");
   H.clicks["kit-graph-answer-q3-0"]({}, cx); await settle(); await tick();
   out = render(g);
   assert.deepEqual(ran, [["q3", "做好了"]]); assert.match(out, /第 2 題／共 3 題/); assert.match(out, /題q2/);
   H.clicks["kit-guide-skip"]({}, cx); out = render(g);
-  assert.match(out, /第 3 題／共 3 題\n看清單\n題q1\n#7\n上線 web\n›\n·\nsrv · 5 分鐘前/, "kit mod 1.119 (#295 題目): the question, then one dim line: its task (a link), where and when"); assert.match(out, /按了之後：web 上線，網址寄給你/, "kit 0.32.34's then");
+  assert.match(out, /第 3 題／共 3 題\n看清單\n題q1\n#7\n上線 web\n›\n·\nsrv · 5 分鐘前/, "kit mod 1.119 (#295 題目): the question, then one dim line: its task (a link), where and when"); assert.match(out, /按了之後：web 上線，網址寄給你/, "kit 0.32.34's then"); assert.match(out, /怎麼驗的：身分：nook-app；在哪：Mac 的 App；跑了：開晶片頁按跑模擬/, "kit mod 1.180 (#703): a 驗收's how");
   H.clicks["kit-graph-answer-q1-1"]({}, cx); await settle(); await tick();
   assert.match(render(g), /題q2/, "round to the skipped one");
   H.clicks["kit-graph-answer-q2-0"]({}, cx); await settle(); await tick();
@@ -5701,8 +5701,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: null },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你" }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: null, how: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你", how: null }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

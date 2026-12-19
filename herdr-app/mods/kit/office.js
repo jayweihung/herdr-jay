@@ -1455,6 +1455,8 @@ export class Office extends Agents {
     // #180: the page it points to (a design draft, a 說明頁), one press away
     if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null, {})));
     if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`));
+    // kit mod 1.180 (#703): how a 驗收 was checked, so what was not tried shows before 通過
+    if (p.how) body.push(div().id(`kit-office-how-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`怎麼驗的：${p.how}`));
     const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
       : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))

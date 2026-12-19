@@ -375,21 +375,22 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
     // kit mod 1.119 (#295): 在等：<plain words> in grey, 卡住 (red) only past its ETA or flagged by the patrol
     else if (!plain && !d.part && d.stuck) cur.children([whereLine(t, S, `kit-task-where-${x.key}`, whereOf({ ...x, ...d, stuckYou: false, asks: 0 }, { acts: d.acts, steps, flag, last: d.thread?.at(-1) ?? x.last, now }), now)].filter(Boolean));   // whereOf has nothing to say: no line (child(null) breaks the page)
-    if (steps.length) cur.child(flowEl(t, S, x, flow, now));
-    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners, d.acts, onTask)));
+    if (steps.length) cur.child(flowEl(t, S, x, flow, now, d.members));
+    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners, d.acts, onTask, d.members)));
     // #731 (jay 12/20: 任務 目標 行動 狀態 驗證結果 邊界條件，寫清楚點): the same four always, 還沒寫／還沒驗 when kit has none,
     // so what is missing shows; 為什麼 only when written
     if (!d.part) {
       cur.child(field("目標", d.goal ?? "還沒寫", !d.goal));
       cur.child(field("邊界條件", d.bounds ?? "還沒寫", !d.bounds));
       cur.child(field("驗收方式", d.verify ?? "還沒寫", !d.verify));
-      const vf = d.verified ? verifiedText(d.verified) : d.proof;   // kit's verified; an older kit: the card's proof
+      const vf = (d.verified && verifiedText(d.verified)) || d.proof;   // kit's verified; none written in it, or an older kit: the card's proof
       cur.child(field("驗證結果", vf ?? (d.state === "done" ? "收卡時沒寫" : "還沒驗"), !vf));
       if (d.why) cur.child(field("為什麼", d.why));
       // #731 (jay: 誰有參與、哪些人負責哪個行動): a row a member, who took the card, the acts each owns
       const ms = d.members ?? membersOf(x, d.acts);
-      if (ms.length) cur.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.map((m) => h_flex().id(`kit-task-member-${x.key}-${m.name}`).gap(8).items_center().min_w(0)
-        .child(div().w(168).flex_none().truncate().text_color(t.foreground).child(m.name))
+      if (ms.length) cur.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.map((m) => h_flex().id(`kit-task-member-${x.key}-${m.tab ?? m.name}`).gap(8).items_center().min_w(0)
+        .when(Boolean(m.tab) && m.tab !== m.name, (el) => el.tooltip(m.tab))
+        .child(div().w(200).flex_none().truncate().text_color(t.foreground).child(m.name))
         .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(memberText(m)))))));
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
@@ -423,7 +424,8 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
             return el.child(div().text_size(S.meta).text_color(w.over ? t.ansi1 : w.met ? t.done : t.muted).child(w.text)); }))
         // an older kit (no now): who and what it comes after on the right, as before
         // #731: who owns it, on the right of every act
-        .when(Boolean(a.agent), (el) => el.child(div().flex_none().max_w(160).truncate().text_size(S.small).text_color(t.muted).child(a.agent)))
+        .when(Boolean(a.agent), (el) => { const mb = memberOf(d.members, a.agent);
+          return el.child(div().id(`kit-task-owner-${x.key}-${a.k}`).flex_none().max_w(160).truncate().text_size(S.small).text_color(t.muted).tooltip(a.agent).child(mb?.short ?? a.agent)); })
         .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());
@@ -550,7 +552,7 @@ const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, 
 // text; a click lights its row below (its proof there)
 const picked = new Map();   // card key -> the act whose node was clicked (this screen only)
 const FLOW_W = 136, ARROW_W = 24;
-function flowEl(t, S, x, flow, now) {
+function flowEl(t, S, x, flow, now, members = null) {
   const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.flat().length;
   const node = (s) => {
     const c = toneColor(t, s.tone), you = s.tone === "you", mark = { done: "✓", you: "!", bad: "✕" }[s.tone], text = stepText(s, now);
@@ -564,7 +566,7 @@ function flowEl(t, S, x, flow, now) {
         // kit mod 1.104 (#250): 在做 turns too, only while its cell really works on it (s.live)
         .when(s.tone === "ci" || s.live === true, (el) => el.child(spin(14, c)))
         .child(div().flex_1().min_w(0).font_family(mono()).text_size(S.meta).font_semibold().text_color(you ? t.background : t.foreground).child(`#${s.k}`))
-        .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, s.agent, s.tone === "doing"))))
+        .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, memberOf(members, s.agent)?.short ?? s.agent, s.tone === "doing").max_w(84))))
       .child(div().truncate().text_size(S.small).text_color(you ? t.background : s.tone === "done" ? t.muted : t.foreground).child(s.label))
       .when(Boolean(text), (el) => el.child(div().truncate().text_size(S.meta).text_color(you ? t.background : s.tone === "wait" || s.tone === "idle" ? t.muted : c).child(text)));
   };
@@ -592,18 +594,18 @@ const cellNow = (x, ags, terms) => (c) => { const a = cellAddr(x, c), g = ags.fi
 // status line, else its last word here). Working on another task: 「<名> 正在做 #M 標題 ›」 (a click opens that one, onTask),
 // and this card 「這張 N 小時沒動」. A click on a face goes to its terminal (jumpTo); one not in Herdr's list: its
 // address copied. owners: the cells of the acts not done (showTask), a face each too
-function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts = [], onTask = null) {
+function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts = [], onTask = null, members = null) {
   const ags = agents() ?? [], names = new Map((cells ?? []).map((c) => [c.address, c.name])), seen = new Set();
   const here = (a) => (acts ?? []).some((b) => !b.done && cellOfAct(b) && cellAddr(x, cellOfAct(b)) === a && b.move?.k === "moving");
   const faces = [...(x.tabs ?? []), ...(owners ?? [])].filter((tb) => !seen.has(cellAddr(x, tb)) && seen.add(cellAddr(x, tb))).map((tb) => {
     const a = cellAddr(x, tb), g = ags.find((y) => y.address === a), working = g?.status === "working";
-    return { tb, a, name: names.get(a) ?? tb, here: Boolean(g), working, on: working && here(a) }; });
+    return { tb, a, name: memberOf(members, tb)?.short ?? memberOf(members, a)?.short ?? names.get(a) ?? tb, here: Boolean(g), working, on: working && here(a) }; });
   const on = faces.filter((f) => f.on), terms = on.length ? terminals() ?? [] : [];
   const busy = on.length ? null : faces.find((f) => f.working), there = busy ? movingTask((taskRows(machinesData()?.rows) ?? []).filter((y) => y.key !== x.key), busy.a, ags, now) : null;
   const still = x.last?.at && now - x.last.at > 10 * 60000 ? `這張 ${agoText(x.last.at, now).replace(/前$/, "")}沒動` : null;
   const words = on.length ? [`${on.map((f) => f.name).join("、")} 正在做`, x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ")
     : busy ? null : [(x.agents ?? []).join("、"), still ?? (x.last?.at ? agoText(x.last.at, now) : null)].filter(Boolean).join(" · ");
-  const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.a}` : `${f.a} 不在這台的清單上：點一下複製位址`)
+  const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.name}（${f.a}）` : `${f.name}（${f.a}）不在這台的清單上：點一下複製位址`)
     .on_click((_e, cx) => { if (!jumpTo(f.a, x, back)) cx.write_to_clipboard(f.a); });
   const doing = (f) => statusLine(terms, f.a) || said?.[f.tb] || said?.[f.a] || "";
   const lines = on.map((f) => [f, doing(f)]).filter(([, w]) => w);
@@ -623,10 +625,17 @@ function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts
 // open, done }); an older kit: who took it, then each act's owner as kit wrote it (not Herdr's pane titles: a far tab
 // would be named after a pane here)
 const ks = (l) => (Array.isArray(l) ? l.filter((k) => Number.isInteger(k) && k > 0).slice(0, 50) : []);
+// jay 12/20 03:00 (#731: 「這些請用 agents panel agent 的名字，不然很難懂」): a member is named as the Agents panel names it:
+// name kit's label (「#herdr › Herdr 設計」, kit 2d8aab86), short its title or role (a face, an act's owner); the address
+// (tab) only in the tooltip
+const s64 = (x) => (typeof x === "string" && x.trim() ? x.trim().slice(0, 64) : null);
 export function membersIn(l) {
   if (!Array.isArray(l)) return null;
-  return l.slice(0, 30).map((m) => ({ name: [m?.agent, m?.tab].find((s) => typeof s === "string" && s.trim())?.trim().slice(0, 64), took: m?.took === true, todo: ks(m?.open), done: ks(m?.done) })).filter((m) => m.name);
+  return l.slice(0, 30).map((m) => { const tab = s64(m?.tab), agent = s64(m?.agent), short = s64(m?.title) ?? agent ?? tab;
+    return { name: s64(m?.label) ?? short, short, tab, agent, took: m?.took === true, todo: ks(m?.open), done: ks(m?.done) }; }).filter((m) => m.name);
 }
+// a cell address or a role (an act's agent, a card's tab) -> the member it is (kit's members), or null
+export const memberOf = (ms, who) => (who ? (ms ?? []).find((m) => m.tab === who || m.agent === who) ?? null : null);
 // kit's verified { state: done|answered|asking|none, by, how, result, at } -> its words, null: none
 export function verifiedIn(v) {
   if (!v || typeof v !== "object" || !["done", "answered", "asking"].includes(v.state)) return null;
@@ -645,8 +654,9 @@ export function membersOf(x, acts) {
 export const memberText = (m) => [m.took ? "接的" : null, m.todo.length ? `負責 ${m.todo.map((k) => `#${k}`).join("、")}` : null,
   m.done.length ? `做完 ${m.done.map((k) => `#${k}`).join("、")}` : null].filter(Boolean).join(" · ") || "參與";
 // a cell's face (誰在做): its name on a round chip, a yellow ring while Herdr says it works now
-export const faceEl = (t, S, name, on) => div().h(24).min_w(24).px(5).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
-  .text_size(S.meta - 1).font_semibold().text_color(on ? t.foreground : t.muted).when(on, (el) => el.border_2().border_color(t.working)).child(name.slice(0, 8));
+// (#731: the Agents panel's name whole, up to 160 wide: 8 letters cut 「herdr-kit-architecture」 to nothing)
+export const faceEl = (t, S, name, on) => div().h(24).min_w(24).max_w(160).px(8).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)
+  .text_size(S.meta).font_semibold().text_color(on ? t.foreground : t.muted).when(on, (el) => el.border_2().border_color(t.working)).child(div().min_w(0).truncate().child(name));
 // a question's text without kit's 要你同意： in front
 const noId = (p) => { const s = String(p.what ?? p.name ?? ""), id = p.id ? `${p.id}：` : null; return id && s.startsWith(id) ? s.slice(id.length) : s; };   // 「key-x：要你簽：…」: its id is not for him
 export const askText = (p) => noId(p).replace(/^要你(簽章同意|簽章|簽|同意)(（(#\d+|簽章)）)?[：:]\s*/, "");

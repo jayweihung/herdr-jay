@@ -1790,6 +1790,13 @@ test("任務卡 (kit api 1.43, #731): 目標、邊界條件、驗收方式、驗
   assert.equal(M.tasks.verifiedIn({ state: "none" }), null);
   assert.match(card({ verified: M.tasks.verifiedIn({ state: "answered", by: "站長", how: "手機走一遍", result: "通過" }) }), /驗證結果\n通過　— 站長　怎麼驗的：手機走一遍/);
   assert.match(card({ verified: M.tasks.verifiedIn({ state: "asking" }) }), /驗證結果\n驗收題還沒答/); assert.match(card({ acts }), /#2 審[\s\S]*\nrev\n/, "each act's owner on its row");
+  assert.match(card({ verified: M.tasks.verifiedIn({ state: "done" }), proof: "CI 綠 abc" }), /驗證結果\nCI 綠 abc/, "verified with nothing written in it: the card's proof (as the phone)");
+  // jay 12/20 03:00: 「這些請用 agents panel agent 的名字」: kit's label on a member's row, its title on an act's owner and a face; the address in the tooltip
+  const kms = M.tasks.membersIn([{ tab: "home/t1h", agent: "reviewer", title: "reviewer", label: "#herdr › reviewer", open: [2] }, { tab: "t5", agent: "dev", title: "Herdr 設計", label: "#herdr › Herdr 設計", took: true, open: [3], done: [1] }]);
+  assert.deepEqual(kms.map((m) => [m.name, m.short, m.tab]), [["#herdr › reviewer", "reviewer", "home/t1h"], ["#herdr › Herdr 設計", "Herdr 設計", "t5"]]);
+  assert.equal(M.tasks.memberOf(kms, "dev")?.short, "Herdr 設計", "a role finds its member too"); assert.equal(M.tasks.memberOf(kms, "home/t5"), null, "another machine's t5 is not this one's");
+  const named = card({ acts: [{ k: 2, text: "審", agent: "home/t1h", after: [], done: false }], members: kms });
+  assert.match(named, /#herdr › reviewer\n負責 #2/); assert.match(named, /#2 審[\s\S]*\nreviewer\n/, "the act's owner by its Agents panel name"); assert.doesNotMatch(named, /\nhome\/t1h\n/, "not the address");
 });
 test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in what, the ways with the supervisor's pick, a closed one's conclusion folded; 放行: the 3 shas, kit's ok and same; an older kit: as before", async (M) => {
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });

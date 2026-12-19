@@ -1015,6 +1015,9 @@ test("reply hook: agent-page 進度", function()
   write(tr, tool("ls") .. tool("ls") .. tool("ls"))
   check("no Herdr folder for this user: quiet", run() == nil)
   write(app .. "/mods/agent-page/main.js", "")
+  local mcp = vim.json.encode({ type = "assistant", message = { content = { { type = "tool_use", name = "mcp__kit-task__show", input = { task = 1 } } } } }) .. "\n"
+  add(mcp .. mcp .. mcp)
+  check("3 MCP tool calls, no shell command: quiet (it cannot run kit note)", run() == nil)
   add(tool("ls") .. tool("ls") .. tool("ls"))
   local out = run()
   check("3 tool calls, no status.json: reminded, with its file under .pages", out and out.decision == "block"

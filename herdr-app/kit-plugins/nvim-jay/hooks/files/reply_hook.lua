@@ -249,7 +249,7 @@ pcall(function()
   -- Only what really came in: a prompt that starts with the tag (typed in by herdr-core, or queued while the agent
   -- worked); never the tag inside a tool's output or the agent's own code. Answers: hc send in a command it ran.
   -- Each transcript line is one JSON record; the first one may be cut off (it then doesn't decode and is skipped).
-  local wants, order, n, worked = {}, {}, 0, 0
+  local wants, order, n, worked, shelled = {}, {}, 0, 0, false
   -- tool calls in this turn (the agent-page check below): Claude Code tool_use, omp toolCall, Codex's calls
   local function tools(rec)
     local m, k = type(rec.message) == "table" and rec.message, 0
@@ -335,6 +335,7 @@ pcall(function()
         end
       end
       for _, cmd in ipairs(commands(rec)) do
+        shelled = true
         -- answered on the card instead: kit task say N --to <it>, or kit task say N --kind reply on the card its message named
         -- its card: the number right after it; whom: every --to (a,b; machine/tab or an agent name), looked for up to the next
         -- kit task say or hc send, so a quoted ; or a message of several lines before --to doesn't hide it (#152)
@@ -397,7 +398,8 @@ pcall(function()
   -- this user has Herdr's folder (~/.config/herdr-app, or HERDR_APP_HOME; pages_here above).
   local tid, root = pages_here()
   -- kit writes the page (kit note --page): a tab with no kit (an account it is not installed for) is not asked (win-trade/t5, #152)
-  if worked >= 3 and tid and vim.fn.executable("kit") == 1 then
+  -- and it ran a shell command: a tab with only MCP tools cannot run kit note (#492)
+  if worked >= 3 and shelled and tid and vim.fn.executable("kit") == 1 then
     local file = root .. "/" .. tid .. "/status.json"
     local s = vim.uv.fs_stat(file)
     local function at(x) return x.mtime.sec + (x.mtime.nsec or 0) / 1e9 end

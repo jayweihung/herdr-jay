@@ -1,0 +1,250 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 21:16:51 +0800
+Subject: [PATCH 104/104] fix: a message to an agent started again in its
+ terminal waits until that agent takes input: typed into a starting Claude,
+ its Enter was lost and it stayed unsent in the box
+
+Task: 809
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs        | 13 ++++++++--
+ crates/herdr-core/src/foreground.rs | 11 ++++++++-
+ crates/herdr-core/src/input.rs      | 34 +++++++++++++++++++-------
+ crates/herdr-core/src/queue.rs      |  3 ++-
+ crates/herdr-core/src/runtime.rs    |  4 ++++
+ crates/herdr-core/src/viewers.rs    |  7 ++++++
+ crates/herdr-core/tests/m4.rs       | 37 +++++++++++++++++++++++++++++
+ 7 files changed, 96 insertions(+), 13 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 28045aa..706f7d1 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -685,7 +685,10 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         let expires_ms = ttl.map(|d| now_ms().saturating_add(d.as_millis() as u64));
+         return Ok(queued(p.key.clone().unwrap_or_else(|| "send".into()), p.force, expires_ms));
+     }
+-    if tier.is_some() && crate::queue::holds(&core.lock(), id) {
++    if tier.is_some() && {
++        let st = core.lock();
++        crate::queue::holds(&st, id) || crate::input::starting(&st, id)
++    } {
+         told_parent();
+         // a digest with --key: a newer one replaces it, and its sender can take it back (a wake no longer wanted)
+         let key = p.key.clone().filter(|_| p.digest).unwrap_or_else(own_key);
+@@ -696,7 +699,13 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         // It is asking its person something: typing would answer that, refusing loses the message (the sender
+         // was often not watching). Held until it stops instead; --if and --wait still refuse (they are about
+         // now), --force types now.
+-        Err(e) if e.kind == "blocked" && only_if.is_none() && !p.wait => {
++        // Still starting (nothing typed yet): the same, until it takes input.
++        Err(e)
++            if (e.kind == "blocked"
++                || !p.force && e.message.ends_with("is still starting: its output has not settled"))
++                && only_if.is_none()
++                && !p.wait =>
++        {
+             return Ok(queued(own_key(), false, None));
+         }
+         r => r?,
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index 56fddbf..c47ab90 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -6,7 +6,7 @@ use crate::runtime::Core;
+ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ use std::sync::Arc;
+-use std::time::Duration;
++use std::time::{Duration, Instant};
+ 
+ #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+ pub struct Foreground {
+@@ -287,8 +287,10 @@ impl Core {
+     /// Keeps every live terminal's `foreground` current, with an event on each change.
+     pub async fn watch_foreground(self: Arc<Self>) {
+         let ms = std::env::var("HC_FOREGROUND_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(500);
++        let mut looked = Instant::now();
+         loop {
+             tokio::time::sleep(Duration::from_millis(ms)).await;
++            let before = std::mem::replace(&mut looked, Instant::now());
+             let live: Vec<u32> = self.lock().reg.terminals.values().filter(|t| t.is_live()).map(|t| t.id()).collect();
+             for id in live {
+                 self.reconcile_resume(id);
+@@ -307,10 +309,17 @@ impl Core {
+                     crate::status::reset(t)
+                 });
+                 let foreground_changed = t.foreground != now;
++                let new_front = now.as_ref().is_some_and(|n| t.foreground.as_ref().is_none_or(|f| f.pid != n.pid));
++                let first_seen = t.foreground.is_none();
+                 if let Some(f) = now.as_ref().filter(|f| !f.cwd.is_empty()) {
+                     t.last_cwd = Some(f.cwd.clone());
+                 }
+                 t.foreground = now.clone();
++                if new_front {
++                    // it may have reported before this look saw it in front
++                    let heard = st.last_report.get(&id).copied().filter(|at| first_seen || *at >= before);
++                    st.fronts.insert(id, (looked, heard));
++                }
+                 if change.is_some() || foreground_changed {
+                     self.save_soon();
+                 }
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 8ac532c..3372caf 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -17,6 +17,8 @@ const KEY_GAP: Duration = Duration::from_millis(30);
+ pub const OUTPUT_SETTLE: Duration = Duration::from_millis(800);
+ /// How long after start an agent may still be setting itself up.
+ const STARTUP_MS: u64 = 10_000;
++/// How long an agent started again in its terminal may take to report (a busy machine; past it, one that never does).
++const REPORT_MAX: Duration = Duration::from_secs(60);
+ /// The longest a send waits for a starting agent to settle.
+ const SETTLE_MAX: Duration = Duration::from_secs(5);
+ 
+@@ -601,15 +603,19 @@ impl Core {
+         loop {
+             let ready = {
+                 let st = self.lock();
+-                let age = st
+-                    .reg
+-                    .terminals
+-                    .get(&id)
+-                    .map(|t| Duration::from_millis(crate::runtime::now_ms().saturating_sub(t.created_ms)));
+-                age.is_none_or(|age| {
+-                    age >= Duration::from_millis(STARTUP_MS)
+-                        || st.last_output.get(&id).map_or(age, Instant::elapsed) >= env_ms("HC_SETTLE_MS", 800)
+-                })
++                let age = st.reg.terminals.get(&id).map(|t| {
++                    let age = Duration::from_millis(crate::runtime::now_ms().saturating_sub(t.created_ms));
++                    // an agent started again here is as young as its first report; one at work already is up
++                    match st.fronts.get(&id).filter(|_| agent_in_front(t) && !working(t)) {
++                        Some((_, Some(heard))) => age.min(heard.elapsed()),
++                        _ => age,
++                    }
++                });
++                !starting(&st, id)
++                    && age.is_none_or(|age| {
++                        age >= Duration::from_millis(STARTUP_MS)
++                            || st.last_output.get(&id).map_or(age, Instant::elapsed) >= env_ms("HC_SETTLE_MS", 800)
++                    })
+             };
+             if ready {
+                 return Ok(());
+@@ -758,6 +764,16 @@ pub(crate) fn agent_in_front(t: &Terminal) -> bool {
+     AGENTS.contains(&program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()).as_str())
+ }
+ 
++/// An agent started again in a terminal that has reported before, and this one has not yet: its input box is not there,
++/// and Enter typed now is lost while the paste stays in the box (12/20: a Claude restarted 1.7 s earlier held a message
++/// unsent for 7 minutes). Not past `REPORT_MAX`.
++pub(crate) fn starting(st: &State, id: u32) -> bool {
++    let Some(t) = st.reg.terminals.get(&id) else { return false };
++    st.fronts.get(&id).is_some_and(|(since, heard)| heard.is_none() && since.elapsed() < REPORT_MAX)
++        && (t.reported || !t.history.is_empty())
++        && agent_in_front(t)
++}
++
+ #[cfg(test)]
+ mod tests {
+     #[test]
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 1ee0f5a..cd1d389 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -195,6 +195,7 @@ impl Core {
+                 Some((*id, agents.map(|q| q.key.clone()).collect()))
+             })
+             .collect();
++        let starting: HashSet<u32> = st.fronts.keys().copied().filter(|id| crate::input::starting(&st, *id)).collect();
+         let now = now_ms();
+         let mut due = Vec::new();
+         let mut touched = Vec::new();
+@@ -204,7 +205,7 @@ impl Core {
+             if dropped {
+                 touched.push(*id);
+             }
+-            if let Some((keys, text, force)) = next {
++            if let Some((keys, text, force)) = next.filter(|_| !starting.contains(id)) {
+                 due.push((*id, keys, text, force));
+             }
+             back.extend(stalled.into_iter().map(|q| (*id, q)));
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index 4329e08..1352cdd 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -74,6 +74,10 @@ pub struct State {
+     /// When each terminal last printed anything, and how many times.
+     pub last_output: HashMap<u32, Instant>,
+     pub output_seq: HashMap<u32, u64>,
++    /// Terminals whose program in front changed: since when, and when that one first reported its status.
++    pub fronts: HashMap<u32, (Instant, Option<Instant>)>,
++    /// When each terminal last reported a status.
++    pub last_report: HashMap<u32, Instant>,
+     /// Terminals a read is scrolling right now (viewers paused).
+     pub stitching: HashSet<u32>,
+     /// The last stitched read per terminal, good while it prints nothing:
+diff --git a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+index ef0c971..b113c45 100644
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -243,6 +243,13 @@ impl Core {
+             return;
+         }
+         let mut word_changed = false;
++        if !reports.is_empty() {
++            let now = Instant::now();
++            st.last_report.insert(id, now);
++            if let Some((_, heard)) = st.fronts.get_mut(&id) {
++                heard.get_or_insert(now);
++            }
++        }
+         for r in reports {
+             let was = word(st);
+             let t = st.reg.terminals.get_mut(&id).expect("live terminal");
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index a909350..6bca428 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -485,3 +485,40 @@ fn interrupt_reports_what_it_observed() {
+     let (code, err) = s.err(&["send", "--force", &quits, "x"]);
+     assert_eq!((code, err["error"]["kind"].as_str()), (11, Some("finished")));
+ }
++
++#[test]
++fn a_message_to_an_agent_started_again_in_its_terminal_goes_in_once_it_takes_input() {
++    // 12/20: kit restarted a Claude in its tab; a message 1.7 s later was pasted into the starting Claude, its Enter
++    // lost, and stayed unsent in the box. The terminal was old, so nothing waited for the new program.
++    let mut s = session();
++    s.env.push(("HC_SETTLE_MS".into(), "300".into()));
++    let claude = s.root.join("claude");
++    std::os::unix::fs::symlink("/bin/bash", &claude).unwrap();
++    // Each run drops what is typed in its first 3 s, then reports and reads; "/exit" ends it.
++    let body = "stty -echo; echo booting; end=$((SECONDS+3)); while [ $SECONDS -lt $end ]; do read -r -t 0.1 l; done; \
++                r state=idle; echo up; \
++                while read -r l; do case $l in *exit*) exit;; esac; r state=working; echo \"got:$l\"; r state=done; done";
++    let body = format!("r(){{ printf '\\033]7501;%s\\033\\\\' \"$1\"; }}; {body}");
++    std::fs::write(s.root.join("agent.sh"), body).unwrap();
++    let t = s.json(&["run", "--bg", "bash", "--norc", "--noprofile", "-i"])["address"].as_str().unwrap().to_string();
++    let start = format!("'{}' '{}'", claude.display(), s.root.join("agent.sh").display());
++    let ups = |n: usize| wait_until("up", || text(&s, &t).lines().filter(|l| l.trim() == "up").count() == n);
++    let in_front = |yes: bool| {
++        wait_until("claude in front", || {
++            s.json(&["get", &t])["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("claude")) == yes
++        })
++    };
++    s.json(&["send", "--force", &t, &start]);
++    ups(1);
++    std::thread::sleep(Duration::from_secs(10)); // the terminal is past its own startup
++    s.json(&["send", &t, "/exit"]);
++    in_front(false);
++    s.json(&["send", "--force", &t, &start]);
++    in_front(true);
++    s.json(&["send", "--queue", "--key", "cut", &t, "go on"]); // kit's
++    s.json(&["send", &t, "hello"]); // a person's
++    ups(2);
++    shows(&s, &t, "got:go on");
++    shows(&s, &t, "got:hello");
++    wait_until("queue empty", || s.json(&["get", &t]).get("queued").is_none());
++}

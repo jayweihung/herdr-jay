@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 22:01:51 +0800
-Subject: [PATCH 058/103] core: refusing a root terminal says the kit command
+Subject: [PATCH 058/104] core: refusing a root terminal says the kit command
  to ask it on a card
 
 Task: 377

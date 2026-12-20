@@ -1,0 +1,363 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 23:12:01 +0800
+Subject: [PATCH 70/71] feat: HERDR_APP_OFFSCREEN=1 runs the Windows app
+ without a desktop, for herdr-app shot
+
+Task: 822
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md                            |   2 +
+ tests/shot_pixels.rs                          |   6 ++
+ vendor/PATCHES.md                             |   1 +
+ .../gpui-pre-windows/src/directx_renderer.rs  | 100 ++++++++++++------
+ vendor/gpui-pre-windows/src/events.rs         |  20 ++--
+ vendor/gpui-pre-windows/src/platform.rs       |   3 +
+ vendor/gpui-pre-windows/src/util.rs           |   6 ++
+ vendor/gpui-pre-windows/src/window.rs         |  13 ++-
+ 8 files changed, 111 insertions(+), 40 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index fc37bb4f..7a42770c 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -74,6 +74,8 @@ at the window’s physical pixel size, even when covered or minimized. No
+ screen-recording permission is needed. Herdr must be running; before its
+ first frame or during GPU recovery it reports an error instead of a PNG.
+ `HERDR_APP_HOME` selects which running window to ask, as with `status`.
++On Windows, an app started with `HERDR_APP_OFFSCREEN=1` runs without a desktop
++(over SSH, as a service) and still answers `shot`; its window shows nothing on a screen.
+ 
+ ## The files
+ 
+diff --git a/tests/shot_pixels.rs b/tests/shot_pixels.rs
+index afd365d4..d266d466 100644
+--- a/tests/shot_pixels.rs
++++ b/tests/shot_pixels.rs
+@@ -394,5 +394,11 @@ fn main() {
+     if std::env::var_os("HERDR_SHOT_NATIVE_TEST").is_none() {
+         return headless();
+     }
++    // No desktop needed (CI runs this over SSH): the same renderer, without a swap chain.
++    #[cfg(windows)]
++    if std::env::var_os("HERDR_SHOT_NATIVE_TEST").is_none() {
++        // SAFETY: nothing else has started a thread yet.
++        unsafe { std::env::set_var("HERDR_APP_OFFSCREEN", "1") };
++    }
+     native();
+ }
+diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
+index 824c8213..355e172a 100644
+--- a/vendor/PATCHES.md
++++ b/vendor/PATCHES.md
+@@ -130,6 +130,7 @@ Pristine import commit: `chore(vendor): import gpui-pre-windows 0.3.14`
+ | Win4 | `fix(vendor): return None from DirectWrite glyph_for_char on .notdef` *(orig `4e74668`)* | Returns `None` from `DirectWriteTextSystem::glyph_for_char` when `GetGlyphIndices` yields `0` (`.notdef`) instead of `Some(GlyphId(0))`. *(Updated unit test to `0.3.14` `DirectWriteTextSystem::new()`.)* | Restores missing-glyph icon fallback in Windows terminals (`src/terminal.rs`). | **Missing** (`direct_write.rs:821` still maps `0` to `Some(GlyphId(0))`). | **Stage 2a**: `cargo check --target x86_64-pc-windows-msvc -p gpui-pre-windows --tests` passed.<br>**Stage 2c (Windows VM)**: `cargo test -p gpui-pre-windows missing_characters_have_no_glyph` + inspect missing/fallback terminal icons. | Upstream returns `None` for `.notdef` in `DirectWriteTextSystem::glyph_for_char`. |
+ | Win5 | `fix(vendor): implement DirectWriteTextSystem::font_table for terminal metrics` *(orig `738fce4` PR `#795`)* | Implements `DirectWriteTextSystem::font_table` via `IDWriteFontFace::TryGetFontTable`. | Paired with G9 for exact Ghostty terminal cell metrics on Windows. | **Missing**. | **Stage 2c (Windows VM)**: `src/terminal.rs::ghostty_cells_and_clusters_at_fractional_scales` on Windows. | Delete with G9. |
+ | Win7 | `fix(vendor): draw translucent plain quads with a tiny shader on Windows` *(orig `9059879` PR `#424`; reshaped in `0.3.14`)* | Adds tiny 2-instruction `plain_quad_vertex`/`plain_quad_fragment` pipeline with `quad_depth(quad_id)` for **translucent** solid unrounded borderless quads, while delegating all **opaque** plain quads to `0.3.14`'s depth-ordered `opaque_quad_pipeline` (both `quad_vertex` and `plain_quad_vertex` cull opaque rectangles). | Preserves software-D3D (WARP) performance on translucent overlays/backgrounds without breaking `0.3.14`'s depth-buffer z-ordering. | **There in another shape (partially subsumed)**: `0.3.14` added `opaque_quad_pipeline` for opaque plain quads + an early `SIMPLE_PRIMITIVE_FLAG` branch inside full `quad_fragment` for translucent plain quads. | **Stage 2a**: `cargo check --target x86_64-pc-windows-msvc -p gpui-pre-windows --tests` (`plain_quad_tests`) passed.<br>**Stage 2c (Windows VM)**: `cargo test -p gpui-pre-windows plain_quad_tests` + benchmark WARP frame time on `#423` reproducer with Win7 vs upstream `SIMPLE_PRIMITIVE_FLAG`, and visually verify translucent overlays, borders, and rounded rects. | **Delete in Stage 2c** if Windows VM WARP benchmarks show `0.3.14` `opaque_quad_pipeline` + `SIMPLE_PRIMITIVE_FLAG` is already equally fast on translucent quads. |
++| Win8 | `feat: HERDR_APP_OFFSCREEN=1 runs the Windows app without a desktop, for herdr-app shot` | With `HERDR_APP_OFFSCREEN=1` only (`util.rs::offscreen`): skips the window-station check, draws into a `D3D11` texture instead of a swap chain (`DirectXResources::swap_chain` is `None`, no DirectComposition, `present` does nothing), and leaves out Direct Manipulation. Unset, nothing changes. | A window station without a desktop (an SSH login, a service) refuses swap chains (`DXGI_ERROR_NOT_CURRENTLY_AVAILABLE`) and Direct Manipulation, so a Windows build could not be opened or pictured on a machine nobody is signed in to. | **Missing** (`0.3.14` refuses to open windows there). | `cargo test --test shot_pixels` on Windows over SSH (it sets the variable; `HERDR_SHOT_NATIVE_TEST=1` uses a real window). | Upstream can open windows and read frames back without a desktop. |
+ 
+ ---
+ 
+diff --git a/vendor/gpui-pre-windows/src/directx_renderer.rs b/vendor/gpui-pre-windows/src/directx_renderer.rs
+index 63683546..7e51e038 100644
+--- a/vendor/gpui-pre-windows/src/directx_renderer.rs
++++ b/vendor/gpui-pre-windows/src/directx_renderer.rs
+@@ -69,7 +69,8 @@ pub(crate) struct DirectXRendererDevices {
+ 
+ struct DirectXResources {
+     // Direct3D rendering objects
+-    swap_chain: IDXGISwapChain1,
++    /// `None` when offscreen: frames go to a texture of our own, nothing is presented.
++    swap_chain: Option<IDXGISwapChain1>,
+     render_target: Option<ID3D11Texture2D>,
+     render_target_view: Option<ID3D11RenderTargetView>,
+     depth_stencil_texture: ID3D11Texture2D,
+@@ -159,6 +160,8 @@ impl DirectXRenderer {
+         directx_devices: &DirectXDevices,
+         disable_direct_composition: bool,
+     ) -> Result<Self> {
++        // Offscreen there is no swap chain, so no DirectComposition either.
++        let disable_direct_composition = disable_direct_composition || offscreen();
+         if disable_direct_composition {
+             log::info!("Direct Composition is disabled.");
+         }
+@@ -180,7 +183,7 @@ impl DirectXRenderer {
+             let composition = DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), hwnd)
+                 .context("Creating DirectComposition")?;
+             composition
+-                .set_swap_chain(&resources.swap_chain)
++                .set_swap_chain(resources.swap_chain.as_ref().context("no swap chain")?)
+                 .context("Setting swap chain for DirectComposition")?;
+             Some(composition)
+         };
+@@ -265,13 +268,16 @@ impl DirectXRenderer {
+ 
+     #[inline]
+     fn present(&mut self) -> Result<()> {
+-        let result = unsafe {
+-            self.resources
+-                .as_ref()
+-                .expect("resources missing")
+-                .swap_chain
+-                .Present(0, DXGI_PRESENT(0))
++        let Some(swap_chain) = self
++            .resources
++            .as_ref()
++            .expect("resources missing")
++            .swap_chain
++            .as_ref()
++        else {
++            return Ok(());
+         };
++        let result = unsafe { swap_chain.Present(0, DXGI_PRESENT(0)) };
+         result.ok().context("Presenting swap chain failed")
+     }
+ 
+@@ -328,7 +334,7 @@ impl DirectXRenderer {
+         } else {
+             let composition =
+                 DirectComposition::new(devices.dxgi_device.as_ref().unwrap(), self.hwnd)?;
+-            composition.set_swap_chain(&resources.swap_chain)?;
++            composition.set_swap_chain(resources.swap_chain.as_ref().context("no swap chain")?)?;
+             Some(composition)
+         };
+ 
+@@ -592,17 +598,19 @@ impl DirectXRenderer {
+         // The app might have moved to a monitor that's attached to a different graphics device.
+         // When a graphics device is removed or reset, the desktop resolution often changes, resulting in a window size change.
+         // But here we just return the error, because we are handling device lost scenarios elsewhere.
+-        unsafe {
+-            resources
+-                .swap_chain
+-                .ResizeBuffers(
+-                    BUFFER_COUNT as u32,
+-                    width,
+-                    height,
+-                    RENDER_TARGET_FORMAT,
+-                    DXGI_SWAP_CHAIN_FLAG(0),
+-                )
+-                .context("Failed to resize swap chain")?;
++        // Offscreen only the render target below has a size.
++        if let Some(swap_chain) = resources.swap_chain.as_ref() {
++            unsafe {
++                swap_chain
++                    .ResizeBuffers(
++                        BUFFER_COUNT as u32,
++                        width,
++                        height,
++                        RENDER_TARGET_FORMAT,
++                        DXGI_SWAP_CHAIN_FLAG(0),
++                    )
++                    .context("Failed to resize swap chain")?;
++            }
+         }
+ 
+         resources.recreate_resources(devices, width, height)?;
+@@ -912,15 +920,23 @@ impl DirectXResources {
+         hwnd: HWND,
+         disable_direct_composition: bool,
+     ) -> Result<Self> {
+-        let swap_chain = if disable_direct_composition {
+-            create_swap_chain(&devices.dxgi_factory, &devices.device, hwnd, width, height)?
++        let swap_chain = if offscreen() {
++            None
++        } else if disable_direct_composition {
++            Some(create_swap_chain(
++                &devices.dxgi_factory,
++                &devices.device,
++                hwnd,
++                width,
++                height,
++            )?)
+         } else {
+-            create_swap_chain_for_composition(
++            Some(create_swap_chain_for_composition(
+                 &devices.dxgi_factory,
+                 &devices.device,
+                 width,
+                 height,
+-            )?
++            )?)
+         };
+ 
+         let (
+@@ -929,7 +945,7 @@ impl DirectXResources {
+             depth_stencil_texture,
+             depth_stencil_view,
+             viewport,
+-        ) = create_resources(devices, &swap_chain, width, height)?;
++        ) = create_resources(devices, swap_chain.as_ref(), width, height)?;
+         set_rasterizer_state(&devices.device, &devices.device_context)?;
+ 
+         Ok(Self {
+@@ -955,7 +971,7 @@ impl DirectXResources {
+             depth_stencil_texture,
+             depth_stencil_view,
+             viewport,
+-        ) = create_resources(devices, &self.swap_chain, width, height)?;
++        ) = create_resources(devices, self.swap_chain.as_ref(), width, height)?;
+         self.render_target = Some(render_target);
+         self.render_target_view = render_target_view;
+         self.depth_stencil_texture = depth_stencil_texture;
+@@ -1434,7 +1450,7 @@ fn create_swap_chain(
+ #[inline]
+ fn create_resources(
+     devices: &DirectXRendererDevices,
+-    swap_chain: &IDXGISwapChain1,
++    swap_chain: Option<&IDXGISwapChain1>,
+     width: u32,
+     height: u32,
+ ) -> Result<(
+@@ -1445,7 +1461,7 @@ fn create_resources(
+     D3D11_VIEWPORT,
+ )> {
+     let (render_target, render_target_view) =
+-        create_render_target_and_its_view(swap_chain, &devices.device)?;
++        create_render_target_and_its_view(swap_chain, &devices.device, width, height)?;
+     let (depth_stencil_texture, depth_stencil_view) =
+         create_depth_stencil_texture_and_view(&devices.device, width, height)?;
+     let viewport = set_viewport(&devices.device_context, width as f32, height as f32);
+@@ -1460,10 +1476,34 @@ fn create_resources(
+ 
+ #[inline]
+ fn create_render_target_and_its_view(
+-    swap_chain: &IDXGISwapChain1,
++    swap_chain: Option<&IDXGISwapChain1>,
+     device: &ID3D11Device,
++    width: u32,
++    height: u32,
+ ) -> Result<(ID3D11Texture2D, Option<ID3D11RenderTargetView>)> {
+-    let render_target: ID3D11Texture2D = unsafe { swap_chain.GetBuffer(0) }?;
++    let render_target: ID3D11Texture2D = match swap_chain {
++        Some(swap_chain) => unsafe { swap_chain.GetBuffer(0) }?,
++        None => unsafe {
++            let mut output = None;
++            let desc = D3D11_TEXTURE2D_DESC {
++                Width: width,
++                Height: height,
++                MipLevels: 1,
++                ArraySize: 1,
++                Format: RENDER_TARGET_FORMAT,
++                SampleDesc: DXGI_SAMPLE_DESC {
++                    Count: 1,
++                    Quality: 0,
++                },
++                Usage: D3D11_USAGE_DEFAULT,
++                BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
++                CPUAccessFlags: 0,
++                MiscFlags: 0,
++            };
++            device.CreateTexture2D(&desc, None, Some(&mut output))?;
++            output.context("CreateTexture2D gave no texture")?
++        },
++    };
+     let mut render_target_view = None;
+     unsafe { device.CreateRenderTargetView(&render_target, None, Some(&mut render_target_view))? };
+     Ok((render_target, render_target_view))
+diff --git a/vendor/gpui-pre-windows/src/events.rs b/vendor/gpui-pre-windows/src/events.rs
+index 74fb1469..e2afd774 100644
+--- a/vendor/gpui-pre-windows/src/events.rs
++++ b/vendor/gpui-pre-windows/src/events.rs
+@@ -886,9 +886,9 @@ impl WindowsWindowInner {
+         self.state.scale_factor.set(new_scale_factor);
+         self.state.border_offset.update(handle).log_err();
+ 
+-        self.state
+-            .direct_manipulation
+-            .set_scale_factor(new_scale_factor);
++        if let Some(dm) = self.state.direct_manipulation.as_ref() {
++            dm.set_scale_factor(new_scale_factor);
++        }
+ 
+         if is_maximized {
+             // Get the monitor and its work area at the new DPI
+@@ -1356,7 +1356,9 @@ impl WindowsWindowInner {
+     }
+ 
+     fn handle_dm_pointer_hit_test(&self, wparam: WPARAM) -> Option<isize> {
+-        self.state.direct_manipulation.on_pointer_hit_test(wparam);
++        if let Some(dm) = self.state.direct_manipulation.as_ref() {
++            dm.on_pointer_hit_test(wparam);
++        }
+         None
+     }
+ 
+@@ -1378,9 +1380,13 @@ impl WindowsWindowInner {
+         };
+         let mut request_frame = self.state.callbacks.request_frame.take()?;
+ 
+-        self.state.direct_manipulation.update();
+-
+-        let events = self.state.direct_manipulation.drain_events();
++        let events = match self.state.direct_manipulation.as_ref() {
++            Some(dm) => {
++                dm.update();
++                dm.drain_events()
++            }
++            None => Vec::new(),
++        };
+         if !events.is_empty() {
+             if let Some(mut func) = self.state.callbacks.input.take() {
+                 for event in events {
+diff --git a/vendor/gpui-pre-windows/src/platform.rs b/vendor/gpui-pre-windows/src/platform.rs
+index 9c18684e..0e54ff67 100644
+--- a/vendor/gpui-pre-windows/src/platform.rs
++++ b/vendor/gpui-pre-windows/src/platform.rs
+@@ -1722,6 +1722,9 @@ fn check_device_lost(device: &ID3D11Device) -> bool {
+ 
+ /// Checks that this process can show windows in the session `environment` names.
+ fn check_can_show_windows(environment: &GraphicalEnvironment) -> Result<()> {
++    if offscreen() {
++        return Ok(());
++    }
+     let current = GraphicalEnvironment::detect().session_id;
+     if let (Some(requested), Some(current)) = (environment.session_id, current)
+         && requested != current
+diff --git a/vendor/gpui-pre-windows/src/util.rs b/vendor/gpui-pre-windows/src/util.rs
+index b3badd84..beb7ceea 100644
+--- a/vendor/gpui-pre-windows/src/util.rs
++++ b/vendor/gpui-pre-windows/src/util.rs
+@@ -17,6 +17,12 @@ use windows::{
+ use crate::*;
+ use gpui::*;
+ 
++/// `HERDR_APP_OFFSCREEN=1`: windows draw into a texture and are never presented, so the app runs
++/// where there is no desktop (an SSH login, a service) and its frames can still be read back.
++pub(crate) fn offscreen() -> bool {
++    std::env::var_os("HERDR_APP_OFFSCREEN").is_some_and(|value| value == "1")
++}
++
+ pub(crate) trait HiLoWord {
+     fn hiword(&self) -> u16;
+     fn loword(&self) -> u16;
+diff --git a/vendor/gpui-pre-windows/src/window.rs b/vendor/gpui-pre-windows/src/window.rs
+index e79fe218..8fff77f9 100644
+--- a/vendor/gpui-pre-windows/src/window.rs
++++ b/vendor/gpui-pre-windows/src/window.rs
+@@ -62,7 +62,8 @@ pub struct WindowsWindowState {
+     pub last_reported_capslock: Cell<Option<Capslock>>,
+     pub hovered: Cell<bool>,
+     pub last_visibility: Cell<Option<WindowVisibility>>,
+-    pub direct_manipulation: DirectManipulationHandler,
++    /// `None` when offscreen: it can't start without a desktop.
++    pub direct_manipulation: Option<DirectManipulationHandler>,
+ 
+     pub renderer: RefCell<DirectXRenderer>,
+     /// Set when the next `draw_window` call must be treated as a forced
+@@ -156,8 +157,14 @@ impl WindowsWindowState {
+         let fullscreen = None;
+         let initial_placement = None;
+ 
+-        let direct_manipulation = DirectManipulationHandler::new(hwnd, scale_factor)
+-            .context("initializing Direct Manipulation")?;
++        let direct_manipulation = if offscreen() {
++            None
++        } else {
++            Some(
++                DirectManipulationHandler::new(hwnd, scale_factor)
++                    .context("initializing Direct Manipulation")?,
++            )
++        };
+ 
+         Ok(Self {
+             origin: Cell::new(origin),

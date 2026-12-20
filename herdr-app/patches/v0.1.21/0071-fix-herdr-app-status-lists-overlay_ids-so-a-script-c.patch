@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 23:21:12 +0800
+Subject: [PATCH 71/71] fix: herdr-app status lists overlay_ids, so a script
+ can close the first-run welcome; an offscreen shot on Windows waits for its
+ images
+
+Task: 822
+---
+ defaults/AGENTS.md |  2 +-
+ src/SKILL.md       |  2 +-
+ src/window.rs      | 12 ++++++++++++
+ 3 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 7a42770c..dc6de942 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -958,7 +958,7 @@ From a shell:
+ herdr-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
+ herdr-app do pane.split:right
+ herdr-app ls          # spaces, their tabs and terminals (sub-agents under their parent)
+-herdr-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods
++herdr-app status      # what's on screen: layout, focus, overlays (overlay_ids, in the same order, are what overlay.close {id} takes), zoom, errors from files and mods
+ herdr-app commands    # every command and its arguments
+ ```
+ 
+diff --git a/src/SKILL.md b/src/SKILL.md
+index 48c6cad6..5be5d107 100644
+--- a/src/SKILL.md
++++ b/src/SKILL.md
+@@ -10,7 +10,7 @@ Your terminal address is `$HC_TERMINAL_ID`; it is not a pane ID.
+ 
+ ```sh
+ herdr-app ls          # spaces > tabs > terminals, including pane IDs
+-herdr-app status      # current layout, focus, overlays, zoom and file/mod errors
++herdr-app status      # current layout, focus, overlays (overlay_ids: for overlay.close {id}), zoom and file/mod errors
+ herdr-app commands    # available commands, arguments and descriptions
+ ```
+ 
+diff --git a/src/window.rs b/src/window.rs
+index 7c5e5dca..751718b1 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -766,6 +766,12 @@ impl AppWindow {
+                                 break;
+                             }
+                             (**cx).update(crate::terminal::flush_output_clock);
++                            // Offscreen, Windows asks for no frames: a shot draws the only ones. This
++                            // first draw starts reading images it meets; the shot's own has them.
++                            if cfg!(windows) && std::env::var_os("HERDR_APP_OFFSCREEN").is_some_and(|v| v == "1") {
++                                let _ = cx.window_handle().render_current_to_image(cx);
++                                cx.background_executor().timer(Duration::from_secs(1)).await;
++                            }
+                             let body = match crate::control::save_shot(
+                                 cx.window_handle(),
+                                 cx,
+@@ -4661,6 +4667,8 @@ impl AppWindow {
+                     Some(_) => Some("layout".to_owned()),
+                     None => self.copies.get(&o.slot).map(|c| c.inst.name.clone()),
+                 }).collect::<Vec<_>>(),
++                // The same order: what `overlay.close {id}` takes (the welcome has no name to guess).
++                "overlay_ids": self.overlays.iter().map(|o| &o.id).collect::<Vec<_>>(),
+                 "errors": errors,
+                 "mod_costs": mods::mod_costs(),
+             });
+@@ -9878,6 +9886,10 @@ export default class SystemToast extends View {
+         // Herdr's own notes ("Your edits are in …") may show up too.
+         let shown: Vec<String> = view.update(cx, |this, _| this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast && ["a", "b", "c"].contains(&o.id.as_str())).map(|o| o.id.clone()).collect());
+         assert_eq!(shown, ["b", "c"], "the oldest toast closed for the third");
++        let status = view.update_in(cx, |this, window, cx| this.control(json!({ "status": true }), window, cx));
++        let ids = status["overlay_ids"].as_array().unwrap();
++        assert!(ids.contains(&json!("b")) && ids.contains(&json!("c")) && !ids.contains(&json!("a")), "status says what overlay.close takes: {status}");
++        assert_eq!(ids.len(), status["overlays"].as_array().unwrap().len(), "one id for each overlay");
+         assert!(!view.update(cx, |this, _| this.copies.contains_key("overlay:a")), "and its mod went with it");
+         // An error outlasts the plain ones that come after it; the newest always shows.
+         view.update_in(cx, |this, window, cx| {

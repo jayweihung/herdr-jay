@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 14:54:36 +0800
-Subject: [PATCH 51/69] test: the kitchen-sink web element is web.new(...), as
+Subject: [PATCH 51/71] test: the kitchen-sink web element is web.new(...), as
  mods write it
 
 026b549 wrote new web(...), which herdr.d.ts's { new(...) } allows, but

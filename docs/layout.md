@@ -46,7 +46,11 @@ Order: kit (the tool, 0.3.0 or later: `kit api` prints `1.0`), the `kit` mod, th
    Test-Path "$h\layouts\jay-win.json"            # must be True
    ```
 
-4. The Gerrit panel, if you use it: [gerrit.md](gerrit.md). Then in Herdr's layout menu pick **jay** (macOS) or
+4. **The `gerrit` mod**, also when you don't use Gerrit (the layout has its button; without the mod the tab bar shows
+   `gerrit did not load`): [gerrit.md §1](gerrit.md#1-install--安裝), only the copy or the link. Its settings file is
+   for those who use it.
+   不用 Gerrit 也要放 `gerrit` mod（版面上有它的按鈕，沒放會出現紅字），設定檔不用寫。
+5. In Herdr's layout menu pick **jay** (macOS) or
    **jay-win** (Windows), and quit and reopen Herdr.
    然後在 Herdr 的 layout 選單選 jay（Mac）／jay-win（Windows），重開 Herdr。
 

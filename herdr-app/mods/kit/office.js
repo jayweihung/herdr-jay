@@ -707,6 +707,14 @@ export class OfficeNav {
       if (folded.ch || hide) return seen;
       const hot = list.some((x) => x.asks > 0);
       const busy = list.some(isLive);   // kit mod 1.119: someone is at one of its tasks now (not only working on something)
+      // #766 (jay 12/20: #library turned and none of its cells did; 「滑鼠移到轉圈上才顯示是誰」): the turning mark tells, on
+      // hover, who is at which card: the cell may be listed under its own channel (nook-backend under #nook)
+      const who = busy ? list.flatMap((x) => (x.steps ?? []).filter((s) => s.live).map((s) => {
+        const c = cellOfAct((x.acts ?? []).find((a) => a.k === s.k)), y = c && (c.includes("/") ? c : tabAddr(x, c)), a = y && byAddr.get(y);
+        const n = (a && roleOfA(a)) || (y && D.names[y]);
+        return `${n && y ? `${n}（${y}）` : y || n || "有一格"} 在做 #${x.id} ${(x.title ?? "").slice(0, 30)}`;
+      })) : [];
+      const mark = busy ? div().id(`kit-office-nav-live-${ch}`).flex_none().child(liveMark(t, "working", 10)).tooltip([...new Set(who)].join("\n")) : null;
       // 1.163 (#588, jay 12/18 11:32 「主channel可以是這種 > 符號嗎 這樣我就不用點進去主頁」「只是單純收攏」): a channel with
       // cells, roles or sub-channels under it has a › / ⌄ that only folds them; its name only opens its page (1.161 folded on a
       // second click of the name). A sub-channel starts folded, a parent open; one with nothing under it keeps its #
@@ -715,10 +723,10 @@ export class OfficeNav {
       const kids = ch !== NONE && (mine.length + defs.length + rootsOf.length > 0 || [...parentOf.values()].includes(ch));
       const face = !kids ? glyph(ch === NONE ? "·" : "#") : chev(`kit-office-nav-chev-${ch}`, shut, () => localSet(key, sub ? (shut ? "open" : "") : (shut ? "" : "shut")));
       const go = (cx) => { cx?.notify(); goView({ v: "channel", ch }); };
-      if (sub) add(under(movable(row(`kit-office-nav-ch-${ch}`, ch, face, chOn === ch, go, list.length, hot, busy ? liveMark(t, "working", 10) : null),
+      if (sub) add(under(movable(row(`kit-office-nav-ch-${ch}`, ch, face, chOn === ch, go, list.length, hot, mark),
         `kit-order-sub-${parentOf.get(ch)}`, ch, `#${ch}`)));
       else add(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, face, chOn === ch, go,
-        list.length, hot, busy ? liveMark(t, "working", 10) : null)));
+        list.length, hot, mark)));
       if (shut) return { ...seen, shut };
       // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after as before
       const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];
@@ -731,14 +739,6 @@ export class OfficeNav {
       for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.keys[0], ch) : it.el());
       if (idle) put(idle());
       if (many) put(endSlot(mg));
-      // #766 (jay 12/20: #library turned and none of its cells did): the cell at one of its cards now, listed under its own
-      // channel (nook-backend under #nook), shown here too, the card it works on after it
-      const guests = new Map();
-      for (const x of list) for (const s of x.steps ?? []) if (s.live) {
-        const c = cellOfAct((x.acts ?? []).find((a) => a.k === s.k)), y = c && (c.includes("/") ? c : tabAddr(x, c));
-        if (y && byAddr.has(y) && !mine.includes(y) && !guests.has(y)) guests.set(y, x.id);
-      }
-      for (const [y, id] of guests) put(cell(`kit-office-nav-at-${ch}-${y}`, byAddr.get(y), tailOf(`在做 #${id}`), true));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }, null, true));

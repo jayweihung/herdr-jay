@@ -108,7 +108,7 @@ globalThis.fetch = async (url, init = {}) => {
 const cx = { notify() {}, spawn: (f) => f(cx), sleep: async () => {}, viewport_size: () => ({ width: 1600 }),
   timer: { after: (_ms, f) => (H.afters ??= []).push(f), every() {} } };
 function setConfig(obj) {
-  H.home = mkdtempSync(join(tmpdir(), "gerrit-home-"));
+  H.home = mkdtempSync(join(tmpdir(), "gerrit-home-")).replace(/\\/g, "/"); // (the mod gives every path with /)
   mkdirSync(join(H.home, ".config", "herdr-app"), { recursive: true });
   if (obj !== undefined) writeFileSync(join(H.home, ".config", "herdr-app", "gerrit.json"), typeof obj === "string" ? obj : JSON.stringify(obj));
 }
@@ -352,7 +352,7 @@ test("whose change: the owner's buttons only on yours, CI's labels never pressed
 test("在 nvim 看: your clone is used, the job runs in the background with its progress, then review.json and nvim", async (G) => {
   setConfig({ ...LOGIN, review: { root: "~/rv", search: ["~/src"] } }); const g = freshView(G);
   H.store["gerrit.cfg.v1"] = { url: "https://gerrit.test", auth: true }; H.store["gerrit.data.v1"] = { at: Date.now(), err: null, self: ME, sections: [] };
-  const clone = join(H.home, "src", "build");
+  const clone = `${H.home}/src/build`;
   mkdirSync(join(clone, ".git"), { recursive: true });
   writeFileSync(join(clone, ".git", "config"), '[remote "origin"]\n\turl = https://gerrit.test/a/tools/build\n');
   H.spaces = [{ id: "s1", name: "web" }]; H.focused = { space: "s1" }; H.terminals = [];
@@ -607,6 +607,9 @@ test("在 nvim 看: the job scripts with a real git (sh; PowerShell when install
   const { spawnSync } = await import("node:child_process");
   const R = await import(pathToFileURL(join(dirname(MOD), "review.js")).href);
   const has = (p) => spawnSync(p, ["--version"], { encoding: "utf8" }).status === 0;
+  // Windows PowerShell 5.1 reads them as UTF-8 only with a BOM (checked here: only Windows runs that one)
+  const ps1 = R.jobFiles({ status: "s", progress: "p", err: "e", store: "st", url: "u", wt: "w", n: 7, headRef: R.changeRef(7, 1), cred: "c", cfgPath: "g", host: "h" }, true).files;
+  assert.deepEqual(Object.entries(ps1).map(([f, t]) => [f, t.charCodeAt(0)]), [["run.ps1", 0xfeff], ["cred.ps1", 0xfeff]]);
   if (!has("git")) return console.log("      (skipped: no git)");
   const root = mkdtempSync(join(tmpdir(), "gerrit-review-"));
   const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_NOSYSTEM: "1" };

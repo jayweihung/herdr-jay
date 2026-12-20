@@ -327,7 +327,8 @@ export function jobFiles(o, windows) {
   for (const [k, v] of Object.entries(vals)) if (/[\r\n\0]/.test(String(v))) throw new Error(`${k} 有換行字元`);
   if (!/^refs\/changes\/\d\d\/\d+\/\d+$/.test(vals.HEAD_REF) || (vals.BASE_REF && !/^refs\/changes\/\d\d\/\d+\/\d+$/.test(vals.BASE_REF)))
     throw new Error(`不是 change 的 ref：${vals.HEAD_REF} ${vals.BASE_REF}`);
-  if (windows) return { files: { "run.ps1": fill(PS_JOB, vals, psq), ...(o.cred ? { "cred.ps1": fill(PS_CRED, { CFG: o.cfgPath, HOST: o.host }, psq) } : {}) } };
+  // (\ufeff: Windows PowerShell 5.1 reads a .ps1 without a BOM in the system's code page: the Chinese in it broke its strings, so nothing ran)
+  if (windows) return { files: { "run.ps1": "\ufeff" + fill(PS_JOB, vals, psq), ...(o.cred ? { "cred.ps1": "\ufeff" + fill(PS_CRED, { CFG: o.cfgPath, HOST: o.host }, psq) } : {}) } };
   if (o.cred && o.cred.includes("'")) throw new Error("資料夾的名字有單引號");
   return { files: { "run.sh": fill(SH_JOB, vals, shq), ...(o.cred ? { "cred.sh": fill(SH_CRED, { CFG: o.cfgPath, HOST: o.host }, shq) } : {}) } };
 }

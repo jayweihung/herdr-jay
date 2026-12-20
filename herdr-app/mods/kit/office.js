@@ -731,6 +731,14 @@ export class OfficeNav {
       for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.keys[0], ch) : it.el());
       if (idle) put(idle());
       if (many) put(endSlot(mg));
+      // #766 (jay 12/20: #library turned and none of its cells did): the cell at one of its cards now, listed under its own
+      // channel (nook-backend under #nook), shown here too, the card it works on after it
+      const guests = new Map();
+      for (const x of list) for (const s of x.steps ?? []) if (s.live) {
+        const c = cellOfAct((x.acts ?? []).find((a) => a.k === s.k)), y = c && (c.includes("/") ? c : tabAddr(x, c));
+        if (y && byAddr.has(y) && !mine.includes(y) && !guests.has(y)) guests.set(y, x.id);
+      }
+      for (const [y, id] of guests) put(cell(`kit-office-nav-at-${ch}-${y}`, byAddr.get(y), tailOf(`在做 #${id}`), true));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }, null, true));

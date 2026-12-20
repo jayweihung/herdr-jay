@@ -7607,7 +7607,12 @@ test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on a
   render(w); H.allKeys = {}; await tick400(); const after = Object.keys(H.allKeys).filter((k) => k.startsWith("shared:")); H.allKeys = null;
   assert.ok(after.includes("shared:kit.office.open"), "drawn: looked again");
   skew += 2000; H.allKeys = {}; await tick400(); const later = Object.keys(H.allKeys).filter((k) => k.startsWith("shared:")); H.allKeys = null;
-  assert.ok(later.includes("shared:kit.office.open"), "2 s: looked again without a draw (a page in a tab not shown)");
+  assert.ok(!later.includes("shared:kit.office.open"), "2 s, no Kit tab shown: not looked again (1.189, #766: a page nobody sees)");
+  const was = [H.panes, H.spaces];
+  H.panes = [{ pane: "pk", mod: "kit", tab: "tk" }]; H.spaces = [{ id: "s1", active: true, tabs: [{ id: "tk", name: "等你", active: true }] }];
+  skew += 2000; H.allKeys = {}; await tick400(); const shown = Object.keys(H.allKeys).filter((k) => k.startsWith("shared:")); H.allKeys = null;
+  assert.ok(shown.includes("shared:kit.office.open"), "2 s, the Kit tab shown: looked again without a draw");
+  [H.panes, H.spaces] = was;
   await w.close?.(cx);
 });
 

@@ -7407,6 +7407,34 @@ test("kit mod 1.163 (#588): a parent channel's › / ⌄ only folds its cells an
   await nav.close?.(cx); localStorage.removeItem("kit.office.fold.nook");
 });
 
+test("kit mod 1.185 (#733): a channel lists its cells at work; 3 or more quiet ones (done, idle) fold into 「N 格閒著」, opened per channel", async (M) => {
+  fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
+  for (const k of ["kit.office.idle.nook", "kit.office.fold.nook"]) localStorage.removeItem(k);
+  // q1–q6: addresses no other test has seen at work (the mod remembers that for 5 minutes)
+  const st = { q1: "working", q2: "done", q3: "idle", q4: "done", q5: "done", q6: null };
+  H.agents = Object.entries(st).map(([address, status]) => ({ address, title: "x", ...(status ? { status } : {}) }));
+  const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, office: { boss: "boss", tab: "t9" }, tasks: M.machines.tasksOf([]),
+      pending: M.machines.pendingOf([{ kind: "ask", name: "q1", what: "要不要", tab: "q5", choices: ["好"] }]),
+      channels: M.machines.channelsOf([ch("nook", Object.keys(st))]) }] };
+  M.common.setShared("kit.office.view", { home: { v: "home" } });
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(in|idle)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
+  assert.deepEqual(rows(), ["in-nook-q1", "in-nook-q5", "in-nook-q6", "idle-nook"], "q1 at work, q5 asked something, q6 no status (a shell left): listed; q2–q4 quiet, one row");
+  assert.match(render(nav), /\n\+\n3 格閒著$/, "its row last: a ring with +, N 格閒著");
+  H.clicks["kit-office-nav-idle-nook"]({}, cx);
+  assert.equal(localStorage.getItem("kit.office.idle.nook"), "open", "kept per channel");
+  assert.deepEqual(rows(), ["in-nook-q1", "in-nook-q2", "in-nook-q3", "in-nook-q4", "in-nook-q5", "in-nook-q6", "idle-nook"], "open: all in order, then 收起");
+  assert.match(render(nav), /\n−\n收起$/);
+  H.clicks["kit-office-nav-idle-nook"]({}, cx); assert.equal(rows().length, 4, "收起 folds them again");
+  // one that was at work a moment ago stays listed (not the list jumping as it finishes)
+  H.agents = H.agents.map((a) => (a.address === "q2" ? { ...a, status: "working" } : a)); rows();
+  H.agents = H.agents.map((a) => (a.address === "q2" ? { ...a, status: "done" } : a));
+  assert.ok(rows().includes("in-nook-q2") && !rows().includes("idle-nook"), "q2 just finished: listed; 2 quiet left: no fold row");
+  await nav.close?.(cx); localStorage.removeItem("kit.office.idle.nook");
+});
+
 test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens its account and model under it; a click runs kit tab claude; a cell kit doesn't list: nothing", async (M) => {
   fresh(); fakeKit({ api: "1.72" }); const now = Date.now();
   H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "a1", live: true }, { tab: "t2", agent: "a2", live: true }]));

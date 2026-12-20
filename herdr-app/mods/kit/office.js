@@ -417,6 +417,8 @@ function stateLook(t, x, D) {
 // the tab shown now: its space's selected one
 const shownTab = () => (spaces() ?? []).find((s) => s.active)?.tabs?.find((tb) => tb.active)?.id ?? null;
 const folded = {};   // the left column's folded sections (this screen only, until the mod loads again)
+// #733: when each cell was last seen doing something (not done or idle), so one that just finished stays listed a while
+const busyAt = new Map(), QUIET_AFTER = 5 * 60000;
 
 // which of the Agents panel's agents a cell was opened from (kit open --agent; kit tab list, read below), or null. Its
 // kit tab is its terminal (the Agents panel opens --tab-env HC_TERMINAL_ID); one opened under a name (kit open --tab
@@ -628,6 +630,25 @@ export class OfficeNav {
     for (const ch of order) if (ch !== NONE) for (const x of chanMembers(D, ch).keys()) inChs.set(x, [...(inChs.get(x) ?? []), ch]);
     for (const [x, cs] of inChs) { const a = byAddr.get(x), own = a && roleHome.get(roleOfA(a)); cellHome.set(x, own && cs.includes(own) ? own : cs[0]); }
     for (const a of D.ags) { const own = roleHome.get(roleOfA(a)); if (!cellHome.has(a.address) && own) cellHome.set(a.address, own); }
+    // #733 (jay 12/20: the column ran past the window, the cells at work below it): a channel lists the cells doing
+    // something; the quiet ones (done or idle, nothing waiting on them, not just finished, not the one shown) fold into
+    // one 「N 格閒著」 row, opened per channel (kept). Any other state (no status, at a prompt, out of quota) stays listed
+    const now = Date.now(), askers = new Set(D.asks.map((p) => p.asker).filter(Boolean));
+    const doers = new Set((D.tasks ?? []).flatMap((x) => (x.acts ?? []).filter((a) => !a.done && a.now?.state === "doing" && a.agent).map((a) => a.agent)));
+    for (const a of D.ags) if (a.status !== "done" && a.status !== "idle") busyAt.set(a.address, now);
+    const named = (a) => [a.address, kitName(a.address), roleOfA(a)].filter(Boolean);
+    const quiet = (a) => (a.status === "done" || a.status === "idle") && now - (busyAt.get(a.address) ?? 0) > QUIET_AFTER
+      && !(roleOn ? roleOn === a.address : page == null && a.focused) && this.claudeOpen !== a.address
+      && !named(a).some((n) => askers.has(n) || doers.has(n));
+    // items: [{ el, quiet }]; key: the channel's (loose: 沒在頻道的格). 1 or 2 quiet ones are listed (a row for them saves nothing)
+    const idleFold = (key, items) => {
+      const n = items.filter((x) => x.quiet).length, open = localGet(`kit.office.idle.${key}`) === "open";
+      if (n < 3) return { items, fold: null, all: true };
+      const face = () => div().size(S.icon).flex_none().flex().items_center().justify_center().rounded(S.icon / 2).border_1().border_color(t.border)
+        .text_size(S.meta).text_color(t.muted).child(open ? "−" : "+");
+      const fold = () => row(`kit-office-nav-idle-${key}`, open ? "收起" : `${n} 格閒著`, face(), false, (cx) => { localSet(`kit.office.idle.${key}`, open ? "" : "open"); cx.notify(); });
+      return { items: open ? items : items.filter((x) => !x.quiet), fold, all: open };
+    };
     // #599: each list a drop_key (top: the top channels; sub-<p>: p's sub-channels; mem-<ch>: ch's members); a row dragged
     // refuses every other list's
     const keys = ["kit-order-top", ...order.filter((c) => parentOf.has(c)).map((c) => `kit-order-sub-${parentOf.get(c)}`), ...order.filter((c) => c !== NONE).map((c) => `kit-order-mem-${c}`)];
@@ -669,11 +690,14 @@ export class OfficeNav {
       if (shut) return { ...seen, shut };
       // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after as before
       const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];
-      const items = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: [roleOfA(byAddr.get(x)), kitName(x)].filter(Boolean), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true) })),
-        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], el: () => template(ch, d) }))];
-      if (mo.length) items.sort((a, b) => byRank(rankIn(mo, a.keys), rankIn(mo, b.keys)));
-      const mg = `kit-order-mem-${ch}`, many = dnd && ch !== NONE && items.length > 1;
+      const all = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: [roleOfA(byAddr.get(x)), kitName(x)].filter(Boolean), quiet: quiet(byAddr.get(x)), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true) })),
+        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], quiet: true, el: () => template(ch, d) }))];
+      if (mo.length) all.sort((a, b) => byRank(rankIn(mo, a.keys), rankIn(mo, b.keys)));
+      // #733: dragged only with every one shown (one dropped among hidden ones would land somewhere unseen)
+      const { items, fold: idle, all: whole } = idleFold(ch, all);
+      const mg = `kit-order-mem-${ch}`, many = dnd && whole && ch !== NONE && items.length > 1;
       for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.keys[0], ch) : it.el());
+      if (idle) put(idle());
       if (many) put(endSlot(mg));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
@@ -691,7 +715,11 @@ export class OfficeNav {
     const loose = D.ags.filter((a) => !at.has(a.address));
     if (!loose.length) return root;
     root.child(fold("loose", "沒在頻道的格"));
-    if (!folded.loose) for (const a of loose) root.child(cell(`kit-office-nav-loose-${a.address}`, a, null, true));
+    if (!folded.loose) {
+      const { items, fold: idle } = idleFold("loose", loose.map((a) => ({ quiet: quiet(a), el: () => cell(`kit-office-nav-loose-${a.address}`, a, null, true) })));
+      for (const it of items) root.child(it.el());
+      if (idle) root.child(idle());
+    }
     return root;
   }
 }

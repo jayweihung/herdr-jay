@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 22:13:58 +0800
+Subject: [PATCH 105/106] fix: messages go into a Claude whose turn is over
+ while its background shells still run: it says working then ("2 shells still
+ running"), and every queued message waited until they ended
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/queue.rs  | 31 +++++++++++++++++++++++++------
+ crates/herdr-core/src/status.rs |  7 +++++++
+ 2 files changed, 32 insertions(+), 6 deletions(-)
+
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index cd1d389..27540dd 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -85,13 +85,14 @@ pub(crate) fn tagged_channel(text: &str) -> Option<&str> {
+     name.then_some(w)
+ }
+ 
+-/// Whether a send with a tier waits now: an agent runs in `to` and is working, not inside `hc wait` (it waits for
++/// Whether a send with a tier waits now: an agent runs in `to` and is in a turn, not inside `hc wait` (it waits for
+ /// news there, and a message ends that wait). Idle, done, no status (a plain shell): now. Blocked: `send` holds it
+ /// anyway. No agent in front (it ended, a reboot): `send` says so to the sender instead of holding it for nobody.
+ pub(crate) fn holds(st: &State, to: u32) -> bool {
+     let Some(t) = st.reg.terminals.get(&to) else { return false };
+-    let working = t.status.as_ref().is_some_and(|s| s.state == "working");
+-    working && agent_in_front(t) && !st.waiting.keys().any(|(c, _)| parse_id(c) == Some(to))
++    t.status.as_ref().is_some_and(|s| s.in_turn())
++        && agent_in_front(t)
++        && !st.waiting.keys().any(|(c, _)| parse_id(c) == Some(to))
+ }
+ 
+ impl Core {
+@@ -245,8 +246,8 @@ type Due = (Vec<String>, String, bool);
+ /// The keys in `refused` wait on without holding up the rest (10 an agent sent kept 259 of kit's from a root agent
+ /// for 3 days, 12/13).
+ fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due>, Vec<Queued>) {
+-    let word = t.status.as_ref().map(|s| s.state.as_str());
+-    let busy = matches!(word, Some("working" | "blocked"));
++    let working = t.status.as_ref().is_some_and(|s| s.in_turn());
++    let busy = working || t.status.as_ref().is_some_and(|s| s.state == "blocked");
+     let before = t.queued.len();
+     let turn = t.turn;
+     let mut compacted = false; // a `/compact` turn ended just now: what waited through it gets a summary line
+@@ -266,7 +267,7 @@ fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due
+     }
+     let dropped = t.queued.len() != before;
+     let open = |q: &Queued| !refused.contains(&q.key);
+-    let overdue = word == Some("working") && t.queued.iter().any(|q| late(q) && open(q));
++    let overdue = working && t.queued.iter().any(|q| late(q) && open(q));
+     let waits = |q: &Queued| q.state == "queued" && open(q) && (!overdue || q.tier.is_some());
+     if t.state != "live" || (busy && !overdue) || t.queued.iter().any(|q| q.state == "sent") {
+         return (dropped, None, stalled);
+@@ -378,6 +379,24 @@ mod tests {
+         assert!(!holds(&st, to));
+     }
+ 
++    #[test]
++    fn an_agent_at_its_prompt_with_only_background_shells_running_gets_its_messages() {
++        let (mut st, _, to) = state(Some("working"));
++        let msg = |st: &mut State, m: &str| {
++            st.reg.terminals.get_mut(&to).unwrap().status.as_mut().unwrap().msg = m.into();
++        };
++        st.reg.terminals.get_mut(&to).unwrap().queued.push(entry("kit", "new work", NOW - 1000, None, None));
++        msg(&mut st, "Running cargo test; 2 shells still running in it");
++        assert!(holds(&st, to), "in a turn");
++        assert_eq!(next_due(st.reg.terminals.get_mut(&to).unwrap(), NOW, &[]).1, None);
++        for m in ["1 shell still running", "2 shells still running"] {
++            msg(&mut st, m);
++            assert!(!holds(&st, to), "{m}");
++            let (keys, ..) = next_due(st.reg.terminals.get_mut(&to).unwrap(), NOW, &[]).1.expect(m);
++            assert_eq!(keys, ["kit"]);
++        }
++    }
++
+     #[test]
+     fn an_agents_message_stays_an_agents_after_its_terminal_closed() {
+         let (mut st, from, to) = state(Some("working"));
+diff --git a/crates/herdr-core/src/status.rs b/crates/herdr-core/src/status.rs
+index 5e3cc46..c14b020 100644
+--- a/crates/herdr-core/src/status.rs
++++ b/crates/herdr-core/src/status.rs
+@@ -50,6 +50,13 @@ impl Status {
+         }
+     }
+ 
++    /// In a turn. Claude Code also says working after its turn, at its prompt, while its own background work runs
++    /// ("2 shells still running"): it takes input then.
++    pub(crate) fn in_turn(&self) -> bool {
++        let background = self.msg.starts_with(|c: char| c.is_ascii_digit()) && self.msg.ends_with(" still running");
++        self.state == "working" && !background
++    }
++
+     /// The report again as OSC 7501, for a new viewer's first paint.
+     pub fn encode(&self, id: &str) -> String {
+         let mut fields = vec![format!("state={}", self.state)];

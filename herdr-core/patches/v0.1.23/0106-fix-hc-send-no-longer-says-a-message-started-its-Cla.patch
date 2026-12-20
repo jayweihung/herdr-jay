@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 22:25:24 +0800
+Subject: [PATCH 106/106] fix: hc send no longer says a message started its
+ Claude when only background shells run there: an Enter lost at that prompt is
+ said as started false
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs | 2 +-
+ crates/herdr-core/tests/m4.rs  | 6 ++++++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 3372caf..2ff498d 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -367,7 +367,7 @@ fn started_window() -> Duration {
+ }
+ 
+ fn working(t: &Terminal) -> bool {
+-    t.status.as_ref().is_some_and(|s| s.state == "working")
++    t.status.as_ref().is_some_and(crate::status::Status::in_turn)
+ }
+ 
+ fn state_word(t: &Terminal) -> Option<String> {
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index 6bca428..a636276 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -90,6 +90,12 @@ fn send_pastes_submits_and_reports_whether_work_started() {
+     let lazy = run(&s, "stty -echo; r state=idle; while read -r l; do echo got; done");
+     wait_until("idle", || status(&s, &lazy) == "idle");
+     assert_eq!(s.json(&["send", "--force", &lazy, "x"])["started"], false);
++    // Claude at its prompt with only its background shells running says working too ("2 shells still running", in
++    // base64): a lost Enter there isn't a start.
++    let shells =
++        run(&s, "stty -echo; r state=working:msg=MiBzaGVsbHMgc3RpbGwgcnVubmluZw==; while read -r l; do echo got; done");
++    wait_until("working", || status(&s, &shells) == "working");
++    assert_eq!(s.json(&["send", "--force", &shells, "x"])["started"], false);
+     let silent = s.json(&["run", "--bg", "cat"])["address"].as_str().unwrap().to_string();
+     assert!(s.json(&["send", "--force", &silent, "x"])["started"].is_null());
+ }

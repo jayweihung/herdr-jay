@@ -2,7 +2,7 @@
 
 Build Herdr from the official source (plus jay's text patches), then install two mods (and the kit mod if you use kit).
 jay's own Mac is built from these same public sources and patches. Checked on Apple Silicon with only the Command Line Tools
-(no full Xcode), Herdr app v0.1.18 and core v0.1.22. Intel Macs are fine too: the official releases are
+(no full Xcode), Herdr app v0.1.21 and core v0.1.23. Intel Macs are fine too: the official releases are
 Apple-Silicon-only, so building from source is the way there.
 從官方原始碼 build Herdr（加上 jay 的文字補丁），再裝兩個 mod（有用 kit 再加 kit 的 mod）。jay 自己的 Mac 就是這樣裝的。
 
@@ -67,23 +67,22 @@ Install the core **before** the app.
 cd ~/src
 git clone --recurse-submodules https://github.com/herdrdev/herdr-core.git
 cd herdr-core
-git checkout v0.1.22
+git checkout v0.1.23
 git rev-parse --short HEAD
 git submodule update --init --recursive
 ```
 
-`git rev-parse` must print `6e29846` (README versions table). An older clone: `git fetch --tags --force` before
+`git rev-parse` must print `d214843` (README versions table). An older clone: `git fetch --tags --force` before
 `git checkout`.
 
-**jay's patches** — one for core v0.1.22: `0001`, the record of who sent messages to whom (the kit mod's event log keeps it;
-[patches.md](patches.md)). The one v0.1.19 needed (skip Ghostty's Xcode framework) is in the official source since v0.1.20 (#182).
+**jay's patches** — every `.patch` file in the version's folder ([patches.md](patches.md) explains the main ones):
 
 ```sh
-ls ~/src/herdr-jay/herdr-core/patches/v0.1.22/
+ls ~/src/herdr-jay/herdr-core/patches/v0.1.23/
 ```
 
-It shows `0001-….patch` today; apply the folder's `.patch` files before `just install`:
-`git -c user.name=me -c user.email=me@local am -3 ~/src/herdr-jay/herdr-core/patches/v0.1.22/*.patch`
+Apply the folder's `.patch` files before `just install`:
+`git -c user.name=me -c user.email=me@local am -3 ~/src/herdr-jay/herdr-core/patches/v0.1.23/*.patch`
 
 ```sh
 just install
@@ -92,7 +91,7 @@ just install
 It builds a release, installs `~/.local/share/herdr-core/…/Herdr Core.app` (ad-hoc signed), links
 `~/.local/bin/herdr-core` and `~/.local/bin/hc`, and restarts the core server (running terminals are kept).
 
-**Check**: `hc --version` → `hc 0.1.22`; `hc server status --json` shows `"version":"0.1.22"`.
+**Check**: `hc --version` → `hc 0.1.23`; `hc server status --json` shows `"version":"0.1.23"`.
 
 **Never run plain `hc update`**, and never "Update herdr-core" / Install on Herdr's core screen: they replace your
 build with the official one. Update as in [step 8](#8-updating--更新).
@@ -108,16 +107,16 @@ Run from a terminal that has `~/.local/bin` on PATH (step 1): the installer writ
 cd ~/src
 git clone --recurse-submodules https://github.com/herdrdev/herdr-app.git
 cd herdr-app
-git checkout v0.1.18
+git checkout v0.1.21
 git rev-parse --short HEAD
 git submodule update --init --recursive
-git -c user.name=me -c user.email=me@local am -3 ~/src/herdr-jay/herdr-app/patches/v0.1.18/*.patch
+git -c user.name=me -c user.email=me@local am -3 ~/src/herdr-jay/herdr-app/patches/v0.1.21/*.patch
 ```
 
-`git rev-parse` must print `9a9ae13` (an older clone: `git fetch --tags --force` first). `git am` applies the 33 app
+`git rev-parse` must print `4e6c8b3` (an older clone: `git fetch --tags --force` first). `git am` applies the app
 patches ([patches.md](patches.md): dragging agents onto spaces, web pages in mods, selectable text in panels, …); if it
 fails: `git am --abort`, check the tag, try again.
-`git am` 套上 32 個 app patch（見 [patches.md](patches.md)：把 agent 拖到 space、mod 裡的網頁、面板文字可以複製……）。
+`git am` 套上 app 的 patch（見 [patches.md](patches.md)：把 agent 拖到 space、mod 裡的網頁、面板文字可以複製……）。
 
 ```sh
 cd ~/src/herdr-app && just install
@@ -125,7 +124,7 @@ cd ~/src/herdr-app && just install
 
 Installs `~/Applications/Herdr.app` (ad-hoc signed) and `~/.local/bin/herdr-app`. A self-built app never updates itself.
 
-**Check**: `herdr-app --version` → `herdr-app 0.1.15`. Open it once (`open ~/Applications/Herdr.app`): it creates
+**Check**: `herdr-app --version` → `herdr-app 0.1.21`. Open it once (`open ~/Applications/Herdr.app`): it creates
 `~/.config/herdr-app/` with `keys.json`, `settings.json` and `mods/`. Then `herdr-app status` answers.
 Privacy permissions (microphone, automation…) may have to be granted again after a rebuild.
 
@@ -241,7 +240,7 @@ cd ~/src/herdr-jay && git checkout main && git pull
 If the README tag table names a tag for your Herdr (`for-herdr-v<app>-r<N>`), you may check it out instead of staying on
 `main`; follow the docs inside that tag then (`for-herdr-v0.1.15-r1` still has the older `mods/` and `patches/` folders).
 
-Core, then the same for the app (`repo=herdr-app`), only if the table lists a newer version **or the same version with different patches** (2026-11-13: app v0.1.15 got two patches, drag an agent onto a space, then three more, a terminal's own icon, refused drop targets, a place in a space: app only). Set `tag` to the
+Core, then the same for the app (`repo=herdr-app`), only if the table lists a newer version **or the same version with different patches** (`git log --oneline -- herdr-core/patches herdr-app/patches`). Set `tag` to the
 version from the table. The block runs `just install` only when the tag checked out, the app's
 `distribution/core-version` is ≤ `hc --version` (app only), and jay's patches (if any) applied (terminals keep running):
 

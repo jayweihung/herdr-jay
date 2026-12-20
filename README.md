@@ -45,14 +45,28 @@ jayweihung 的 Herdr 通用 mod 與設定。
 
 ## Versions / 版本
 
-Build exactly these. **Don't build a Herdr version that isn't in this table** — wait until it is (jay checks each
-release first). Upstream sometimes moves a release tag a few CI/test commits later; the commit column says which
-one was checked.
-只 build 這張表裡的版本；表上沒有的新版，等 jay 驗過再更新。
+**At the company, build only the newest row of the first table that has a date in both of its last two columns.** It
+names a herdr-jay commit: check that commit out and follow the docs inside it (they name the same versions). No such row
+yet: stay on what you have. Never build a Herdr version that neither table names.
+公司只 build 第一張表裡「自己編過」和「用過」兩欄都有日期的最新一列：切到那一列寫的 herdr-jay commit，照它裡面的文件做。
+還沒有這樣的列，就留在現在的版本。
 
-| herdr-jay | Herdr app | Herdr core | core patches | Checked on macOS | Checked on Windows |
-|---|---|---|---|---|---|
-| `main` (now) | v0.1.21 (`4e6c8b3`) | v0.1.23 (`d214843`) | core: 99, app: 69 (each patch's file name says what it does; the main ones in [docs/patches.md](docs/patches.md)) | 2026-12-20 (in daily use; CI tests every change) | 2026-12-20 CI: built on Linux, tests run on a real Windows PC (app: 683 pass, core: 245 pass; 7 known failures each, the same without the patches); a person at the keys not yet |
+Tried as the company would: a clean Windows, only these guides, everything built from source, then used for a while.
+照公司的做法試過的：乾淨的 Windows、只看這裡的說明、全部從原始碼自己編，再實際用一輪。
+
+| herdr-jay | Herdr app | Herdr core | Built from source / 自己編過 | Used / 用過 |
+|---|---|---|---|---|
+| `for-herdr-v0.1.18-r1` | v0.1.18 | v0.1.22 | 2026-11-26 | 還沒 |
+
+What `main` is made for now (in daily use on macOS; CI tests every change on Windows too). **Not tried as above**: it gets
+a row in the table above once it is. Upstream sometimes moves a release tag a few CI/test commits later; the commit in
+brackets says which one was checked. Apply every `.patch` file in the version's folder; the main ones are explained in
+[docs/patches.md](docs/patches.md).
+`main` 現在對應的版本（家裡每天在用；還沒照上面試過，試過才會進上面那張表）。
+
+| herdr-jay | Herdr app | Herdr core |
+|---|---|---|
+| `main` (now) | v0.1.21 (`4e6c8b3`) | v0.1.23 (`d214843`) |
 
 The app needs at least the core in its `distribution/core-version` (v0.1.21: core 0.1.11).
 Neovim: **v0.12.6** (the Linux server builds this tag from source; anything ≥ 0.11 works with nvim-jay).
@@ -73,7 +87,7 @@ listed here (and in the tag's message):
 | `for-herdr-v0.1.13` (old, no `-r`) | v0.1.13 | yes | no Windows support |
 
 `for-herdr-v0.1.15-r1` was tagged before the folders got Herdr's names: it has `mods/` and `patches/<repo>/<tag>/`;
-checked out, follow the docs inside it. On Windows use `main` until a tag's Windows column has a date.
+checked out, follow the docs inside it.
 
 tag 一旦打上就不移動；同一版 Herdr 有修正就加 `-r`。`-r1` 還是舊的資料夾（`mods/`、`patches/`），切過去要照它裡面的文件。每個 tag 在哪些系統驗過看上表：`for-herdr-v0.1.18-r1` 在真的 Windows 上 build 和測試過了，還沒人實際操作；`for-herdr-v0.1.16-r1`、`for-herdr-v0.1.15-r1` 只驗過 Mac，Windows 實測通過後會在這裡寫上（要修的話會是 `-r2`）。
 

@@ -14,8 +14,8 @@ A tag that needs no patches still gets a folder holding only README.md, so the u
 
 ## What is here now / 目前有的修改
 
-**Build these now: `herdr-core/patches/v0.1.23/` (99 patches) on core v0.1.23, `herdr-app/patches/v0.1.21/` (69 patches) on app v0.1.21.**
-現在要 build 的：core v0.1.23 套 `herdr-core/patches/v0.1.23/`（99 個），app v0.1.21 套 `herdr-app/patches/v0.1.21/`（69 個）。
+**Build these now: `herdr-core/patches/v0.1.23/` on core v0.1.23, `herdr-app/patches/v0.1.21/` on app v0.1.21.**
+現在要 build 的：core v0.1.23 套 `herdr-core/patches/v0.1.23/`，app v0.1.21 套 `herdr-app/patches/v0.1.21/`。
 
 A patch keeps working when Herdr moves on: it is carried into the next tag's folder, sometimes renumbered.
 The table says which tag a patch was first written for; the newest folder of each repo has them all.
@@ -71,9 +71,8 @@ patch 跟著 Herdr 新版搬到新的資料夾（編號可能變）；表上寫�
 
 Step by step with checks: [macos.md](macos.md), [windows.md](windows.md).
 
-**Today (core v0.1.22, app v0.1.18): core has one patch (`0001`), the app the ones in the table above.** Set the tag from
-the README versions table; never apply one tag's patches on another tag.
-現在 core 有一個補丁；app v0.1.18 有上表那幾個。只套那個 tag 自己資料夾裡的。
+Set the tag from the README versions table; never apply one tag's patches on another tag.
+只套那個 tag 自己資料夾裡的。
 
 macOS (zsh), in the Herdr repo (`herdr-core` or `herdr-app`), on that tag:
 

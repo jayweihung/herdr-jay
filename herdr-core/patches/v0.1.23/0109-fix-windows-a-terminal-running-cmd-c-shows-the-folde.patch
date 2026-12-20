@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 00:32:14 +0800
+Subject: [PATCH 109/109] fix(windows): a terminal running cmd /c shows the
+ folder its program is in
+
+`kit open claude` typed in the home folder runs as cmd.exe /c kit.cmd: kit goes to
+the agent's own folder, cmd stays in the home one, and that was what Herdr showed
+and what opened next to it used.
+
+Task: 822
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/foreground.rs       | 49 +++++++++++++++++++++++
+ crates/herdr-core/src/platform/windows.rs | 27 ++++++++++---
+ 2 files changed, 71 insertions(+), 5 deletions(-)
+
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index c47ab90..4c4fedf 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -129,6 +129,29 @@ pub fn about(pid: i32) -> Option<Foreground> {
+     Some(Foreground { pid, name, argv, cwd })
+ }
+ 
++/// `cmd /c kit.cmd open claude`: kit goes to the agent's folder itself and runs the agent there, while cmd stays where
++/// the line was typed (the home folder). What runs is the program cmd started, so its folder is the one shown.
++#[cfg(windows)]
++fn in_its_programs_folder(mut f: Foreground) -> Foreground {
++    use std::{collections::HashMap, sync::Mutex};
++    // each cmd's program, looked up once: finding it reads every process of the system, and this runs twice a second
++    static STARTED: Mutex<Option<HashMap<i32, i32>>> = Mutex::new(None);
++    if !f.name.eq_ignore_ascii_case("cmd.exe") || !f.argv.get(1).is_some_and(|a| a.eq_ignore_ascii_case("/c")) {
++        return f;
++    }
++    let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
++    let started = started.get_or_insert_default();
++    let program = started.get(&f.pid).copied().and_then(about).or_else(|| {
++        started.remove(&f.pid);
++        about(crate::platform::child_pid(f.pid as u32)? as i32)
++    });
++    if let Some(p) = program.filter(|p| !p.cwd.is_empty()) {
++        started.insert(f.pid, p.pid);
++        f.cwd = p.cwd;
++    }
++    f
++}
++
+ #[cfg(target_os = "linux")]
+ pub(crate) fn process_cwd(pid: i32) -> Option<String> {
+     Some(std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.display().to_string())
+@@ -296,6 +319,8 @@ impl Core {
+                 self.reconcile_resume(id);
+                 let pgid = self.foreground(id).await;
+                 let now = (pgid > 0).then(|| about(pgid)).flatten();
++                #[cfg(windows)]
++                let now = now.map(in_its_programs_folder);
+                 let mut st = self.lock();
+                 let Some(t) = st.reg.terminals.get_mut(&id).filter(|t| t.is_live()) else {
+                     continue;
+@@ -367,6 +392,30 @@ mod tests {
+         assert!(euids.len() >= if leads { 1 } else { 2 }, "{euids:?}");
+     }
+ 
++    #[cfg(windows)]
++    #[test]
++    fn cmd_c_shows_the_folder_its_program_went_to() {
++        let line = "[Environment]::CurrentDirectory = 'C:\\Windows\\System32'; [Console]::In.ReadLine()";
++        let mut cmd = std::process::Command::new("cmd.exe")
++            .args(["/c", "powershell.exe", "-NoProfile", "-Command", line])
++            .current_dir("C:\\Windows")
++            .stdin(std::process::Stdio::piped())
++            .spawn()
++            .unwrap();
++        let pid = cmd.id() as i32;
++        let deadline = Instant::now() + Duration::from_secs(30);
++        let mut seen = about(pid).unwrap();
++        assert!(seen.cwd.eq_ignore_ascii_case("C:\\Windows"), "{seen:?}");
++        while !seen.cwd.eq_ignore_ascii_case("C:\\Windows\\System32") && Instant::now() < deadline {
++            std::thread::sleep(Duration::from_millis(100));
++            seen = in_its_programs_folder(about(pid).unwrap());
++        }
++        let program = crate::platform::child_pid(pid as u32);
++        let _ = cmd.wait(); // closes its input first: the program's ReadLine returns and both end
++        assert!(seen.cwd.eq_ignore_ascii_case("C:\\Windows\\System32"), "{seen:?}, its program {program:?}");
++        assert_eq!((seen.pid, seen.name.to_lowercase().as_str()), (pid, "cmd.exe"), "cmd stays the one in front");
++    }
++
+     #[test]
+     fn hc_attach_in_front_names_the_terminal_it_shows() {
+         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index 4c5671a..334669a 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -686,24 +686,41 @@ pub fn process_owner(_pid: u32) -> Option<(u32, u32, String)> {
+ }
+ 
+ pub fn parent_pid() -> u32 {
++    let me = std::process::id();
++    find_process(|p| p.th32ProcessID == me).map_or(0, |p| p.th32ParentProcessID)
++}
++
++/// A program `pid` started that is still there, console hosts aside.
++pub fn child_pid(pid: u32) -> Option<u32> {
++    let host = |p: &ProcessEntry| {
++        let n = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
++        let name = String::from_utf16_lossy(&p.szExeFile[..n]);
++        ["conhost.exe", "OpenConsole.exe"].iter().any(|h| name.eq_ignore_ascii_case(h))
++    };
++    find_process(|p| p.th32ParentProcessID == pid && p.th32ProcessID != pid && !host(p)).map(|p| p.th32ProcessID)
++}
++
++type ProcessEntry = windows_sys::Win32::System::Diagnostics::ToolHelp::PROCESSENTRY32W;
++
++/// The first process of the whole system `is` says yes to.
++fn find_process(is: impl Fn(&ProcessEntry) -> bool) -> Option<ProcessEntry> {
+     use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+     unsafe {
+-        let me = GetCurrentProcessId();
+         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+         if snap == INVALID_HANDLE_VALUE {
+-            return 0;
++            return None;
+         }
+         let snap = OwnedHandle::from_raw_handle(snap as RawHandle);
+         let mut entry: PROCESSENTRY32W = zeroed();
+         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+         let mut ok = Process32FirstW(snap.as_raw_handle() as HANDLE, &mut entry);
+         while ok != 0 {
+-            if entry.th32ProcessID == me {
+-                return entry.th32ParentProcessID;
++            if is(&entry) {
++                return Some(entry);
+             }
+             ok = Process32NextW(snap.as_raw_handle() as HANDLE, &mut entry);
+         }
+-        0
++        None
+     }
+ }
+ 

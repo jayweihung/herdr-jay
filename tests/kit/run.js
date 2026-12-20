@@ -601,7 +601,7 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   H.agents[0].status = "idle"; H.agents[0].focused = true; await relaunchStep(M);
   assert.deepEqual(t.sent, []);
   H.agents[0].focused = false; await relaunchStep(M);
-  assert.deepEqual(t.sent, [["send", "/exit"]]);
+  assert.deepEqual(t.sent, [["keys", "/", "e", "x", "i", "t", "enter"]]);
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.id], ["quitting", SID]);
   skew += 1600; await relaunchStep(M);
   assert.deepEqual(t.sent.at(-1), ["keys", "enter"], "Enter on Claude's exit menu");
@@ -618,7 +618,7 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "MCP" } };
   t.sent = []; await relaunchStep(M);
   t.front = "shell"; t.screen = "claude --resume 99999999-aaaa-bbbb-cccc-dddddddddddd\n% "; await relaunchStep(M);
-  assert.deepEqual(t.sent, [["send", "/exit"]]);
+  assert.deepEqual(t.sent, [["keys", "/", "e", "x", "i", "t", "enter"]]);
   assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.cmd, H.notes.at(-1).title], ["failed", `claude --resume ${SID}`, "接不回"]);
   await settle();
   assert.equal(kitCalls("office").length, 0, "gathered 30 s first");
@@ -649,7 +649,7 @@ test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usag
   assert.deepEqual([t.sent, H.store[RL].t3.state], [[], "queued"], "another error: left");
   t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n\n❯ "; t.records = { h1: { state: "working" } };
   skew += 6000; await relaunchStep(M); t.records = {};
-  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to, its sub-agent and its turn (Claude still says busy; stopped too) not waited for");
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["keys", "/", "e", "x", "i", "t", "enter"]], "quitting"], "its limit screen: closed to come back on the account kit moved it to, its sub-agent and its turn (Claude still says busy; stopped too) not waited for");
   // its /exit menu up already under the limit line (16 lines up): not typed again, quitting (the enter step answers the menu)
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
   t.screen = "  ⎿  You've hit your weekly limit · resets Dec 23, 6am (UTC)\n" + "\n".repeat(3) + "Background work is running\n The following will stop when you exit:\n\n  shell · a\n  shell · b\n\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay\n\n  enter to confirm · esc to cancel\n"; t.sent = [];
@@ -667,7 +667,7 @@ test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usag
   assert.deepEqual(t.sent, [["keys", "enter"]], "the cursor on 1: Enter, nothing typed yet");
   t.screen = "  Usage limit reached · limit resets 10am (Asia/Taipei)\n\n❯ "; t.sent = [];
   skew += 6000; await relaunchStep(M);
-  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "then its empty prompt: /exit");
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["keys", "/", "e", "x", "i", "t", "enter"]], "quitting"], "then its empty prompt: /exit");
   // another error past the 30 minutes: given up and said, as any queued one (not read every 5 s for ever)
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "帳號" } };
   t.screen = "API Error: 500 Internal server error\n❯ "; t.sent = [];
@@ -704,7 +704,7 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
     assert.deepEqual(t.sent, [], screen);
   }
   H.focused = null; t.screen = "──\n❯ \n──"; skew += 5001; await relaunchStep(M);
-  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"]);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["keys", "/", "e", "x", "i", "t", "enter"]], "quitting"]);
   skew += 1600; await relaunchStep(M);
   t.front = "shell"; t.screen = `Resume this session with:\nclaude --resume ${SID}\n% `; await relaunchStep(M);
   assert.deepEqual([t.sent.at(-1), H.store[RL].t3.state], [["send", `env -u CLAUDE_CODE_CHILD_SESSION claude --resume ${SID}`], "starting"]);
@@ -921,13 +921,13 @@ test("現在重開 (relaunch.js, kit api 1.74, #492 actions 144, 145): a subagen
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(-4)), [["tab", "relaunch", "t3", "--now"]]);
   assert.equal(X.relaunchWords(H.store[RL].t3, { status: "idle", typing: true }).text, "現在重開：等它停在空的輸入框");
   await relaunchStep(M);
-  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["send", "/exit"]], "quitting"], "you in that pane, its subagent at work: closed all the same");
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["keys", "/", "e", "x", "i", "t", "enter"]], "quitting"], "you in that pane, its subagent at work: closed all the same");
   // kit status's row with now (asked on another computer, or by the agent itself): queued as now
   H.store[RL] = {}; t.sent = [];
   await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則", now: true }], null);
   assert.equal(H.store[RL].t3.now, true);
   await relaunchStep(M);
-  assert.deepEqual(t.sent, [["send", "/exit"]]);
+  assert.deepEqual(t.sent, [["keys", "/", "e", "x", "i", "t", "enter"]]);
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), tool: "claude" } };
   assert.equal(await M.relaunch.relaunchNow("t3"), "它沒有在等重開");
 });
@@ -1452,6 +1452,7 @@ test("kit pending's choices (kit api 1.27): answered in one click there (kit pen
   const { pendingOf, pendingRows } = M.machines;
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x" }])[0].choices, [], "an older kit: none");
+  assert.deepEqual([900, 2500].map((n) => pendingOf([{ kind: "owner", id: "a", what: "x".repeat(n) }])[0].what.length), [900, 2000], "a long question (#797: over 300 it was dropped, the row showed its id)");
   // kit api 1.55: 擋住上線 first (before the 100 are cut), the words to type and where; 27 open all show (#152 12/9: 20 hid the 23rd)
   const bl = pendingOf([...Array.from({ length: 105 }, (_, i) => ({ kind: "owner", id: `n${i}`, what: "x" })), { kind: "owner", id: "b", what: "y", blocking: true, say: "你合 #5593", in: "home/t2" }]);
   assert.deepEqual([bl.length, bl[0].id, bl[0].blocking, bl[0].say, bl[0].in, bl[1].blocking, bl[1].say], [100, "b", true, "你合 #5593", "home/t2", false, null]);
@@ -6232,7 +6233,7 @@ test("kit 0.17 (relaunch.js): a tab kit open started is resumed through kit open
   H.agents = [{ address: "t3", app: "claude-code", status: "idle", tab_name: "api", focused: false }];
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "MCP" } };
   await relaunchStep(M);
-  assert.deepEqual([t.sent, H.store[RL].t3.tab], [[["send", "/exit"]], true]);
+  assert.deepEqual([t.sent, H.store[RL].t3.tab], [[["keys", "/", "e", "x", "i", "t", "enter"]], true]);
   skew += 1600; await relaunchStep(M);
   t.front = "shell"; t.screen = `Resume this session with:\nclaude --model opus --resume ${SID}\n% `;
   await relaunchStep(M);

@@ -52,7 +52,10 @@ const send = (addr, text) => hc(["send", addr, text]).then((r) => r?.code === 0,
 // the resume line into its shell (checked in front first): hc refuses text to a terminal with no agent unless forced
 // (herdr-core 95dcb07, 11/29), so without --force every 自動重開 failed with 接回指令沒打進去 since then
 const typeLine = (addr, text) => hc(["send", "--force", addr, text]).then((r) => r?.code === 0, () => false);
-const keys = (addr, k) => hc(["keys", addr, k]).then((r) => r?.code === 0, () => false);
+const keys = (addr, ...k) => hc(["keys", addr, ...k]).then((r) => r?.code === 0, () => false);
+// its quit command, typed key by key: hc send gives a Claude its text as a message (its inbox), never as a command (12/20:
+// t56k got /exit as words again and again, and never closed)
+const typeQuit = (addr, tool) => (tool === "claude" ? keys(addr, ...QUIT_TEXT.claude, "enter") : send(addr, QUIT_TEXT[tool]));
 // kit tab list there has this terminal: kit open started it (true), it did not (false), not known (null: kit tab list
 // unread). Asked whatever kit api is known (#477: home's api not known yet here gave false, and home/t29, a kit cell in
 // ~/agents/t29, was resumed by a bare claude --resume in its shell's home folder and stopped at the trust prompt)
@@ -306,7 +309,7 @@ const STEPS = {
       // its box) is not typed into (an Enter after /exit would pick that choice); held, given up after the 30 minutes
       if (!up && !screenWaits(s)) return { ...e, lock: 0 };
     }
-    if (!up && !(await send(addr, first))) return skip(e, `${first} 沒送出去`);
+    if (!up && !(await (e.tool === "codex" ? send(addr, first) : typeQuit(addr, e.tool)))) return skip(e, `${first} 沒送出去`);
     if (e.silent) tellBoss({ who: who(e, addr), why: "Claude 沒回報狀態，自動重開接回", line: `${who(e, addr)}：Claude 沒回報狀態 10 分鐘以上，自動重開接回同一個對話`, info: true });
     return { ...e, state: e.tool === "codex" ? "status" : "quitting", id: f.p.id, tab: await kitTab(addr), sent: Date.now(), build: BUILD, lock: 0 };
   },

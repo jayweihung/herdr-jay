@@ -203,7 +203,7 @@ export function pendingOf(list) {
   if (!Array.isArray(list)) return [];
   const all = list.filter((p) => p && typeof p === "object");
   return [...all.filter((p) => p.blocking === true), ...all.filter((p) => p.blocking !== true)].slice(0, 100).map((p) => ({   // (20 cut real ones: 27 open, jay's 要你做 at 23rd and 26th never showed, #152 12/9)
-    kind: str(p.kind, 20) ?? "?", what: str(p.what, 300), name: str(p.name, 100), commits: count(p.commits),
+    kind: str(p.kind, 20) ?? "?", what: typeof p.what === "string" ? str(p.what.slice(0, 2000), 2000) : null, name: str(p.name, 100), commits: count(p.commits),
     since: Number.isFinite(p.since) && p.since > 0 ? p.since : null, machine: str(p.machine, 64), id: str(p.id, 100),
     dir: str(p.dir, 500), pid: Number.isInteger(p.pid) && p.pid > 0 ? p.pid : null,
     up: Array.isArray(p.up) ? p.up.filter((x) => Number.isInteger(x) && x > 1).slice(0, 12) : [],

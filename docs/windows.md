@@ -560,6 +560,10 @@ the screen and of `:messages` in nvim, note the step number, go on.
 14. `hc get <nvim pane>` (the address in Herdr, e.g. `t3`) → labels include `herdr.right-click=program`.
 15. Bring jay the photos plus the lines of [8.0](#80-what-do-i-have--目前裝的是什麼).
 
+No desktop on the PC (only ssh, nobody signed in)? Start the app with `$env:HERDR_APP_OFFSCREEN = '1'` (set it in that
+window only): it runs without showing a window, and `herdr-app shot <file.png>` still saves the picture (needs app 84b4e84 or newer).
+沒有人登入桌面、只能 ssh 時：先設 `$env:HERDR_APP_OFFSCREEN = '1'` 再開 App，畫面不會出現，但 `herdr-app shot <檔.png>` 照樣存得到圖。
+
 ---
 
 ## 7. When something goes wrong / 出問題時

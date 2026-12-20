@@ -3,7 +3,7 @@
 // editors). See main.js for the parts.
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, TextView, EditorState } from "gpui-base";
-import { exec, home, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents, terminals, hc, watchFolder } from "herdr";
+import { exec, home, keys as hostKeys, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents, terminals, hc, watchFolder } from "herdr";
 import { readFile } from "fs/promises";
 import { toolOf, sendArgs, compactStep, changeOfArgs, syncKinds, reloadTargets, reloadLine, reloadKey, RELOAD_TEXT, ruleText, pluginHooks, removedBy, reloadPlan, KIND_NAME } from "./context.js";
 import { offerRelaunch, agentName } from "./relaunch.js";
@@ -238,6 +238,14 @@ export function tint(c, a) {
 // kit mod 1.132: the platform once for good (it doesn't change; window() is null only while Herdr checks a mod)
 let PLATFORM = null;
 export const isWindows = () => (PLATFORM ??= window()?.platform ?? null) === "windows";
+// kit mod 1.192 (#822): the key keys.json gives a command, as this system writes it (⌘K, Ctrl+Shift+M); null: none bound
+const MAC = { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };
+export function keyFor(action) {
+  const k = once("keys", hostKeys)?.find((b) => b.action === action)?.keys;
+  if (!k) return null;
+  const parts = k.split("-").map((p) => (p.length === 1 ? p.toUpperCase() : p));
+  return window()?.platform === "macos" ? parts.map((p) => MAC[p] ?? p).join("") : parts.map((p) => p[0].toUpperCase() + p.slice(1)).join("+");
+}
 export const mono = () => once("settings", settings).font_family || (isWindows() ? "Consolas" : "Menlo");
 export const stop = (_e, cx) => cx.stop_propagation();
 export const slash = (p) => String(p ?? "").replace(/\\/g, "/");

@@ -7,7 +7,9 @@ layout (copied from it) plus
   [kit.md](kit.md)), **Gerrit** (`herdr-app/mods/gerrit`, [gerrit.md](gerrit.md)) (熱門 moved to Nook, 2026-12-17);
 - kit's bar on top of every terminal (the `kit` mod's `header` role: rules / skills / MCP, and the context cell)
   instead of Herdr's;
-- theme paper (light) / ink (dark); the sidebar opens on "changes".
+- theme paper (light) / ink (dark); the sidebar opens on "changes";
+- the side panels start closed (a small window keeps its terminal); their buttons open them, and Herdr remembers it.
+  側邊面板一開始是關的，按上面的按鈕打開，Herdr 會記住。
 
 jay 用的 layout：從 Herdr 的 main 複製，加上 Agents、Kit、Gerrit、熱門按鈕和面板、每個終端機上方的 Kit 列。
 

@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
 import { placeAgent } from "./place.js";
 import { sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
@@ -765,7 +765,9 @@ export class OfficeNav {
 }
 
 // what the box at the bottom says, per page (Enter: 首頁 / 任務 / a channel hand it to the supervisor, a role is sent it)
-const SAY = { home: "跟主管說，會開成一個任務…（⌘K 在哪都能叫出來）", tasks: "跟主管說，會開成一個任務…", channel: "在這個頻道說一句…", role: "跟它說一句…（直接送到那格）" };
+const SAY = { home: "跟主管說，會開成一個任務…", tasks: "跟主管說，會開成一個任務…", channel: "在這個頻道說一句…", role: "跟它說一句…（直接送到那格）" };
+// 等你's also names the key of the dialog (kit.office), when keys.json has one
+const sayPh = (kind) => { const k = kind === "home" ? keyFor("kit.office") : null; return k ? `${SAY[kind]}（${k} 在哪都能叫出來）` : SAY[kind]; };
 
 // a title cut to about n wide characters (CJK one, the rest about half), … at the end; a short one as it is (kit mod 1.98)
 // kit mod 1.99 (#245 jay: 左右視窗不是分配的很好，右邊太窄): a card open on a channel page is the main area, about two
@@ -850,9 +852,9 @@ export class Office extends Agents {
     this.hasNav = Boolean(find(layout(), NAV.id));
     this.find = InputState.new({ placeholder: "找任務：#編號、字、角色…" });
     this.find.on("change", (_e, cx) => cx.notify());
-    this.say = InputState.new({ placeholder: SAY[this.kind] });
+    this.say = InputState.new({ placeholder: sayPh(this.kind) });
     this.say.on("submit", (_e, cx) => this.compose(cx));
-    this.sayPh = SAY[this.kind];
+    this.sayPh = sayPh(this.kind);
     this.talk = null;   // the channel's talk: { ch, list, error, at, loading }
     try { this.talkScroll = ScrollHandle.new(); } catch { this.talkScroll = null; }   // kit mod 1.110: the talk's place, kept at its newest line
     const o = shared(OPEN);
@@ -964,7 +966,7 @@ export class Office extends Agents {
     const v = viewOf(this.kind);
     // kit mod 1.103 (#251 jay typed in the wrong box and opened a stray card): a card open, the bar says on that card
     if (this.onCard()) return `在 #${this.taskOpenTask.id} 上說一句…`;
-    if (this.kind !== "channel" || !v.ch || v.ch === NONE) return SAY[this.kind];
+    if (this.kind !== "channel" || !v.ch || v.ch === NONE) return sayPh(this.kind);
     const C = chanSource(machinesData()?.rows), lead = C.talk ? C.chans.find((c) => c.name === v.ch)?.lead : null;
     if (!C.talk) return `在 #${v.ch} 說一句（交給主管，開成這個頻道的任務）…`;
     let names = {};

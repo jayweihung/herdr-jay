@@ -88,6 +88,11 @@ herdr-app check "$h\mods\kit" | Out-Host       # check passed
 `check passed` → then the layout ([layout.md](layout.md)), and quit and reopen Herdr.
 先放 mod，再放 layout（layout.md），然後重開 Herdr。
 
+**Key, optional / 快捷鍵（選用）**: hand the supervisor a line from anywhere in Herdr. In `keys.json`, directly under
+`"global": {`: macOS `"cmd-k": "kit.office",`, Windows `"ctrl-shift-m": "kit.office",` (any free key works; the 等你 page
+shows the one you set).
+在 Herdr 任何地方跳出「交給主管」的小框；等你頁下面會寫你設的那個鍵。
+
 **Your own layout instead of jay's**: the first time Herdr sees `mods/kit` it docks the repository panel on the right
 of the layout in use (not on Herdr's own `main`, `terminals`, `win98`: duplicate one first from the command palette).
 The panel then shows 「放進上排」: it puts the Agents and Kit buttons in the tab bar (after it on a Mac, before it where

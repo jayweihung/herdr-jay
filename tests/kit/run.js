@@ -87,7 +87,7 @@ globalThis.__stubs = {
   TextView: { markdown: (id, md) => { H.texts.push(unescape(md)); return { selectable: () => el }; } },
   // H.theme: a test's own (kit mod 1.112's tests name each color "#<its name>" to see which one a part takes)
   theme: () => H.theme ?? new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
-  settings: () => H.settings ?? {}, window: () => H.window, home: () => H.home,
+  settings: () => H.settings ?? {}, keys: () => H.keys ?? [], window: () => H.window, home: () => H.home,
   exec: async (cmd, args, opts) => {
     H.calls.push({ argv: [cmd, ...(args ?? [])], on: opts?.on ?? null });
     H.timeouts.push(opts?.timeout);
@@ -2020,6 +2020,16 @@ test("header: what this pane's agent asks you (kit pending add, its agent found 
   const other = view(M, { role: "header", pane: "p2", terminal: "t2" }); await settle();
   out = render(other);
   assert.doesNotMatch(out, /升級 core/); assert.match(out, /other/);
+});
+test("等你's box names the key keys.json gives kit.office, as this system writes it; none bound: no key (#822)", async (M) => {
+  const ph = (platform, keys) => { fresh(); fakeKit({ api: "1.31" }); H.window = { platform }; H.keys = keys; return view(M, { role: "office", page: "home" }).part.placeholder(); };
+  const bound = (k) => [{ section: "global", keys: "cmd-o", action: "mod.open:agent-files" }, { section: "global", keys: k, action: "kit.office" }];
+  assert.match(ph("macos", bound("cmd-k")), /（⌘K 在哪都能叫出來）$/);
+  await settle();
+  assert.match(ph("windows", bound("ctrl-shift-m")), /（Ctrl\+Shift\+M 在哪都能叫出來）$/);
+  await settle();
+  assert.equal(ph("windows", []), "跟主管說，會開成一個任務…");
+  H.keys = null;
 });
 test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: the Agents button)", async (M) => {
   fresh(); fakeKit({ api: "1.31" });
@@ -5701,6 +5711,7 @@ test("layouts: jay.json and jay-win.json are JSON, use mod kit with its roles; b
     assert.deepEqual(byId["kit-agents"].content, { mod: "kit", props: { role: "agents" } }, f);
     assert.deepEqual(byId.main.content.pane.header.content, { mod: "kit", props: { role: "header" } }, f);
     assert.deepEqual(byId["tabs-row"].children.map((c) => c.id), order, f);
+    for (const id of ["panel", "gerrit-panel", "kit-panel", "kit-agents-panel"]) assert.equal(byId[id].hidden, true, `${f}: ${id} starts closed`);
   }
 });
 // ---------- 各機器 (machines.js) ----------

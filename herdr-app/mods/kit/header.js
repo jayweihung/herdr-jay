@@ -693,7 +693,7 @@ export class Header {
   newTaskButton(t, p, name) {
     return div().id(`kit-newtask-${p.pane}`).flex_none().h(22).px(6).flex().items_center().rounded(6).border_1().border_color(t.border)
       .text_size(11).text_color(t.dim).child("開成任務")
-      .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).tooltip("交給主管開成任務（跟 ⌘K 一樣），記下是從這格來的")
+      .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).tooltip("交給主管開成任務，記下是從這格來的")
       .on_click((_e, cx) => { cx.stop_propagation(); openSay({ name, address: agentOf(p)?.address ?? p.terminal }); });
   }
   // what this pane's agent asks you (kit pending add, its agent found by its process: agents.js whoOf), in place of the

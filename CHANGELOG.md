@@ -12,6 +12,12 @@ which) · **core** / **app** = rebuild · **keys** = see [docs/keys.md](docs/key
 Each mod also keeps its own `CHANGES.md` (shown in the mod as its version and 改動紀錄): when a change to a mod is
 user-visible, add a bullet under a new or current version at the top of that mod's `CHANGES.md`.
 
+## 2026-12-20, kit mod 1.192: the key 等你 names is the one you set; side panels start closed
+
+- 等你's box names the key `keys.json` gives `kit.office` (it said ⌘K on Windows too, where nothing was bound); how to set one: [docs/kit.md](docs/kit.md#install--安裝). 等你頁寫的快捷鍵是你真的設的那個。
+- jay's layouts start with the Gerrit and Kit panels closed: both open, a 1024 px wide window had no room left for the terminal. 版面第一次打開時 Gerrit、Kit 面板是關的，終端機才有位置。
+- Needs: **mods**; **keys** (optional); **layout** only for a new install.
+
 ## 2026-12-17: the 熱門 panel is gone (熱門 is in Nook now)
 
 - Herdr's 熱門 button and panel (`herdr-app/mods/trend`) are removed: Nook's 熱門 (desktop and phone) has all of it. The collector (`herdr-app/trend`, its two jobs) keeps running and feeding Nook. 熱門按鈕和面板拿掉了，改在 Nook 看；抓資料的照常跑。

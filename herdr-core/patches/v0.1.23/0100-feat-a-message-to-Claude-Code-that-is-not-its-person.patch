@@ -1,0 +1,391 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 13:14:55 +0800
+Subject: [PATCH 100/101] feat: a message to Claude Code that is not its
+ person's goes to its own inbox: the view of a person reading back up stays
+ put, their draft is untouched; the App and the phone still type theirs in,
+ and so does Windows
+
+Task: 761
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs           |  5 +-
+ crates/herdr-core/src/claude_inbox.rs  | 98 ++++++++++++++++++++++++++
+ crates/herdr-core/src/help.txt         |  2 +-
+ crates/herdr-core/src/input.rs         | 45 ++++++++++--
+ crates/herdr-core/src/lib.rs           |  1 +
+ crates/herdr-core/src/notes.rs         |  6 +-
+ crates/herdr-core/src/queue.rs         |  8 ++-
+ crates/herdr-core/src/runtime/tests.rs |  2 +-
+ crates/herdr-core/src/terminals.rs     |  3 +
+ docs/commands.md                       |  2 +-
+ schema/hc.openrpc.json                 |  6 +-
+ 11 files changed, 162 insertions(+), 16 deletions(-)
+ create mode 100644 crates/herdr-core/src/claude_inbox.rs
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 11e3881..ed2de30 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -115,7 +115,7 @@ methods! { Ctx<'_>;
+         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
+     "terminal.send" => terminal_send, SendParams => SendResult,
+-        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes). Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++        "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes). Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in. With Claude Code in front, a message that is not its person's (any caller) goes to its own inbox instead of being typed (Unix): a person reading back up keeps their place and their draft; typed when it has none.",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "not_agent", "blocked", "status_mismatch", "invalid_params", "config", "cancelled", "refused"];
+     "terminal.unqueue" => terminal_unqueue, UnqueueParams => UnqueueResult,
+         "Drop sends still waiting to be typed in (`queue`, or held while blocked): only `key`'s, only those queued at least `older` seconds ago; neither drops them all. Sent ones stay.",
+@@ -633,6 +633,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             tier,
+             from: from.clone(),
+             agent,
++            person: p.caller.is_none(),
+             answered: false,
+         };
+         core.queue_send(id, entry);
+@@ -656,7 +657,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         let expires_ms = ttl.filter(|_| p.digest).map(|d| now_ms().saturating_add(d.as_millis() as u64));
+         return Ok(queued(key, p.force, expires_ms));
+     }
+-    let sent = match core.send(id, &text, p.force, only_if.as_deref()).await {
++    let sent = match core.send(id, &text, p.force, only_if.as_deref(), p.caller.is_none()).await {
+         // It is asking its person something: typing would answer that, refusing loses the message (the sender
+         // was often not watching). Held until it stops instead; --if and --wait still refuse (they are about
+         // now), --force types now.
+diff --git a/crates/herdr-core/src/claude_inbox.rs b/crates/herdr-core/src/claude_inbox.rs
+new file mode 100644
+index 0000000..e0629c6
+--- /dev/null
++++ b/crates/herdr-core/src/claude_inbox.rs
+@@ -0,0 +1,98 @@
++//! Claude Code's own inbox. Typed in with Enter, a message counts as the person's prompt: Claude Code jumps
++//! its view to the bottom, so a person reading back up loses their place. Handed to the inbox Claude Code keeps for
++//! other sessions, it starts a turn the same way (or waits for the next tool round when Claude is working) and the
++//! view stays put, showing "1 new message ↓". It does not touch the input line either, so a person's draft is safe.
++//!
++//! Claude Code labels these messages as coming from another session, not from its person: only messages that are
++//! not the person's go this way (the App or the phone still type theirs in). Unix only: on Windows Claude Code
++//! listens on a named pipe, and there the message is typed in as before. A Claude Code that runs under another
++//! account or config directory has no session file here, and gets it typed in too.
++
++use std::path::{Path, PathBuf};
++use std::time::Duration;
++
++/// Where the Claude Code process `pid` takes messages, and the key that opens it: its session file under
++/// `~/.claude/sessions` says. None when it has none (not Claude Code, another account, an older version).
++pub(crate) fn find(pid: i32) -> Option<(PathBuf, Option<String>)> {
++    if !cfg!(unix) || pid <= 0 {
++        return None;
++    }
++    let dir = std::env::home_dir()?.join(".claude").join("sessions");
++    let session: serde_json::Value =
++        serde_json::from_slice(&std::fs::read(dir.join(format!("{pid}.json"))).ok()?).ok()?;
++    if session.get("pid")?.as_i64()? != i64::from(pid) {
++        return None;
++    }
++    let path = PathBuf::from(session.get("messagingSocketPath")?.as_str()?);
++    let prefix = format!("{pid}.");
++    let key = std::fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
++        let name = e.file_name().into_string().ok()?;
++        (name.starts_with(&prefix) && name.ends_with(".key")).then(|| std::fs::read_to_string(e.path()).ok())?
++    });
++    Some((path, key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty())))
++}
++
++/// Hands `text` to that inbox as one user message. False when it could not (gone, refused, too slow): the caller
++/// types it in instead.
++pub(crate) async fn deliver(path: &Path, key: Option<&str>, text: &str) -> bool {
++    let mut lines = String::new();
++    if let Some(key) = key {
++        lines += &serde_json::json!({ "type": "auth", "token": key }).to_string();
++        lines.push('\n');
++    }
++    lines += &serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
++    lines.push('\n');
++    tokio::time::timeout(Duration::from_secs(2), write(path, lines.as_bytes())).await.is_ok_and(|r| r.is_ok())
++}
++
++#[cfg(unix)]
++async fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
++    use tokio::io::AsyncWriteExt;
++    let mut s = tokio::net::UnixStream::connect(path).await?;
++    s.write_all(bytes).await?;
++    s.shutdown().await
++}
++
++#[cfg(not(unix))]
++async fn write(_: &Path, _: &[u8]) -> std::io::Result<()> {
++    Err(std::io::ErrorKind::Unsupported.into())
++}
++
++#[cfg(all(test, unix))]
++mod tests {
++    use serde_json::{Value, json};
++
++    fn sock() -> std::path::PathBuf {
++        std::env::temp_dir().join(format!("hc-inbox-{}.sock", crate::platform::random_hex()))
++    }
++
++    #[tokio::test]
++    async fn a_message_goes_in_as_an_auth_line_then_one_user_message() {
++        let path = sock();
++        let listener = tokio::net::UnixListener::bind(&path).unwrap();
++        let got = tokio::spawn(async move {
++            use tokio::io::AsyncReadExt;
++            let (mut s, _) = listener.accept().await.unwrap();
++            let mut out = String::new();
++            s.read_to_string(&mut out).await.unwrap();
++            out
++        });
++        assert!(super::deliver(&path, Some("k1"), "<hc from=\"t3\">hi\nthere</hc>").await);
++        let out = got.await.unwrap();
++        let _ = std::fs::remove_file(&path);
++        let lines: Vec<Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
++        assert_eq!(
++            lines,
++            [
++                json!({ "type": "auth", "token": "k1" }),
++                json!({ "type": "user", "message": { "role": "user", "content": "<hc from=\"t3\">hi\nthere</hc>" } }),
++            ]
++        );
++        assert!(out.ends_with('\n'), "each line ends: {out:?}");
++    }
++
++    #[tokio::test]
++    async fn no_inbox_there_is_no_delivery() {
++        assert!(!super::deliver(&sock(), None, "hi").await);
++    }
++}
+diff --git a/crates/herdr-core/src/help.txt b/crates/herdr-core/src/help.txt
+index d09443c..183c377 100644
+--- a/crates/herdr-core/src/help.txt
++++ b/crates/herdr-core/src/help.txt
+@@ -19,7 +19,7 @@ Terminals
+                               signal death recovers too; streams end on loss, reattach
+ 
+ Talk to programs
+-  send <t> <text>             paste text and press enter
++  send <t> <text>             paste text and press enter (Claude Code: its inbox)
+   unqueue <t>                 drop sends still queued for it (--key K, --older SECS;
+                               --answered N: mark task N's as answered instead)
+   keys <t> <keys...>          press keys: enter, esc, up, ctrl+c
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 3fbdc7c..8ac532c 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -321,6 +321,25 @@ pub enum Step {
+     Write(Vec<u8>),
+     Pause(Duration),
+     EndDraft(Vec<u8>),
++    /// Into Claude Code's inbox (`claude_inbox`), else the steps that type it in.
++    Inbox {
++        path: std::path::PathBuf,
++        key: Option<String>,
++        text: String,
++        otherwise: Vec<Step>,
++    },
++}
++
++/// A message to `t`, as the steps that type it in (`typed`): handed to Claude Code's inbox instead when Claude Code
++/// is in front with one and the message is not its person's (`person`: the App, the phone), so a person reading
++/// back up keeps their place.
++pub(crate) fn message(t: &Terminal, person: bool, text: &str, typed: Vec<Step>) -> Vec<Step> {
++    let claude =
++        t.foreground.as_ref().filter(|f| program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()) == "claude");
++    match claude.filter(|_| !person).and_then(|f| crate::claude_inbox::find(f.pid)) {
++        Some((path, key)) => vec![Step::Inbox { path, key, text: text.into(), otherwise: typed }],
++        None => typed,
++    }
+ }
+ 
+ pub(crate) fn env_ms(var: &str, default: u64) -> Duration {
+@@ -438,8 +457,14 @@ impl Core {
+                 tokio::time::sleep(left.min(Duration::from_millis(25))).await;
+             }
+         };
+-        for step in steps {
++        let mut steps = std::collections::VecDeque::from(steps);
++        while let Some(step) = steps.pop_front() {
+             match step {
++                Step::Inbox { path, key, text, otherwise } => {
++                    if !crate::claude_inbox::deliver(&path, key.as_deref(), &text).await {
++                        otherwise.into_iter().rev().for_each(|s| steps.push_front(s));
++                    }
++                }
+                 Step::FirstTask(bytes) => {
+                     let mut st = self.lock();
+                     if st.link(id).is_some() {
+@@ -470,12 +495,21 @@ impl Core {
+ 
+     /// Paste + Enter, after a person has paused typing. Refuses a blocked
+     /// program (typing would answer its dialog) unless `force`.
+-    pub async fn send(&self, id: u32, text: &str, force: bool, only_if: Option<&str>) -> Result<Sent, RpcError> {
+-        self.send_message(id, text, force, only_if, false).await
++    /// `person`: its person wrote it (the App, the phone), so it goes in as their prompt; any other message goes
++    /// to Claude Code's inbox when it has one (`message`).
++    pub async fn send(
++        &self,
++        id: u32,
++        text: &str,
++        force: bool,
++        only_if: Option<&str>,
++        person: bool,
++    ) -> Result<Sent, RpcError> {
++        self.send_message(id, text, force, only_if, false, person).await
+     }
+ 
+     pub(crate) async fn send_first_task(&self, id: u32, text: &str) -> Result<Sent, RpcError> {
+-        self.send_message(id, text, false, None, true).await
++        self.send_message(id, text, false, None, true, true).await
+     }
+ 
+     async fn send_message(
+@@ -485,6 +519,7 @@ impl Core {
+         force: bool,
+         only_if: Option<&str>,
+         first_task: bool,
++        person: bool,
+     ) -> Result<Sent, RpcError> {
+         if let Some(t) = self.lock().reg.terminals.get(&id) {
+             t.check_program()?;
+@@ -542,7 +577,7 @@ impl Core {
+                 let gap = t.paste_gap_ms.map_or(PASTE_GAP, Duration::from_millis);
+                 let bytes = paste(screen.dec_mode(2004), text);
+                 let paste = if first_task { Step::FirstTask(bytes) } else { Step::Write(bytes) };
+-                let steps = vec![paste, Step::Pause(gap), Step::Write(submit)];
++                let steps = message(t, person || first_task, text, vec![paste, Step::Pause(gap), Step::Write(submit)]);
+                 Ok(((word, t.turn, t.reported), steps))
+             })
+             .await?;
+diff --git a/crates/herdr-core/src/lib.rs b/crates/herdr-core/src/lib.rs
+index 57b938d..53252c7 100644
+--- a/crates/herdr-core/src/lib.rs
++++ b/crates/herdr-core/src/lib.rs
+@@ -1,6 +1,7 @@
+ pub mod addr;
+ pub mod api;
+ pub mod attach;
++mod claude_inbox;
+ pub mod cli;
+ pub mod client;
+ pub mod config;
+diff --git a/crates/herdr-core/src/notes.rs b/crates/herdr-core/src/notes.rs
+index e6506ad..0be9c90 100644
+--- a/crates/herdr-core/src/notes.rs
++++ b/crates/herdr-core/src/notes.rs
+@@ -318,11 +318,13 @@ impl Core {
+                 text.extend(afar.iter().cloned());
+                 let bracketed = st.screens.get(&parent).is_some_and(|s| s.dec_mode(2004));
+                 let told = kids.iter().map(|id| (*id, st.reg.terminals[id].news)).collect();
+-                let steps = vec![
+-                    Step::Write(paste(bracketed, &text.join("\n"))),
++                let text = text.join("\n");
++                let typed = vec![
++                    Step::Write(paste(bracketed, &text)),
+                     Step::Pause(crate::input::PASTE_GAP),
+                     Step::Write(b"\r".to_vec()),
+                 ];
++                let steps = crate::input::message(t, false, &text, typed);
+                 Ok((told, steps))
+             })
+             .await;
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 37fac64..1ee0f5a 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -151,10 +151,11 @@ impl Core {
+             let mut due = self.due(&root);
+             while let Some((id, keys, text, force)) = due.pop() {
+                 // An agent's, held while root came to the front, stays held (see refuse_root).
+-                let agent = {
++                let (agent, person) = {
+                     let st = self.lock();
+                     let queued = st.reg.terminals.get(&id).map(|t| t.queued.as_slice()).unwrap_or_default();
+-                    queued.iter().any(|q| keys.contains(&q.key) && by_agent(&st, q, id))
++                    let ours = || queued.iter().filter(|q| keys.contains(&q.key));
++                    (ours().any(|q| by_agent(&st, q, id)), ours().any(|q| q.person))
+                 };
+                 if self.refuse_root_from(id, agent).await.is_err() {
+                     if root.insert(id) {
+@@ -163,7 +164,7 @@ impl Core {
+                     continue;
+                 }
+                 // Typed like any send (waits for a person's draft); a refusal leaves it queued for the next change.
+-                if let Ok(sent) = self.send(id, &text, force, None).await {
++                if let Ok(sent) = self.send(id, &text, force, None, person).await {
+                     let mut st = self.lock();
+                     let Some(t) = st.reg.terminals.get_mut(&id) else { continue };
+                     if sent.status.is_none() {
+@@ -347,6 +348,7 @@ mod tests {
+             tier: tier.map(String::from),
+             from: from.map(String::from),
+             agent: false,
++            person: false,
+             answered: false,
+         }
+     }
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index 271364f..fe3ed63 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -285,7 +285,7 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
+     // Ignore attach's resize frames. From here the fake holder sees only input.
+     while frames.try_recv().is_ok() {}
+     {
+-        let sending = core.send(id, "abc", true, None); // forced: a fake program, no agent in front
++        let sending = core.send(id, "abc", true, None, true); // forced: a fake program, no agent in front
+         tokio::pin!(sending);
+         poll_fn(|cx| {
+             assert!(sending.as_mut().poll(cx).is_pending(), "the paste must pause before submit");
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 7315eb3..7553e5b 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -195,6 +195,9 @@ pub struct Queued {
+     /// An agent sent it, as known when it was queued: its terminal may be gone, or not report again yet, by the time it goes in.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub agent: bool,
++    /// Its person sent it (the App, the phone: no caller): it goes in as their prompt, never to Claude Code's inbox.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    pub person: bool,
+     /// Its `[#channel #N]` tag names a task already answered on the card (`hc unqueue --answered N`): it goes in
+     /// headed （任務上已回）.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+diff --git a/docs/commands.md b/docs/commands.md
+index 2edce7f..2f59ac4 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -29,7 +29,7 @@ Terminals
+                               signal death recovers too; streams end on loss, reattach
+ 
+ Talk to programs
+-  send <t> <text>             paste text and press enter
++  send <t> <text>             paste text and press enter (Claude Code: its inbox)
+   unqueue <t>                 drop sends still queued for it (--key K, --older SECS;
+                               --answered N: mark task N's as answered instead)
+   keys <t> <keys...>          press keys: enter, esc, up, ctrl+c
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 35ec598..564f782 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1048,6 +1048,10 @@
+             "description": "One entry per key: queuing the same key again replaces it.",
+             "type": "string"
+           },
++          "person": {
++            "description": "Its person sent it (the App, the phone: no caller): it goes in as their prompt, never to Claude Code's inbox.",
++            "type": "boolean"
++          },
+           "state": {
+             "description": "`queued`, then `sent` until the turn it started ends.",
+             "type": "string"
+@@ -3344,7 +3348,7 @@
+       }
+     },
+     {
+-      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes). Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++      "description": "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. A blocked program (asking its person something) gets it queued until it stops, as with `queue` (`queued` true); with `if` or `wait` that is refused instead, and `force` types now. Refuses, unless `force`, a terminal with no agent in front (a shell would run the text as commands; a template's first task still goes). Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in. With Claude Code in front, a message that is not its person's (any caller) goes to its own inbox instead of being typed (Unix): a person reading back up keeps their place and their draft; typed when it has none.",
+       "errors": [
+         {
+           "code": -32000,

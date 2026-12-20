@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 13:22:10 +0800
+Subject: [PATCH 101/101] fix: Claude Code's inbox gets the key only when it is
+ a socket, not a link, owned by whoever owns the session files
+
+Task: 761
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/claude_inbox.rs | 43 +++++++++++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/crates/herdr-core/src/claude_inbox.rs b/crates/herdr-core/src/claude_inbox.rs
+index e0629c6..e7ba1e1 100644
+--- a/crates/herdr-core/src/claude_inbox.rs
++++ b/crates/herdr-core/src/claude_inbox.rs
+@@ -24,6 +24,9 @@ pub(crate) fn find(pid: i32) -> Option<(PathBuf, Option<String>)> {
+         return None;
+     }
+     let path = PathBuf::from(session.get("messagingSocketPath")?.as_str()?);
++    if !ours(&path, &dir) {
++        return None;
++    }
+     let prefix = format!("{pid}.");
+     let key = std::fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+         let name = e.file_name().into_string().ok()?;
+@@ -32,6 +35,21 @@ pub(crate) fn find(pid: i32) -> Option<(PathBuf, Option<String>)> {
+     Some((path, key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty())))
+ }
+ 
++/// A socket, not a link, owned by whoever owns the session files: a path another account took first would get the key.
++#[cfg(unix)]
++fn ours(socket: &Path, dir: &Path) -> bool {
++    use std::os::unix::fs::{FileTypeExt, MetadataExt};
++    match (std::fs::symlink_metadata(socket), std::fs::metadata(dir)) {
++        (Ok(s), Ok(d)) => s.file_type().is_socket() && s.uid() == d.uid(),
++        _ => false,
++    }
++}
++
++#[cfg(not(unix))]
++fn ours(_: &Path, _: &Path) -> bool {
++    false
++}
++
+ /// Hands `text` to that inbox as one user message. False when it could not (gone, refused, too slow): the caller
+ /// types it in instead.
+ pub(crate) async fn deliver(path: &Path, key: Option<&str>, text: &str) -> bool {
+@@ -91,6 +109,31 @@ mod tests {
+         assert!(out.ends_with('\n'), "each line ends: {out:?}");
+     }
+ 
++    #[tokio::test]
++    async fn only_a_socket_of_our_own_is_an_inbox() {
++        let path = sock();
++        let _listener = tokio::net::UnixListener::bind(&path).unwrap();
++        let dir = std::env::temp_dir().join(format!("hc-inbox-{}", crate::platform::random_hex()));
++        std::fs::create_dir(&dir).unwrap(); // ours: /tmp itself is root's on Linux
++        assert!(super::ours(&path, &dir));
++        let file = std::env::temp_dir().join(format!("hc-inbox-{}.txt", crate::platform::random_hex()));
++        std::fs::write(&file, "").unwrap();
++        assert!(!super::ours(&file, &dir), "a plain file");
++        let link = std::env::temp_dir().join(format!("hc-inbox-{}.sock", crate::platform::random_hex()));
++        std::os::unix::fs::symlink(&path, &link).unwrap();
++        assert!(!super::ours(&link, &dir), "a link to a socket");
++        if let Ok(root) = std::fs::metadata("/")
++            && std::os::unix::fs::MetadataExt::uid(&root)
++                != std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&dir).unwrap())
++        {
++            assert!(!super::ours(&path, std::path::Path::new("/")), "another account's");
++        }
++        for p in [&path, &file, &link] {
++            let _ = std::fs::remove_file(p);
++        }
++        let _ = std::fs::remove_dir(&dir);
++    }
++
+     #[tokio::test]
+     async fn no_inbox_there_is_no_delivery() {
+         assert!(!super::deliver(&sock(), None, "hi").await);

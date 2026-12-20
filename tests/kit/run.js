@@ -7511,6 +7511,24 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
 });
 
 
+test("kit mod 1.191 (#809): the cells the usage limit stopped and not at work again, on every machine, with why; a click goes there; none: nothing", async (M) => {
+  fresh(); const now = Date.now(), base = { claude_current: 1, claude_accounts: [{ slot: 1, has: true, days: 0 }], claude_tabs: {} };
+  const claude = (left) => M.machines.claudeOf({ ...base, ...(left ? { claude_left: left } : {}) });
+  assert.deepEqual(claude([{ tab: "t1", why: "還沒換帳號：\u0007等巡邏" }, { tab: "bad id!", why: "x" }, { tab: "t3" }, null]).left, [{ tab: "t1", why: "還沒換帳號： 等巡邏" }], "a bad one left out, a control character out");
+  assert.deepEqual(claude(null).left, [], "an older kit: none");
+  const put = (here, home) => { H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.74", hasStatus: true, pending: [], tasks: [], claude: claude(here) },
+    { key: "home", machine: "home", here: false, state: "ok", api: "1.74", hasStatus: true, pending: [], tasks: [], claude: claude(home) }] }; };
+  H.agents = [{ address: "home/t2", title: "x", status: "done" }];
+  put([{ tab: "t1", why: "還沒換帳號：排了，還沒輪到" }], [{ tab: "t2", why: "換了，叫了 1 次，等它接著做" }]);
+  fakeKit({ api: "1.74", agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [] } });
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  const out = render(v);
+  for (const w of ["額度用完，還沒接著做", "2 格", "排了，還沒輪到", "叫了 1 次，等它接著做"]) assert.ok(out.includes(w), w);
+  assert.ok(H.clicks["ag-left-home/t2"] && !H.clicks["ag-left-t1"], "one in Herdr's list takes a click, one that is not doesn't");
+  put([], []); H.clicks = {}; assert.ok(!render(view(M, { role: "agents" })).includes("額度用完"), "all at work: nothing");
+});
+
 test("kit mod 1.169 (#601): Claude 帳號 in Agents (kit api 1.74): each account's 5 小時 / 每週, the one in use, a limit, its cells; the context card names the cell's account and shows its numbers", async (M) => {
   fresh(); const now = Date.now(), s = Math.floor(now / 1000);
   const raw = { claude_current: 1, claude_accounts: [

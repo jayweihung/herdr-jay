@@ -98,7 +98,10 @@ export function claudeOf(j) {
       name: typeof a.name === "string" ? a.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120) || null : null,
       five_h: windowOf(a.five_h), seven_d: windowOf(a.seven_d), limited: a.limited === true, seen: ms(a.seen) ? a.seen * 1000 : null }));
   const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "default"].includes(x.model));
-  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model }])) };
+  // #809: the cells the usage limit stopped that are not at work again, and kit's words why; an older kit: none
+  const left = (Array.isArray(j.claude_left) ? j.claude_left : []).slice(0, 100).filter((x) => typeof x?.tab === "string" && typeof x.why === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(x.tab))
+    .map((x) => ({ tab: x.tab, why: x.why.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300) }));
+  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model }])) };
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
 // from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)

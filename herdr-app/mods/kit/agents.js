@@ -32,6 +32,7 @@ import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } fr
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
 import { LONG_WAIT } from "./graph.js";
 import { accountCells, whenText, ago } from "./context.js";
+import { whoName } from "./names.js";
 import { logTick } from "./events.js";
 import { SAID, BG, saidTick, saidNow, asks } from "./said.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
@@ -561,6 +562,27 @@ export class Agents {
       this.loadFound(cx);
     });
   }
+  // 額度用完，還沒接著做 · N 格 (#809, kit's claude_left): every machine's cells the usage limit stopped that are not at
+  // work again, each with why; a click goes to the cell. None (nearly always): nothing. Not folded: something is stuck
+  leftBox(t, z, body) {
+    const left = (machinesData()?.rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.claude?.left ?? [])
+      .map((x) => ({ ...x, machine: r.here ? null : r.machine, address: r.here ? x.tab : `${r.machine}/${x.tab}` })));
+    if (!left.length) return;
+    const on = new Set((agents() ?? []).map((a) => a.address));
+    body.child(h_flex().gap(6).items_center().px(8).pt(4).pb(2)
+      .child(div().size(6).flex_none().rounded(3).bg(t.blocked))
+      .child(div().text_size(z - 1.5).font_semibold().text_color(t.foreground).child("額度用完，還沒接著做"))
+      .child(div().text_size(z - 2).text_color(t.dim).child(`${left.length} 格`)));
+    for (const x of left) {
+      const name = whoName(null, x.address).name, there = on.has(x.address);
+      body.child(v_flex().id(`ag-left-${x.address}`).gap(2).px(8).py(6).rounded(6)
+        .when(there, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click(() => run("pane.focus", { terminal: x.address })))
+        .child(h_flex().gap(6).items_center().min_w(0)
+          .child(div().min_w(0).truncate().text_color(t.foreground).child(name))
+          .when(name !== x.address, (el) => el.child(div().flex_none().font_family(mono()).text_size(z - 2).text_color(t.dim).child(x.address))))
+        .child(div().text_size(z - 2).text_color(t.muted).child(x.why)));
+    }
+  }
   // ▾ Claude 帳號 3 · 在用第 N 份 (kit api 1.74, #601): this machine's accounts, each its 5 小時 and 每週 (a thin bar and
   // the percent: from 70 % working's color, from 90 % red; not read: —), when they reset or the limit it is stopped at,
   // and how many Claude cells use it (an auto one counts for the office's current). Switching: a right click on a cell
@@ -653,6 +675,7 @@ export class Agents {
     body.child(h_flex().px(8).pb(4).child(div().flex_1())
       .child(btn(t, z, "new-agent", "＋ 新增 agent", { small: true, on: (cx) => { this.making = this.making ? null : { source: (readShared(DATA)?.sources ?? [])[0]?.name ?? null }; if (this.making) this.nameInput().focus(); cx.notify(); } })));
     if (this.making) body.child(this.maker(t, z));
+    this.leftBox(t, z, body);   // #809: the cells the usage limit stopped, not at work again yet
     this.accountsBox(t, z, body);   // #601: the Claude accounts kit switches cells between, and how much each has used
     this.foundBox(t, z, body);   // #615: above the agents, what the tool scout found for them
     if (!ags.length) return body.child(div().p(8).text_color(t.muted).child("來源裡還沒有 agent：按上面的「＋ 新增 agent」寫一個。"));

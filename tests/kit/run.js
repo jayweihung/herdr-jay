@@ -552,7 +552,8 @@ test("自動重開接回 (context.js relaunchStep): each step and when it happen
   assert.equal(S({ ...quit, tool: "omp" }, { shell: false }, at + 1500), null, "omp: no menu");
   const st = { state: "starting", at, sent: at, tool: "claude" };
   assert.deepEqual([S(st, { shell: true }, at + 5000), S(st, { shell: false, status: "working" }, at + 5000), S(st, { shell: false, status: "idle" }, at + 5000),
-    S(st, { shell: true }, at + 10001), S(st, { shell: false, status: "working" }, at + 60001)], [null, null, "check", "fail", "fail"]);
+    S(st, { shell: true }, at + 10001), S(st, { shell: false, status: "working" }, at + 60001), S(st, { shell: false, status: null }, at + 60001), S(st, { shell: true, status: "working" }, at + 60001)],
+    [null, null, "check", "fail", "check", "fail", "fail"], "at work a minute on: back, not 接不回 (#837)");
   const cs = { ...st, tool: "codex" };
   assert.deepEqual([S(cs, { shell: false, status: "idle" }, at + 1000), S(cs, { shell: false, status: "idle" }, at + 2000), S({ ...cs, esc: true }, { shell: false, status: "idle" }, at + 2000)],
     [null, "menu", "check"], "Codex: its update menu first");

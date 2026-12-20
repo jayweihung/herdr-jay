@@ -355,6 +355,7 @@ export function screenLimited(text) {
 //   quitting: "enter" (Claude's menu after /exit) once after 1.5 s; "type" once the shell is back; "fail" after 30 s
 //   starting: (Codex) "menu" to look for its update menu (Esc) until esc; "check" once the program is back and waits,
 //             "look" for a question (questionOn) while it doesn't yet (and doesn't work); "fail" when the shell is still there 10 s on, or after 60 s
+//             (at work by then: "check")
 //   asking:   it came back and asks you something: "check" once it waits (done when the question is gone); "fail" when
 //             the shell is back (the answer closed it)
 //   done:     "clear" after 8 s (the header says 已接回 until then)
@@ -375,6 +376,8 @@ export function relaunchStep(e, f, now = Date.now()) {
       if (since > 30000) return "fail";
       return e.tool === "claude" && !e.menu && since >= 1500 ? "enter" : null;
     case "starting":
+      // 60 s on and at work: back, it took up its turn at once (#837: t7bb worked from the first second, said 接不回)
+      if (since > 60000 && f?.shell === false && f.status === "working") return "check";
       if (since > 60000 || (f?.shell && since > 10000)) return "fail";
       if (f?.shell === false && e.tool === "codex" && !e.esc) return since >= 2000 ? "menu" : null;   // its update menu first
       if (f?.shell === false && (waits || (e.silent && f.status))) return "check";   // silent: any status is the success

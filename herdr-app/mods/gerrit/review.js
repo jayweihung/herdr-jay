@@ -441,7 +441,7 @@ export function reviewMethods(h) {
         const ref = ([, r]) => r.ref || changeRef(n, r._number);
         const { files } = jobFiles({ status: `${dir}/status`, progress: `${dir}/progress`, err: `${dir}/err`, store, newStore: !clone,
           url: fetchUrl(this.cfg, rc, c.project), wt, n, headRef: ref(headRev), baseRef: baseRev ? ref(baseRev) : "",
-          cred: useCred ? `${dir}/cred.${win() ? "ps1" : "sh"}` : "", cfgPath: h.configPath(), host: gerritHost(this.cfg) }, win());
+          cred: useCred ? `${dir}/cred.${win() ? "ps1" : "sh"}` : "", cfgPath: this.cfg.path, host: gerritHost(this.cfg) }, win());
         const [mk, mkArgs] = mkdirArgs(dir, win());
         const m = await exec(mk, mkArgs, { timeout: 20000 });
         if (m.code !== 0) return say(`建不了 ${dir}：${String(m.stderr || m.stdout).trim()}`);

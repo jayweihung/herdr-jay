@@ -1,7 +1,7 @@
 // Gerrit beside your agents: a dashboard like Gerrit's own (輪到你 / 我送出的 / 等我 review / CC / 最近合併),
 // a change's details on click, and a notification when a change turns to you or someone replies.
 // Reads Gerrit's REST API with fetch. Settings (address, user, HTTP password) live in
-// <home>/.config/herdr-app/gerrit.json, outside this folder, so updating the mod never touches them.
+// <Herdr's home>/gerrit.json (normally ~/.config/herdr-app), outside this folder, so updating the mod never touches them.
 // Roles (props.role): the panel (default) and "toggle", the tab-bar button that shows or hides the layout's
 // "gerrit-panel" (like the CI and git buttons). The toggle polls and shares the lists; the panel draws them.
 // A panel with no toggle in the layout polls itself and offers to move into the tab bar.
@@ -101,7 +101,9 @@ function placed(root) {
   return tree;
 }
 
-const CONFIG = () => `${home().replace(/\\/g, "/")}/.config/herdr-app/gerrit.json`;
+const CONFIG = () => `${appHome().replace(/\\/g, "/").replace(/\/+$/, "")}/gerrit.json`;
+// up to 1.7 it was always read here, whatever HERDR_APP_HOME or XDG_CONFIG_HOME say: still read when CONFIG() isn't there
+const OLD_CONFIG = () => `${home().replace(/\\/g, "/").replace(/\/+$/, "")}/.config/herdr-app/gerrit.json`;
 const CONFIG_EXAMPLE = `{
   "url": "https://gerrit.example.com",
   "user": "your-gerrit-username",
@@ -422,15 +424,17 @@ export default class Gerrit extends View {
   save(k, v) { try { localStorage.setItem(`gerrit.${k}`, v); } catch {} }
 
   async readConfig() {
-    const text = await readTextFile(CONFIG()).catch(() => null);
+    let path = CONFIG(), text = await readTextFile(path).catch(() => null);
+    if (text == null) { path = OLD_CONFIG(); text = await readTextFile(path).catch(() => null); }
     if (text == null) return { missing: true };
     try {
       const c = JSON.parse(text);
-      if (!c.url) return { error: "gerrit.json 沒有 url" };
+      if (!c.url) return { path, error: "gerrit.json 沒有 url" };
       c.url = String(c.url).replace(/\/+$/, "");
       c.auth = Boolean(c.user && c.http_password);
+      c.path = path; // git's credential helper reads the same file
       return c;
-    } catch (e) { return { error: `gerrit.json 格式不對：${e.message ?? e}` }; }
+    } catch (e) { return { path, error: `gerrit.json 格式不對：${e.message ?? e}` }; }
   }
 
   // GET a REST path; with a user it goes through /a/ (authenticated). Strips Gerrit's )]}' prefix.
@@ -1210,7 +1214,7 @@ export default class Gerrit extends View {
     try {
       this.cfg = await this.readConfig();
       const c = this.cfg;
-      const safe = { missing: Boolean(c.missing), error: c.error ?? null, url: c.url ?? null, auth: Boolean(c.auth) };
+      const safe = { missing: Boolean(c.missing), error: c.error ?? null, url: c.url ?? null, auth: Boolean(c.auth), path: c.path ?? null };
       if (JSON.stringify(safe) !== JSON.stringify(shared(SAFE_CFG))) setShared(SAFE_CFG, safe);
       if (c.missing || c.error) { this.nextAt = Date.now() + 10000; return; }
       if (c.auth && !this.me) {
@@ -1373,7 +1377,7 @@ export default class Gerrit extends View {
       .child(div().font_semibold().child("Gerrit 還沒設定"))
       .child(div().id("setup-err").text_color(cfg.error ? t.ansi1 : t.muted).when(Boolean(cfg.error), (el) => el.on_mouse_down("right", copyOn(cfg.error)))
         .child(cfg.error ?? `建立這個檔（用文字編輯器），存檔後 10 秒內會自己讀到：`))
-      .child(div().id("setup-path").font_family(mono()).text_size(z - 1).on_mouse_down("right", copyOn(CONFIG())).child(CONFIG()))
+      .child(div().id("setup-path").font_family(mono()).text_size(z - 1).on_mouse_down("right", copyOn(cfg.path ?? CONFIG())).child(cfg.path ?? CONFIG()))
       .child(div().font_family(mono()).text_size(z - 1.5).p(8).rounded(6).bg(t.raised).child(textBlock("setup-example", CONFIG_EXAMPLE)))
       .child(div().text_size(z - 1).text_color(t.muted).child("HTTP 密碼不是登入密碼：在 Gerrit 網頁右上角 → Settings → HTTP Credentials 產生。這個檔只在你的電腦上，不會進 repo。"));
   }
@@ -2059,4 +2063,4 @@ export default class Gerrit extends View {
 
 // 在 nvim 看: review.js's methods on the panel
 Object.assign(Gerrit.prototype, reviewMethods({ div, h_flex, v_flex, exec, readTextFile, writeTextFile, openOverlay, run, shared, setShared,
-  terminals, spaces, focused, home, notify, window, configPath: CONFIG, REFRESH, ui: { who, copyOn, waiting, mono } }));
+  terminals, spaces, focused, home, notify, window, REFRESH, ui: { who, copyOn, waiting, mono } }));

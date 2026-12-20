@@ -1,5 +1,8 @@
 # 改動紀錄
 
+## 1.8（2026-12-20）
+- 設定檔 gerrit.json 改放 Herdr 自己的資料夾（有設 `HERDR_APP_HOME` 或 `XDG_CONFIG_HOME` 就照它），面板提示的位置也跟著對。之前一律讀 `~/.config/herdr-app/gerrit.json`；那裡有舊檔、新位置沒有的，照樣讀，不用搬
+
 ## 1.7（2026-12-20）
 - Windows：「在 nvim 看」「深入 Review」會下載了。之前在只有內建 PowerShell 5.1 的電腦上，下載的腳本一開始就讀錯（中文變亂碼），什麼都沒跑；腳本檔開頭加上 BOM
 

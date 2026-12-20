@@ -55,7 +55,7 @@ globalThis.__stubs = {
   // theme colors as Herdr gives them: #rrggbb
   theme: () => new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
   settings: () => ({}), window: () => H.window ?? { platform: "macos" },
-  notify: (n) => H.notes.push(n), home: () => H.home, appHome: () => `${H.home}/.config/herdr-app`,
+  notify: (n) => H.notes.push(n), home: () => H.home, appHome: () => H.appHome ?? `${H.home}/.config/herdr-app`,
   readTextFile: async (p) => readFileSync(p, "utf8"),
   // writeTextFile as Herdr's: only if the file still holds expected (null: a new file)
   writeTextFile: async (p, text, expected) => {
@@ -146,6 +146,19 @@ test("readConfig: missing file, bad JSON, no url, trailing slash trimmed, auth o
   setConfig({ url: "https://g.test///", user: "jay" }); const c = await g.readConfig();
   assert.equal(c.url, "https://g.test"); assert.equal(c.auth, false);
   setConfig(LOGIN); assert.equal((await g.readConfig()).auth, true);
+});
+
+test("readConfig: gerrit.json in Herdr's own home first (HERDR_APP_HOME); the old place only when that has none; git's login reads the same file", async (G) => {
+  setConfig({ ...LOGIN, url: "https://old.test" }); const old = `${H.home}/.config/herdr-app/gerrit.json`;
+  H.appHome = `${H.home}/mine`; mkdirSync(H.appHome);
+  try {
+    const g = freshView(G);
+    let c = await g.readConfig(); assert.equal(c.url, "https://old.test"); assert.equal(c.path, old);
+    writeFileSync(join(H.appHome, "gerrit.json"), JSON.stringify(LOGIN));
+    c = await g.readConfig(); assert.equal(c.url, "https://gerrit.test"); assert.equal(c.path, `${H.home}/mine/gerrit.json`);
+    rmSync(old); rmSync(join(H.appHome, "gerrit.json"));
+    await g.poll(cx); assert.equal(g.cfg.missing, true); assert.ok(renderText(g).includes(`${H.home}/mine/gerrit.json`), "neither there: says where to write it");
+  } finally { H.appHome = undefined; }
 });
 
 test("req: /a/ + Basic auth, strips )]}', 401 and 403 in words, no writes without a login", async (G) => {

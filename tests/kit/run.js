@@ -3177,6 +3177,16 @@ test("#839: each agent's header says what it waits for or does (kit status's cel
   assert.match(render(v), /等 CI 跑完：換上（#9）/); assert.doesNotMatch(render(v), /有題等你/);
   H.store["kit.cell-lines.v1"] = { t839: { k: "do", text: "在做：改面板", you: true } };
   assert.match(render(v), /有題等你[\s\S]*在做：改面板/);
+  // kit mod 1.195: a narrow header gives its width to that line: the counts go first, then the context's numbers, then the role
+  H.store[M.common.AGENT_CACHE] = { "|/work/site|t839": { counts: [["規則", 17], ["技能", 3]], agent: "設計格", text: "x", level: "ok" } };
+  H.store[M.common.CTX] = { "|/work/site|t839": { pct: 15, used: 151000, window: 1000000, at: Date.now() } };
+  const wide = (w) => { H.handlers.on_size_change["kit-head-p839"]({ width: w, height: 30 }, cx); const o = render(v); return [/規則/, /151k\/1M/, /設計格/, /15%/].map((r) => r.test(o)); };
+  render(v);
+  assert.deepEqual(wide(1400), [true, true, true, true]);
+  assert.deepEqual(wide(1100), [false, true, true, true]); assert.match(H.tips["kit-btn-p839"], /規則 17 · 技能 3/);
+  assert.deepEqual(wide(1000), [false, false, true, true]); assert.match(H.tips["kit-ctx-p839"], /151k\/1M/);
+  assert.deepEqual(wide(600), [false, false, false, true]); assert.match(H.tips["kit-btn-p839"], /設計格 · 規則 17/);
+  H.store["kit.cell-lines.v1"] = {}; assert.deepEqual(wide(600), [true, true, true, true], "its folder there: as it was");
 });
 test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits for the owner's OK, and who waits for you too long", async (M) => {
   const MIN = 60000, now = 100 * MIN, { waitingNow } = M.agents;

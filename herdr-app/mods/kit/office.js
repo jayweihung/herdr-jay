@@ -1283,7 +1283,7 @@ export class Office extends Agents {
     const head = (text) => { title ??= headTitle(t, S, text); };
     const side = () => (right ??= h_flex().flex_none().gap(8).items_center());
     if (v.v === "home") {
-      head(`等你 ${D.asks.length}`);
+      head(read ? `等你 ${D.asks.length}` : "等你");   // (#733) no number before anything was read: 0 looked like nothing waits
       const f = this.homeFilter(v), n = { q: D.asks.length, reply: (D.mine?.items ?? []).filter((i) => i.kind === "reply" && !this.cleared?.has(i.id)).length };
       if (!back) chips = segChips(t, S, "kit-mine-filters", MINE_F.map(([k, label]) => ({ id: `kit-mine-f-${k ?? "all"}`, label, n: k ? n[k] || null : null, on: f === k, click: () => goView({ v: "home", f: k }) })));
       // kit mod 1.106 (#256): one at a time, the most urgent first; kit mod 1.109: just answered, 答好了's next step instead

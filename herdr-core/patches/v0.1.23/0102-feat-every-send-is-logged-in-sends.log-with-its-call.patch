@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 18:22:55 +0800
+Subject: [PATCH 102/103] feat: every send is logged in sends.log with its
+ caller, and a caller with no terminal with the program that ran hc, so a
+ message with no sender on it can be traced
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs    | 35 +++++++++++++++++++++++++++++++++
+ crates/herdr-core/src/remote.rs |  2 +-
+ crates/herdr-core/tests/m4.rs   | 13 ++++++++++++
+ 3 files changed, 49 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index ed2de30..28045aa 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -591,6 +591,40 @@ async fn terminal_unqueue(core: Ctx<'_>, p: UnqueueParams) -> Result<UnqueueResu
+     Ok(UnqueueResult { dropped: core.unqueue(id, p.key.as_deref(), before_ms), answered: None })
+ }
+ 
++/// One line in `sends.log` (the state folder, the owner's only) per message sent to a terminal: when, the machine it came
++/// from when another one sent it, the caller as hc gave it, the terminal, and the text's start, secrets masked. A caller
++/// with no terminal (`ppid:N`: a script, a timer) also gets that process's and its parent's command lines, so a message
++/// with no sender on it can be traced (an anonymous `/exit` 12/20 could not). Past 4 MB it starts again, the old one
++/// kept as `sends.log.1`. (Windows: the caller only, its process not looked up.)
++fn log_send(core: Ctx<'_>, caller: Option<&str>, to: u32, text: &str) {
++    let peer = core.conn.and_then(|c| crate::remote::peer_name(core, c));
++    let mut from = format!("{}{}", peer.as_deref().map_or(String::new(), |m| format!("{m}: ")), caller.unwrap_or("-"));
++    if peer.is_none()
++        && let Some(mut pid) = caller.and_then(|c| c.strip_prefix("ppid:")).and_then(|p| p.parse::<u32>().ok())
++    {
++        for _ in 0..2 {
++            let Some((parent, _, name)) = crate::platform::process_owner(pid) else { break };
++            let argv = crate::foreground::about(pid as i32).map(|f| f.argv.join(" ")).filter(|a| !a.is_empty());
++            let argv: String = crate::remote::redact(&argv.unwrap_or(name)).chars().take(120).collect();
++            from.push_str(&format!(" [{pid} {argv}]"));
++            pid = parent;
++        }
++    }
++    let text: String = crate::remote::redact(text).chars().take(120).collect();
++    let line = format!("{} {from:?} {} {text:?}\n", now_ms(), crate::terminals::address(to));
++    let path = core.paths.state.join("sends.log");
++    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 4 << 20) {
++        let _ = std::fs::rename(&path, path.with_extension("log.1"));
++    }
++    let mut open = std::fs::OpenOptions::new();
++    open.create(true).append(true);
++    #[cfg(unix)]
++    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
++    if let Err(e) = open.open(&path).and_then(|mut f| f.write_all(line.as_bytes())) {
++        let _ = writeln!(io::stderr(), "core: cannot log a send to {}: {e}", crate::terminals::address(to));
++    }
++}
++
+ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcError> {
+     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
+     let ttl = seconds(p.ttl)?;
+@@ -598,6 +632,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         return Err(RpcError::invalid_params("--key and --ttl go with --queue or --digest"));
+     }
+     let id = resolve(core, &p.terminal)?;
++    log_send(core, p.caller.as_deref(), id, &p.text);
+     core.refuse_root(id, p.caller.as_deref()).await?; // before any hold or queue: it would go in unseen later
+     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+     let only_if = p.only_if.map(|w| word(&w));
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 0cd336a..84a37f4 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -984,7 +984,7 @@ fn peer_log(core: &Core, name: &str, method: &str, what: &str) {
+ }
+ 
+ /// `text` with what follows a secret's name masked (`token=***`, `Authorization***`).
+-fn redact(text: &str) -> String {
++pub(crate) fn redact(text: &str) -> String {
+     // A flag (`--password`, `--token`, `--api-key`, ` -p` as its own word) takes its value after a space, `=` or nothing (`-pxxx`).
+     const NAMES: &[&str] = &[
+         "authorization",
+diff --git a/crates/herdr-core/tests/m4.rs b/crates/herdr-core/tests/m4.rs
+index 684a9cc..a909350 100644
+--- a/crates/herdr-core/tests/m4.rs
++++ b/crates/herdr-core/tests/m4.rs
+@@ -94,6 +94,19 @@ fn send_pastes_submits_and_reports_whether_work_started() {
+     assert!(s.json(&["send", "--force", &silent, "x"])["started"].is_null());
+ }
+ 
++#[test]
++fn a_send_is_logged_with_the_program_that_sent_it() {
++    // A message with no sender on it (an anonymous /exit, 12/20) traced back: the caller, the process that ran hc, the
++    // terminal and the text, a secret in it masked.
++    let s = session();
++    let t = s.json(&["run", "--bg", "cat"])["address"].as_str().unwrap().to_string();
++    s.json(&["send", "--force", &t, "hello token=abc"]);
++    let log = std::fs::read_to_string(s.root.join("state/herdr-core/test/sends.log")).unwrap_or_default();
++    let line = log.lines().last().unwrap_or_default();
++    assert!(line.contains(&format!("\"ppid:{0} [{0} ", std::process::id())), "{log}");
++    assert!(line.ends_with(&format!(" {t} \"hello token=***\"")), "{log}");
++}
++
+ #[test]
+ fn heavy_traffic_both_ways_freezes_nothing() {
+     let s = session();

@@ -5,7 +5,7 @@ What it does and how to use it, the same on every OS. Installing: [macOS](macos.
 
 The Herdr mod `nvim-jay` opens the pane. The list of the agent's files from Herdr (`cmd-o`) is the `agent-files` mod
 ([agent-files.md](agent-files.md)): with an nvim-jay pane in the tab, the file you pick opens there.
-Needs **Neovim 0.11 or newer**, `git`, and `hc` on the machine where the pane opens.
+Needs **Neovim 0.11 or newer** (0.13 needs nvim-jay 1.15), `git`, and `hc` on the machine where the pane opens.
 
 ## Contents / 目錄
 

@@ -1229,7 +1229,9 @@ local function other_nvims(b)
   return out
 end
 local warned = {}
-api.nvim_create_autocmd("BufModifiedSet", { group = AUG, callback = function(a)
+-- (nvim 0.13 took BufModifiedSet away: there it is OptionSet of 'modified')
+local on_mod = vim.fn.has("nvim-0.13") == 1 and { "OptionSet", "modified" } or { "BufModifiedSet" }
+api.nvim_create_autocmd(on_mod[1], { group = AUG, pattern = on_mod[2], callback = function(a)
   if not vim.bo[a.buf].modified or vim.bo[a.buf].buftype ~= "" then return end
   local others = table.concat(other_nvims(a.buf), "、")
   if others ~= "" and warned[a.buf] ~= others then
@@ -2204,9 +2206,11 @@ function JN.bar()
   if name == "" then return "" end
   local it = follow.last
   local here = it and (it.root and it.buf == vim.api.nvim_get_current_buf() or not it.root and P.key(it.path) == P.key(vim.fn.expand("%:p")))
-  local tag = here and ("  " .. (it.root and "root " or "agent ") .. it.tag .. "  ") or ""
+  -- a narrow window: only the word itself
+  local who = vim.api.nvim_win_get_width(0) < 30 and "" or it and it.root and "root " or "agent "
+  local tag = here and ("  " .. who .. it.tag .. "  ") or ""
   if here and it.root then name = it.path .. "（root 的檔，複本，唯讀）" end
-  return "%#TabLineSel#" .. tag .. "%#WinBar# " .. name:gsub("%%", "%%%%") .. "%m"
+  return "%#TabLineSel#" .. tag .. "%#WinBar#%< " .. name:gsub("%%", "%%%%") .. "%m"
 end
 vim.o.winbar = "%{%v:lua.JN.bar()%}"
 function JN.toggle_follow()

@@ -542,14 +542,14 @@ the screen and of `:messages` in nvim, note the step number, go on.
    If the first is another drive (e.g. `H:\`), write it down. That first folder is `<home>`: now do
    [§5a](#5a-snap-hook-for-claude-code--snap-hook), then restart `claude` in the step-2 tab (or run `/hooks` there).
 4. Tree: `.gitignore`d folders (e.g. `node_modules`) are missing; the open file's line is highlighted.
-5. Ask Claude to read a file → within ~2 s nvim opens it, the bar on top shows `agent 讀`.
+5. Ask Claude to read a file → within ~2 s nvim opens it, the bar on top shows `agent 讀` (only `讀` in a window narrower than 30 columns).
 6. Ask Claude to edit a line → the file reloads, old line red `-`, new line green `+`, cursor there.
 7. Ask Claude to change a repo file with a shell command (e.g. `sed -i`) → nvim follows it.
    Then a file **outside** the repo by absolute path → nvim should follow it too; note which path form Claude used
    (`C:\…`, `C:/…` or `/c/…`). With the snap hook (§5a): old lines red, new green, and
    `<home>\.cache\nvim-jay\snap\` (§5a) has a new folder. Without it the file just reloads.
 8. In nvim `space o` → files Claude touched (newest first) plus git changes; pick one → it opens.
-9. Focus Claude's pane, press `ctrl-shift-j` → a popup lists Claude's files (needs kit 0.4.0: [agent-files.md](agent-files.md)); pick one →
+9. Focus Claude's pane, press `ctrl-shift-j` → a popup lists Claude's files, and in a git repo what git shows changed (needs kit 0.4.0: [agent-files.md](agent-files.md)); pick one →
    it opens in nvim and nvim gets the focus. `:set modified?` → `nomodified` (nothing typed into the file).
    Without kit 0.4.0: nvim's own list opens instead (alt+o); again from insert mode (`i` first).
 10. `space a c` on a line, type `test`, Enter; `space a l` lists it; `space a s` → Claude gets one message, sent once.

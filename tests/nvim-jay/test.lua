@@ -1136,6 +1136,28 @@ test("reply hook: agent-page folder follows the conversation", function()
   vim.fn.delete(HOME .. "/.config/herdr-app", "rf")
 end)
 
+-- the bar above a file: the word the agent did stays when the window is too narrow for the path
+test("bar", function()
+  local dir = repo .. "/a-long-folder-name/another-long-one"
+  write(dir .. "/calc.py", "x\n")
+  vim.cmd("topleft vsplit " .. vim.fn.fnameescape(dir .. "/calc.py"))
+  local w, last = vim.api.nvim_get_current_win(), T.follow.last
+  T.follow.last = { path = dir .. "/calc.py", tag = "讀" }
+  local function bar(width)
+    vim.api.nvim_win_set_width(w, width)
+    return vim.api.nvim_eval_statusline(vim.wo[w].winbar, { winid = w, use_winbar = true }).str
+  end
+  local wide, narrow = bar(40), bar(16)
+  check("bar: agent 讀, then the path's end", vim.startswith(wide, "  agent 讀  ") and wide:find("calc.py", 1, true) ~= nil, wide)
+  check("bar: narrow: 讀, then the path's end", vim.startswith(narrow, "  讀  ") and narrow:find("calc.py", 1, true) ~= nil, narrow)
+  T.follow.last = last
+  vim.api.nvim_win_close(w, true)
+end)
+test("modified", function()
+  local ev = vim.fn.has("nvim-0.13") == 1 and { event = "OptionSet", pattern = "modified" } or { event = "BufModifiedSet" }
+  check("modified: one look at the other nvims on a first change", #vim.tbl_filter(function(a) return a.group_name ~= nil and not a.group_name:find("NvimTree") end, vim.api.nvim_get_autocmds(ev)) == 1, vim.api.nvim_get_autocmds(ev))
+end)
+
 print(("%d checks, %d failed"):format(n, fails))
 write(ROOT .. "/result", fails == 0 and "pass" or "fail")
 vim.cmd("qa!")

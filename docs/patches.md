@@ -14,8 +14,29 @@ A tag that needs no patches still gets a folder holding only README.md, so the u
 
 ## What is here now / 目前有的修改
 
+**Build these now: `herdr-core/patches/v0.1.23/` (99 patches) on core v0.1.23, `herdr-app/patches/v0.1.21/` (69 patches) on app v0.1.21.**
+現在要 build 的：core v0.1.23 套 `herdr-core/patches/v0.1.23/`（99 個），app v0.1.21 套 `herdr-app/patches/v0.1.21/`（69 個）。
+
+A patch keeps working when Herdr moves on: it is carried into the next tag's folder, sometimes renumbered.
+The table says which tag a patch was first written for; the newest folder of each repo has them all.
+Each patch's file name and message say what it does; the table explains the ones a person notices.
+patch 跟著 Herdr 新版搬到新的資料夾（編號可能變）；表上寫的是它最早為哪一版寫的，每個 repo 最新的資料夾都有。
+
 | Repo / tag | Patch | Why |
 |---|---|---|
+| herdr-core v0.1.23 | `0003`, `0006`, `0009`, `0010` (`hc doc`) | `hc doc get/set`: a core keeps small named documents mods and agents share. |
+| herdr-core v0.1.23 | `0004`, `0028`, `0034`, `0037`, `0047`, `0052`, `0056`, `0057` (queued sends) | `hc send --queue <key>` holds a message until the agent in that terminal is ready, `--ttl` lets it expire, `hc unqueue` drops it; a working agent's messages wait for its turn to end and go in together. |
+| herdr-core v0.1.23 | `0008`, `0041`–`0044`, `0050` (status) | `hc relations` (who waits for whom), `hc report-state` (a terminal says its own status), `hc ls` shows a terminal with `hc attach <t>` in front as a window on `<t>`, not an agent. |
+| herdr-core v0.1.23 | `0015`, `0018`, `0019`, `0072`, `0094`, `0098`, `0099` (who is in front) | `hc send` refuses a terminal with no agent in front, and knows an agent started through `kit open` / `kit run` / `cmd /c kit.cmd` / `sudo` as the agent. |
+| herdr-core v0.1.23 | `0022`, `0031`, `0032`, `0045`, `0059`–`0071`, `0074`–`0080`, `0092` (machines) | Between machines: calls back are send-only by default; `reach` lists which terminals a machine may call; `peers.<name>.allow` and `peer_default` set what each machine may do; `hc connect --as` pins a machine's name to its key; keys and tokens are masked in what a peer writes. |
+| herdr-core v0.1.23 | `0013`, `0020`, `0096`, `0097` (per OS) | Windows: a core started from the desktop no longer hands new terminals to a session-0 PTY host; Linux: a process run as another user (`sudo claude`) is known by its command line; macOS: a core started over ssh while you are logged in goes through launchd, so its programs keep the keychain; `hc run --rm --timeout` ends the program and everything it started. |
+| herdr-core v0.1.23 | `0083`, `0084` (`hc file read`) | reads a file of any size line by line, capping a too-long line. |
+| herdr-core v0.1.23 | `0011`, `0014`, `0085` | a core reports the git tree it was built from; a lost kept program can start again in the new shell (Windows moves idle kept agents to the desktop's PTY host); a message's `<hc>` tag names its channel. |
+| herdr-app v0.1.21 | `0036`–`0043`, `0048`, `0055`, `0056` | web pages half out of view keep their size; `clickToUse` lets the wheel scroll past a page; Windows release builds from Linux (prebuilt shaders, checked icons, 64-bit QuickJS bindings). |
+| herdr-app v0.1.21 | `0044`, `0045` | each row in the Agents list shows the agent's address (with the machine for another machine's). |
+| herdr-app v0.1.21 | `0046`, `0047` | a screenshot thumbnail dropped on another machine's terminal is staged first, as for a local one; mods read the shared agent list faster. |
+| herdr-app v0.1.21 | `0057`–`0064` | Settings above Zoom; a kept terminal that ended leaves its pane; a pane's title is the core's; closing a tab, pane or terminal whose agent is working asks first. |
+| herdr-app v0.1.21 | `0065`, `0067`, `0068` | mods redraw after a change published while the window draws; at most two notifications show at once (a third closes the oldest plain one, never an error or the newest), so many agents finishing don't cover the terminals. |
 | herdr-core v0.1.22 | `0001-feat-a-terminal-s-record-keeps-whom-it-sent-messages…` | `hc send` from inside a terminal adds `sent: [{to, count, last_ms, text}]` to the sender's record (one entry per receiver, the latest last, at most 32; `text`: the last message's first line, 120 characters) and a `sent` event; a receiver on another machine is kept by this core's name for it, and a machine's records read the same way here. The kit mod keeps it in its event log (`events.js`); since kit mod 1.135 nothing draws it. Nothing else changes: the message is typed in as before. Plain Rust, nothing per OS. |
 | herdr-core v0.1.20 | none (folder with README.md only) | the v0.1.19 patch is in the official source since v0.1.20 (#182) |
 | herdr-core v0.1.19 | `0001-build-skip-Ghostty-s-xcframework…` | lets core build on a Mac with only the Command Line Tools (herdr-app already does this); harmless on Windows |

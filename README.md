@@ -52,9 +52,9 @@ one was checked.
 
 | herdr-jay | Herdr app | Herdr core | core patches | Checked on macOS | Checked on Windows |
 |---|---|---|---|---|---|
-| `main` (now) | v0.1.18 (`9a9ae13`) | v0.1.22 (`6e29846`) | core: 1 (who sent messages to whom); app: 33 (drag onto a space, a terminal's own icon, refused drop targets, a place in a space and reordering agents, `tab.new` without a shell, linked mods reload, the sent event, background work shown as working, the Agents right-click menu, web pages in mods, `layout.zoom`, a mod pane knows its own pane, a mod pane narrower than half, text in mod panels can be selected and copied, license notices for the web element, an app opened from a terminal no longer sends as it, panels remember what you saw, a hidden web page no longer takes drops, the Agents menu's 壓縮 queued and once per agent, omp's 壓縮 ends without a turn, the panels' tests; [docs/patches.md](docs/patches.md)) | 2026-11-26 | 2026-11-26 built and tested on a real Windows PC (herdr-jay and app tests pass; core: 7 official tests fail there as without patches; mods check and a person at the keys not yet) |
+| `main` (now) | v0.1.21 (`4e6c8b3`) | v0.1.23 (`d214843`) | core: 99, app: 69 (each patch's file name says what it does; the main ones in [docs/patches.md](docs/patches.md)) | 2026-12-20 (in daily use; CI tests every change) | 2026-12-20 CI: built on Linux, tests run on a real Windows PC (app: 683 pass, core: 245 pass; 7 known failures each, the same without the patches); a person at the keys not yet |
 
-The app needs at least the core in its `distribution/core-version` (v0.1.18: core 0.1.11).
+The app needs at least the core in its `distribution/core-version` (v0.1.21: core 0.1.11).
 Neovim: **v0.12.6** (the Linux server builds this tag from source; anything ≥ 0.11 works with nvim-jay).
 Neovim：server 從原始碼 build v0.12.6；0.11 以上都能用。
 pyright (optional, Python go-to-definition on the server): **1.1.414**, npm's package on the server's Node

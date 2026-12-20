@@ -7435,6 +7435,38 @@ test("kit mod 1.185 (#733): a channel lists its cells at work; 3 or more quiet o
   await nav.close?.(cx); localStorage.removeItem("kit.office.idle.nook");
 });
 
+test("kit mod 1.186 (#733): the office's left column by keyboard: ↑↓ walks every row from the one shown, Enter does its click, Esc lets go", async (M) => {
+  fresh(); fakeKit({ api: "1.69" }); const now = Date.now();
+  for (const k of ["kit.office.idle.kb", "kit.office.fold.kb"]) localStorage.removeItem(k);
+  // k1–k4: never seen at work; quiet from the start, so one 「3 格閒著」 row under k1
+  const st = { k1: "working", k2: "done", k3: "idle", k4: "done" };
+  H.agents = Object.entries(st).map(([address, status]) => ({ address, title: "x", status }));
+  const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true,
+    office: { boss: "boss", tab: "t9" }, tasks: M.machines.tasksOf([]), pending: [], channels: M.machines.channelsOf([ch("kb", Object.keys(st))]) }] };
+  M.common.setShared("kit.office.view", { home: { v: "home" } });
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const key = (k, mods = {}) => H.keyDowns["kit-office-nav"]({ key: k, keystroke: k, modifiers: mods }, cx);
+  H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const ring = () => { H.colors = {}; render(nav); return Object.keys(H.colors).filter((id) => H.colors[id].border_color === "#accent" && /^kit-office-nav-/.test(id)); };
+  render(nav); H.focus = "box"; key("down");
+  assert.deepEqual(ring(), [], "the keyboard elsewhere (a terminal, a box): the column takes no key");
+  H.focus = "on"; key("down");
+  assert.deepEqual(ring(), ["kit-office-nav-home"], "the first ↓: the row shown (等你) gets the ring");
+  key("down"); assert.deepEqual(ring(), ["kit-office-nav-tasks"]);
+  key("down", { platform: true }); assert.deepEqual(ring(), ["kit-office-nav-tasks"], "⌘↓: not the column's");
+  H.scrolledTo = []; for (let i = 0; i < 9 && ring()[0] !== "kit-office-nav-idle-kb"; i++) key("down");
+  assert.deepEqual(ring(), ["kit-office-nav-idle-kb"], "↓ reaches 「N 格閒著」"); assert.ok(H.scrolledTo.length && H.scrolledTo.every(Number.isInteger), "each move scrolls its row into view");
+  key("enter"); assert.equal(localStorage.getItem("kit.office.idle.kb"), "open", "Enter: its click (opened)");
+  render(nav); key("space"); assert.equal(localStorage.getItem("kit.office.idle.kb"), "", "Space too (收起)");
+  key("down"); key("down"); key("down"); assert.equal(ring().length, 1, "the last row: ↓ stays");
+  key("escape"); assert.deepEqual(ring(), [], "Esc: no ring");
+  render(nav); H.clicks["kit-office-nav-ch-kb"]({}, cx); key("down");
+  assert.deepEqual(ring(), ["kit-office-nav-ch-kb"], "a row clicked: ↓ starts there");
+  key("up"); assert.deepEqual(ring(), ["kit-office-nav-fold-ch"], "↑: the 頻道 head");
+  await nav.close?.(cx); localStorage.removeItem("kit.office.idle.kb");
+});
+
 test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens its account and model under it; a click runs kit tab claude; a cell kit doesn't list: nothing", async (M) => {
   fresh(); fakeKit({ api: "1.72" }); const now = Date.now();
   H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "a1", live: true }, { tab: "t2", agent: "a2", live: true }]));

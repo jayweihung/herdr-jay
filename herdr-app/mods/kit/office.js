@@ -519,7 +519,27 @@ function orderDrop(d, group, before, host, cx) {
 // 1.127, #385), and 沒在頻道的格: the cells under no channel, flat (kit mod 1.130: 角色 grouped them all again, the
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
 export class OfficeNav {
-  init(_p, cx) { this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx)); }
+  init(_p, cx) {
+    this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx));
+    this.keys = cx.focus_handle?.() ?? null;   // #733: the column by keyboard once a row of it is clicked
+    try { this.scroll = ScrollHandle.new(); } catch { this.scroll = null; }
+  }
+  // #733 (t1h 12/20): ↑↓ walks every row of the column (等你, 任務, the section heads, channels, cells, roles, N 格閒著),
+  // from the one clicked or shown; Enter or Space does what a click does; Esc lets it go. Cmd, Ctrl, Alt: not ours
+  navKey(e, cx) {
+    const m = e.modifiers ?? {}, list = this.keyRows ?? [];
+    if (!this.keys?.is_focused?.() || m.control || m.alt || m.platform || m.function || !list.length) return;
+    const done = () => { cx.stop_propagation(); cx.notify(); };
+    let i = list.findIndex((r) => r.id === (this.kbd ?? this.kbdFrom ?? this.kbdOn));
+    if (e.key === "down" || e.key === "up") {
+      const d = e.key === "down" ? 1 : -1;
+      i = this.kbd == null && i >= 0 ? i : i < 0 ? (d > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, i + d));
+      this.kbd = list[i].id; this.scroll?.scroll_to_item(list[i].at);
+      return done();
+    }
+    if ((e.key === "enter" || e.key === "space") && this.kbd != null && i >= 0) { list[i].go(cx); return done(); }
+    if (e.key === "escape" && this.kbd != null) { this.kbdFrom = this.kbd; this.kbd = null; return done(); }
+  }
   roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
   // #601: a Claude cell's account (自動: the office's current one; a slot not stored can't be picked) and model, each a
   // row of segments; a click runs kit tab claude on its machine (kit restarts it once idle, the same conversation)
@@ -561,21 +581,33 @@ export class OfficeNav {
     const chev = (id, shut, flip) => div().id(id).size(S.icon).flex_none().flex().items_center().justify_center().rounded(4).cursor_pointer()
       .text_size(S.body).text_color(t.muted).hover((s) => s.text_color(t.foreground))
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); flip(); cx.notify(); }).child(shut ? "›" : "⌄");
-    const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
+    // #733: every row in keyRows (its root child index: at, for scroll_to_item); a click moves the keyboard here first, so a
+    // cell clicked still hands it on to its terminal. The keyboard's row: a 1px accent ring (px 7 keeps its text in place)
+    const keyRows = [], kb = this.keys?.is_focused?.() ? this.kbd : null;
+    this.keyRows = keyRows; this.kbdOn = null;
+    let nKids = 0; const add = (el) => { nKids++; root.child(el); return root; };
+    const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => { keyRows.push({ id, go, at: nKids }); if (on) this.kbdOn = id;
+      return h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; go(cx); })
+      .when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); })
       .child(face)
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
-      .when(hot, (el) => el.child(dotEl(t.accent, 8)));   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
-    const fold = (key, label) => h_flex().id(`kit-office-nav-fold-${key}`).mx(8).mt(12).px(8).h(28).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
-      .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => { folded[key] = !folded[key]; cx.notify(); })
-      .child(glyph(folded[key] ? "▸" : "▾")).child(div().text_size(S.small).font_semibold().text_color(t.muted).child(label));
+      .when(hot, (el) => el.child(dotEl(t.accent, 8))); };   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
+    const fold = (key, label) => { const id = `kit-office-nav-fold-${key}`, flip = (cx) => { folded[key] = !folded[key]; cx.notify(); };
+      keyRows.push({ id, go: flip, at: nKids });
+      return h_flex().id(id).mx(8).mt(12).px(8).h(28).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; flip(cx); })
+      .child(glyph(folded[key] ? "▸" : "▾")).child(div().text_size(S.small).font_semibold().text_color(t.muted).child(label)); };
     const root = v_flex().id("kit-office-nav").size_full().pb(12).bg(t.chrome).text_color(t.foreground).overflow_y_scrollbar()
-      .child(h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")))
-      // kit mod 1.119 (#283): two pages, 等你 first (a dot while something waits for you), then 任務
-      .child(row("kit-office-nav-home", "等你", avatar(t, S.icon, { name: "等你" }), page === "home", () => goView({ ...viewOf("home"), v: "home" }), 0, D.asks.length > 0))
-      .child(row("kit-office-nav-tasks", "任務", avatar(t, S.icon, { name: "任務" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })));
+      .when(Boolean(this.keys), (el) => el.track_focus(this.keys)).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll))
+      .on_key_down((e, cx) => this.navKey(e, cx));
+    add(h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")));
+    // kit mod 1.119 (#283): two pages, 等你 first (a dot while something waits for you), then 任務
+    add(row("kit-office-nav-home", "等你", avatar(t, S.icon, { name: "等你" }), page === "home", () => goView({ ...viewOf("home"), v: "home" }), 0, D.asks.length > 0));
+    add(row("kit-office-nav-tasks", "任務", avatar(t, S.icon, { name: "任務" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })));
     const color = { working: t.working, blocked: t.accent, done: t.done, idle: t.muted }, roleOn = page === "role" ? viewOf("role").a : null;
     const tailOf = (text) => div().flex_none().max_w(130).truncate().font_family(mono()).text_size(S.meta).text_color(t.muted).child(text);
     // a cell: a round face with its status dot (a chat app's presence), its name, its address after it, grey and mono: the
@@ -617,7 +649,7 @@ export class OfficeNav {
     const pos = (c) => { const i = (D.chans ?? []).findIndex((x) => x.name === c); return i < 0 ? Infinity : i; };
     chs.sort((a, b) => (a === NONE) - (b === NONE) || (D.canOrder ? byRank(pos(a), pos(b)) : 0) || a.localeCompare(b));
     const byAddr = new Map(D.ags.map((a) => [a.address, a]));
-    if (chs.length) root.child(fold("ch", "頻道"));
+    if (chs.length) add(fold("ch", "頻道"));
     // #570 行動 115 (jay 12/18: researcher listed under #classroom and #library read as two of them): each cell and role
     // once. A role with no cell open: under its file's first channels: entry the column shows. Fixed by the files and the
     // channel order, not by which cards are open now
@@ -661,7 +693,7 @@ export class OfficeNav {
     const kitName = (x) => (D.chanHost && x.startsWith(`${D.chanHost}/`) ? x.slice(D.chanHost.length + 1) : x);
     // one channel's row and its cells; upper: what its parent listed (a cell or role in both, natasha: under the parent only)
     const drawCh = (ch, upper, hide = false) => {
-      const sub = Boolean(upper), put = (el) => root.child(sub ? under(under(el)) : under(el));
+      const sub = Boolean(upper), put = (el) => add(sub ? under(under(el)) : under(el));
       const list = tasksOf.get(ch) ?? [], live = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((x) => byAddr.has(x));
       const mine = [...new Set([...live, ...D.ags.map((a) => a.address)])].filter((x) => byAddr.has(x) && cellHome.get(x) === ch);
       // #570: the channel's agents (their file's channels:) with no cell open anywhere, grey: a click opens one (1.156).
@@ -683,9 +715,9 @@ export class OfficeNav {
       const kids = ch !== NONE && (mine.length + defs.length + rootsOf.length > 0 || [...parentOf.values()].includes(ch));
       const face = !kids ? glyph(ch === NONE ? "·" : "#") : chev(`kit-office-nav-chev-${ch}`, shut, () => localSet(key, sub ? (shut ? "open" : "") : (shut ? "" : "shut")));
       const go = (cx) => { cx?.notify(); goView({ v: "channel", ch }); };
-      if (sub) root.child(under(movable(row(`kit-office-nav-ch-${ch}`, ch, face, chOn === ch, go, list.length, hot, busy ? liveMark(t, "working", 10) : null),
+      if (sub) add(under(movable(row(`kit-office-nav-ch-${ch}`, ch, face, chOn === ch, go, list.length, hot, busy ? liveMark(t, "working", 10) : null),
         `kit-order-sub-${parentOf.get(ch)}`, ch, `#${ch}`)));
-      else root.child(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, face, chOn === ch, go,
+      else add(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, face, chOn === ch, go,
         list.length, hot, busy ? liveMark(t, "working", 10) : null)));
       if (shut) return { ...seen, shut };
       // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after as before
@@ -708,17 +740,17 @@ export class OfficeNav {
     for (const ch of tops) {
       const seen = drawCh(ch, null), subs = chs.filter((c) => parentOf.get(c) === ch);
       for (const s of subs) drawCh(s, seen, seen.shut);   // a folded parent: its subs' cells still placed (not 沒在頻道的格), not drawn
-      if (dnd && subs.length > 1 && !seen.shut && !folded.ch) root.child(under(endSlot(`kit-order-sub-${ch}`)));
+      if (dnd && subs.length > 1 && !seen.shut && !folded.ch) add(under(endSlot(`kit-order-sub-${ch}`)));
     }
-    if (dnd && tops.filter((c) => c !== NONE).length > 1 && !folded.ch) root.child(endSlot("kit-order-top"));
+    if (dnd && tops.filter((c) => c !== NONE).length > 1 && !folded.ch) add(endSlot("kit-order-top"));
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
     const loose = D.ags.filter((a) => !at.has(a.address));
     if (!loose.length) return root;
-    root.child(fold("loose", "沒在頻道的格"));
+    add(fold("loose", "沒在頻道的格"));
     if (!folded.loose) {
       const { items, fold: idle } = idleFold("loose", loose.map((a) => ({ quiet: quiet(a), el: () => cell(`kit-office-nav-loose-${a.address}`, a, null, true) })));
-      for (const it of items) root.child(it.el());
-      if (idle) root.child(idle());
+      for (const it of items) add(it.el());
+      if (idle) add(idle());
     }
     return root;
   }

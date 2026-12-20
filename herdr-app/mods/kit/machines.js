@@ -82,8 +82,14 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
-    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j),
+    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j), cells: cellsOf(j.cells),
   };
+}
+// kit api 1.75 (#839): what each cell waits for, one a cell: [{ cell, kind: you | todo | wait, text, eta }]; an older kit: null
+export function cellsOf(list) {
+  if (!Array.isArray(list)) return null;
+  return list.slice(0, 500).filter((x) => x && str(x.cell, 128) && ["you", "todo", "wait"].includes(x.kind) && typeof x.text === "string")
+    .map((x) => ({ cell: x.cell, kind: x.kind, text: x.text.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300), eta: ms(x.eta) }));
 }
 const windowOf = (w) => (w && Number.isFinite(w.pct) ? { pct: Math.max(0, Math.min(100, Math.round(w.pct))), resets: ms(w.resets) ? w.resets * 1000 : null } : null);
 // kit api 1.72 (#601): its Claude accounts (slots 1-3: stored, days kept; never a token) and each Claude tab's account
@@ -755,7 +761,7 @@ export function pendingDue() {
   if (now - all >= PEND_EVERY - SLACK) return "all";
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
-const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null };   // claude: #601, a cell's account and model as soon as changed
+const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
 const pendPart = (s) => Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none]));
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped
 export function refreshPending(cx, which = "all") {

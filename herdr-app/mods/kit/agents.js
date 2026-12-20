@@ -26,14 +26,14 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, hc } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards } from "./common.js";
+import { AGENTS_DATA, NOTE, CELL_LINES, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
 import { LONG_WAIT } from "./graph.js";
 import { accountCells, whenText, ago } from "./context.js";
 import { whoName } from "./names.js";
-import { logTick } from "./events.js";
+import { logTick, notesByAddr } from "./events.js";
 import { SAID, BG, saidTick, saidNow, asks } from "./said.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
 import { showTask, sayTask, refreshWho, loadShots } from "./tasks.js";
@@ -134,7 +134,27 @@ function publishWaiting() {
   const was = shared("agents.waiting") ?? {};
   const key = (m) => JSON.stringify(Object.keys(m).sort().map((k) => [k, Boolean(m[k].hot), m[k].why ?? ""]));
   if (key(next) !== key(was)) setShared("agents.waiting", next);
+  const lines = cellLines(agents(), machinesData()?.rows, next, notesByAddr(shared(NOTE)));
+  if (JSON.stringify(lines) !== JSON.stringify(shared(CELL_LINES) ?? {})) setShared(CELL_LINES, lines);
 }
+// (#839 站長:「我怎麼知道你在等什麼」) address -> { k, text }: one line for each agent's header. At work: do (its note), with
+// you: true when a question of its waits too. Stopped: you, wait or todo (kit status's cells), else none. No kit with
+// cells (api 1.75) read: only you and do. waiting: waitingNow's; notes: address -> its note's first line
+export function cellLines(list, rows, waiting = {}, notes = {}) {
+  const ok = (rows ?? []).filter((r) => r?.state === "ok" && !r.reported), remote = ok.map((r) => r.machine).filter(Boolean);
+  const own = ok.find((r) => r.here), cells = own?.cells ?? null, at = {}, out = {};
+  // kit writes this computer's cells with its own machine name (mac/t6), Herdr without one
+  for (const c of cells ?? []) { const i = c.cell.indexOf("/"); at[i > 0 && !remote.includes(c.cell.slice(0, i)) ? c.cell.slice(i + 1) : c.cell] = c; }
+  for (const a of list ?? []) {
+    const c = at[a.address], w = waiting[a.address], you = c?.kind === "you" ? c.text.replace(/^等你回答：/, "") : w ? w.why : null;
+    if (a.status === "working") out[a.address] = { k: "do", text: `在做：${notes[a.address] ?? (c?.kind === "todo" ? c.text.replace(/^還沒做：/, "") : "（沒寫進度）")}`, ...(you ? { you: true } : {}) };
+    else if (you) out[a.address] = { k: "you", text: `等你：${you}` };
+    else if (c) out[a.address] = { k: c.kind, text: c.kind === "todo" ? `停著，${c.text}` : `${c.text}${c.eta ? `（預計 ${hhmm(c.eta)}）` : ""}` };
+    else if (cells) out[a.address] = { k: "none", text: "沒在等，也沒有要做的事" };
+  }
+  return out;
+}
+const hhmm = (at) => { const d = new Date(at), two = (n) => String(n).padStart(2, "0"); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 
 // the owner's answer (等你同意's buttons here, in 辦公室 and on a pane's header): kit records it and sends it to the agent
 // that asked, on the machine it waits on; kit's words in AGENTS_MSG. kit mod 1.103 (#251): no kit.busy (a kit sync

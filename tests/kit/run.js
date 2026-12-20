@@ -3154,6 +3154,30 @@ test("在做 only while its cell is at it (kit mod 1.104, #250, the phone's 0.0.
 test("kit pending tied to a task card (kit api 1.29): its #N kept", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
 });
+test("#839: each agent's header says what it waits for or does (kit status's cells, api 1.75)", async (M) => {
+  const at = new Date(2026, 11, 21, 14, 5).getTime();
+  const cells = M.machines.cellsOf([{ cell: "mac/t1", kind: "you", text: "等你回答：換新版好嗎", since: 1, eta: null }, { cell: "mac/t2", kind: "wait", text: "等 CI 跑完：換上（#9）", since: 1, eta: at },
+    { cell: "mac/t3", kind: "todo", text: "還沒做：寫說明（#9）", since: 1, eta: null }, { cell: "srv/t1", kind: "wait", text: "等審查：x（#8）", eta: 0 }, { cell: "mac/t4", kind: "you", text: "等你回答：A" }, { cell: "x", kind: "other", text: "" }]);
+  assert.equal(cells.length, 5);
+  const list = [["t1", "idle"], ["t2", "done"], ["t3", "idle"], ["srv/t1", "idle"], ["t4", "working"], ["t5", "idle"], ["t6", "done"], ["t7", "working"]].map(([address, status]) => ({ address, status }));
+  const rows = [{ here: true, machine: null, state: "ok", cells }, { machine: "srv", state: "ok", cells: [] }];
+  const waiting = { t6: { why: "要推嗎？" } }, notes = { t4: "改面板；下一步：測" };
+  assert.deepEqual(M.agents.cellLines(list, rows, waiting, notes), { t1: { k: "you", text: "等你：換新版好嗎" }, t2: { k: "wait", text: "等 CI 跑完：換上（#9）（預計 14:05）" }, t3: { k: "todo", text: "停著，還沒做：寫說明（#9）" },
+    "srv/t1": { k: "wait", text: "等審查：x（#8）" }, t4: { k: "do", text: "在做：改面板；下一步：測", you: true }, t5: { k: "none", text: "沒在等，也沒有要做的事" }, t6: { k: "you", text: "等你：要推嗎？" }, t7: { k: "do", text: "在做：（沒寫進度）" } });
+  // an older kit (no cells): nothing made up about a stopped one
+  assert.deepEqual(M.agents.cellLines([{ address: "t5", status: "idle" }], [{ here: true, state: "ok", cells: null }]), {});
+  // drawn in the folder's place, with 有題等你 while it works on; no line for it: its folder
+  fresh(); fakeKit();
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab839" }] }];
+  H.panes = [{ pane: "p839", terminal: "t839", tab: "tab839", cwd: "/work/site", status: "idle", program: { agent: true, name: "Claude Code" } }];
+  H.store["kit.cell-lines.v1"] = {};
+  const v = view(M, { role: "header", pane: "p839", terminal: "t839" }); await settle(); await tick();
+  assert.match(render(v), /\/work\/site/); assert.doesNotMatch(render(v), /等 CI 跑完/);
+  H.store["kit.cell-lines.v1"] = { t839: { k: "wait", text: "等 CI 跑完：換上（#9）" } };
+  assert.match(render(v), /等 CI 跑完：換上（#9）/); assert.doesNotMatch(render(v), /有題等你/);
+  H.store["kit.cell-lines.v1"] = { t839: { k: "do", text: "在做：改面板", you: true } };
+  assert.match(render(v), /有題等你[\s\S]*在做：改面板/);
+});
 test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits for the owner's OK, and who waits for you too long", async (M) => {
   const MIN = 60000, now = 100 * MIN, { waitingNow } = M.agents;
   const terms = [{ address: "t1", status: "blocked", status_ms: now - 11 * MIN }, { address: "t2", status: "blocked", status_ms: now - MIN }, { address: "t3", status: "done", status_ms: now - 50 * MIN }];
@@ -5753,7 +5777,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [], claude: null });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [], claude: null, cells: null });
   // kit api 1.6's pending: each field checked; root's report too
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },

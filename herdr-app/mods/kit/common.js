@@ -131,6 +131,7 @@ export const OUTDATED = "kit.outdated.v1";   // { at, err?, skills: { "source|na
 export const ALLOW_ASK = "kit.allowAsk.v1"; // the text of ~/.config/agentkit-dev/ask.txt: files a commit hook blocked for what they are,
                                                    // waiting for the owner's 放行 (repo.js)
 export const API = "kit.api.v1";               // machine ("" = this computer) -> what kit api said (see checkApi)
+export const CELL_LINES = "kit.cell-lines.v1"; // address -> { k, text } what its header says it waits for or does (agents.js cellLines)
 export const RELAUNCH = "kit.relaunch.v1";     // address -> one 自動重開接回 and its step (relaunch.js; context.js relaunchStep)
 export const RELAUNCH_ASK = "kit.relaunch.ask"; // { at, rows } the agents the open 要重開 window asks about
 export const RELAUNCH_AUTO = "kit.relaunch.auto"; // true: 以後都直接做 (no window, queued at once); the Kit popup turns it off

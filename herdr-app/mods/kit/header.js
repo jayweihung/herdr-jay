@@ -27,7 +27,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
-import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
+import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, CELL_LINES, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
   copyOnRight, mono, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText, accountUsage,
@@ -370,7 +370,7 @@ export function reloadTick(now = Date.now(), quick = false) {
 // the module (every header copy shares it), not shared state: writing kit.header.lead every 2 s made every mod draw again
 export const lead = { pane: null, at: 0 };
 // kit mod 1.131: what this module keeps between rounds (a test starts each one fresh)
-export function forgetKept() { TAB_MACHINE.clear(); offerMenu.at = 0; offerSpaceMenu.said = null; RELOADS.known = false; RELOADS.set = new Set(); }
+export function forgetKept() { TAB_MACHINE.clear(); offerMenu.at = 0; offerSpaceMenu.said = null; RELOADS.known = false; RELOADS.set = new Set(); ROUND.n = 0; }
 export function leads(pane, now) {
   if (lead.pane && lead.pane !== pane && now - lead.at <= 5000 && now >= lead.at) return false;
   lead.pane = pane; lead.at = now;
@@ -709,6 +709,13 @@ export class Header {
       .when(asks.length > 1, (el) => el.child(div().flex_none().text_color(t.dim).child(`還有 ${asks.length - 1} 題`)));
   }
 
+  // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines
+  waitLine(t, p, line) {
+    return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).gap(6).items_center().tooltip(`${line.text}\n${shortDir(p.cwd)}`)
+      .when(Boolean(line.you), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.blocked).text_size(10.5).font_semibold().text_color(t.background).child("有題等你")))
+      .child(div().flex_1().min_w(0).truncate().text_color(line.k === "you" ? t.blocked : t.dim).child(line.text));
+  }
+
   kitButton(t, p) {
     const w = placeOf(p), s = this.kitSummary(p);
     const color = s.level === "bad" ? t.blocked : t.dim;
@@ -750,6 +757,7 @@ export class Header {
     const asks = mine.filter((q) => whoOf(q, who) === addr);
     const m = more ? shared(AGENTS_MSG) : null, said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
     const asking = asks.length > 0 || Boolean(said);
+    const line = agent ? (shared(CELL_LINES) ?? {})[agentOf(p)?.address ?? p.terminal] : null;
     // (kit mod 1.132: Herdr's window state only when there is a relaunch to say something about)
     const re = p.terminal ? (shared(RELAUNCH) ?? {})[p.terminal] : null;
     const typing = Boolean(p.focused) && window()?.active !== false;
@@ -775,7 +783,7 @@ export class Header {
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name))
-      .child(asking ? this.askBar(t, p, asks, said) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
+      .child(asking ? this.askBar(t, p, asks, said) : line ? this.waitLine(t, p, line) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
       .when(Boolean(back), (el) => el.child(h_flex().id(`kit-back-${pane}`).flex_none().h(22).px(6).items_center().rounded(6).bg(t.accent)
         .text_size(11).font_semibold().text_color(t.background).cursor_pointer().on_mouse_down("left", stop).tooltip("回到剛才開著的那張卡")
         .on_click((_e, cx) => { cx.stop_propagation(); backToCard(); cx.notify(); }).child(`‹ 回到 #${back.id}`)))

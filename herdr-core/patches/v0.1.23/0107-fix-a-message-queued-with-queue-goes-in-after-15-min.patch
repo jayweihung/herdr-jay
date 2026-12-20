@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 23:37:43 +0800
+Subject: [PATCH 107/107] fix: a message queued with --queue goes in after 15
+ minutes even while its target works, as held ones do; only a /command waits
+ for the turn to end: 26 of kit's waited 4 hours behind one long turn
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md     |  2 +-
+ crates/herdr-core/src/api/types.rs |  2 +-
+ crates/herdr-core/src/queue.rs     | 38 +++++++++++++++++++++---------
+ docs/commands.md                   |  2 +-
+ schema/hc.openrpc.json             |  4 ++--
+ 5 files changed, 32 insertions(+), 16 deletions(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index a00dc1e..768b154 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -64,7 +64,7 @@ hc send review "Focus on the first bug"
+ hc send --wait review "Recheck the fix"
+ hc send --now review "Stop: wrong branch"    # typed now; without it, waits for a working agent's turn to end
+ hc send --digest review "CI green on main"   # a notice: held, the same sender's fold into one block
+-hc send --queue --key compact review "/compact"   # typed once it stops working; one per key
++hc send --queue --key compact review "/compact"   # typed once it stops working; one per key (a message, not a /command: after 15 min anyway)
+ hc send --queue --ttl 600 review "Status?"        # dropped if still not typed in after 10 min
+ hc unqueue review --older 3600                    # drop queued sends older than an hour
+ hc label review task=305                          # "[#ops #305] …" to it goes in now, not held
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 88f2bab..f9a65e5 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -546,7 +546,7 @@ pub struct SendParams {
+     #[arg(long, conflicts_with_all = ["queue", "wait", "only_if"])]
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub digest: bool,
+-    /// Don't type now: hold it until the program stops working, then type it (one per --key).
++    /// Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 15 minutes.
+     #[arg(long, conflicts_with_all = ["wait", "only_if"])]
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub queue: bool,
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 27540dd..4d90d7c 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -11,7 +11,8 @@ use std::time::Duration;
+ 
+ /// A sent entry no turn ever ended for (a program that never reports) goes after this.
+ const SENT_FOR: u64 = 10 * 60 * 1000;
+-/// Held messages (a `tier`) go in anyway once one has waited this long: nothing starves behind a long turn.
++/// Held messages (a `tier`, or `--queue` with no command) go in anyway once one has waited this long: nothing starves
++/// behind a long turn (23 of kit's waited 4 hours for one, 12/20).
+ const HOLD_CAP: u64 = 15 * 60 * 1000;
+ 
+ /// The tier a send waits in while its target works: `digest` when asked, `stop` for an agent's message (a terminal
+@@ -241,8 +242,9 @@ type Due = (Vec<String>, String, bool);
+ 
+ /// One terminal's queue: drops what is done or stale (true if any went), then what to type in now. All that wait
+ /// go in together, one turn (one each, a busy agent got the last of several an hour late); a command (`/…`) alone.
+-/// Held ones waiting past `HOLD_CAP` go in while it works, without the rest; with no agent in front then (it
+-/// ended, a reboot: 11 waited 8 hours on 12/10, then all went in at once), they are taken out for their senders.
++/// Held ones waiting past `HOLD_CAP` go in while it works, without the commands; with no agent in front then (it
++/// ended, a reboot: 11 waited 8 hours on 12/10, then all went in at once), those with a tier are taken out for their
++/// senders, the `--queue` ones wait on.
+ /// The keys in `refused` wait on without holding up the rest (10 an agent sent kept 259 of kit's from a root agent
+ /// for 3 days, 12/13).
+ fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due>, Vec<Queued>) {
+@@ -259,21 +261,24 @@ fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due
+         compacted |= !keep && q.text.starts_with("/compact");
+         keep
+     });
+-    let late = |q: &Queued| q.state == "queued" && q.tier.is_some() && now.saturating_sub(q.at_ms) >= HOLD_CAP;
++    let cmd = |q: &Queued| q.text.starts_with('/');
++    let held = |q: &Queued| q.tier.is_some() || !cmd(q); // a queued command never goes in while it works
++    let late = |q: &Queued| q.state == "queued" && held(q) && now.saturating_sub(q.at_ms) >= HOLD_CAP;
++    let lost = |q: &Queued| q.tier.is_some() && late(q);
+     let mut stalled = Vec::new();
+-    if !agent_in_front(t) && t.queued.iter().any(late) {
++    let front = agent_in_front(t);
++    if !front && t.queued.iter().any(lost) {
+         let all = std::mem::take(&mut t.queued);
+-        (stalled, t.queued) = all.into_iter().partition(late);
++        (stalled, t.queued) = all.into_iter().partition(lost);
+     }
+     let dropped = t.queued.len() != before;
+     let open = |q: &Queued| !refused.contains(&q.key);
+-    let overdue = working && t.queued.iter().any(|q| late(q) && open(q));
+-    let waits = |q: &Queued| q.state == "queued" && open(q) && (!overdue || q.tier.is_some());
++    let overdue = working && front && t.queued.iter().any(|q| late(q) && open(q));
++    let waits = |q: &Queued| q.state == "queued" && open(q) && (!overdue || held(q));
+     if t.state != "live" || (busy && !overdue) || t.queued.iter().any(|q| q.state == "sent") {
+         return (dropped, None, stalled);
+     }
+     let Some(q) = t.queued.iter().find(|q| waits(q)) else { return (dropped, None, stalled) };
+-    let cmd = |x: &Queued| x.text.starts_with('/');
+     let group: Vec<_> =
+         if cmd(q) { vec![q] } else { t.queued.iter().filter(|x| waits(x) && !cmd(x) && x.force == q.force).collect() };
+     let mut text = joined(&group, now);
+@@ -462,16 +467,27 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_held_message_goes_in_after_15_minutes_even_while_it_works_but_a_queued_one_waits() {
++    fn a_held_message_goes_in_after_15_minutes_even_while_it_works_but_a_queued_command_waits() {
+         let (mut st, _, to) = state(Some("working"));
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+-        t.queued.push(entry("compact", "/compact", 0, None, None)); // --queue: never typed in while it works
++        t.queued.push(entry("compact", "/compact", 0, None, None)); // a command: never typed in while it works
+         t.queued.push(entry("m1", "old", NOW - HOLD_CAP + 1, Some("stop"), None));
+         t.queued.push(entry("m2", "newer", NOW - 1000, Some("digest"), None));
+         assert_eq!(next_due(t, NOW, &[]).1, None, "none waited 15 minutes yet");
+         let (keys, text, _) = next_due(t, NOW + 1, &[]).1.expect("the cap");
+         assert_eq!((keys, text.as_str()), (vec!["m1".to_string(), "m2".to_string()], "（15 分鐘前送的）old\n\nnewer"));
+ 
++        // --queue (kit's wakes): the same cap.
++        t.queued.retain(|q| q.key == "compact");
++        t.queued.push(entry("kit", "wake", NOW - HOLD_CAP + 1, None, None));
++        assert_eq!(next_due(t, NOW, &[]).1, None);
++        let due = next_due(t, NOW + 1, &[]).1;
++        assert_eq!(due, Some((vec!["kit".into()], "（15 分鐘前送的）wake".into(), false)));
++        let front = t.foreground.take(); // claude ended: not typed into the shell left there, not handed back either
++        let (dropped, next, stalled) = next_due(t, NOW + 1, &[]);
++        assert!(!dropped && next.is_none() && stalled.is_empty());
++        t.foreground = front;
++
+         set(&mut st, to, Some("blocked"));
+         let t = st.reg.terminals.get_mut(&to).unwrap();
+         assert_eq!(next_due(t, NOW + 1, &[]).1, None, "blocked: typing would answer its dialog");
+diff --git a/docs/commands.md b/docs/commands.md
+index 2f59ac4..0f31c28 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -648,7 +648,7 @@ Options:
+       --wait               Then wait for the turn this send started
+       --now                Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to end (all waiting ones go in together; typed anyway after 15 minutes, or handed back to the sender if no agent runs there any more); others' messages always go in now
+       --digest             A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices waiting next to each other go in as one block (（整理 N 則通知）)
+-      --queue              Don't type now: hold it until the program stops working, then type it (one per --key)
++      --queue              Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 15 minutes
+       --key <KEY>          With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back (default: send)
+       --ttl <TTL>          With queue or digest: drop it if it is still not typed in after this many seconds
+       --timeout <TIMEOUT>  With wait: seconds before it checks in (default: config, else 180)
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 564f782..ca27503 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3500,11 +3500,11 @@
+           }
+         },
+         {
+-          "description": "Don't type now: hold it until the program stops working, then type it (one per --key).",
++          "description": "Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 15 minutes.",
+           "name": "queue",
+           "required": false,
+           "schema": {
+-            "description": "Don't type now: hold it until the program stops working, then type it (one per --key).",
++            "description": "Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 15 minutes.",
+             "type": "boolean"
+           }
+         },

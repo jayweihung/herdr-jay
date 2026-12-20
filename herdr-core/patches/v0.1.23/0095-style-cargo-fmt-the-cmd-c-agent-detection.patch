@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 02:19:31 +0800
-Subject: [PATCH 095/106] style: cargo fmt the cmd /c agent detection
+Subject: [PATCH 095/107] style: cargo fmt the cmd /c agent detection
 
 Task: 598
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

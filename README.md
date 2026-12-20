@@ -56,7 +56,11 @@ Tried as the company would: a clean Windows, only these guides, everything built
 
 | herdr-jay | Herdr app | Herdr core | Built from source / 自己編過 | Used / 用過 |
 |---|---|---|---|---|
+| `c17d4b5` | v0.1.21 | v0.1.23 | 2026-12-21 | 2026-12-21 |
 | `for-herdr-v0.1.18-r1` | v0.1.18 | v0.1.22 | 2026-11-26 | 還沒 |
+
+`c17d4b5` was tried on a Windows account that already had the build tools, so installing the tools from nothing isn't
+checked yet. `c17d4b5` 是在已經裝好編譯工具的 Windows 帳號試的，從零裝工具那段還沒驗。
 
 What `main` is made for now (in daily use on macOS; CI tests every change on Windows too). **Not tried as above**: it gets
 a row in the table above once it is. Upstream sometimes moves a release tag a few CI/test commits later; the commit in

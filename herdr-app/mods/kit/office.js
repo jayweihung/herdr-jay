@@ -884,9 +884,16 @@ export class Office extends Agents {
   // isn't drawn); what time alone moves (a card's 3 s, 10 minutes untouched, an answer's steps, the snackbar, the
   // talk's scrolling) and the tab left while a card is open every tick as before. Each shared key once a tick (held)
   tick(cx) {
-    const now = Date.now(), look = this.drawn !== false || now - (this.looked ?? 0) >= 2000 || now < (this.looked ?? 0);
+    const now = Date.now(), seen = this.drawn !== false, look = seen || now - (this.looked ?? 0) >= 2000 || now < (this.looked ?? 0);
     if (look) { this.drawn = false; this.looked = now; }
-    held(() => this.tickHeld(cx, look));
+    held(() => {
+      // #766: with the Kit tab not shown (you at a terminal) a copy not drawn still did all of it, every 400 ms: about 4
+      // host calls and 170 KB a second for a page nobody sees. Now only whether a card open there goes (you left it); the
+      // tab shown again draws it, and the next tick does the rest
+      if (seen) this.off = false; else if (look) this.off = shownPage() === null;
+      if (this.off) { if (FORGET.has(this.kind)) this.forgetAgain(cx); return; }
+      this.tickHeld(cx, look);
+    });
   }
   tickHeld(cx, look) {
     // kit mod 1.111: the left column picked another page for the one Kit tab (1.113: drawn by the render that saw it, follow)

@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 23:58:53 +0800
+Subject: [PATCH 108/108] fix: sudo root-claude without arguments counts as
+ claude in front, as with attach: root's Claude starts that way now, and 33 of
+ kit's messages to it stayed held over 4 hours; an agent's are still refused
+ there
+
+Task: 492
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 2ff498d..167d61b 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -722,9 +722,14 @@ pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+             .iter()
+             .fold(s, |s, x| s.strip_suffix(x).map(str::to_string).unwrap_or(s))
+     };
+-    // sudo root-claude attach ID, exactly: root's Claude, attached (home/t2 12/19: kit's notices refused "runs no agent
+-    // now", 36 held 9 hours). An agent's messages are still refused there (refuse_root: the program runs as root)
+-    if argv.len() >= 3 && base(&argv[0]) == "sudo" && base(&argv[1]) == "root-claude" && argv[2] == "attach" {
++    // sudo root-claude and sudo root-claude attach ID, exactly: root's Claude (home/t2 12/19: kit's notices refused "runs
++    // no agent now", 36 held 9 hours; 12/20 again, 33 held 4 hours: it starts without attach now). An agent's messages
++    // are still refused there (refuse_root: the program runs as root)
++    if argv.len() >= 2
++        && base(&argv[0]) == "sudo"
++        && base(&argv[1]) == "root-claude"
++        && argv.get(2).is_none_or(|a| a == "attach")
++    {
+         return Some("claude".into());
+     }
+     // a flag after a runner (sudo -i, python3 -c) ends it there: the runner itself is the program
+@@ -807,7 +812,10 @@ mod tests {
+         assert_eq!(super::program_of(&s(&["kit", "run", "dev", "--tool", "omp"])).as_deref(), Some("omp"));
+         assert_eq!(super::program_of(&s(&["kit", "sync"])).as_deref(), Some("kit"));
+         assert_eq!(super::program_of(&s(&["sudo", "root-claude", "attach", "2ed3d2a4"])).as_deref(), Some("claude"));
++        assert_eq!(super::program_of(&s(&["sudo", "root-claude"])).as_deref(), Some("claude"));
+         assert_eq!(super::program_of(&s(&["sudo", "root-claude", "shell"])).as_deref(), Some("root-claude"));
++        assert_eq!(super::program_of(&s(&["sudo", "root-claude", "--trust"])).as_deref(), Some("root-claude"));
++        assert_eq!(super::program_of(&s(&["root-claude"])).as_deref(), Some("root-claude"));
+         assert_eq!(super::program_of(&s(&["python3", "root-claude", "attach"])).as_deref(), Some("root-claude"));
+         assert_eq!(super::program_of(&s(&["root-claude", "attach", "x"])).as_deref(), Some("root-claude"));
+         // status: whether the program printed an OSC 7501 status; it never makes an agent (any shown text can carry one)

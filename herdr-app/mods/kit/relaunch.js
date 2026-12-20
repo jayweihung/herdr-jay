@@ -72,6 +72,9 @@ export async function relaunchFacts(addr, tool, g = null) {
   if (!g) return { why: "讀不到這一格（hc get）" };
   const pid = g.foreground?.pid;
   if (!pid || shellBack(g)) return { g, why: "它已經關掉了" };
+  // the tab's own program is kit open (the Agents panel's): no shell under it, so a /exit of ours closes the whole tab (t819
+  // 12/20). kit's patrol leaves it a note first and kit open starts it again: kit's to do, never this mod's
+  if (/(^|[\\/])kit(-rs)?(\.\w+)?$/i.test(String(g.argv?.[0] ?? "")) && g.argv[1] === "open") return { g, why: "這格由 kit 自己重開" };
   const machine = machineOf(addr);
   if (!machine && isWindows()) return { g, why: relaunchWhy({ tool, windows: true }) };   // the probe needs sh
   let out = "";

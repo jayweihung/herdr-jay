@@ -638,6 +638,20 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   const head = view(M, { role: "header", pane: "p3", terminal: "t3" });
   assert.match(render(head), /接不回/);
 });
+test("自動重開接回 (relaunch.js 1.190, #801): a tab whose own program is kit open gets no /exit (it would close the whole tab), queued or not: kit's to do", async (M) => {
+  const RL = M.common.RELAUNCH;
+  for (const argv of [["kit", "open", "claude"], ["/Users/x/.local/bin/kit", "open", "claude", "--agent", "ci"], ["C:\\x\\kit.cmd", "open", "claude"]]) {
+    fresh();
+    const t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`), hc = H.hcAnswer;
+    H.hcAnswer = (a) => (a[0] === "get" ? { code: 0, stderr: "", stdout: JSON.stringify({ address: "t3", pid: 10, keep: true, argv, foreground: { pid: 50, argv: ["kit", "open", "claude", "--tab", "t3"] } }) } : hc(a));
+    H.agents = [{ address: "t3", app: "claude-code", status: "idle", tab_name: "api", focused: false }];
+    H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "規則", now: true } };
+    await relaunchStep(M);
+    assert.deepEqual(t.sent, []);
+    assert.notEqual(H.store[RL]?.t3?.state, "quitting");
+    assert.equal((await M.relaunch.relaunchFacts("t3", "claude")).why, "這格由 kit 自己重開");
+  }
+});
 test("自動重開接回 (relaunch.js 1.173, #601): a Claude stopped at its usage limit (error) is restarted once its screen says so; another error is not", async (M) => {
   fresh();
   const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"busy"}\ntranscript\n`);

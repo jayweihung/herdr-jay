@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 05:13:13 +0800
+Subject: [PATCH 111/111] fix: a slash command sent to Claude Code is typed in
+ again, not put in its inbox
+
+Since messages go to Claude Code's inbox, `hc send <t> /clear` arrived as
+words and was never run, so a rule that clears the conversation before each
+round did not clear it.
+
+Task: 854
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/input.rs | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 167d61b..d06529e 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -334,16 +334,25 @@ pub enum Step {
+ 
+ /// A message to `t`, as the steps that type it in (`typed`): handed to Claude Code's inbox instead when Claude Code
+ /// is in front with one and the message is not its person's (`person`: the App, the phone), so a person reading
+-/// back up keeps their place.
++/// back up keeps their place. A slash command is always typed: from the inbox it is only words, never run.
+ pub(crate) fn message(t: &Terminal, person: bool, text: &str, typed: Vec<Step>) -> Vec<Step> {
+     let claude =
+         t.foreground.as_ref().filter(|f| program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()) == "claude");
+-    match claude.filter(|_| !person).and_then(|f| crate::claude_inbox::find(f.pid)) {
++    match claude.filter(|_| !person && !slash_command(text)).and_then(|f| crate::claude_inbox::find(f.pid)) {
+         Some((path, key)) => vec![Step::Inbox { path, key, text: text.into(), otherwise: typed }],
+         None => typed,
+     }
+ }
+ 
++/// `/clear`, `/compact keep the plan`: one line whose first word is a command's name, not a path (`/tmp/x`).
++fn slash_command(text: &str) -> bool {
++    let text = text.trim_end();
++    let name = text.strip_prefix('/').and_then(|t| t.split(' ').next()).unwrap_or_default();
++    !text.contains('\n')
++        && name.starts_with(|c: char| c.is_ascii_alphabetic())
++        && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_:.".contains(c))
++}
++
+ pub(crate) fn env_ms(var: &str, default: u64) -> Duration {
+     Duration::from_millis(std::env::var(var).ok().and_then(|v| v.parse().ok()).unwrap_or(default))
+ }
+@@ -781,6 +790,16 @@ pub(crate) fn starting(st: &State, id: u32) -> bool {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn a_slash_command_is_told_from_words_and_paths() {
++        for yes in ["/clear", "/clear\n", "/compact keep the plan", "/plugin:skill x"] {
++            assert!(super::slash_command(yes), "{yes:?}");
++        }
++        for no in ["", "/", "clear", "/tmp/x is there", "/clear\nthen this", "<hc from=\"t3\">/clear</hc>", "// x"] {
++            assert!(!super::slash_command(no), "{no:?}");
++        }
++    }
++
+     #[test]
+     fn only_agents_take_sent_text() {
+         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();

@@ -393,7 +393,9 @@ const keepIndent = (l) => String(l ?? "").replace(/^[ \t]+/, (m) => m.replace(/\
 // stopped, so selecting text in a window never drags the window.
 export const mdLines = (text) => String(text ?? "").replace(/\r/g, "").split("\n")
   .map((l) => keepIndent(l.replace(/[\\`*_{}[\]<>()#+\-.!|~$&:"'@^=?%,;\/]/g, "\\$&")) || " ").join("\\\n");
-export const textBlock = (id, text) => div().on_mouse_down("left", stop).child(TextView.markdown(id, mdLines(text)).selectable(true));
+// bold: each line in **…** (kit mod 1.202: the TextView doesn't take its container's weight, nor its colour: the theme's foreground)
+export const textBlock = (id, text, bold = false) => div().on_mouse_down("left", stop).child(TextView.markdown(id, bold
+  ? String(text ?? "").replace(/\r/g, "").split("\n").map((l) => (l.trim() ? `**${mdLines(l)}**` : " ")).join("\\\n") : mdLines(text)).selectable(true));
 // on_mouse_down("right", copyOn(value))
 export const copyOn = (value) => (_e, cx) => {
   const text = String(value ?? "");

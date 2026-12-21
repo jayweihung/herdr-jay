@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
 import { placeAgent } from "./place.js";
 import { sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
@@ -1549,7 +1549,7 @@ export class Office extends Agents {
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
     const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title && !same ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
-    const head = questionHead(t, S, { text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
+    const head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30, fresh,
       // a click on the card (not its buttons, which keep their click) puts the keyboard here, on this question
@@ -1569,13 +1569,13 @@ export class Office extends Agents {
     if (ck) body.push(this.checkLine(t, S, p, key, again, 0));
     // kit api 1.55: the words to type, and where (a permission only you can give); #171 行動 16: a 複製 beside it
     if (p.say && !steps) body.push(h_flex().gap(8).items_start()
-      .child(div().flex_1().min_w(0).text_size(S.small).text_color(t.foreground).child(`${p.in ? `到 ${p.in} ` : ""}打：${p.say}`))
+      .child(div().flex_1().min_w(0).text_size(S.small).text_color(t.foreground).child(textBlock(`kit-office-say-${key}`, `${p.in ? `到 ${p.in} ` : ""}打：${p.say}`)))
       .child(btn(t, S.small, `kit-office-say-copy-${key}`, "複製", { small: true, kind: "outline", on: (cx) => copyOn(p.say)({}, cx) })));
     // #180: the page it points to (a design draft, a 說明頁), one press away
     if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null, {})));
-    if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`));
+    if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`).on_mouse_down("right", copyOn(p.then)));   // grey: a TextView would be white
     // kit mod 1.180 (#703): how a 驗收 was checked, so what was not tried shows before 通過
-    if (p.how) body.push(div().id(`kit-office-how-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`怎麼驗的：${p.how}`));
+    if (p.how) body.push(div().id(`kit-office-how-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`怎麼驗的：${p.how}`).on_mouse_down("right", copyOn(p.how)));
     const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
       : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
@@ -1597,7 +1597,7 @@ export class Office extends Agents {
       .child(div().size(20).flex_none().rounded(10).border_1().border_color(t.border).flex().items_center().justify_center()
         .font_family(mono()).text_size(S.meta).text_color(t.muted).child(String(i + 1)))
       .child(v_flex().flex_1().min_w(0).gap(4)
-        .child(div().text_size(S.body).line_height(1.45).child(s.text))
+        .child(div().text_size(S.body).line_height(1.45).child(typeof s.text === "string" ? textBlock(`kit-office-step-text-${key}-${i}`, s.text) : s.text))
         .when(Boolean(s.copy), (el) => el.child(h_flex().gap(8).items_center()
           .child(btn(t, S.small, `kit-office-step-copy-${key}-${i}`, "複製指令", { small: true, kind: "outline", on: (cx) => copyOn(s.copy)({}, cx) }))
           .when(Boolean(s.note), (r) => r.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(s.note)))))
@@ -2359,7 +2359,7 @@ export class Guide extends Office {
         .child(div().flex_none().font_family(mono()).child(`#${task.id}`)).child(div().min_w(0).truncate().child(task.title || "（沒有標題）")).child(div().flex_none().child("›"))))
       .when(Boolean(task) && Boolean(from), (el) => el.child(div().flex_none().child("·")))
       .when(Boolean(from), (el) => el.child(div().flex_none().child(from)));
-    const head = questionHead(t, S, { text: askWords(p), metaEl: task || from ? metaEl : null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
+    const head = questionHead(t, S, { id: `kit-guide-q-${key}`, text: askWords(p), metaEl: task || from ? metaEl : null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
     root.child(v_flex().id("kit-guide-body").max_h(440).overflow_y_scrollbar()
       .child(questionCard(t, S, `kit-guide-card-${key}`, { head, body, buttons, big: true, blocking: Boolean(p.blocking) })));
     if (["回答", "收回"].includes(msg?.label) && msg.ok === false && !this.onItem(msg)) root.child(this.message(t, z, msg));

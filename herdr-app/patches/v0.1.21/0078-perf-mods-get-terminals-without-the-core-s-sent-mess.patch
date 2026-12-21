@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 15:20:50 +0800
+Subject: [PATCH 78/78] perf: mods get terminals without the core's sent
+ messages and status history, and only the program of the foreground command
+ line (56 terminals were 320 KB per read)
+
+Task: 766
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md |  3 ++-
+ src/window.rs      | 24 ++++++++++++++++++++++++
+ 2 files changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index dc6de942..46b8b4d1 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -1470,7 +1470,8 @@ All of it is in `herdr.d.ts`. In short:
+   `agents()` (status, app, space, tab, pinned, focused and `since`, which is
+   null when the initial time is unknown and stays the same when looking at a
+   "done" agent on any Herdr client turns it "idle"), `terminals()` (every core
+-  terminal), `focused()`, `layout()`, `theme()` (every color by
++  terminal; without the core's `sent` and `history`, and `foreground.argv` is
++  only the program), `focused()`, `layout()`, `theme()` (every color by
+   name: background (the terminals', cards), canvas (behind cards), chrome
+   (sidebars, bars), surface, popover, raised, hover, selected, border,
+   input (a stronger border), foreground, muted, dim, accent,
+diff --git a/src/window.rs b/src/window.rs
+index 2188f7ce..5cfc8041 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2569,6 +2569,7 @@ impl AppWindow {
+                 live.insert(a.to_owned(), Value::Object(obj.clone()));
+             }
+             obj.remove(crate::hc::AGENT_SINCE);
++            for_mods(obj);
+         }
+         self.live = live;
+         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
+@@ -6259,6 +6260,18 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
+     doomed
+ }
+ 
++/// A terminal as mods get it from `terminals()`: without what the core keeps for itself and no mod
++/// reads, the messages it sent and its every status change, and with only the program of its
++/// foreground command line (agents' run long). 56 terminals were 320 KB, read on every listing by
++/// each panel that asks (#766).
++fn for_mods(rec: &mut serde_json::Map<String, Value>) {
++    rec.remove("sent");
++    rec.remove("history");
++    if let Some(argv) = rec.get_mut("foreground").and_then(|f| f.get_mut("argv")).and_then(Value::as_array_mut) {
++        argv.truncate(1);
++    }
++}
++
+ fn running_argv(rec: &serde_json::Map<String, Value>) -> Option<&Value> {
+     rec.get("foreground").and_then(|f| f.get("argv")).filter(|a| a.as_array().is_some_and(|a| !a.is_empty())).or_else(|| rec.get("argv"))
+ }
+@@ -6692,6 +6705,17 @@ mod tests {
+         assert_eq!(super::with_icon(program.clone(), None), program);
+     }
+ 
++    #[test]
++    fn mods_get_terminals_without_their_sent_messages_history_and_long_foreground_command_line() {
++        use serde_json::json;
++        let mut rec = json!({ "address": "t1", "argv": ["claude", "--resume", "x"], "cwd": "/src",
++            "sent": [{ "to": "t2", "count": 1, "last_ms": 9, "text": "hi" }], "history": [{ "at_ms": 1, "state": "done" }],
++            "foreground": { "pid": 7, "name": "claude", "cwd": "/src/a", "argv": ["/bin/claude", "--disallowedTools=x", "--mcp-config", "m.json"] } });
++        super::for_mods(rec.as_object_mut().unwrap());
++        assert_eq!(rec, json!({ "address": "t1", "argv": ["claude", "--resume", "x"], "cwd": "/src",
++            "foreground": { "pid": 7, "name": "claude", "cwd": "/src/a", "argv": ["/bin/claude"] } }));
++    }
++
+     #[test]
+     fn going_back_into_a_split_column_takes_its_top_pane_whatever_the_fractions() {
+         let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));

@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 14:18:31 +0800
+Subject: [PATCH 75/77] feat: herdr-app status lists each mod's three heaviest
+ host calls (top_calls), to tell which read makes a mod costly
+
+Task: 766
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../src/engine/quickjs/host_modules.rs        | 15 +++++-------
+ crates/herdr-shell/src/metrics.rs             | 24 +++++++++++++++++++
+ src/mods.rs                                   | 22 +++++++++++++----
+ src/mods/lifecycle_tests.rs                   |  3 +++
+ 4 files changed, 51 insertions(+), 13 deletions(-)
+
+diff --git a/crates/herdr-shell/src/engine/quickjs/host_modules.rs b/crates/herdr-shell/src/engine/quickjs/host_modules.rs
+index 0eeb3aac..79be5686 100644
+--- a/crates/herdr-shell/src/engine/quickjs/host_modules.rs
++++ b/crates/herdr-shell/src/engine/quickjs/host_modules.rs
+@@ -350,7 +350,7 @@ impl<'js> IntoJs<'js> for Binding {
+                     None => host_modules::dispatch(&module, &function, &arguments),
+                 };
+                 match dispatched {
+-                    Ok(value) => Ok(Bridged(value, Some(crate::scope::policy().application().to_owned()))),
++                    Ok(value) => Ok(Bridged(value, Some((crate::scope::policy().application().to_owned(), format!("{module}.{function}"))))),
+                     // The registry's messages never name their own function, so
+                     // the call site is named exactly once.
+                     Err(error) => Err(Exception::throw_message(
+@@ -432,19 +432,16 @@ pub(super) fn from_js<'js>(ctx: &Ctx<'js>, value: Value<'js>, depth: usize) -> J
+ }
+ 
+ /// One result, converted on the way out. A synchronous call carries the
+-/// calling application's name, so its cost is charged to that application
+-/// (`metrics::application_costs`).
+-struct Bridged(HostValue, Option<String>);
++/// calling application's name and its own, so its cost is charged to that
++/// application (`metrics::application_costs`, `metrics::call_costs`).
++struct Bridged(HostValue, Option<(String, String)>);
+ 
+ impl<'js> IntoJs<'js> for Bridged {
+     fn into_js(self, ctx: &Ctx<'js>) -> JsResult<Value<'js>> {
+         let mut bytes = 0;
+         let value = into_js(ctx, &self.0, &mut bytes)?;
+-        if let Some(application) = self.1 {
+-            crate::metrics::charge(&application, |cost| {
+-                cost.host_calls += 1;
+-                cost.host_bytes += bytes as u64;
+-            });
++        if let Some((application, function)) = self.1 {
++            crate::metrics::charge_call(&application, function, bytes as u64);
+         }
+         Ok(value)
+     }
+diff --git a/crates/herdr-shell/src/metrics.rs b/crates/herdr-shell/src/metrics.rs
+index f2051d0b..7fa40d79 100644
+--- a/crates/herdr-shell/src/metrics.rs
++++ b/crates/herdr-shell/src/metrics.rs
+@@ -75,6 +75,30 @@ pub fn application_costs() -> BTreeMap<String, ApplicationCost> {
+     APPLICATION_COSTS.with_borrow(Clone::clone)
+ }
+ 
++thread_local! {
++    // shortcut: like APPLICATION_COSTS, one entry per (application, host function) ever seen, never pruned.
++    static CALL_COSTS: RefCell<BTreeMap<(String, String), (u64, u64)>> = const { RefCell::new(BTreeMap::new()) };
++}
++
++/// One synchronous host call of `application` to `function` (`module.function`) that handed back `bytes`.
++pub(crate) fn charge_call(application: &str, function: String, bytes: u64) {
++    charge(application, |cost| {
++        cost.host_calls += 1;
++        cost.host_bytes += bytes;
++    });
++    CALL_COSTS.with_borrow_mut(|costs| {
++        let c = costs.entry((application.to_owned(), function)).or_default();
++        c.0 += 1;
++        c.1 += bytes;
++    });
++}
++
++/// Every application's synchronous host calls and the bytes they handed back, by
++/// `(application, "module.function")`: which reads make a heavy [`ApplicationCost`].
++pub fn call_costs() -> BTreeMap<(String, String), (u64, u64)> {
++    CALL_COSTS.with_borrow(Clone::clone)
++}
++
+ /// A reading of the runtime's counters.
+ ///
+ /// Values are a snapshot taken at the moment
+diff --git a/src/mods.rs b/src/mods.rs
+index d25acaa7..d0d527a6 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -1780,20 +1780,34 @@ pub fn install_policy() -> async_channel::Receiver<Request> {
+ 
+ thread_local! {
+     /// The reading the previous `herdr-app status` took (at first, when mods started).
+-    static COSTS_SINCE: RefCell<Option<(std::time::Instant, BTreeMap<String, herdr_shell::metrics::ApplicationCost>)>> = const { RefCell::new(None) };
++    #[allow(clippy::type_complexity)]
++    static COSTS_SINCE: RefCell<Option<(std::time::Instant, BTreeMap<String, herdr_shell::metrics::ApplicationCost>, BTreeMap<(String, String), (u64, u64)>)>> = const { RefCell::new(None) };
+ }
+ 
+ /// For `herdr-app status`: what each mod copy (by name and props) cost per second
+-/// since the previous status, heaviest first, and its totals.
++/// since the previous status, heaviest first, and its totals; `top_calls`: its
++/// three host functions that handed back the most in that time.
+ pub fn mod_costs() -> Value {
+     let now = std::time::Instant::now();
+-    let costs = herdr_shell::metrics::application_costs();
+-    let (then, before) = COSTS_SINCE.with_borrow_mut(|since| since.replace((now, costs.clone()))).unwrap_or((now, BTreeMap::new()));
++    let (costs, calls) = (herdr_shell::metrics::application_costs(), herdr_shell::metrics::call_costs());
++    let (then, before, calls_before) = COSTS_SINCE.with_borrow_mut(|since| since.replace((now, costs.clone(), calls.clone())))
++        .unwrap_or((now, BTreeMap::new(), BTreeMap::new()));
+     let seconds = now.duration_since(then).as_secs_f64().max(0.001);
+     let rate = |n: u64, b: u64, unit: f64| (n.saturating_sub(b) as f64 / unit / seconds * 10.0).round() / 10.0;
+     let mut list: Vec<Value> = costs.iter().map(|(name, c)| {
+         let b = before.get(name).copied().unwrap_or_default();
++        let mut top: Vec<(u64, u64, &str)> = calls.range((name.clone(), String::new())..).take_while(|((app, _), _)| app == name)
++            .map(|(key, &(n, bytes))| {
++                let (n0, b0) = calls_before.get(key).copied().unwrap_or_default();
++                (bytes.saturating_sub(b0), n.saturating_sub(n0), key.1.as_str())
++            })
++            .filter(|&(_, n, _)| n > 0).collect();
++        top.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
++        let top: Vec<Value> = top.iter().take(3).map(|&(bytes, n, call)| json!({
++            "call": call, "kb_per_sec": rate(bytes, 0, 1024.0), "calls_per_sec": rate(n, 0, 1.0),
++        })).collect();
+         json!({
++            "top_calls": top,
+             "mod": name,
+             "renders_per_sec": rate(c.renders, b.renders, 1.0),
+             "calls_per_sec": rate(c.host_calls, b.host_calls, 1.0),
+diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
+index 3dad10d6..a6659d4d 100644
+--- a/src/mods/lifecycle_tests.rs
++++ b/src/mods/lifecycle_tests.rs
+@@ -759,6 +759,9 @@ export default class extends View {
+     let row = status["by_mod"].as_array().unwrap().iter().find(|r| r["mod"] == "cost-test").cloned().unwrap();
+     assert_eq!(row["renders"], json!(renders));
+     assert!(row["calls_per_sec"].as_f64().unwrap() > 0.0, "{row}");
++    // which reads cost it: shared() hands back more than note() (null), and comes first
++    let top: Vec<&str> = row["top_calls"].as_array().unwrap().iter().map(|c| c["call"].as_str().unwrap()).collect();
++    assert_eq!(top, ["herdr.shared", "fixture.note"], "{row}");
+ }
+ 
+ #[gpui::test]

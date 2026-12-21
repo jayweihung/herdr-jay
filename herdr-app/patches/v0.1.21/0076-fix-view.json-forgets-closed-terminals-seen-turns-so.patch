@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 14:20:52 +0800
+Subject: [PATCH 76/77] fix: view.json forgets closed terminals' seen turns, so
+ it stops growing (9131 kept, 584 KB rewritten on each status change)
+
+Task: 766
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/mirror.rs | 21 +++++++++++++++++++++
+ src/window.rs |  4 ++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/src/mirror.rs b/src/mirror.rs
+index 8756abcb..0fc4ad0d 100644
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -194,6 +194,16 @@ impl View {
+         }
+     }
+ 
++    /// Drops the seen turns of terminals that are gone: not in a tab and not in core's
++    /// listing (`live`), on a machine that listed some (one listing none may just not be
++    /// connected). Closed terminals' turns otherwise pile up for good (#766: 9131 by 12/21,
++    /// the whole file rewritten on each status change).
++    pub fn forget_gone<'a>(&mut self, live: &std::collections::HashSet<&'a str>, shown: &std::collections::HashSet<&'a str>) {
++        let machine = |a: &str| a.split_once('/').map(|(m, _)| m.to_owned());
++        let up: std::collections::HashSet<Option<String>> = live.iter().map(|a| machine(a)).collect();
++        self.attention.retain(|a, _| live.contains(a.as_str()) || shown.contains(a.as_str()) || !up.contains(&machine(a)));
++    }
++
+     pub fn preserve_unloaded(&mut self, saved: &Self, loaded: impl Fn(Option<&str>) -> bool) {
+         let unloaded = |id: &str| !loaded(id.split_once('/').map(|(m, _)| m));
+         self.spaces.extend(saved.spaces.iter().filter(|(id, _)| unloaded(id)).map(|(id, v)| (id.clone(), v.clone())));
+@@ -317,6 +327,17 @@ mod tests {
+         saved.apply_machine(&mut m, None);
+         assert!(m.agents["t1"].seen);
+     }
++    #[test]
++    fn gone_terminals_seen_turns_are_forgotten_but_not_a_silent_machines() {
++        let mut m = model();
++        for a in ["t1", "t2", "t3", "home/t1", "home/t2", "far/t1"] {
++            m.set_word(a, Some("done".into()), None, false);
++        }
++        let mut view = View::capture(&m);
++        // core lists t2 and home/t1; t1 is in a tab; nothing from "far" (not connected)
++        view.forget_gone(&["t2", "home/t1"].into_iter().collect(), &["t1"].into_iter().collect());
++        assert_eq!(view.attention.keys().map(String::as_str).collect::<Vec<_>>(), ["far/t1", "home/t1", "t1", "t2"]);
++    }
+     /// A newer build may add fields to a space or tab (#718's `floating`): this
+     /// build writes them back as they were, so a mixed-version machine keeps them.
+     #[test]
+diff --git a/src/window.rs b/src/window.rs
+index 751718b1..2188f7ce 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1408,6 +1408,10 @@ impl AppWindow {
+         if let Some(saved) = &self.initial_view {
+             view.preserve_unloaded(saved, |machine| self.documents.get(machine.unwrap_or("")).is_some_and(|s| s.document.is_some()));
+         }
++        if self.listed_once {
++            let shown = self.model.all_addresses();
++            view.forget_gone(&self.live.keys().map(String::as_str).collect(), &shown.iter().map(String::as_str).collect());
++        }
+         let view = serde_json::to_string_pretty(&view).unwrap_or_default() + "\n";
+         if self.documents.values().any(|s| s.document.is_some()) && view != self.written_view && write_atomic(&file("view.json"), &view) {
+             self.written_view = view;

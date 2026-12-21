@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 14:39:07 +0800
+Subject: [PATCH 77/77] fix: install_policy seeds the cost baseline with the
+ call costs too, so the app builds again
+
+Task: 766
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/mods.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/mods.rs b/src/mods.rs
+index d0d527a6..18ac0d87 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -1767,7 +1767,7 @@ pub fn install_check_policy() {
+ 
+ /// What mods may touch, and the `herdr` module they import.
+ pub fn install_policy() -> async_channel::Receiver<Request> {
+-    COSTS_SINCE.with_borrow_mut(|since| { since.get_or_insert_with(|| (std::time::Instant::now(), BTreeMap::new())); });
++    COSTS_SINCE.with_borrow_mut(|since| { since.get_or_insert_with(|| (std::time::Instant::now(), BTreeMap::new(), BTreeMap::new())); });
+     herdr_shell::policy::update_default(|p| {
+         p.with_capabilities(capabilities())
+             .with_host_module(module(Instance { name: String::new(), props: Value::Null }, 0))

@@ -7771,6 +7771,17 @@ test("kit mod 1.144 (#481): a role cell kit opened that runs with no pane gets a
   assert.deepEqual(H.runs, []);
   M.common.TABS.delete("home"); localStorage.removeItem("kit.keptRoleCells");
 });
+test("kit mod 1.200 (#766): a role cell just opened in a tab here, its Claude not yet an agent to Herdr, is not taken for a background one: no terminal.keep, no notice", async (M) => {
+  fresh(); localStorage.removeItem("kit.keptRoleCells");
+  H.agents = [];
+  H.terminals = [{ address: "t2" }, { address: "home/t21" }];
+  H.panes = [{ pane: "p1", terminal: "t2", tab: "tb1", title: "sh" }];
+  M.common.TABS.set("", [{ tab: "t2", agent: "hello", live: true }]);
+  M.common.TABS.set("home", [{ tab: "t21", agent: "orderline", live: true }]);
+  assert.deepEqual(await M.office.keepRoleCells(), ["orderline（home/t21）"], "the one with no pane here still is");
+  assert.deepEqual(H.runs.filter(([n]) => n === "terminal.keep"), [["terminal.keep", { terminal: "home/t21" }]]);
+  M.common.TABS.delete(""); M.common.TABS.delete("home"); localStorage.removeItem("kit.keptRoleCells");
+});
 
 // ---------- run ----------
 const M = await loadMod();

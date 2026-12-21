@@ -445,7 +445,10 @@ async function readRoles() {
 // logo, and a notice. Once per terminal on this computer (KEPT): one you park again (terminal.park) stays parked.
 const KEPT = "kit.keptRoleCells";
 export async function keepRoleCells() {
-  const shown = new Set((agents() ?? []).map((a) => a.address)), alive = new Set((terminals() ?? []).map((x) => x.address));
+  // shown: an agent Herdr lists, or any terminal with a pane here (kit mod 1.200: a tab just opened by 放到 space… or
+  // the left column, its Claude not yet seen as an agent, was taken for a background one and got this notice)
+  const shown = new Set([...(agents() ?? []).map((a) => a.address), ...(panes() ?? []).map((p) => p.terminal).filter(Boolean)]);
+  const alive = new Set((terminals() ?? []).map((x) => x.address));
   let kept; try { kept = new Set(JSON.parse(localGet(KEPT) ?? "[]")); } catch { kept = new Set(); }
   const got = [];
   for (const [m, tabs] of TABS) for (const x of tabs ?? []) {

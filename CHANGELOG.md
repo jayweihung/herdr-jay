@@ -12,6 +12,13 @@ which) · **core** / **app** = rebuild · **keys** = see [docs/keys.md](docs/key
 Each mod also keeps its own `CHANGES.md` (shown in the mod as its version and 改動紀錄): when a change to a mod is
 user-visible, add a bullet under a new or current version at the top of that mod's `CHANGES.md`.
 
+## 2026-12-21, kit mod 1.200: no "background role cell" notice for a tab just opened
+
+- A role cell opened from 放到 space… or the left column, in the seconds before Herdr sees its Claude as an agent, was
+  taken for one running in the background: a notice said it had been put in the window. It is in a tab here already:
+  no notice. 剛開好的角色格不再跳「背景的角色格放進視窗了」。
+- Needs: **mods**.
+
 ## 2026-12-21, kit mod 1.199: 放到 space… when the layout has no spaces list to drop on
 
 - The Agents panel said to drag an agent onto a space in the Agents or Spaces list, but jay's layout (the office

@@ -1475,7 +1475,7 @@ export class Office extends Agents {
     }
     box.child(band(t, S, "kit-office-sign", "要你簽", { n: l.length, color: t.accent }));
     // kit mod 1.126: where to press, once for all of them (each said it: two questions filled the page)
-    if (!canSignHere()) box.child(div().px(14).py(8).border_b(1).border_color(t.border).child(this.signPath(t, S, "all")));
+    if (!canSignHere()) box.child(div().pl(72).pr(16).py(8).border_b(1).border_color(t.border).child(this.signPath(t, S, "all")));   // 1.203: starts where the rows' words do
     for (const p of list) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
   }
   // #564: one row for a cell that asked 3 or more: who, N 題, the newest; a click opens them (newest first) under it

@@ -1548,7 +1548,7 @@ export class Office extends Agents {
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
-    const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title && !same ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), who ? D.names[who] ?? who : null, p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    const meta = [c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, who ? D.names[who] ?? who : null, c ? `#${c.id}${c.title && !same ? ` ${cut(c.title, 30)}` : ""}` : null, askKind(p), p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30, fresh,
@@ -1573,9 +1573,9 @@ export class Office extends Agents {
       .child(btn(t, S.small, `kit-office-say-copy-${key}`, "複製", { small: true, kind: "outline", on: (cx) => copyOn(p.say)({}, cx) })));
     // #180: the page it points to (a design draft, a 說明頁), one press away
     if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null, {})));
-    if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`按了之後：${p.then}`).on_mouse_down("right", copyOn(p.then)));   // grey: a TextView would be white
+    if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(textBlock(`kit-office-then-text-${key}`, `按了之後：${p.then}`)));
     // kit mod 1.180 (#703): how a 驗收 was checked, so what was not tried shows before 通過
-    if (p.how) body.push(div().id(`kit-office-how-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(`怎麼驗的：${p.how}`).on_mouse_down("right", copyOn(p.how)));
+    if (p.how) body.push(div().id(`kit-office-how-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(textBlock(`kit-office-how-text-${key}`, `怎麼驗的：${p.how}`)));
     const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
       : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
@@ -2350,16 +2350,18 @@ export class Guide extends Office {
     const p = s.p, key = p.id ?? p.name, who = askerOf(p, D.who);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
     // its card on top (kit mod 1.111: #N and its title, a click opens it), then the machine (not this one) and how long it
-    // waits; not who asked (站長: he needn't know who)
+    // waits; kit mod 1.202 (jay 12/22): its channel and who asked first, 「這個才是重點」
+    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lead = [ch && ![NONE, UNKNOWN].includes(ch) ? `#${ch}` : null, who ? D.names[who] ?? who : null].filter(Boolean).join(" · ");
     const from = [p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     // kit mod 1.119 (#295 §5 帶我走: the same question card, big)
     const metaEl = () => h_flex().min_w(0).gap(6).items_center().text_size(S.small).text_color(t.muted)
+      .when(Boolean(lead), (el) => el.child(div().flex_none().child(lead)).when(Boolean(task) || Boolean(from), (e2) => e2.child(div().flex_none().child("·"))))
       .when(Boolean(task), (el) => el.child(h_flex().id("kit-guide-task").min_w(0).gap(6).items_center().cursor_pointer().hover((st) => st.text_color(t.foreground))
         .tooltip("打開這個任務").on_mouse_down("left", stop).on_click(() => this.toCard(task))
         .child(div().flex_none().font_family(mono()).child(`#${task.id}`)).child(div().min_w(0).truncate().child(task.title || "（沒有標題）")).child(div().flex_none().child("›"))))
       .when(Boolean(task) && Boolean(from), (el) => el.child(div().flex_none().child("·")))
       .when(Boolean(from), (el) => el.child(div().flex_none().child(from)));
-    const head = questionHead(t, S, { id: `kit-guide-q-${key}`, text: askWords(p), metaEl: task || from ? metaEl : null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
+    const head = questionHead(t, S, { id: `kit-guide-q-${key}`, text: askWords(p), metaEl: lead || task || from ? metaEl : null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
     root.child(v_flex().id("kit-guide-body").max_h(440).overflow_y_scrollbar()
       .child(questionCard(t, S, `kit-guide-card-${key}`, { head, body, buttons, big: true, blocking: Boolean(p.blocking) })));
     if (["回答", "收回"].includes(msg?.label) && msg.ok === false && !this.onItem(msg)) root.child(this.message(t, z, msg));

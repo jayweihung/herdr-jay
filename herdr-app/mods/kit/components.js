@@ -142,13 +142,14 @@ export function actionRow(t, S, id, { tone = "idle", text, who = null, at = null
 // metaEl: a function that makes the dim line as an element (帶我走's: its task is a link), called after the words
 // id: makes the words selectable (kit mod 1.202, jay 12/22: drag over them and copy, as on a desktop)
 export function questionHead(t, S, { id = null, text, meta = null, metaEl = null, big = false, blocking = false }) {
-  const head = v_flex().min_w(0).gap(6)
+  // kit mod 1.202 (jay 12/22 「channel agent 任務號碼先列，這個才是重點」): the dim line goes above the words
+  const m = metaEl ? metaEl() : meta ? copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta) : null;
+  return v_flex().min_w(0).gap(6)
     .when(blocking, (el) => el.child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.ansi1).child(statusMark(t, "stuck")).child("擋住上線：先做這件")))
+    .when(Boolean(m), (el) => el.child(div().pl(big ? 0 : 16).min_w(0).child(m)))
     .child(h_flex().gap(8).items_start()
       .when(!big, (el) => el.child(div().pt(7).flex_none().child(statusMark(t, "you"))))
       .child(copyOnRight(div().flex_1().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text)));   // 1.172: right-click copies it (jay 12/18)
-  const m = metaEl ? metaEl() : meta ? copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta) : null;
-  return m ? head.child(div().pl(big ? 0 : 16).min_w(0).child(m)) : head;
 }
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·
 // 誰問 · 4 天前」; what it needs (steps, a page, 按了之後); the answers in a row (the recommended one solid, the rest

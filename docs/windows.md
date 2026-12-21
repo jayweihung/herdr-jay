@@ -193,6 +193,12 @@ If `git am` stops with an error: `git am --abort` and bring the message to jay.
 
 Build and install:
 
+**At the company (no downloaded executables)**: skip `just install`, which downloads Microsoft's ConPTY binaries; use the
+by-hand block under [If `just install` fails](#if-just-install-fails--just-install-失敗時) (Windows' own ConPTY), or have IT
+supply the ConPTY package as that section says.
+**公司（不能下載執行檔）**：不要跑 `just install`（它會下載微軟編好的 ConPTY），改用下面「`just install` 失敗時」的手動那段
+（用 Windows 內建的 ConPTY），或請 IT 從公司管道拿那個 ConPTY 套件、照那段放好。
+
 ```powershell
 Set-Location "$env:USERPROFILE\src\herdr-core"
 just install

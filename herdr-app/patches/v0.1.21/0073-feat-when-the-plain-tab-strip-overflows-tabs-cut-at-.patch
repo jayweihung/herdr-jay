@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 10:26:14 +0800
+Subject: [PATCH 73/74] =?UTF-8?q?feat:=20when=20the=20plain=20tab=20strip?=
+ =?UTF-8?q?=20overflows,=20tabs=20cut=20at=20an=20edge=20fade=20out=20and?=
+ =?UTF-8?q?=20a=20"=E2=80=B9=20N"=20/=20"N=20=E2=80=BA"=20chip=20on=20that?=
+ =?UTF-8?q?=20side=20lists=20them,=20as=20sheet-tabs=20does?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Task: 733
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/mods/tabs/main.js | 82 ++++++++++++++++++++++++++++++++++----
+ scripts/tabs.test.ts       | 53 ++++++++++++++++++++++++
+ 2 files changed, 127 insertions(+), 8 deletions(-)
+
+diff --git a/defaults/mods/tabs/main.js b/defaults/mods/tabs/main.js
+index 3cb2c58d..21ddbb55 100644
+--- a/defaults/mods/tabs/main.js
++++ b/defaults/mods/tabs/main.js
+@@ -1,4 +1,4 @@
+-import { View, div, svg, image } from "gpui-kit";
++import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
+ import { h_flex, ScrollHandle } from "gpui-base";
+ import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+ 
+@@ -27,6 +27,9 @@ function label(tab, lead) {
+   return (tab.name === prog || !tab.named) && telling ? live : base;
+ }
+ 
++// Space between tabs in the strip.
++const GAP = 3;
++
+ export default class Tabs extends View {
+   init() {
+     this.pressed = null;
+@@ -34,6 +37,36 @@ export default class Tabs extends View {
+     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
+     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
+     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
++    this.shown = [];
++    this.widths = new Map();
++    this.edges = { left: [], right: [] };
++  }
++
++  // As in sheet-tabs: the scroll position only settles after layout, so look
++  // once things have moved and keep which tabs are off each side.
++  measure(cx) {
++    if (!cx || !this.shown.length || this.measuring) return;
++    this.measuring = cx.timer.after(30, cx => {
++      this.measuring = null;
++      const next = this.hidden(), key = e => `${e.left}|${e.right}`;
++      if (key(next) !== key(this.edges)) { this.edges = next; cx.notify(); }
++    });
++  }
++
++  // Tabs at least partly scrolled out of view on each side, nearest first.
++  hidden() {
++    const off = this.scroll.offset().x, view = this.scroll.viewport_size().width;
++    const left = [], right = [];
++    if (view <= 0) return { left, right };
++    let x = 0;
++    for (const { id } of this.shown) {
++      const w = this.widths.get(id);
++      if (w === undefined) return this.edges;
++      if (x < off - 1) left.unshift(id);
++      else if (x + w > off + view + 1) right.push(id);
++      x += w + GAP;
++    }
++    return { left, right };
+   }
+ 
+   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
+@@ -87,7 +120,7 @@ export default class Tabs extends View {
+     localStorage.setItem("panels", JSON.stringify(this.panels));
+   }
+ 
+-  render() {
++  render(cx) {
+     const t = theme();
+     const space = spaces().find(p => p.active);
+     const shown = space?.tabs ?? [];
+@@ -106,8 +139,12 @@ export default class Tabs extends View {
+       const program = lead?.program;
+       const name = label(c, lead);
+       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
+-        // A rename or status dot on this or an earlier tab can push the active one out.
+-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
++        .on_size_change((size, cx) => {
++          this.widths.set(c.id, size.width / settings().zoom);
++          // A rename or status dot on this or an earlier tab can push the active one out.
++          if (i <= active) { this.scroll.scroll_to_item(active); cx.notify(); }
++          this.measure(cx);
++        })
+         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
+         .hover(s => s.bg(t.hover))
+         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+@@ -123,6 +160,30 @@ export default class Tabs extends View {
+         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
+     };
++    this.shown = shown;
++    const ids = new Set(shown.map(tab => tab.id));
++    for (const id of this.widths.keys()) if (!ids.has(id)) this.widths.delete(id);
++    if (!shown.length) {
++      this.measuring?.cancel();
++      this.measuring = null;
++      this.edges = { left: [], right: [] };
++    }
++    const shape = `${[...ids]}|${selected}`;
++    if (shape !== this.shape && cx) { this.shape = shape; this.measure(cx); }
++    const hiddenLeft = this.edges.left.filter(id => ids.has(id)), hiddenRight = this.edges.right.filter(id => ids.has(id));
++    // How many tabs are off that side; a click lists them in sheet-tabs' popup.
++    const more = (side, hidden) => h_flex().id(`more-${side}`).h(22).px(7).flex_none().items_center().rounded(11).text_size(11.5).font_medium()
++      .bg(t.raised).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
++      .accessibility_label(`${hidden.length} more tabs`).tooltip(`${hidden.length} more`)
++      .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "sheet-tabs", kind: "popup", width: 220,
++        height: Math.min(310, hidden.length * 31 + 10), props: { hidden } }))
++      .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`);
++    // Tabs running under the edge fade into the strip, so a cut one reads as more.
++    const fade = side => {
++      const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
++      return div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
++        .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
++    };
+     const root = layout(), sidebar = find(root, "sidebar"), w = window();
+     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
+     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
+@@ -143,10 +204,15 @@ export default class Tabs extends View {
+     };
+     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+       .on_mouse_up("left", () => { this.pressed = null; })
+-      .on_scroll_wheel(e => this.wheel(e))
+-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scroll().track_scroll(this.scroll)
+-        .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
+-        .children(shown.map(item)))
++      .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
++      .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
++      .child(div().relative().flex_1().min_w(0).h_full()
++        .child(h_flex().id("tab-scroll").size_full().items_center().gap(GAP).overflow_x_scroll().track_scroll(this.scroll)
++          .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } this.measure(cx); })
++          .children(shown.map(item)))
++        .when(hiddenLeft.length > 0, el => el.child(fade("left")))
++        .when(hiddenRight.length > 0, el => el.child(fade("right"))))
++      .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
+       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
+       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+diff --git a/scripts/tabs.test.ts b/scripts/tabs.test.ts
+index 94a50a2e..a41cb95e 100644
+--- a/scripts/tabs.test.ts
++++ b/scripts/tabs.test.ts
+@@ -293,3 +293,56 @@ test("a long overflow menu scrolls to the keyboard selection in both directions"
+   expect(sheet.scrolledTo).toEqual([11, 0, 1, 0, 11]);
+   expect(sheet.picked).toEqual(["tab-11"]);
+ });
++
++test("the plain tab strip counts tabs off each side, fades them and lists them in the sheet-tabs popup", () => {
++  let ids = ["a", "b", "c", "d"];
++  const viewport = { width: 0, x: 0 };
++  const overlays: { mod: string; props: { hidden: string[] } }[] = [];
++  const scroll = { scroll_to_item() {}, offset: () => ({ x: viewport.x }), viewport_size: () => ({ width: viewport.width }) };
++  const path = { move_to: () => path, line_to: () => path, close: () => path, build() {} };
++  const painted: unknown[] = [];
++  const globals = {
++    ...values,
++    spaces: () => [{ id: "s1", active: true, tabs: ids.map(id => ({ id, named: true, name: id, active: id === "c" })) }],
++    openOverlay: (overlay: { mod: string; props: { hidden: string[] } }) => overlays.push(overlay),
++    ScrollHandle: { new: () => scroll },
++    PathBuilder: { fill: () => path }, Background: { linear_gradient: (...args: unknown[]) => args },
++    globalThis: { window: { paint_path: (...args: unknown[]) => { painted.push(args[1]); return element(); } } },
++  };
++  const Plain = new Function(...Object.keys(globals), source.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(globals));
++  const view = new Plain();
++  view.init();
++  const pending = new Set<() => void>();
++  const cx = { notify() {}, stop_propagation() {}, timer: { after(_ms: number, callback: (context: unknown) => void) {
++    const fire = () => { pending.delete(fire); callback(cx); };
++    pending.add(fire);
++    return { cancel: () => pending.delete(fire) };
++  } } };
++  const render = (): Element => view.render(cx);
++  const measure = () => { for (const fire of [...pending]) fire(); };
++  const root = render();
++  for (const [id, width] of [["a", 90], ["b", 70], ["c", 25], ["d", 35]] as const) {
++    (root.findById(`tab-${id}`)!.calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void)({ width }, cx);
++  }
++  // Tabs sit 3 apart: a 0–90, b 93–163, c 166–191, d 194–229.
++  Object.assign(viewport, { x: 100, width: 100 });
++  measure();
++  const both = render();
++  expect(both.findById("more-left")!.calls.accessibility_label).toEqual(["2 more tabs"]);
++  expect(both.findById("more-right")!.calls.accessibility_label).toEqual(["1 more tabs"]);
++  expect(painted.length).toBe(2);
++  (both.findById("more-left")!.calls.on_click[0] as () => void)();
++  expect(overlays.at(-1)!.mod).toBe("sheet-tabs");
++  expect(overlays.at(-1)!.props.hidden).toEqual(["b", "a"]);
++
++  // Everything fits again: no counts, no fades.
++  ids = ["c"];
++  viewport.x = 0;
++  render();
++  measure();
++  painted.length = 0;
++  const one = render();
++  expect(one.findById("more-left")).toBeUndefined();
++  expect(one.findById("more-right")).toBeUndefined();
++  expect(painted.length).toBe(0);
++});

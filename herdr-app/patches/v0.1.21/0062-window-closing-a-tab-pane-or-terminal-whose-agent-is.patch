@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:02:00 +0800
-Subject: [PATCH 62/72] window: closing a tab, pane or terminal whose agent is
+Subject: [PATCH 62/74] window: closing a tab, pane or terminal whose agent is
  working asks first
 
 Task: 386

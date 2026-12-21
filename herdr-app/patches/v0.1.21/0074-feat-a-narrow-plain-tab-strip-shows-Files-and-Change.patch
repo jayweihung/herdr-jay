@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 10:33:54 +0800
+Subject: [PATCH 74/74] feat: a narrow plain tab strip shows Files and Changes
+ as icons, so about four tabs still fit; it folds under 400 px of tab room and
+ opens again from 420
+
+Task: 733
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/mods/tabs/main.js | 19 ++++++++++++++++---
+ scripts/tabs.test.ts       | 24 ++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/defaults/mods/tabs/main.js b/defaults/mods/tabs/main.js
+index 21ddbb55..1c36d3b5 100644
+--- a/defaults/mods/tabs/main.js
++++ b/defaults/mods/tabs/main.js
+@@ -192,17 +192,30 @@ export default class Tabs extends View {
+     const panel = find(root, "panel"), body = find(root, "panel-body");
+     const enabled = shared("workspace.panels") ?? ["files", "changes"];
+     this.syncPanel(space, panel, body, enabled);
++    // A narrow window (Windows at 1024 wide, beside Agents, Kit and Gerrit) shows
++    // the panel buttons as icons, so about four tabs still fit.
++    const captions = w?.buttons ? 3 * 26 : 0;
++    const tabRoom = (this.rowWidth ?? Infinity) / settings().zoom - lightsPadding - 10 - 26 - captions - 6 * GAP;
++    const panelWidths = (enabled.includes("files") ? 60 : 0) + (enabled.includes("changes") ? 80 : 0);
++    // Folds under 400 px of tabs and opens again from 420, so a window dragged near the line doesn't flicker.
++    const room = tabRoom - panelWidths;
++    if (room < 400) this.panelLabels = false;
++    else if (room >= 420) this.panelLabels = true;
++    const panelLabels = this.panelLabels ?? true;
+     const panelButton = (id, label, icon) => {
+       const on = panel && !panel.hidden && body?.active === id;
+-      return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
++      return h_flex().id(`panel-${id}`).h(26).flex_none().items_center().rounded(6)
++        .when(panelLabels, el => el.px(8).gap(5)).when(!panelLabels, el => el.w(26).justify_center().tooltip(label))
++        .accessibility_label(label)
+         .text_size(12).bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : t.muted)
+         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
+         .on_click(() => {
+           if (on) run("layout.hide", { id: "panel" });
+           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
+-        }).child(svg(icon).size(14)).child(label);
++        }).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+     };
+-    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
++    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(GAP).items_center().bg(t.chrome).border_b(1).border_color(t.border)
++      .on_size_change(({ width }, cx) => { if (width !== this.rowWidth) { this.rowWidth = width; cx.notify(); } })
+       .on_mouse_up("left", () => { this.pressed = null; })
+       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
+       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
+diff --git a/scripts/tabs.test.ts b/scripts/tabs.test.ts
+index a41cb95e..3a8aeba3 100644
+--- a/scripts/tabs.test.ts
++++ b/scripts/tabs.test.ts
+@@ -346,3 +346,27 @@ test("the plain tab strip counts tabs off each side, fades them and lists them i
+   expect(one.findById("more-right")).toBeUndefined();
+   expect(painted.length).toBe(0);
+ });
++
++test("a narrow plain tab strip shows Files and Changes as icons so tabs keep the room", () => {
++  const view = new Tabs();
++  view.init();
++  const labels = (root: Element) => ["files", "changes"].map(id => root.findById(`panel-${id}`)!.nodes.filter(node => typeof node === "string"));
++  const at = (width: number) => {
++    (view.render().calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void)({ width }, { notify() {} });
++    return view.render();
++  };
++  const wide = [["Files"], ["Changes"]], icons = [[], []];
++  expect(labels(view.render())).toEqual(wide);
++  // No window buttons, 10 each side, the + and six gaps take 64; Files and Changes 140: 604 leaves the tabs 400.
++  expect(labels(at(605))).toEqual(wide);
++  const narrow = at(603);
++  expect(labels(narrow)).toEqual(icons);
++  for (const [id, name] of [["files", "Files"], ["changes", "Changes"]]) {
++    expect(narrow.findById(`panel-${id}`)!.calls.tooltip).toEqual([name]);
++    expect(narrow.findById(`panel-${id}`)!.calls.accessibility_label).toEqual([name]);
++  }
++  // Back over 400 they stay icons until 420, so dragging at the line doesn't flicker.
++  expect(labels(at(605))).toEqual(icons);
++  expect(labels(at(623))).toEqual(icons);
++  expect(labels(at(624))).toEqual(wide);
++});

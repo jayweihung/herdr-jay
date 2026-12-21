@@ -142,7 +142,7 @@ export function actionRow(t, S, id, { tone = "idle", text, who = null, at = null
 // metaEl: a function that makes the dim line as an element (帶我走's: its task is a link), called after the words
 // id: makes the words selectable (kit mod 1.202, jay 12/22: drag over them and copy, as on a desktop)
 export function questionHead(t, S, { id = null, text, meta = null, metaEl = null, big = false, blocking = false }) {
-  // kit mod 1.202 (jay 12/22 「channel agent 任務號碼先列，這個才是重點」): the dim line goes above the words
+  // kit mod 1.202 (jay 12/22 「channel agent 任務號碼先列，這個才是重點」「任務號碼優先」): the dim line (#N 卡名 · #頻道 · 誰問) goes above the words
   const m = metaEl ? metaEl() : meta ? copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta) : null;
   return v_flex().min_w(0).gap(6)
     .when(blocking, (el) => el.child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.ansi1).child(statusMark(t, "stuck")).child("擋住上線：先做這件")))

@@ -12,7 +12,7 @@ import { placeAgent } from "./place.js";
 import { sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
-import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, segChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, leadLine, avatar, msgRow, dateLine } from "./components.js";
+import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, segChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -155,6 +155,22 @@ const SNACK = 6000;   // kit mod 1.114: 已答：…　撤銷 at the bottom, 6 s
 // kit mod 1.119 (#283): 卡住 and CI moved to 任務 (people are on them), 等你 keeps what only you can do and who replied
 const MINE_F = [[null, "全部"], ["q", "題目"], ["reply", "回你"]];   // 等你's filter
 // what a question wants of him, on its row: a signature, something to do (steps, words to type, 做好了), or a pick
+// kit mod 1.203 (#876): who asked, as an inbox shows the one who wrote: its role's logo (the left column's and the Agents
+// panel's), else its program's icon, else the name's first letter; 28 on a raised square
+// (role: kit's agent of another machine's cell, which isn't found here by its address: machines.js asker)
+export function askerFace(t, S, who, D, role0 = null) {
+  if (!who && !role0) return null;
+  const a = who ? D.ags.find((g) => g.address === who) : null, role = a?.as ?? (who ? roleOf(who, D.names[who]) : null) ?? role0;
+  const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
+  if (bot && botStatus(bot, true) === "ready") return div().size(S.avatar).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().child(botIcon(t, bot, S.face, true));
+  return avatar(t, S.avatar, { program: a?.program, name: (who && D.names[who]) ?? who ?? role0 });
+}
+// kit mod 1.203 (#876): the right end of a row's first line: what it is (要簽章 in the accent, 卡住／CI 沒過 red: words, not
+// only a dot's colour) and how long ago, mono
+export const rowRight = (t, S, kind, at, now, tone = null, more = null) => h_flex().flex_none().gap(8).items_center().font_normal()
+  .when(Boolean(kind), (el) => el.child(div().flex_none().text_size(S.meta).text_color(tone ?? t.muted).child(kind)))
+  .when(Boolean(at), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(agoText(at, now))))
+  .when(Boolean(more), (el) => el.child(more()));
 export const askKind = (p) => (p.sign ? "要簽章" : p.steps?.length || p.say || p.in || !(p.choices?.length) ? "要你做" : "選一個");
 // the task list's groups (畫面 2-2), in this order (kit mod 1.102): 等你 (kit's stuck_you, or a question), 卡住 (the
 // supervisor's patrol found it), 還在討論 (a meeting open), 在做, 等審查, 在驗證, 新的沒人接
@@ -1437,7 +1453,7 @@ export class Office extends Agents {
     const at = x.last?.at ?? x.at ?? x.since, who = whoText(x, D);
     // 誰: who has it; a click goes to that agent, not the card (the text color only while it is at this task: isLive)
     const a = agentOfTask(x, D), addr = a?.address ?? (x.tabs[0] ? tabAddr(x, x.tabs[0]) : null);
-    return taskRowEl(t, S, `kit-task-${x.key}`, { num: x.id, title: (asks.length && askWords(asks[0])) || x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], red: fl?.k ?? null, where,
+    return taskRowEl(t, S, `kit-task-${x.key}`, { face: askerFace(t, S, addr, D, a?.as ?? null), num: x.id, title: (asks.length && askWords(asks[0])) || x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], red: fl?.k ?? null, where,
       who: who === "—" ? null : { id: `kit-task-who-${x.key}`, text: who, live: isLive(x), tip: `跳到 ${who}`, go: addr ? (cx) => this.goCell(addr, who, x.where, cx) : null },
       on: this.taskOpen === x.key, dim: x.private, click: (cx) => this.openTask(x, cx) });
   }
@@ -1451,10 +1467,10 @@ export class Office extends Agents {
     if (some) {
       const p = l[0], c = cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle);
       const of = [c && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, c ? `#${c.id}${c.title ? ` ${cut(c.title, 24)}` : ""}` : null].filter(Boolean).join(" · ");
-      box.child(listRow(t, S, "kit-office-sign-line", { mark: statusMark(t, "you"), name: h_flex().flex_1().min_w(0).gap(8).items_center()
-        .child(div().flex_none().text_size(S.name).font_semibold().child(`要你簽 ${l.length} 題`))
-        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(`最新：${cut(askWords(p), 40)}${of ? `（${of}）` : ""}`)),
-        right: h_flex().flex_none().text_size(S.small).text_color(t.accent).child("到等你簽 ›"), click: () => goView({ v: "home" }) }));
+      box.child(itemRow(t, S, "kit-office-sign-line", { mark: statusMark(t, "you"), click: () => goView({ v: "home" }),
+        lead: h_flex().min_w(0).gap(6).items_center().text_size(S.small).font_semibold().child(div().flex_none().child(`要你簽 ${l.length} 題`)).child(div().flex_1())
+          .child(div().flex_none().font_normal().text_color(t.accent).child("到等你簽 ›")),
+        sub: `最新：${cut(askWords(p), 60)}${of ? `（${of}）` : ""}` }));
       return;
     }
     box.child(band(t, S, "kit-office-sign", "要你簽", { n: l.length, color: t.accent }));
@@ -1465,8 +1481,11 @@ export class Office extends Agents {
   // #564: one row for a cell that asked 3 or more: who, N 題, the newest; a click opens them (newest first) under it
   lotBox(t, S, D, box, who, l) {
     const k = `lot:${who}`, open = this.lotOpen === k, nw = l.reduce((a, b) => ((b.since ?? 0) > (a.since ?? 0) ? b : a)), name = String(D.names[nw.asker] ?? nw.asker).replace(/^.*\//, "").replace(/^[a-z]/, (c) => c.toUpperCase());
-    box.child(listRow(t, S, `kit-office-lot-${who}`, { mark: open ? "▾" : "▸", name: `${name} 問的 ${l.length} 題`, right: nw.since ? agoText(nw.since, D.now) : null,
-      sub: open ? null : `最新：${cut(askText(nw), 40)}`, click: (cx) => { this.lotOpen = open ? null : k; cx.notify(); } }));
+    // kit mod 1.203 (#876): a row like the questions': who asked (its face, its name first), N 題 and when on the right
+    box.child(itemRow(t, S, `kit-office-lot-${who}`, { mark: statusMark(t, "you"), face: askerFace(t, S, D.ags.some((g) => g.address === nw.asker) ? nw.asker : null, D, D.names[nw.asker] ?? nw.asker), on: open,
+      lead: leadLine(t, S, `kit-office-lot-${who}-lead`, { who: D.names[nw.asker] ?? nw.asker, right: () => rowRight(t, S, `${l.length} 題`, nw.since, D.now) }),
+      main: div().min_w(0).truncate().text_size(S.name).font_medium().child(`${name} 問的 ${l.length} 題 ${open ? "▾" : "›"}`),
+      sub: open ? null : `最新：${cut(askText(nw), 60)}`, click: (cx) => { this.lotOpen = open ? null : k; cx.notify(); } }));
     if (open) for (const p of [...l].sort((a, b) => (b.since ?? 0) - (a.since ?? 0))) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
   }
   table(t, S, D, list, box) {
@@ -1549,11 +1568,13 @@ export class Office extends Agents {
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
     const lch = c && ![NONE, UNKNOWN].includes(c.ch) ? c.ch : null, lwho = who ? D.names[who] ?? who : p.asker ?? null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
-    const leadEl = c || lch || lwho ? () => leadLine(t, S, `kit-office-lead-${p.kind}-${key}`, { task: c?.id ?? null, ch: lch, who: lwho, go: c?.x ? () => { if (!toOffice(c.x)) openTask(c.x.host ?? null, c.x.id); } : null }) : null;
-    const meta = [c?.title && !same ? cut(c.title, 40) : null, askKind(p), p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
-    const head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), leadEl, meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
+    // kit mod 1.203 (#876): what it wants and how long on the first line's right, as an inbox's time; the card's title and the machine under the words
+    const right = () => rowRight(t, S, askKind(p), p.since, D.now, p.sign ? t.accent : null);
+    const leadEl = () => leadLine(t, S, `kit-office-lead-${p.kind}-${key}`, { task: c?.id ?? null, ch: lch, who: lwho, right, go: c?.x ? (cx) => this.openTask(c.x, cx) : null });
+    const meta = [c?.title && !same ? cut(c.title, 60) : null, p.where].filter(Boolean).join(" · ");
+    const face = askerFace(t, S, who, D, who ? null : p.asker), head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), leadEl, meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
-      picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30, fresh,
+      picked, blocking: Boolean(p.blocking), face, fresh,
       // a click on the card (not its buttons, which keep their click) puts the keyboard here, on this question
       press: (_e, cx) => { this.pick = { key: hk, armed: null }; try { this.keys?.focus(); } catch {} cx.notify(); } });
   }
@@ -1575,9 +1596,9 @@ export class Office extends Agents {
       .child(btn(t, S.small, `kit-office-say-copy-${key}`, "複製", { small: true, kind: "outline", on: (cx) => copyOn(p.say)({}, cx) })));
     // #180: the page it points to (a design draft, a 說明頁), one press away
     if (p.pages?.length > 0) body.push(div().pt(2).on_mouse_down("left", stop).child(pagesRow(t, S.small, `kit-office-page-${key}`, p.pages, p.host ?? null, {})));
-    if (p.then) body.push(div().id(`kit-office-then-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(textBlock(`kit-office-then-text-${key}`, `按了之後：${p.then}`)));
+    if (p.then) body.push(labeled(t, S, `kit-office-then-${key}`, "按了之後", () => textBlock(`kit-office-then-text-${key}`, p.then)));   // 1.203: label | words
     // kit mod 1.180 (#703): how a 驗收 was checked, so what was not tried shows before 通過
-    if (p.how) body.push(div().id(`kit-office-how-${key}`).pt(2).text_size(S.small).text_color(t.muted).child(textBlock(`kit-office-how-text-${key}`, `怎麼驗的：${p.how}`)));
+    if (p.how) body.push(labeled(t, S, `kit-office-how-${key}`, "怎麼驗的", () => textBlock(`kit-office-how-text-${key}`, p.how)));
     const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
       : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
@@ -1719,32 +1740,11 @@ export class Office extends Agents {
       .child(div().flex_1().min_w(0).truncate().font_family(mono()).text_color(t.muted).child(c.repo))
       .child(div().flex_none().font_family(mono()).text_color(low(c.task, c.all) ? t.ansi1 : t.muted).child(`${c.task}/${c.all}`)));
   }
-  // kit mod 1.117: a card's line (首頁's and 角色's rows, over them; 找我的's card heads): the channel's dot and #channel
-  // (muted, 12; ch false: 找我的, where the channel is the head above), #id (mono, muted), its title (the main line: the
-  // text color, 500); its steps as dots on the right, red: the step it is stuck at. Not in D.tasks: #id; no card: null
-  cardLine(t, S, c, id, { ch = true, red = null } = {}) {
-    if (!c) return null;
-    const named = ch && c.ch !== UNKNOWN && c.ch !== NONE, grey = (s) => div().flex_none().text_size(S.meta).text_color(t.muted).child(s);
-    return h_flex().id(id).min_w(0).gap(6).items_center()
-      .when(Boolean(c.x), (el) => el.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(c.x, cx)))
-      .when(named, (el) => el.child(chanDot(t, `${id}-dot`, c.ch)).child(grey(`#${c.ch}`).font_medium()).child(grey("·")))
-      .child(grey(`#${c.id}`).font_family(mono()))
-      .child(div().flex_1().min_w(0).truncate().text_size(S.name).font_medium().text_color(t.foreground).child(c.title ?? ""))
-      .when(c.x?.steps?.length > 0, (el) => el.child(stepDots(t, S, `${id}-steps`, c.x.steps, red)));
-  }
-  // 找我的's three levels (kit mod 1.117, as Linear, GitHub, Slack): a channel head (its dot, #channel muted 12 500, how
-  // many), a card head (cardLine), its questions and lines set in under it; no backgrounds or borders per level
+  // kit mod 1.203 (#876, jay 「整體看」): one kind of section head on the page (band), a channel's its dot and its colour
   chanHead(t, S, g) {
-    const named = ![NOCARD, UNKNOWN, NONE].includes(g.ch), grey = (s) => div().flex_none().text_size(S.meta).text_color(t.muted).child(s);
-    return h_flex().id(`kit-mine-ch-${g.ch}`).flex_none().px(14).pt(16).pb(2).gap(6).items_center()
-      .when(named, (el) => el.child(chanDot(t, `kit-mine-ch-dot-${g.ch}`, g.ch)))
-      .child(grey(named ? `#${g.ch}` : g.ch).font_medium())
-      .child(grey(String(g.n)).font_family(mono()))
-      .when(g.blocking, (el) => el.child(div().flex_none().text_size(S.meta).text_color(t.ansi1).child("擋住上線")));
-  }
-  cardHead(t, S, D, cd) {
-    const red = cd.items.filter((i) => i.kind === "stuck").map((i) => mineWords(i, cd.c.x, D.names, D.now).k).find(Boolean) ?? null;
-    return div().px(14).pt(8).pb(2).child(this.cardLine(t, S, cd.c, `kit-mine-card-${cd.c.host ?? ""}|${cd.c.id}`, { ch: false, red }));
+    const named = ![NOCARD, UNKNOWN, NONE].includes(g.ch);
+    return band(t, S, `kit-mine-ch-${g.ch}`, named ? h_flex().gap(6).items_center().child(chanDot(t, `kit-mine-ch-dot-${g.ch}`, g.ch)).child(`#${g.ch}`) : g.ch,
+      { n: g.n, color: named ? chanColor(t, g.ch) : null, note: g.blocking ? () => div().text_color(t.ansi1).child("擋住上線") : null });
   }
   kitPanel(tab) {
     if (tab) setShared(KIT_TAB, tab);
@@ -1778,8 +1778,9 @@ export class Office extends Agents {
     for (const g of groups) {
       box.child(this.chanHead(t, S, g));
       for (const cd of g.cards) {
-        if (cd.c) box.child(this.cardHead(t, S, D, cd));
-        for (const p of cd.asks) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p)); }
+        // kit mod 1.203 (#876, jay 12/22 「上面跟下面的排列根本不一致」): every row on 等你 is the same row (itemRow), #N
+        // #頻道 · 誰 on its first line and its card's title under its words, so no card heads
+        for (const p of cd.asks) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, true)); }
         for (const i of cd.items) box.child(this.mineRow(t, S, D, i));
       }
     }
@@ -1792,21 +1793,26 @@ export class Office extends Agents {
     if (show("q")) this.doneBox(t, S, D, box);
     return box;
   }
-  // a line of kit office mine (回你 on 等你, CI 紅 on 任務; kit mod 1.119: components.js actionRow): set in under its task,
-  // its mark (回你 green, CI red), its words in plain words (mineWords), the details and how long in dim; a click opens its
-  // task (this computer's), a CI 紅 with no task the Kit panel's 各機器; 回你 has 去那格 (the cell that replied, 1.101's
-  // jumpTo: ‹ 回到 #N comes back here); ✕ 清掉 takes it off (kit keeps it, every phone and copy). card: its task's line on top
-  mineRow(t, S, D, i, card = false) {
-    const c = cardOf(D, i.card, null, i.channel), x = c?.x ?? null, w = mineWords(i, x, D.names, D.now);
+  // a line of kit office mine (回你 on 等你, CI 紅 on 任務), kit mod 1.203 (#876): a row like the questions' (itemRow): its
+  // mark (回你 green, CI red), who (its face; #N #頻道 · 誰 first), what it says, its card's title or the details dim under
+  // it; 卡住／CI 沒過 also in words on the right (not only a red dot). A click opens its task (this computer's), a CI 紅 with
+  // no task the Kit panel's 各機器; 回你 has 去那格 (the cell that replied, 1.101's jumpTo: ‹ 回到 #N comes back here); ✕ 清掉
+  // takes it off (kit keeps it, every phone and copy)
+  mineRow(t, S, D, i) {
+    const c = cardOf(D, i.card, null, i.channel), x = c?.x ?? null, w = mineWords(i, x, D.names, D.now), reply = i.kind === "reply";
     const go = x ? (cx) => this.openTask(x, cx) : i.kind === "ci" ? () => this.kitPanel("machines") : null;
-    const sub = [w.detail, w.by, i.n > 1 ? `另 ${i.n - 1} 件` : ""].filter(Boolean).join(" · ");
-    const right = h_flex().flex_none().gap(6).items_center()
-      .when(i.kind === "reply" && Boolean(i.who), (el) => el.child(btn(t, S.small, `kit-mine-go-${i.id}`, "去那格", { small: true, kind: "outline",
+    const ch = c && ![NONE, UNKNOWN, NOCARD].includes(c.ch) ? c.ch : null, whoName = i.who ? String(D.names[i.who] ?? i.who).replace(/,/g, "、") : null;
+    const sub = [...(reply ? [c?.title] : [w.detail, w.by]), i.n > 1 ? `另 ${i.n - 1} 件` : ""].filter(Boolean).join(" · ");
+    const more = () => h_flex().flex_none().gap(6).items_center()
+      .when(reply && Boolean(i.who), (el) => el.child(btn(t, S.small, `kit-mine-go-${i.id}`, "去那格", { small: true, kind: "outline",
         on: () => { if (!(x && jumpTo(i.who, x, pageTab(this.kind)))) focusCell(i.who); } })))
       .child(h_flex().id(`kit-mine-clear-${i.id}`).size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("清掉").on_mouse_down("left", stop).on_click((_e, cx) => this.clearMine(i, cx)).child("✕"));
-    const row = actionRow(t, S, `kit-mine-${i.id}`, { tone: i.kind === "reply" ? "done" : i.kind === "ci" ? "bad" : "stuck", text: w.head, at: i.at, now: D.now, sub: sub || null, right, click: go, inset: card ? 14 : 30 });
-    return card && c ? v_flex().flex_none().px(14).pt(6).border_b(1).border_color(t.border).child(this.cardLine(t, S, c, `kit-mine-card-${i.id}`, { red: w.k })).child(row) : row;
+    const kind = reply ? null : i.kind === "ci" ? "CI 沒過" : "卡住";
+    return itemRow(t, S, `kit-mine-${i.id}`, { mark: statusMark(t, reply ? "done" : i.kind === "ci" ? "bad" : "stuck"), face: i.who && !String(i.who).includes(",") ? askerFace(t, S, i.who, D) : null, click: go,
+      lead: leadLine(t, S, `kit-mine-${i.id}-lead`, { task: c?.id ?? null, ch, who: whoName, right: () => rowRight(t, S, kind, i.at, D.now, kind ? t.ansi1 : null, more) }),
+      main: div().min_w(0).truncate().text_size(S.name).font_medium().text_color(reply ? t.foreground : t.ansi1).child(reply ? `回你：${cut(i.text, 80)}` : w.head),
+      sub: sub || null });
   }
   clearMine(i, cx) {
     (this.cleared ??= new Set()).add(i.id); cx.notify();
@@ -1839,7 +1845,7 @@ export class Office extends Agents {
     const ci = (D.mine?.items ?? []).filter((i) => i.kind === "ci" && !this.cleared?.has(i.id));
     if (ci.length && (v.f == null || v.f === "ci")) {
       box.child(band(t, S, "kit-office-ci", "CI 沒過", { n: ci.length, color: t.ansi1 }));
-      for (const i of ci) box.child(this.mineRow(t, S, D, i, true));
+      for (const i of ci) box.child(this.mineRow(t, S, D, i));
     }
     if (v.f === "ci") return ci.length ? box : box.child(emptyState(t, S, "kit-office-ci-none", "CI 全綠 ✓"));
     if (v.f === "every") return this.everyBox(t, S, D, box);

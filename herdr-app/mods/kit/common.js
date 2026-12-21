@@ -180,13 +180,14 @@ export const sizes = (z = fs()) => ({ meta: z - 1, small: z, name: z + 1, body: 
 // hover, raised), so light and dark themes both read. S: sizes()
 // a section's head: a chrome band across, a line under it; its name and count, what it is about (muted) after them;
 // toggle: ▸ / ▾ in front and the band folds it
+// kit mod 1.203 (#876): px 12 (its words start where a row's dot does), py 8
 export function band(t, S, id, label, { n = null, note = null, color = null, open = true, toggle = null } = {}) {
-  return h_flex().id(id).flex_none().px(14).py(7).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+  return h_flex().id(id).flex_none().px(12).py(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
     .text_size(S.small).font_semibold().text_color(color ?? t.muted)
     .when(Boolean(toggle), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click(toggle).child(div().w(10).flex_none().child(open ? "▾" : "▸")))
     .child(div().flex_none().child(label))
     .when(n != null, (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).child(String(n))))
-    .child(note == null ? div().flex_1() : typeof note === "string" ? div().flex_1().min_w(0).truncate().font_normal().text_color(t.muted).child(note) : h_flex().flex_1().min_w(0).justify_end().font_normal().child(note));
+    .child(note == null ? div().flex_1() : typeof note === "function" ? h_flex().flex_1().min_w(0).font_normal().child(note()) : typeof note === "string" ? div().flex_1().min_w(0).truncate().font_normal().text_color(t.muted).child(note) : h_flex().flex_1().min_w(0).justify_end().font_normal().child(note));
 }
 // a list row: a 14 wide column for its mark (✓ ○ ● a spinner), its name, grey words on the right (n/m · who · when);
 // sub: a second line under the name; on: the open one (selected); click: the row opens it

@@ -77,6 +77,10 @@ export const failState = (t, S, id, why, again, againId = `${id}-again`) => v_fl
 // the accent; red: the step it is stuck at (a ring round it); then 第 N 步卡住 · done/all 做完
 export function stepDots(t, S, id, steps, red = null) {
   const done = steps.filter((s) => s.tone === "done").length;
+  // kit mod 1.203 (#876): past 12 steps the dots ran across the row (49 of 50); a thin bar, done of all, and the count
+  if (steps.length > 12) return h_flex().id(id).flex_none().gap(8).items_center()
+    .child(div().id(`${id}-bar`).w(96).h(4).flex_none().rounded(2).bg(t.border).child(div().h_full().rounded(2).bg(red ? t.ansi1 : t.muted).w(`${Math.round((done / steps.length) * 100)}%`)))
+    .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${red ? `第 ${red} 步卡住 · ` : ""}${done}/${steps.length} 做完`));
   return h_flex().id(id).flex_none().gap(3).items_center()
     .children(steps.map((s) => {
       if (s.k === red) return div().size(10).flex_none().rounded(5).bg(t.ansi1).border_2().border_color(t.border);
@@ -98,42 +102,35 @@ export function whereLine(t, S, id, w, now = Date.now()) {
     .child(div().id(`${id}-eta`).ml(14).h(2).max_w(160).rounded(1).bg(t.border).child(div().h_full().rounded(1).bg(t.muted).w(`${pct}%`)));
 }
 
-// ---------- 任務列, 行動列 ----------
-// a task in a list, two lines: #N (mono, muted) and its title (the text color, 500), on the right ● #channel · 多久前 in
-// dim; under it its steps as dots, one plain sentence (where it stands: its tone is the row's mark) and who has it (who:
-// { id, text, live (the text color: at it now), tip, go })
-export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], red = null, where = null, who = null, on = false, click = null, dim = false }) {
-  return v_flex().id(id).flex_none().px(14).py(6).gap(3).border_b(1).border_color(t.border)
+// ---------- 一列 (kit mod 1.203, #876, jay 12/22 「上面跟下面的排列根本不一致」「你可以整體看嗎」「任務也是 整體看」) ----------
+// every row on 等你 and 任務 (a question, a task, a 回你, a red CI, a cell's questions folded) in one shape, as an
+// inbox: its state's dot (8 wide, on the first line), who (28; blank when nobody, so the words always start on one line),
+// then lead (#N ● #頻道 · 誰, leadLine, the time on its right), the main words, a dim line, and what it needs under them.
+// click: the row opens it; press: a mouse down (a question: the keyboard goes there, its buttons keep their click)
+export function itemRow(t, S, id, { mark = null, face = null, lead = null, main = null, sub = null, body = [], on = false, click = null, press = null, fresh = false }) {
+  return h_flex().id(id).flex_none().items_start().gap(12).pl(12).pr(16).py(12).border_b(1).border_color(t.border)
+    .when(fresh, (el) => el.relative().child(div().absolute().left(0).top(12).bottom(12).w(3).rounded(2).bg(t.accent)))   // #731 剛來的
     .when(on, (el) => el.bg(t.selected))
-    .when(Boolean(click), (el) => el.cursor_pointer().hover((s) => s.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
-    .child(h_flex().min_w(0).gap(8).items_center()
-      .child(h_flex().w(14).flex_none().justify_center().child(statusMark(t, where?.tone ?? "idle")))
-      .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`#${num}`))
-      .child(div().flex_1().min_w(0).truncate().text_size(S.name).font_medium().text_color(dim ? t.dim : t.foreground).child(title || "（沒有標題）"))
-      .child(h_flex().flex_none().gap(6).items_center().text_size(S.meta).text_color(t.dim)
-        .when(Boolean(ch), (el) => el.child(chanDot(t, `${id}-ch`, ch)).child(div().flex_none().child(ch)))
-        .when(Boolean(ch) && Boolean(at), (el) => el.child("·"))
-        .when(Boolean(at), (el) => el.child(div().flex_none().child(now - at < 2 * 60000 ? "剛剛" : agoText(at, now))))))
-    .when(steps.length > 0 || Boolean(where) || Boolean(who), (el) => el.child(h_flex().pl(22).min_w(0).gap(8).items_center()
-      .when(steps.length > 0, (e2) => e2.child(stepDots(t, S, `${id}-steps`, steps, red)))
-      .when(Boolean(where), (e2) => e2.child(div().flex_1().min_w(0).child(whereLine(t, S, `${id}-where`, where, now))))
-      .when(!where, (e2) => e2.child(div().flex_1()))
-      .when(Boolean(who), (e2) => e2.child(div().id(who.id).flex_none().max_w(160).truncate().rounded(4).text_size(S.meta).text_color(who.live ? t.foreground : t.muted)
-        .when(Boolean(who.go), (e3) => e3.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(who.tip ?? "").on_mouse_down("left", stop).on_click((_e, cx) => who.go(cx)))
-        .child(who.text)))));
+    .when(Boolean(click), (el) => el.cursor_pointer().hover((st) => st.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
+    .when(Boolean(press), (el) => el.hover((st) => st.bg(on ? t.selected : t.hover)).on_mouse_down("left", press))
+    .child(h_flex().w(8).h(S.small + 6).flex_none().items_center().justify_center().child(mark ?? div()))
+    .child(face ?? div().size(S.avatar).flex_none())
+    .child(v_flex().flex_1().min_w(0).gap(4)
+      .when(Boolean(lead), (el) => el.child(lead))
+      .when(Boolean(main), (el) => el.child(main))
+      .when(Boolean(sub), (el) => el.child(typeof sub === "string" ? div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(sub) : sub))
+      .children(body.filter(Boolean)));
 }
-// one thing under a task (a reply, a red CI, a stuck line, a cell waiting): set in, a size smaller: its mark, what, who
-// and how long; sub: a grey line under it; right: its buttons
-export function actionRow(t, S, id, { tone = "idle", text, who = null, at = null, now = Date.now(), sub = null, right = null, click = null, inset = 30 }) {
-  return v_flex().id(id).flex_none().pl(inset).pr(14).py(3).gap(2)
-    .when(Boolean(click), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
-    .child(h_flex().min_w(0).gap(8).items_center()
-      .child(h_flex().w(14).flex_none().justify_center().child(statusMark(t, tone)))
-      .child(div().flex_1().min_w(0).truncate().text_size(S.meta).text_color(tone === "stuck" || tone === "bad" ? t.ansi1 : t.muted).child(text))
-      .when(Boolean(who), (el) => el.child(div().flex_none().max_w(140).truncate().text_size(S.meta).text_color(t.muted).child(who)))
-      .when(Boolean(at), (el) => el.child(div().flex_none().text_size(S.meta).text_color(t.dim).child(agoText(at, now))))
-      .when(Boolean(right), (el) => el.child(right)))
-    .when(Boolean(sub), (el) => el.child(div().pl(22).min_w(0).truncate().text_size(S.meta).text_color(t.dim).child(sub)));
+// a task in a list: its state's dot, who has it, #N ● #頻道 · 誰 · 多久前, its title, then its steps and where it stands
+// in plain words (whereLine); who: { text, live (at it now), tip, go (a click goes to that cell) }
+export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], red = null, where = null, who = null, face = null, on = false, click = null, dim = false }) {
+  const when = at ? (now - at < 2 * 60000 ? "剛剛" : agoText(at, now)) : null;
+  return itemRow(t, S, id, { mark: statusMark(t, where?.tone ?? "idle"), face, on, click,
+    lead: leadLine(t, S, `${id}-lead`, { task: num, ch, who: who?.text ?? null, whoLive: who?.live, whoTip: who?.tip, whoGo: who?.go, whoId: who?.id, right: when }),
+    main: div().min_w(0).truncate().text_size(S.name).font_medium().text_color(dim ? t.dim : t.foreground).child(title || "（沒有標題）"),
+    sub: steps.length > 0 || where ? h_flex().min_w(0).gap(8).items_center()
+      .when(steps.length > 0, (el) => el.child(stepDots(t, S, `${id}-steps`, steps, red)))
+      .when(Boolean(where), (el) => el.child(div().flex_1().min_w(0).child(whereLine(t, S, `${id}-where`, where, now)))) : null });
 }
 
 // ---------- 題目 ----------
@@ -144,45 +141,53 @@ export function actionRow(t, S, id, { tone = "idle", text, who = null, at = null
 // kit mod 1.202 (jay 12/22 「#任務 #channel agent name 在第一列」「題目在第二列」「標題在另一列」): lead (or leadEl) on top,
 // #N #頻道 · 誰問, a size smaller but bright; the question; then meta (or metaEl), dim: the card's title, what it wants,
 // where, how long
+// kit mod 1.203 (#876): who asked is on the card's left (itemRow), so the words carry no mark and no indent
 export function questionHead(t, S, { id = null, text, lead = null, leadEl = null, meta = null, metaEl = null, big = false, blocking = false }) {
   const top = leadEl ? leadEl() : lead ? copyOnRight(div().truncate().text_size(S.small).font_semibold().text_color(t.foreground).child(lead), lead) : null;
-  return v_flex().min_w(0).gap(6)
+  return v_flex().min_w(0).gap(4)
     .when(blocking, (el) => el.child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.ansi1).child(statusMark(t, "stuck")).child("擋住上線：先做這件")))
-    .when(Boolean(top), (el) => el.child(div().pl(big ? 0 : 16).min_w(0).child(top)))
-    .child(h_flex().gap(8).items_start()
-      .when(!big, (el) => el.child(div().pt(7).flex_none().child(statusMark(t, "you"))))
-      .child(copyOnRight(div().flex_1().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text)))   // 1.172: right-click copies it (jay 12/18)
-    .when(Boolean(metaEl || meta), (el) => el.child(div().pl(big ? 0 : 16).min_w(0)   // made here, in the order it is drawn
+    .when(Boolean(top), (el) => el.child(div().min_w(0).child(top)))
+    .child(copyOnRight(div().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text))   // 1.172: right-click copies it (jay 12/18)
+    .when(Boolean(metaEl || meta), (el) => el.child(div().min_w(0)   // made here, in the order it is drawn
       .child(metaEl ? metaEl() : copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta))));
 }
 // kit mod 1.202 (jay 12/22 「#任務 #channel agent name 在第一列」「沒有顏色嗎」): a question's first line: #N in the accent
 // (go: a click opens its card), #頻道 in its channel's colour after its dot, who asked; strings: right-click copies the line
-export function leadLine(t, S, id, { task = null, ch = null, who = null, go = null }) {
+// kit mod 1.203 (#876): the first line of every row (itemRow); right: the time (mono, dim) or an element, at the line's
+// end; who as a link (whoGo: a click goes to that cell; whoLive: at it now) on a task's row
+export function leadLine(t, S, id, { task = null, ch = null, who = null, go = null, right = null, whoGo = null, whoTip = null, whoLive = true, whoId = null }) {
   const words = [[task != null ? `#${task}` : null, ch ? `#${ch}` : null].filter(Boolean).join(" "), who].filter(Boolean).join(" · ");
   return copyOnRight(h_flex().id(id).min_w(0).gap(6).items_center().text_size(S.small).font_semibold(), words)
     .when(task != null, (el) => el.child(div().id(`${id}-task`).flex_none().font_family(mono()).text_color(t.accent)
       .when(Boolean(go), (e2) => e2.cursor_pointer().hover((st) => st.underline()).tooltip("打開這個任務").on_mouse_down("left", stop).on_click((_e, cx) => go(cx)))
       .child(`#${task}`)))
     .when(Boolean(ch), (el) => el.child(h_flex().flex_none().gap(4).items_center().child(chanDot(t, `${id}-dot`, ch)).child(div().text_color(chanColor(t, ch)).child(`#${ch}`))))
-    .when(Boolean(who), (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().min_w(0).truncate().text_color(t.foreground).child(who)));
+    .when(Boolean(who), (el) => el.when(task != null || Boolean(ch), (e2) => e2.child(div().flex_none().text_color(t.dim).child("·")))
+      .child(div().id(whoId ?? `${id}-who`).min_w(0).truncate().text_color(whoLive === false ? t.muted : t.foreground)
+        .when(Boolean(whoGo), (e2) => e2.cursor_pointer().hover((st) => st.underline()).tooltip(whoTip ?? "").on_mouse_down("left", stop).on_click((_e, cx) => whoGo(cx)))
+        .child(who)))
+    .child(div().flex_1())
+    .when(right != null, (el) => el.child(typeof right === "function" ? right() : typeof right === "string" ? div().flex_none().font_family(mono()).font_normal().text_size(S.meta).text_color(t.dim).child(right) : right));
 }
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·
 // 誰問 · 4 天前」; what it needs (steps, a page, 按了之後); the answers in a row (the recommended one solid, the rest
 // outlined, 你自己決定 as words) with 自己打… folded at the end (typed). big: 帶我走's; picked: the keyboard is on it
 // fresh (#731): just came (剛來的): a 3px accent bar down its left edge
-export function questionCard(t, S, id, { head, body = [], buttons = null, typed = null, hint = null, big = false, picked = false, blocking = false, inset = 30, press = null, fresh = false }) {
-  return v_flex().id(id).flex_none().pl(big ? 16 : inset).pr(big ? 16 : 14).py(big ? 16 : 12).gap(6)
-    .when(fresh && !big, (el) => el.relative().child(div().absolute().left(0).top(12).bottom(12).w(3).rounded(2).bg(t.accent)))
-    .when(big, (el) => el.rounded(8).bg(t.background).border_1().border_color(blocking ? t.ansi1 : t.border))
-    .when(!big, (el) => el.border_b(1).border_color(t.border))
-    .when(picked, (el) => el.bg(t.selected))
-    .when(Boolean(press), (el) => el.on_mouse_down("left", press))
-    .child(head)
-    .children(body.filter(Boolean).map((b) => div().pl(big ? 0 : 16).child(b)))
-    .when(Boolean(buttons) || Boolean(typed), (el) => el.child(h_flex().pl(big ? 0 : 16).pt(2).gap(8).items_center().flex_wrap().on_mouse_down("left", stop)
-      .when(Boolean(buttons), (e2) => e2.child(buttons)).when(Boolean(typed), (e2) => e2.child(typed))))
-    .when(Boolean(hint), (el) => el.child(div().pl(big ? 0 : 16).text_size(S.small).text_color(t.muted).child(hint)));
+export function questionCard(t, S, id, { head, body = [], buttons = null, typed = null, hint = null, big = false, picked = false, blocking = false, face = null, press = null, fresh = false }) {
+  const all = [...body.filter(Boolean),
+    buttons || typed ? h_flex().pt(4).gap(8).items_center().flex_wrap().on_mouse_down("left", stop).when(Boolean(buttons), (e2) => e2.child(buttons)).when(Boolean(typed), (e2) => e2.child(typed)) : null,
+    hint ? div().text_size(S.small).text_color(t.muted).child(hint) : null];
+  // kit mod 1.203 (#876): a question in a list is a row like every other (itemRow): its dot, who asked, the rest after them
+  if (!big) return itemRow(t, S, id, { mark: statusMark(t, blocking ? "stuck" : "you"), face, main: head, body: all, on: picked, press, fresh });
+  return v_flex().id(id).flex_none().p(16).gap(6).rounded(8).bg(t.background).border_1().border_color(blocking ? t.ansi1 : t.border)
+    .when(picked, (el) => el.bg(t.selected)).when(Boolean(press), (el) => el.on_mouse_down("left", press))
+    .child(head).children(all.filter(Boolean));
 }
+// kit mod 1.203 (#876): a label in its own narrow column (按了之後, 怎麼驗的), the words after it, so long ones wrap under
+// themselves and not under the label
+export const labeled = (t, S, id, label, words) => h_flex().id(id).gap(12).items_start().text_size(S.small).line_height(1.5)
+  .child(div().w(56).flex_none().text_color(t.dim).child(label))
+  .child(div().flex_1().min_w(0).text_color(t.muted).child(typeof words === "function" ? words() : words));   // a function: made after its label (in drawing order)
 
 // ---------- 訊息, 日期線 ----------
 // a face: an agent's program icon (program: as agents() gives it) on a rounded square, else the name's first letter

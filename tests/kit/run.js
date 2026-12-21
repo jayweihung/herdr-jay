@@ -4992,12 +4992,12 @@ test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channe
 });
 
 test("kit mod 1.125 (#390): a question of a card not among the tasks listed still says its card's name and channel (kit's task_title, task_channel), and no id in front of it", async (M) => {
-  const now = Date.now(), q = { kind: "owner", id: "key-x", what: "key-x：要你簽：產一把金鑰", since: now, choices: ["可以"], task: 282, task_title: "舊的卡", task_channel: "qt-app" };
+  const now = Date.now(), q = { kind: "owner", id: "key-x", what: "key-x：要你簽：產一把金鑰", since: now, choices: ["可以"], task: 282, task_title: "舊的卡", task_channel: "qt-app", agent: "qt-backend" };   // agent: kit's role of a cell on another machine (no pid here)
   H.layout = { id: "root", children: [NAV_BLOCK] };
   const rows = (p) => ({ done: true, at: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [], pending: M.machines.pendingOf([p]), tasks: [] }] });
   H.store["kit.machines.v1"] = rows({ ...q, sign: true });
   const h = view(M, { role: "office" }); await settle();
-  assert.match(render(h), /\n#282\n#qt-app\n產一把金鑰\n舊的卡 · 要簽章/, "to sign: #N #頻道 above it, its card\'s title under it (1.202)");
+  assert.match(render(h), /\n#282\n#qt-app\n·\nqt-backend\n產一把金鑰\n舊的卡 · 要簽章/, "to sign: #N #頻道 · who asked (kit\'s agent when its cell isn\'t found) above it, its card\'s title under it (1.202)");
   H.store["kit.machines.v1"] = rows(q); await settle();
   const out = render(h);
   assert.ok(out.includes("舊的卡") && !out.includes("頻道不明") && !out.includes("key-x："), "by channel: under its own, named");

@@ -1548,7 +1548,7 @@ export class Office extends Agents {
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
-    const lch = c && ![NONE, UNKNOWN].includes(c.ch) ? c.ch : null, lwho = who ? D.names[who] ?? who : null;
+    const lch = c && ![NONE, UNKNOWN].includes(c.ch) ? c.ch : null, lwho = who ? D.names[who] ?? who : p.asker ?? null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
     const leadEl = c || lch || lwho ? () => leadLine(t, S, `kit-office-lead-${p.kind}-${key}`, { task: c?.id ?? null, ch: lch, who: lwho, go: c?.x ? () => { if (!toOffice(c.x)) openTask(c.x.host ?? null, c.x.id); } : null }) : null;
     const meta = [c?.title && !same ? cut(c.title, 40) : null, askKind(p), p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     const head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), leadEl, meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
@@ -2351,7 +2351,7 @@ export class Guide extends Office {
       .when(sn, (el) => el.child(this.snack(t, S)));
     const p = s.p, key = p.id ?? p.name, who = askerOf(p, D.who);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
-    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lch = ch && ![NONE, UNKNOWN].includes(ch) ? ch : null, lwho = who ? D.names[who] ?? who : null;
+    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lch = ch && ![NONE, UNKNOWN].includes(ch) ? ch : null, lwho = who ? D.names[who] ?? who : p.asker ?? null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
     const from = [p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     // kit mod 1.119 (#295 §5 帶我走: the same question card, big); 1.202: #N (a link to its card) #頻道 · 誰問 on top, its title,
     // where and how long under the question

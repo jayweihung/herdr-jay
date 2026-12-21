@@ -12,6 +12,13 @@ which) · **core** / **app** = rebuild · **keys** = see [docs/keys.md](docs/key
 Each mod also keeps its own `CHANGES.md` (shown in the mod as its version and 改動紀錄): when a change to a mod is
 user-visible, add a bullet under a new or current version at the top of that mod's `CHANGES.md`.
 
+## 2026-12-21, kit mod 1.199: 放到 space… when the layout has no spaces list to drop on
+
+- The Agents panel said to drag an agent onto a space in the Agents or Spaces list, but jay's layout (the office
+  column in the sidebar) and Herdr's current `main` have no such list, so a drag landed nowhere. Without one, each
+  card has the 放到 space… button again. Agents 面板：版面沒有可以放的 space 清單時，改回「放到 space…」按鈕。
+- Needs: **mods**.
+
 ## 2026-12-20, kit mod 1.192: the key 等你 names is the one you set; side panels start closed
 
 - 等你's box names the key `keys.json` gives `kit.office` (it said ⌘K on Windows too, where nothing was bound); how to set one: [docs/kit.md](docs/kit.md#install--安裝). 等你頁寫的快捷鍵是你真的設的那個。

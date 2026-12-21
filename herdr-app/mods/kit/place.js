@@ -16,7 +16,7 @@
 // its close gives the lock back and says the tab wasn't opened (placeClosed).
 import * as host from "herdr";
 import { run, notify, agents as hostAgents, terminals as hostTerminals, spaces as hostSpaces, machines } from "herdr";
-import { AGENTS_DATA, AGENTS_MSG, PLACE_ASK, kit, isWindows, busyNow, takeBusy, giveBusy, markChanged, apiAtLeast, apiState, askApi, tabList, TABS, once, shared, setShared } from "./common.js";
+import { AGENTS_DATA, AGENTS_MSG, PLACE_ASK, kit, isWindows, busyNow, takeBusy, giveBusy, markChanged, apiAtLeast, apiState, askApi, tabList, TABS, once, shared, setShared, layout } from "./common.js";
 // kit mod 1.115: read once per tick (the header's, common.js held)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), spaces = () => once("spaces", hostSpaces);
 import { pickBot, botFile } from "./bots.js";
@@ -32,8 +32,18 @@ const TAB_API = 22;   // kit 0.17.0: kit open --tab, kit tab
 const TOOLS = ["claude", "codex", "omp"];
 const NAME = /^[a-z0-9][a-z0-9-]*$/;   // kit's names
 
-// this Herdr can drag: drops come through nextDrop (and elements have on_drag)
-export const canDrag = () => typeof host.nextDrop === "function";
+// this Herdr can drag: drops come through nextDrop (and elements have on_drag), and the layout has somewhere to drop:
+// a space in Herdr's own Agents or Spaces list (its agents and spaces mods). A layout with neither (jay's: kit's
+// 辦公室 column in their place; kit mod 1.199, #766) gets the 放到 space… button: a dragged card had nowhere to land there
+export const canDrag = () => typeof host.nextDrop === "function" && hasDropList(layout());
+const DROP_MODS = new Set(["agents", "spaces"]), DROP_SEEN = new WeakMap();
+function hasDropList(n) {
+  if (!n || typeof n !== "object") return false;
+  if (DROP_SEEN.has(n)) return DROP_SEEN.get(n);
+  const v = DROP_MODS.has(n.content?.mod) || (n.children ?? []).some(hasDropList);
+  DROP_SEEN.set(n, v);
+  return v;
+}
 // what an agent card carries when dragged (at most 8 KiB: a few names)
 export const dragPayload = (a, tool = "claude") => JSON.stringify({ agent: a.name, source: a.source ?? "", tool });
 // the chip's text over a space where that agent already runs

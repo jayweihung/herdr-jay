@@ -5191,8 +5191,11 @@ function slowTabs(forever = false) {
 }
 const newTabs = () => H.runs.filter((r) => r[0] === "tab.new");
 const pickSpace = (v, id = "s1") => { render(v); H.clicks["place-reviewer"]({}, cx); render(v); H.clicks[`place-reviewer-${id}`]({}, cx); };
-// a newer Herdr: nextDrop hands out these drops, then stops (as when the panel closes: the loop ends)
+// a newer Herdr: nextDrop hands out these drops, then stops (as when the panel closes: the loop ends); the layout has
+// Herdr's Spaces list to drop on
+const SPACES_LIST = { id: "root", children: [{ id: "sidebar", children: [{ id: "spaces", type: "block", content: { mod: "spaces" } }] }] };
 function dropping(drops) {
+  H.layout = SPACES_LIST;
   const q = [...drops];
   globalThis.__stubs.nextDrop = async () => { if (!q.length) throw new Error("closed"); return q.shift(); };
 }
@@ -5335,6 +5338,19 @@ test("agents: put in a space whose kit is older than 0.17.0 (kit api < 1.22): sa
   fresh(); fakeKit({ missing: true }); H.store["kit.api.v1"] = {};
   P.placeAgent("reviewer", { id: "s1", machine: null, name: "web", folder: "/w" }, "claude", cx); await settle();
   assert.match(H.notes.at(-1).body, /找不到 kit/); assert.equal(newTabs().length, 0);
+});
+test("agents, a newer Herdr whose layout lists no spaces (jay's: kit's 辦公室 column in the sidebar; Herdr's main): nothing to drop on, so no drag and the 放到 space… button", async (M) => {
+  fresh();
+  dropping([]);
+  H.layout = { id: "root", children: [{ id: "sidebar", children: [{ id: "kit-office-nav", type: "block", content: { mod: "kit", props: { role: "office-nav" } } }, { id: "side", type: "block", content: { mod: "sheet-side", props: { part: "spaces" } } }] }] };
+  H.spaces = [{ id: "s1", name: "web", machine: null, folder: "/Users/amy/web" }];
+  openKit([]);
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  const shown = render(v);
+  assert.deepEqual(H.drags, []);
+  assert.match(shown, /按「放到 space…」/); assert.doesNotMatch(shown, /拖到/);
+  H.clicks["place-reviewer"]({}, cx);
+  assert.match(render(v), /web/);
 });
 test("agents, an older Herdr (no nextDrop): nothing draggable, no drop loop; 放到 space… lists the spaces, a click opens it there", async (M) => {
   fresh();

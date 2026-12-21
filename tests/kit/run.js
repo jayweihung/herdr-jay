@@ -7826,6 +7826,17 @@ test("kit mod 1.177 (#656): 任務 › 定期 lists every recurring rule kit giv
   assert.match(out, /讀不到定期規則（kit task list --every）/);
   await w2.close(cx); H.answer = base; H.store["kit.office.view"] = null;
 });
+test("kit mod 1.204 (#876): a cell whose role kit's tab list hasn't given yet, its tab named as a role: that role's face, as its question's on 等你", async (M) => {
+  const TH = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  H.store["kit.agents.data.v1"] = { agents: [{ name: "nook-app", bot: { animal: "panda", color: null } }] };
+  M.bots.botStatus({ animal: "panda", color: null }, true); for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  const D = { ags: [{ address: "far/t9", program: { key: "claude", icon: "icons/claude.svg", tint: false } }], names: { "far/t9": "nook-app" } };
+  H.images = []; M.office.askerFace(TH, M.common.sizes(), "far/t9", D);
+  assert.deepEqual(H.images, [`data/kit/bots/v${M.bots.BOT_VERSION}/panda.icon.svg`], "its tab's name is a role: the role's animal, not Claude's icon");
+  H.images = []; M.office.askerFace(TH, M.common.sizes(), "far/t9", { ...D, names: { "far/t9": "scratch" } });
+  assert.deepEqual(H.images, ["icons/claude.svg"], "a name no role has: its program's icon, as before");
+  delete H.images; H.store["kit.agents.data.v1"] = null;
+});
 for (const [name, fn] of tests) {
   try { await fn(M); console.log(`ok    ${name}`); }
   catch (e) { fail++; console.log(`FAIL  ${name}\n      ${String(e.stack ?? e).split("\n").slice(0, 14).join("\n      ")}`); }

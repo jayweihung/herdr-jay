@@ -161,7 +161,9 @@ const MINE_F = [[null, "全部"], ["q", "題目"], ["reply", "回你"]];   // �
 export function askerFace(t, S, who, D, role0 = null) {
   if (!who && !role0) return null;
   const a = who ? D.ags.find((g) => g.address === who) : null, role = a?.as ?? (who ? roleOf(who, D.names[who]) : null) ?? role0;
-  const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
+  // kit mod 1.204 (#876): kit's tab list not read yet (Herdr just started, a machine slow to answer): a tab named as a role
+  // (the Agents panel names it so) is that role, so a task row's face is the same animal as its questions' on 等你
+  const defs = shared(AGENTS_DATA)?.agents ?? [], def = defs.find((x) => x?.name === role) ?? (who && D.names[who] ? defs.find((x) => x?.name === D.names[who]) : null), bot = def && (def.bot ?? pickBot(def.name));
   if (bot && botStatus(bot, true) === "ready") return div().size(S.avatar).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().child(botIcon(t, bot, S.face, true));
   return avatar(t, S.avatar, { program: a?.program, name: (who && D.names[who]) ?? who ?? role0 });
 }
@@ -657,7 +659,9 @@ export class OfficeNav {
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
-      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
+      // kit mod 1.204 (#876): kit's tab list not read yet (Herdr just started, a machine slow to answer): a tab named as a role
+  // (the Agents panel names it so) is that role, so a task row's face is the same animal as its questions' on 等你
+  const defs = shared(AGENTS_DATA)?.agents ?? [], def = defs.find((x) => x?.name === role) ?? (who && D.names[who] ? defs.find((x) => x?.name === D.names[who]) : null), bot = def && (def.bot ?? pickBot(def.name));
       const face = div().relative().size(S.icon).flex_none().child(bot && botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));

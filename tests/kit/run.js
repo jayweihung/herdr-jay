@@ -78,7 +78,7 @@ globalThis.__fsStub = {
 };
 globalThis.__stubs = {
   PathBuilder: { fill: () => pathB(), stroke: (w) => { const b = pathB(); b.width(w); return b; } },
-  View: class {}, div: () => el, svg: () => el, image: (p) => { H.images?.push(p); return el; }, v_flex: () => el, h_flex: () => el,   // H.images = [] to record the pictures drawn
+  View: class {}, div: () => el, svg: (p) => { H.svgs?.push(p); return el; }, image: (p) => { H.images?.push(p); return el; }, v_flex: () => el, h_flex: () => el,   // H.images = [] to record the pictures drawn
   InputState: { new: inputState }, Input: { new: () => el }, Editor: { new: () => el }, EditorState: { new: inputState },
   TextareaState: { new: inputState }, Textarea: { new: () => el },
   // a scroll area's place (H.scroll: offset y, content and viewport heights a test sets); scroll_to_item recorded in H.scrolledTo
@@ -2186,7 +2186,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   // the left column (kit mod 1.119, #283: two pages, 等你 and 任務)
   const nav = view(M, { role: "office-nav" });
   let out = render(nav);
-  assert.match(out, /^辦公室\n等\n等你\n任\n任務\n/, "the office's name; 等你 first, then 任務, no numbers");
+  assert.match(out, /^辦公室\n等你\n任務\n/, "the office's name; 等你 first, then 任務, no numbers");
   assert.ok(!ids(nav).includes("kit-office-nav-mine"), "no 找我的 (it is 等你)"); assert.doesNotMatch(out, /首頁|找我的/);
   for (const x of ["任務", "herdr", "qt-app", "還沒分", "主管", "ci"]) assert.ok(out.includes(x), x);
   assert.match(out, /\nqt-app\n[^#]*\nt3\n/, "kit mod 1.127 (#385): a channel's cells under it, with their address");
@@ -7507,6 +7507,11 @@ test("kit mod 1.186 (#733): the office's left column by keyboard: ↑↓ walks e
     office: { boss: "boss", tab: "t9" }, tasks: M.machines.tasksOf([]), pending: [], channels: M.machines.channelsOf([ch("kb", Object.keys(st))]) }] };
   M.common.setShared("kit.office.view", { home: { v: "home" } });
   const nav = view(M, { role: "office-nav" }); await settle();
+  // kit mod 1.196 (#733): 等你 and 任務 have the phone's line icons, not 「等」「任」 (the name's first letter) beside the name
+  H.svgs = []; const drawn = render(nav), icons = H.svgs.filter((p) => p.startsWith("mods/kit/icons/")); H.svgs = null;
+  assert.deepEqual(icons, ["mods/kit/icons/bell.svg", "mods/kit/icons/cards.svg"]);
+  assert.ok(icons.every((p) => existsSync(join(here, "../../herdr-app", p))), "the icons are in the mod");
+  assert.doesNotMatch(drawn, /(^|\n)(等|任)\n/, "no letter faces");
   const key = (k, mods = {}) => H.keyDowns["kit-office-nav"]({ key: k, keystroke: k, modifiers: mods }, cx);
   H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const ring = () => { H.colors = {}; render(nav); return Object.keys(H.colors).filter((id) => H.colors[id].border_color === "#accent" && /^kit-office-nav-/.test(id)); };

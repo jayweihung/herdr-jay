@@ -4,7 +4,7 @@
 // the task card opens on the right. A layout from before (Herdr's lists, an older kit's 格子｜辦公室 switch) is turned
 // once when the mod loads (oneScreen). Keys (keys.json) reach every shown kit copy; the Agents button's acts (main.js):
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
@@ -606,8 +606,11 @@ export class OfficeNav {
       .on_key_down((e, cx) => this.navKey(e, cx));
     add(h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")));
     // kit mod 1.119 (#283): two pages, 等你 first (a dot while something waits for you), then 任務
-    add(row("kit-office-nav-home", "等你", avatar(t, S.icon, { name: "等你" }), page === "home", () => goView({ ...viewOf("home"), v: "home" }), 0, D.asks.length > 0));
-    add(row("kit-office-nav-tasks", "任務", avatar(t, S.icon, { name: "任務" }), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })));
+    // #733 (1.196): a line icon each, the phone's bell and cards (lucide), not the name's first letter 「等」「任」 beside the name
+    const icon = (n, on) => div().size(S.icon).flex_none().flex().items_center().justify_center()
+      .child(svg(`mods/kit/icons/${n}.svg`).size(16).text_color(on ? t.foreground : t.muted));
+    add(row("kit-office-nav-home", "等你", icon("bell", page === "home"), page === "home", () => goView({ ...viewOf("home"), v: "home" }), 0, D.asks.length > 0));
+    add(row("kit-office-nav-tasks", "任務", icon("cards", page === "tasks"), page === "tasks", () => goView({ ...viewOf("tasks"), v: "tasks" })));
     const color = { working: t.working, blocked: t.accent, done: t.done, idle: t.muted }, roleOn = page === "role" ? viewOf("role").a : null;
     const tailOf = (text) => div().flex_none().max_w(130).truncate().font_family(mono()).text_size(S.meta).text_color(t.muted).child(text);
     // a cell: a round face with its status dot (a chat app's presence), its name, its address after it, grey and mono: the

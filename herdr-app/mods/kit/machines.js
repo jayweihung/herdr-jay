@@ -534,6 +534,9 @@ export function shasOf(x) {
 // kit api 1.65 (#259, 站長: 「這卡我是？」): the card's tie to you, kit's word and its sentence; an older kit: nulls
 const FOR_YOU = ["ask", "accept", "opened", "none"];
 export const forYouOf = (x) => (FOR_YOU.includes(x?.for_you) ? { forYou: x.for_you, forYouWhy: str(x.for_you_why, 60) } : { forYou: null, forYouWhy: null });
+// kit mod 1.198 (#766): a done act in the list (shared, every page reads it whole) without what only an open card shows
+// (its wait, where its cell stood, its proof: the card's own kit task show has them): 30 cards' done acts were ~60% of it
+const leanDone = (a) => (a.done ? { k: a.k, text: a.text, agent: a.agent, after: a.after, done: true, at: a.at, wait: null, now: null, proof: null } : a);
 export function tasksOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
@@ -543,7 +546,7 @@ export function tasksOf(list) {
     const stuck = !own && typeof x.stuck === "string" && x.stuck.trim() ? x.stuck.trim().slice(0, 300) : null, stuckYou = x.stuck_you === true;
     const y = { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
       agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
-      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts, meets: own ? [] : meetsOf(x.meets),
+      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts: acts.map(leanDone), meets: own ? [] : meetsOf(x.meets),
       stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length, every: rulesOf(x.every), ...forYouOf(x) };
     return { ...y, pill: pillOf(y) };
   });

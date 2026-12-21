@@ -33,7 +33,7 @@ import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, live
 import { LONG_WAIT } from "./graph.js";
 import { accountCells, whenText, ago } from "./context.js";
 import { whoName } from "./names.js";
-import { logTick, notesByAddr } from "./events.js";
+import { forgetLog, notesByAddr } from "./events.js";
 import { SAID, BG, saidTick, saidNow, asks } from "./said.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
 import { showTask, sayTask, refreshWho, loadShots } from "./tasks.js";
@@ -280,10 +280,9 @@ export class Agents {
           sig = now; setShared(AGENTS_SIG, now); publishWaiting();
         } catch {}
       }));
-      // the event log (events.js); background work of done agents for Herdr's Agents list (agents.busy), and what they
-      // said, while Herdr runs
+      // background work of done agents for Herdr's Agents list (agents.busy), and what they said, while Herdr runs
+      try { forgetLog(); } catch {}   // kit mod 1.198 (#766): the event log nobody read, cleared once
       cx.timer.every(2000, (cx) => held(() => {
-        try { logTick(); } catch {}
         try { saidTick(agents(), terminals(), cx); } catch {}
       }));
       // who waits for the owner's OK, for Herdr's own Agents list too (agents.waiting): kit status every 10 minutes, its pending every 15 s (this computer's every 5 s)
@@ -307,7 +306,6 @@ export class Agents {
       // kit mod 1.113: a page of 辦公室 (office.js) draws none of the agents' list: the Agents button's timers keep the
       // log, what they said and who waits (each copy did it again, every 2 s, hidden ones too), and it redraws itself
       if (this.office) { if (!apiKnown(null)) checkApi(null, cx); return; }
-      try { logTick(); } catch {}
       const a = apiKnown(null);
       if (!a) return checkApi(null, cx);
       if (a.ok && (this.first || stale()) && !this.busy && !this.loading) this.refresh(cx);

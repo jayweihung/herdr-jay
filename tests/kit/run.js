@@ -1546,6 +1546,14 @@ test("任務 (kit api 1.28): every machine's task cards; 辦公室 opens one (ki
   assert.deepEqual(parsed[0].acts.map((a) => [a.k, a.text, a.agent, a.after, a.done]), [[1, "寫測試", "dev", [], true], [2, "改 parser", null, [], false], [3, "上線", "ops", [1, 2], false]], "kit api 1.30's acts");
   assert.deepEqual(parsed[1].acts, [], "a private card: no acts");
   assert.deepEqual(tasksOf([{ ...t3, acts: undefined }])[0].acts, [], "an older kit: no acts");
+  { // kit mod 1.198 (#766): a done act in the list keeps only its words; an open one all of it
+    const [y] = tasksOf([{ id: 5, state: "doing", agents: [], tabs: [], acts: [
+      { k: 1, text: "做完的", agent: "t2", done: true, proof: "abc1234 綠", wait: { kind: "ci", key: "abc1234" }, now: { state: "done", who: "t2", last: { at: 1, who: "t2", text: "好了" } } },
+      { k: 2, text: "還沒", agent: "t3", after: [1], wait: { kind: "review", key: "def5678" } }] }]);
+    assert.deepEqual([y.acts[0].proof, y.acts[0].wait, y.acts[0].now, y.acts[0].text, y.acts[0].done], [null, null, null, "做完的", true]);
+    assert.deepEqual([y.acts[1].wait.kind, y.acts[1].after], ["review", [1]]);
+    assert.deepEqual(y.steps.map((s) => s.tone), ["done", "wait"]); assert.equal(y.doneActs, 1);
+  }
   assert.deepEqual(parsed[0].meets.map((m) => [m.m, m.topic, m.with, m.open, m.replies]), [[1, "parser 怎麼拆", ["dev", "ops"], true, 1], [2, "要不要先上線", ["ops"], false, 1]], "kit api 1.32's meets");
   assert.deepEqual(parsed[1].meets, [], "a private card: no meets");
   assert.deepEqual(tasksOf([{ ...t3, meets: undefined }])[0].meets, [], "an older kit: no meets");
@@ -3495,44 +3503,19 @@ test("said.js: done but its own work still runs (a background shell, a sub-agent
   const subs = { t2: { at: now - MIN, list: [{ id: "a", type: "Explore", desc: "x", done: false, start: now - 2 * MIN, last: now }] } };
   assert.deepEqual(M.said.busyOf(agents, terms, bg, subs, now), { t1: "pwsh tests/run.ps1", t2: "子 agent 1 個" }, "a shell seen before it stopped doesn't count");
 });
-test("events.js log: a machine going offline and back, once each; still loading isn't offline", (M) => {
-  const { diffMachines } = M.events;
-  let r = diffMachines(null, [{ name: null, layout: "ready" }, { name: "box", layout: "loading" }], 10);
-  assert.deepEqual([r.now, r.events], [{}, []]);
-  r = diffMachines(r.now, [{ name: "box", layout: "ready" }], 20);
-  assert.deepEqual([r.now, r.events], [{ box: { down: false, since: 20 } }, []]);
-  r = diffMachines(r.now, [{ name: "box", layout: "unavailable" }], 30);
-  assert.deepEqual([r.now.box, r.events], [{ down: true, since: 30 }, [{ at: 30, k: "down", m: "box" }]]);
-  r = diffMachines(r.now, [{ name: "box", layout: "loading" }], 40);
-  assert.deepEqual([r.now.box, r.events], [{ down: true, since: 30 }, []], "reconnecting: still offline");
-  r = diffMachines(r.now, [{ name: "box", layout: "ready" }], 50);
-  assert.deepEqual([r.now.box, r.events.map((e) => e.k)], [{ down: false, since: 50 }, ["up"]]);
-  assert.deepEqual(diffMachines(null, [{ name: "box", layout: "unavailable" }], 5).events.map((e) => e.k), ["down"], "offline when first seen");
-});
-test("events.js log: status changes, new messages, new notes, agents coming and going; the first look sets where they stand", (M) => {
-  const { diffEvents, notesByAddr } = M.events;
-  const ags = [ag("t1", "idle"), ag("t2", "working")];
-  let { last, events } = diffEvents(null, ags, [{ address: "t1", status_ms: 100, sent: [{ to: "t2", count: 3, last_ms: 90 }] }, { address: "t2", status_ms: 200 }], {}, 1000);
-  assert.deepEqual(events.map((e) => [e.k, e.a, e.v, e.at]), [["status", "t1", "idle", 100], ["status", "t2", "working", 200]], "messages before: not new");
-  ({ last, events } = diffEvents(last, [ag("t1", "working"), ag("t3", "idle")],
-    [{ address: "t1", status_ms: 1500, sent: [{ to: "t2", count: 5, last_ms: 1400, text: "again" }] }, { address: "t3", status_ms: 1200 }],
-    notesByAddr({ "|/w|t1": { text: "改 parser\n細節", at: 1 } }), 2000));
-  assert.deepEqual(events.map((e) => [e.k, e.a, e.at]), [["start", "t3", 1200], ["send", "t1", 1400], ["status", "t1", 1500], ["note", "t1", 2000], ["gone", "t2", 2000]]);
-  assert.equal(events.find((e) => e.k === "send").n, 2);
-  assert.equal(events.find((e) => e.k === "note").text, "改 parser");
-  // a status_ms Herdr kept from long ago: the change is now
-  assert.equal(diffEvents(last, [ag("t1", "done"), ag("t3", "idle")], [{ address: "t1", status_ms: 5 }, { address: "t3" }], {}, 9000).events.find((e) => e.k === "status").at, 9000);
-  assert.equal(diffEvents(last, [ag("t1", "working"), ag("t3", "idle")], [{ address: "t1", sent: [{ to: "t2", count: 5 }] }], notesByAddr({ "|/w|t1": { text: "改 parser" } }), 3000).events.length, 0, "nothing new: nothing");
-});
-test("the Agents button keeps the event log (events.js): one status per agent", async (M) => {
-  fresh(); fakeKit(); localStorage.removeItem("kit.agent-events");
+test("kit mod 1.198 (#766): the Agents button clears the old event log once and keeps no new one; notes by address stay", (M) => {
+  fresh(); fakeKit();
+  H.store["kit.events.v1"] = { last: {}, log: [{ at: 1, k: "status", a: "t1", v: "idle" }] }; localStorage.setItem("kit.agent-events", "{\"log\":[]}");
   H.spaces = [{ id: "s1", name: "web", active: true, tabs: [] }];
-  H.agents = [ag("t1", "idle"), ag("t2", "idle"), ag("t4", "working"), ag("t5", "working")];
-  H.terminals = [{ address: "t1" }, { address: "t2" }, { address: "t4", cwd: "/w/app" }, { address: "t5", cwd: "/w/app/src" }];
+  H.agents = [ag("t1", "idle"), ag("t2", "working")];
+  H.terminals = [{ address: "t1" }, { address: "t2", cwd: "/w/app" }];
   view(M, { role: "agents-toggle" });
   for (const f of [...timers]) f(cx);
-  assert.ok(H.store["kit.events.v1"]?.log?.length >= 4, "one status per agent");
-  localStorage.removeItem("kit.agent-events");
+  H.agents = [ag("t1", "working"), ag("t2", "idle")];
+  for (const f of [...timers]) f(cx);
+  assert.equal(H.store["kit.events.v1"] ?? null, null, "the shared log is gone and not written again");
+  assert.equal(localStorage.getItem("kit.agent-events") || "", "", "the saved copy too");
+  assert.deepEqual(M.events.notesByAddr({ "|/w|t1": { text: "改 parser\n細節" }, "|/w|t2": { text: "" } }), { t1: "改 parser" });
 });
 test("agent logo: bot: in the frontmatter is read, set after description, replaced, taken out; line ends and the prompt kept", (M) => {
   const { readBot, withBot } = M.bots;

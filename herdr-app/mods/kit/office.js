@@ -518,6 +518,8 @@ function orderDrop(d, group, before, host, cx) {
 // the left column, as a chat app's: the office's name, 等你 and 任務, then 頻道 with each one's cells under it (kit mod
 // 1.127, #385), and 沒在頻道的格: the cells under no channel, flat (kit mod 1.130: 角色 grouped them all again, the
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
+// the left column this narrow or less is the sidebar's rail: icons only
+const RAIL = 100;
 export class OfficeNav {
   init(_p, cx) {
     this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx));
@@ -586,7 +588,15 @@ export class OfficeNav {
     const keyRows = [], kb = this.keys?.is_focused?.() ? this.kbd : null;
     this.keyRows = keyRows; this.kbdOn = null;
     let nKids = 0; const add = (el) => { nKids++; root.child(el); return root; };
+    // #733 (1.197): the sidebar folded to its rail (44 wide): each row its icon alone, centred, its name in a tooltip, no
+    // indent and no 辦公室 title (they were cut to 「辦公」 and pushed the faces out); a dot on the icon where you're wanted
+    const rail = this.width > 0 && this.width < RAIL;
     const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => { keyRows.push({ id, go, at: nKids }); if (on) this.kbdOn = id;
+      if (rail) return h_flex().id(id).mx(4).h(S.row).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(String(label))
+        .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+        .when(kb === id, (el) => el.border_1().border_color(t.accent))
+        .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); })
+        .child(div().relative().flex_none().child(face).when(hot, (el) => el.child(div().absolute().top(-2).right(-2).child(dotEl(t.accent, 6)))));
       return h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
@@ -597,14 +607,19 @@ export class OfficeNav {
       .when(hot, (el) => el.child(dotEl(t.accent, 8))); };   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
     const fold = (key, label) => { const id = `kit-office-nav-fold-${key}`, flip = (cx) => { folded[key] = !folded[key]; cx.notify(); };
       keyRows.push({ id, go: flip, at: nKids });
+      if (rail) return h_flex().id(id).mx(4).mt(12).h(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(label)
+        .hover((s) => s.bg(t.hover)).when(kb === id, (el) => el.border_1().border_color(t.accent))
+        .on_mouse_down("left", stop).on_click((_e, cx) => { this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; flip(cx); })
+        .child(glyph(folded[key] ? "▸" : "▾"));
       return h_flex().id(id).mx(8).mt(12).px(8).h(28).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
       .hover((s) => s.bg(t.hover)).when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
       .on_mouse_down("left", stop).on_click((_e, cx) => { this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; flip(cx); })
       .child(glyph(folded[key] ? "▸" : "▾")).child(div().text_size(S.small).font_semibold().text_color(t.muted).child(label)); };
     const root = v_flex().id("kit-office-nav").size_full().pb(12).bg(t.chrome).text_color(t.foreground).overflow_y_scrollbar()
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys)).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll))
-      .on_key_down((e, cx) => this.navKey(e, cx));
-    add(h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")));
+      .on_key_down((e, cx) => this.navKey(e, cx))
+      .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } });
+    add(rail ? div().h(8).flex_none() : h_flex().h(40).px(16).flex_none().items_center().child(div().text_size(S.title).font_bold().child("辦公室")));
     // kit mod 1.119 (#283): two pages, 等你 first (a dot while something waits for you), then 任務
     // #733 (1.196): a line icon each, the phone's bell and cards (lucide), not the name's first letter 「等」「任」 beside the name
     const icon = (n, on) => div().size(S.icon).flex_none().flex().items_center().justify_center()
@@ -634,7 +649,7 @@ export class OfficeNav {
         .when(Boolean(cl), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !cl ? el : this.claudeOpen === a.address ? v_flex().w_full().flex_none().child(el).child(this.claudeMenu(t, S, a.address, cl)) : el;
     };
-    const under = (el) => div().w_full().flex_none().pl(16).child(el);
+    const under = (el) => (rail ? el : div().w_full().flex_none().pl(16).child(el));
     const template = (ch, def) => {
       const bot = def.bot ?? pickBot(def.name), face = div().size(S.icon).flex_none().opacity(0.45)
         .child(botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { name: def.name }));

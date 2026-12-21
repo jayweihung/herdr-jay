@@ -7512,6 +7512,15 @@ test("kit mod 1.186 (#733): the office's left column by keyboard: ↑↓ walks e
   assert.deepEqual(icons, ["mods/kit/icons/bell.svg", "mods/kit/icons/cards.svg"]);
   assert.ok(icons.every((p) => existsSync(join(here, "../../herdr-app", p))), "the icons are in the mod");
   assert.doesNotMatch(drawn, /(^|\n)(等|任)\n/, "no letter faces");
+  // kit mod 1.197 (#733): the sidebar folded to its rail (44 wide): no 辦公室 title (it was cut to 「辦公」), each row its
+  // icon alone with the name in a tooltip, the cells not indented out of the rail; wide again: as before
+  H.handlers.on_size_change["kit-office-nav"]({ width: 44, height: 600 }, cx); H.tips = {};
+  const railed = render(nav);
+  assert.doesNotMatch(railed, /辦公室|等你|任務|格閒著/, "no title, no names on the rail");
+  assert.equal(H.tips["kit-office-nav-home"], "等你"); assert.equal(H.tips["kit-office-nav-tasks"], "任務");
+  assert.equal(H.tips["kit-office-nav-ch-kb"], "kb", "a channel's name in its tooltip");
+  H.handlers.on_size_change["kit-office-nav"]({ width: 268, height: 600 }, cx);
+  assert.match(render(nav), /^辦公室\n/, "wide: the title and the names back");
   const key = (k, mods = {}) => H.keyDowns["kit-office-nav"]({ key: k, keystroke: k, modifiers: mods }, cx);
   H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const ring = () => { H.colors = {}; render(nav); return Object.keys(H.colors).filter((id) => H.colors[id].border_color === "#accent" && /^kit-office-nav-/.test(id)); };

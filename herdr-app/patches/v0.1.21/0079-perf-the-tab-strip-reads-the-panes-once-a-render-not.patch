@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 16:43:20 +0800
+Subject: [PATCH 79/79] perf: the tab strip reads the panes once a render, not
+ once or twice per tab (14 reads a second, 330 KB/s on the Mac)
+
+Task: 766
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/mods/tabs/main.js | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/defaults/mods/tabs/main.js b/defaults/mods/tabs/main.js
+index 1c36d3b5..d178da41 100644
+--- a/defaults/mods/tabs/main.js
++++ b/defaults/mods/tabs/main.js
+@@ -134,8 +134,9 @@ export default class Tabs extends View {
+     const stop = (_e, cx) => cx.stop_propagation();
+     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+       .on_mouse_down("left", stop).on_click(action).child(label);
++    const all = panes(); // once a render: each call copies every pane of every space
+     const item = (c, i) => {
+-      const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
++      const lead = all.find(p => p.tab === c.id && p.program?.agent) ?? all.find(p => p.tab === c.id);
+       const program = lead?.program;
+       const name = label(c, lead);
+       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)

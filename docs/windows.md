@@ -199,6 +199,8 @@ supply the ConPTY package as that section says.
 **公司（不能下載執行檔）**：不要跑 `just install`（它會下載微軟編好的 ConPTY），改用下面「`just install` 失敗時」的手動那段
 （用 Windows 內建的 ConPTY），或請 IT 從公司管道拿那個 ConPTY 套件、照那段放好。
 
+At home, or wherever downloads are allowed / 家裡或可以下載時:
+
 ```powershell
 Set-Location "$env:USERPROFILE\src\herdr-core"
 just install
@@ -209,7 +211,8 @@ hash-checked), installs into `%LOCALAPPDATA%\Programs\herdr-core`, adds that to 
 if you had no `hc`. No admin needed.
 
 **Check** (new PowerShell): `hc --version` → `hc 0.1.23`.
-`Test-Path "$env:LOCALAPPDATA\Programs\herdr-core\conpty\conpty.dll"` → `True` = Microsoft's ConPTY in use.
+`Test-Path "$env:LOCALAPPDATA\Programs\herdr-core\conpty\conpty.dll"` → `True` = Microsoft's ConPTY in use; `False`
+after the company's by-hand install is right (Windows' own ConPTY). 公司照手動那段裝的，這行是 `False` 才對。
 
 **Never run plain `hc update`** (without `--from`): it replaces this build with the official one. Update as in [step 8](#8-updating--更新).
 **不要跑 `hc update`**，會換回官方版。

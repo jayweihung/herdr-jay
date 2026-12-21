@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 01:01:34 +0800
-Subject: [PATCH 094/109] fix: an agent started by cmd /c "kit.cmd open claude"
+Subject: [PATCH 094/110] fix: an agent started by cmd /c "kit.cmd open claude"
  counts as one: its messages go in
 
 Task: 598

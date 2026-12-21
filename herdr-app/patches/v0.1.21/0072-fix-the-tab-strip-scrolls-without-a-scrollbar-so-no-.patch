@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 10:01:32 +0800
+Subject: [PATCH 72/72] fix: the tab strip scrolls without a scrollbar, so no
+ grey bar covers the tabs after they overflow and scroll
+
+Task: 733
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ defaults/mods/tabs/main.js | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/defaults/mods/tabs/main.js b/defaults/mods/tabs/main.js
+index 130ea9d6..3cb2c58d 100644
+--- a/defaults/mods/tabs/main.js
++++ b/defaults/mods/tabs/main.js
+@@ -144,7 +144,7 @@ export default class Tabs extends View {
+     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+       .on_mouse_up("left", () => { this.pressed = null; })
+       .on_scroll_wheel(e => this.wheel(e))
+-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
++      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scroll().track_scroll(this.scroll)
+         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
+         .children(shown.map(item)))
+       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))

@@ -684,6 +684,9 @@ If `git am` printed an error, **don't build**; see the rollback below.
 印出 `STOP` 或 `git am` 出錯，就**不要** build。
 
 For the app, also check it fits the core: `Get-Content distribution\core-version` must be ≤ `hc --version`.
+**At the company, the core skips this block**: `just install` would download Microsoft's ConPTY again; use the core half of
+"Scripts blocked" below. The app's `just install` downloads nothing and is fine.
+**公司更新 core 不要跑下面這段**（`just install` 會再下載 ConPTY），改用下面「Scripts blocked」那行 core 的做法；app 的 `just install` 不下載東西，照跑。
 Then, in the **same window** (it uses `$repo`):
 
 ```powershell

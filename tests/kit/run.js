@@ -84,7 +84,8 @@ globalThis.__stubs = {
   // a scroll area's place (H.scroll: offset y, content and viewport heights a test sets); scroll_to_item recorded in H.scrolledTo
   ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: H.scroll?.y ?? 0 }), content_size: () => ({ width: 0, height: H.scroll?.content ?? 0 }),
     viewport_size: () => ({ width: 0, height: H.scroll?.view ?? 0 }), scroll_to_item: (i) => (H.scrolledTo ??= []).push(i), release: () => true }) },
-  TextView: { markdown: (id, md) => { H.texts.push(unescape(md)); return { selectable: () => el }; } },
+  // in H.strings, so its words keep their place among the rest (kit mod 1.202 put a question's words in one); **…** is its bold
+  TextView: { markdown: (id, md) => { H.strings.push(unescape(md.replace(/(?<!\\)\*\*/g, ""))); return { selectable: () => el }; } },
   // H.theme: a test's own (kit mod 1.112's tests name each color "#<its name>" to see which one a part takes)
   theme: () => H.theme ?? new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : "#334455") }),
   settings: () => H.settings ?? {}, keys: () => H.keys ?? [], window: () => H.window, home: () => H.home,
@@ -2224,7 +2225,7 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   assert.ok(at("#herdr") < at("up 要上嗎") && at("up 要上嗎") < at("沒有任務") && at("沒有任務") < at("other 要上嗎") && at("other 要上嗎") < at("lib 有 1 個新 commit"), "kit mod 1.117: by channel and card (#5 under #herdr), 沒有任務 last; the oldest first");
   assert.doesNotMatch(out, /這台的 #5|巡邏|現在\n|主管早報|新的沒人接/, "no 卡住, 現在, 主管早報 or task table on 等你");
   assert.ok(H.clicks["kit-graph-answer-up-0"] && H.clicks["kit-office-sign-lib"], "buttons on their rows: answer, 到 Kit 簽");
-  assert.match(out, /#5\n修 CI\n[^]*up 要上嗎\n選一個 · srv · 5 分鐘前\n/, "kit mod 1.119 (#295 題目): the question bold, one dim line: what it wants, where, how long (its task is the head above it)");
+  assert.match(out, /#5\n修 CI\n[^]*up 要上嗎\n選一個 · srv · 5 分鐘前\n/, "kit mod 1.119 (#295 題目): the question bold, one dim line under it: what it wants, where, how long (its task is the head above it)");
   assert.equal(H.colors["kit-graph-answer-up-0"]?.bg, "#334455", "the recommended answer (the first, none says 建議) solid");
   // a card 交給主管 made opens on the right once kit lists it
   w.part.wanted = { id: 6, until: Date.now() + 30000 }; w.part.wantedCard(cx); assert.equal(w.part.taskOpen, "here#6"); assert.equal(w.part.wanted, null); w.part.closeCard(cx);
@@ -4996,7 +4997,7 @@ test("kit mod 1.125 (#390): a question of a card not among the tasks listed stil
   const rows = (p) => ({ done: true, at: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [], pending: M.machines.pendingOf([p]), tasks: [] }] });
   H.store["kit.machines.v1"] = rows({ ...q, sign: true });
   const h = view(M, { role: "office" }); await settle();
-  assert.match(render(h), /\n產一把金鑰\n#qt-app · #282 舊的卡 · 要簽章/, "to sign: its channel and card under it");
+  assert.match(render(h), /\n#282\n#qt-app\n產一把金鑰\n舊的卡 · 要簽章/, "to sign: #N #頻道 above it, its card\'s title under it (1.202)");
   H.store["kit.machines.v1"] = rows(q); await settle();
   const out = render(h);
   assert.ok(out.includes("舊的卡") && !out.includes("頻道不明") && !out.includes("key-x："), "by channel: under its own, named");
@@ -5059,7 +5060,7 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
   out = render(g);
   assert.deepEqual(ran, [["q3", "做好了"]]); assert.match(out, /第 2 題／共 3 題/); assert.match(out, /題q2/);
   H.clicks["kit-guide-skip"]({}, cx); out = render(g);
-  assert.match(out, /第 3 題／共 3 題\n看清單\n題q1\n#7\n上線 web\n›\n·\nsrv · 5 分鐘前/, "kit mod 1.119 (#295 題目): the question, then one dim line: its task (a link), where and when"); assert.match(out, /按了之後：web 上線，網址寄給你/, "kit 0.32.34's then"); assert.match(out, /怎麼驗的：身分：nook-app；在哪：Mac 的 App；跑了：開晶片頁按跑模擬/, "kit mod 1.180 (#703): a 驗收's how");
+  assert.match(out, /第 3 題／共 3 題\n看清單\n#7\n#herdr\n題q1\n上線 web · srv · 5 分鐘前\n/, "kit mod 1.119 (#295 題目), 1.202: #N (a link) #頻道 · 誰問 on top, the question, then its title, where and when"); assert.match(out, /按了之後：web 上線，網址寄給你/, "kit 0.32.34's then"); assert.match(out, /怎麼驗的：身分：nook-app；在哪：Mac 的 App；跑了：開晶片頁按跑模擬/, "kit mod 1.180 (#703): a 驗收's how");
   H.clicks["kit-graph-answer-q1-1"]({}, cx); await settle(); await tick();
   assert.match(render(g), /題q2/, "round to the skipped one");
   H.clicks["kit-graph-answer-q2-0"]({}, cx); await settle(); await tick();
@@ -6743,11 +6744,11 @@ test("kit mod 1.111 (#253): 決定 says a conclusion once; 帶我走 names its c
   H.store["kit.machines.v1"] = guideRows(M, [gq("q1", 5, { task: 7 }), gq("q2", 50), gq("q3", 10)]);
   H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] }; H.spaces = [{ id: "s1", active: true, tabs: [] }];
   const g = view(M, { role: "guide", overlay: "o1" }); await settle();
-  assert.match(render(g), /第 1 題／共 3 題\n看清單\n題q2/);
-  H.clicks["kit-guide-prev"]({}, cx); let o = render(g); assert.match(o, /第 3 題／共 3 題\n看清單\n題q1\n#7\n上線 web\n›/, "before the first: the last");
+  assert.match(render(g), /第 1 題／共 3 題\n看清單\n(?:[^\n]*\n)?題q2/);   // 1.202: its dim line above it
+  H.clicks["kit-guide-prev"]({}, cx); let o = render(g); assert.match(o, /第 3 題／共 3 題\n看清單\n#7\n#herdr\n題q1\n上線 web/, "before the first: the last");
   H.clicks["kit-guide-prev"]({}, cx); assert.match(render(g), /題q3/);
   H.clicks["kit-guide-skip"]({}, cx); assert.match(render(g), /題q1/);
-  H.runs = []; render(g); H.clicks["kit-guide-task"]({}, cx);
+  H.runs = []; render(g); H.clicks["kit-guide-lead-task"]({}, cx);
   assert.deepEqual([H.store["kit.office.open"].host, H.store["kit.office.open"].id], ["srv", 7], "its card asked for on 任務 (kit mod 1.119)");
   assert.ok(H.runs.some(([n]) => n === "tab.new")); assert.deepEqual(H.closed, ["o1"], "the dialog goes");
   await g.close(cx);

@@ -141,15 +141,30 @@ export function actionRow(t, S, id, { tone = "idle", text, who = null, at = null
 // elements; big: 帶我走's
 // metaEl: a function that makes the dim line as an element (帶我走's: its task is a link), called after the words
 // id: makes the words selectable (kit mod 1.202, jay 12/22: drag over them and copy, as on a desktop)
-export function questionHead(t, S, { id = null, text, meta = null, metaEl = null, big = false, blocking = false }) {
-  // kit mod 1.202 (jay 12/22 「channel agent 任務號碼先列，這個才是重點」「任務號碼優先」): the dim line (#N 卡名 · #頻道 · 誰問) goes above the words
-  const m = metaEl ? metaEl() : meta ? copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta) : null;
+// kit mod 1.202 (jay 12/22 「#任務 #channel agent name 在第一列」「題目在第二列」「標題在另一列」): lead (or leadEl) on top,
+// #N #頻道 · 誰問, a size smaller but bright; the question; then meta (or metaEl), dim: the card's title, what it wants,
+// where, how long
+export function questionHead(t, S, { id = null, text, lead = null, leadEl = null, meta = null, metaEl = null, big = false, blocking = false }) {
+  const top = leadEl ? leadEl() : lead ? copyOnRight(div().truncate().text_size(S.small).font_semibold().text_color(t.foreground).child(lead), lead) : null;
   return v_flex().min_w(0).gap(6)
     .when(blocking, (el) => el.child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.ansi1).child(statusMark(t, "stuck")).child("擋住上線：先做這件")))
-    .when(Boolean(m), (el) => el.child(div().pl(big ? 0 : 16).min_w(0).child(m)))
+    .when(Boolean(top), (el) => el.child(div().pl(big ? 0 : 16).min_w(0).child(top)))
     .child(h_flex().gap(8).items_start()
       .when(!big, (el) => el.child(div().pt(7).flex_none().child(statusMark(t, "you"))))
-      .child(copyOnRight(div().flex_1().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text)));   // 1.172: right-click copies it (jay 12/18)
+      .child(copyOnRight(div().flex_1().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text)))   // 1.172: right-click copies it (jay 12/18)
+    .when(Boolean(metaEl || meta), (el) => el.child(div().pl(big ? 0 : 16).min_w(0)   // made here, in the order it is drawn
+      .child(metaEl ? metaEl() : copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta))));
+}
+// kit mod 1.202 (jay 12/22 「#任務 #channel agent name 在第一列」「沒有顏色嗎」): a question's first line: #N in the accent
+// (go: a click opens its card), #頻道 in its channel's colour after its dot, who asked; strings: right-click copies the line
+export function leadLine(t, S, id, { task = null, ch = null, who = null, go = null }) {
+  const words = [[task != null ? `#${task}` : null, ch ? `#${ch}` : null].filter(Boolean).join(" "), who].filter(Boolean).join(" · ");
+  return copyOnRight(h_flex().id(id).min_w(0).gap(6).items_center().text_size(S.small).font_semibold(), words)
+    .when(task != null, (el) => el.child(div().id(`${id}-task`).flex_none().font_family(mono()).text_color(t.accent)
+      .when(Boolean(go), (e2) => e2.cursor_pointer().hover((st) => st.underline()).tooltip("打開這個任務").on_mouse_down("left", stop).on_click((_e, cx) => go(cx)))
+      .child(`#${task}`)))
+    .when(Boolean(ch), (el) => el.child(h_flex().flex_none().gap(4).items_center().child(chanDot(t, `${id}-dot`, ch)).child(div().text_color(chanColor(t, ch)).child(`#${ch}`))))
+    .when(Boolean(who), (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().min_w(0).truncate().text_color(t.foreground).child(who)));
 }
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·
 // 誰問 · 4 天前」; what it needs (steps, a page, 按了之後); the answers in a row (the recommended one solid, the rest

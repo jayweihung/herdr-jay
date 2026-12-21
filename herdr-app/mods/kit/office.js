@@ -12,7 +12,7 @@ import { placeAgent } from "./place.js";
 import { sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
-import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, segChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, avatar, msgRow, dateLine } from "./components.js";
+import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, segChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, actionRow, questionCard, questionHead, leadLine, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -1548,8 +1548,10 @@ export class Office extends Agents {
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
-    const meta = [c ? `#${c.id}${c.title && !same ? ` ${cut(c.title, 30)}` : ""}` : null, c && card === "ch" && ![NONE, UNKNOWN].includes(c.ch) ? `#${c.ch}` : null, who ? D.names[who] ?? who : null, askKind(p), p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
-    const head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
+    const lch = c && ![NONE, UNKNOWN].includes(c.ch) ? c.ch : null, lwho = who ? D.names[who] ?? who : null;
+    const leadEl = c || lch || lwho ? () => leadLine(t, S, `kit-office-lead-${p.kind}-${key}`, { task: c?.id ?? null, ch: lch, who: lwho, go: c?.x ? () => { if (!toOffice(c.x)) openTask(c.x.host ?? null, c.x.id); } : null }) : null;
+    const meta = [c?.title && !same ? cut(c.title, 40) : null, askKind(p), p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
+    const head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), leadEl, meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), inset: card ? 14 : 30, fresh,
       // a click on the card (not its buttons, which keep their click) puts the keyboard here, on this question
@@ -2349,18 +2351,13 @@ export class Guide extends Office {
       .when(sn, (el) => el.child(this.snack(t, S)));
     const p = s.p, key = p.id ?? p.name, who = askerOf(p, D.who);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
-    // its card on top (kit mod 1.111: #N and its title, a click opens it), then the machine (not this one) and how long it
-    // waits; kit mod 1.202 (jay 12/22): the task number first, then its channel and who asked
-    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lead = [ch && ![NONE, UNKNOWN].includes(ch) ? `#${ch}` : null, who ? D.names[who] ?? who : null].filter(Boolean).join(" · ");
+    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lch = ch && ![NONE, UNKNOWN].includes(ch) ? ch : null, lwho = who ? D.names[who] ?? who : null;
     const from = [p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
-    // kit mod 1.119 (#295 §5 帶我走: the same question card, big)
-    const metaEl = () => h_flex().min_w(0).gap(6).items_center().text_size(S.small).text_color(t.muted)
-      .when(Boolean(task), (el) => el.child(h_flex().id("kit-guide-task").min_w(0).gap(6).items_center().cursor_pointer().hover((st) => st.text_color(t.foreground))
-        .tooltip("打開這個任務").on_mouse_down("left", stop).on_click(() => this.toCard(task))
-        .child(div().flex_none().font_family(mono()).child(`#${task.id}`)).child(div().min_w(0).truncate().child(task.title || "（沒有標題）")).child(div().flex_none().child("›"))))
-      .when(Boolean(task) && Boolean(lead || from), (el) => el.child(div().flex_none().child("·")))
-      .when(Boolean(lead || from), (el) => el.child(div().flex_none().child([lead, from].filter(Boolean).join(" · "))));
-    const head = questionHead(t, S, { id: `kit-guide-q-${key}`, text: askWords(p), metaEl: lead || task || from ? metaEl : null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
+    // kit mod 1.119 (#295 §5 帶我走: the same question card, big); 1.202: #N (a link to its card) #頻道 · 誰問 on top, its title,
+    // where and how long under the question
+    const leadEl = task || lch || lwho ? () => leadLine(t, S, "kit-guide-lead", { task: task?.id ?? null, ch: lch, who: lwho, go: task ? () => this.toCard(task) : null }) : null;
+    const meta = [task ? task.title || "（沒有標題）" : null, from].filter(Boolean).join(" · ");
+    const head = questionHead(t, S, { id: `kit-guide-q-${key}`, text: askWords(p), leadEl, meta: meta || null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
     root.child(v_flex().id("kit-guide-body").max_h(440).overflow_y_scrollbar()
       .child(questionCard(t, S, `kit-guide-card-${key}`, { head, body, buttons, big: true, blocking: Boolean(p.blocking) })));
     if (["回答", "收回"].includes(msg?.label) && msg.ok === false && !this.onItem(msg)) root.child(this.message(t, z, msg));

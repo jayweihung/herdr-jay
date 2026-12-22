@@ -601,11 +601,13 @@ export class Agents {
         .child(div().text_size(z - 2).text_color(t.muted).child(x.why)));
     }
   }
-  // ▾ Claude 帳號 3 · 在用第 N 份 (kit api 1.74, #601): this machine's accounts, each its 5 小時 and 每週 (a thin bar and
+  // ▾ Claude 帳號 3 · 在用第 N 份 (kit api 1.74, #601): this machine's accounts (the cards' machine's, when they are on another), each its 5 小時 and 每週 (a thin bar and
   // the percent: from 70 % working's color, from 90 % red; not read: —), when they reset or the limit it is stopped at,
   // and how many Claude cells use it (an auto one counts for the office's current). Switching: a right click on a cell
   accountsBox(t, z, body) {
-    const c = (machinesData()?.rows ?? []).find((r) => r.here && r.state === "ok")?.claude, accs = c?.accounts ?? [];
+    // (1.213) the cards on another machine (tasksOn): its accounts, the cells work there
+    const ok = (machinesData()?.rows ?? []).filter((r) => r.state === "ok" && !r.reported), here = ok.find((r) => r.here);
+    const c = (here?.tasksOn && ok.find((r) => r.machine === here.tasksOn && r.claude)?.claude) || here?.claude, accs = c?.accounts ?? [];
     if (!apiAtLeast(null, 74) || !accs.some((a) => a.seen)) return;
     const cells = accountCells(c), folded = (this.accFold ??= localGet("kit.agents.acc.fold") === "1");
     body.child(h_flex().id("ag-acc").gap(6).items_center().px(8).pt(4).pb(2).cursor_pointer().on_mouse_down("left", stop)

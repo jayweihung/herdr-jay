@@ -7813,6 +7813,14 @@ test("kit mod 1.169 (#601): Claude 帳號 in Agents (kit api 1.74): each account
   assert.match(o1, /· 第 1 份/); assert.match(o1, /跟著辦公室在用的那份（自動）/); assert.match(o1, /每週：用了 2%/); assert.ok(!o1.includes("5 小時："), "a window not read: no line");
   const c9 = card("t9"); await settle(); await tick();
   assert.ok(!render(c9).includes("· 第 "), "a cell kit doesn't list: as before");
+  // 1.213 (#961): seen from another computer: a far pane's terminal is box/t2; Agents shows the cards' machine's accounts
+  const own = M.machines.claudeOf({ ...raw, claude_current: 2, claude_tabs: {} });
+  H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows: [{ ...rows[0], claude: own, tasksOn: "box" }, { ...rows[0], key: "m:box", here: false, machine: "box" }] };
+  const far = view(M, { role: "context", target: { key: "box|/x|box/t2", pane: "p1", term: "box/t2", machine: "box", cwd: "/x", tool: "claude", title: "Claude Code" } }); await settle(); await tick();
+  assert.match(render(far), /· 第 3 份/); assert.match(render(far), /每週：用了 99%/);
+  assert.match(render(view(M, { role: "agents" })), /· 在用第 1 份/, "box's, not this computer's (2)");
+  H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows: [{ ...rows[0], claude: own, tasksOn: "box" }, { key: "m:box", machine: "box", state: "down" }] };
+  assert.match(render(view(M, { role: "agents" })), /· 在用第 2 份/, "box not read: this computer's");
 });
 test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channels as listed, members by each one's order); a drop runs kit channel order; an older kit: by name, nothing dragged", async (M) => {
   fresh(); fakeKit({ api: "1.71" }); const now = Date.now();

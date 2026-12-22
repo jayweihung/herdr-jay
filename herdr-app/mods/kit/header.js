@@ -1055,7 +1055,7 @@ export class Header {
   // a Claude cell kit lists (kit api 1.74, #601): the account it uses ({ acc, auto }: an auto one uses the office's
   // current); null: not listed (its own /login) or an older kit, kit usage's numbers (this machine's login) as before
   cellAccount(tg) {
-    const x = claudeTabs(machinesData()?.rows).get(tg.machine ? `${tg.machine}/${tg.term}` : tg.term);
+    const x = claudeTabs(machinesData()?.rows).get(tg.machine ? `${tg.machine}/${String(tg.term ?? "").split("/").pop()}` : tg.term);   // (a far pane's terminal has its machine in it already: box/t1)
     const slot = x && (x.account === "auto" ? x.current : Number(x.account)), acc = slot ? x.accounts.find((a) => a.slot === slot) : null;
     return acc && (acc.five_h || acc.seven_d) ? { acc, auto: x.account === "auto" } : null;
   }

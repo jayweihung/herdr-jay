@@ -3281,6 +3281,35 @@ test("said.js: what an agent said when it stopped (the reply hook's said file), 
   await settle();   // (kit mod 1.113: asked, marked in the module; nothing written until something was read)
   assert.deepEqual(H.reads.map(([p]) => p.split("/").slice(-2).join("/")).filter((p) => p.startsWith("said/")).sort(), ["said/t3", "said/t4"]);
 });
+test("kit mod 1.207 (#891): what the tick reads on a machine goes in one program: 6 agents there and a sub-agent of each are 2 programs (the lists, then the transcripts), again only once 15 s passed; one that can't run: nothing lost", async (M) => {
+  if (process.platform === "win32") return;   // the script is run for real (sh)
+  fresh();
+  const now = Date.now(), dir = realpathSync(mkdtempSync(join(tmpdir(), "kit-reads-"))), ids = [1, 2, 3, 4, 5, 6];
+  for (const d of ["subagents", ".cache/nvim-jay/subs"]) mkdirSync(join(dir, d), { recursive: true });
+  const step = (text) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: text } }] } });
+  for (const i of ids) {
+    const path = join(dir, "subagents", `agent-${i}.jsonl`);
+    writeFileSync(path, `${step("old")}\n@@kit-meta@@\n${step(`run ${i}`)}\n`);
+    writeFileSync(join(dir, ".cache/nvim-jay/subs", `t${i}`), JSON.stringify({ at: now, list: [{ id: `s${i}`, type: "t", desc: "d", start: now, path }] }));
+  }
+  let fail = false;
+  H.answer = (argv, on) => {
+    if (argv[0] !== "sh" || on !== "srv") return { code: 0, stdout: "", stderr: "" };
+    if (fail) return new Error("srv is away");
+    const r = spawnSync("sh", argv.slice(1), { encoding: "utf8", env: { ...process.env, HOME: dir } });
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const ags = ids.map((i) => ag(`srv/t${i}`, "working")), terms = ids.map((i) => ({ address: `srv/t${i}`, status_ms: now - 1000 }));
+  const ran = () => H.calls.filter((c) => c.argv[0] === "sh").length, tick = async () => { M.said.saidTick(ags, terms, cx); await settle(); };
+  M.said.clearBook(); H.calls = [];
+  await tick(); assert.equal(ran(), 1, "the six lists: one program");
+  assert.deepEqual(Object.keys(H.store["kit.subs.v1"]).sort(), ids.map((i) => `srv/t${i}`));
+  await tick(); assert.equal(ran(), 2, "the six transcripts: one more");
+  assert.deepEqual(ids.map((i) => H.store["kit.steps.v1"][`srv/t${i}|s${i}`]?.text ?? null), ids.map((i) => `Bash：run ${i}`), "each its own, the newest step");
+  skew += 15000; fail = true; H.calls = []; await tick();
+  assert.ok(ran() >= 1 && ran() <= 2, "15 s on: asked again, together"); assert.equal(H.store["kit.steps.v1"]["srv/t3|s3"].text, "Bash：run 3", "it can't run: what was read stays");
+  skew = 0; rmSync(dir, { recursive: true, force: true });
+});
 test("said.js: omp's and Codex's sub-agents and last words, read from their own files (no hook): parsed, and Codex's script run for real", async (M) => {
   const { parseOwnSubs, saidOf, lastStep, ompDesc, ownKind, CODEX_SH } = M.said;
   const now = Date.parse("2026-11-14T12:40:00Z");
@@ -3407,11 +3436,11 @@ test("said.js: omp's and Codex's own background work: omp's bash jobs from its s
   const omp = ag("t7", "done", { app: "omp", program: { key: "omp" } }), cx_ = ag("t8", "done", { app: "codex", program: { key: "codex" } });
   H.hcAnswer = (a) => (a[0] === "get" ? { code: 0, stdout: j({ foreground: { pid: a[1] === "t7" ? 77 : 88, cwd: "C:\\Users\\amy\\proj" } }), stderr: "" } : null);
   H.answer = (argv) => (argv[0] === "sh" && /terminal-sessions/.test(argv[2]) ? { code: 0, stdout: out, stderr: "" }
-    : argv[0] === "sh" && /ps -A/.test(argv[2]) ? { code: 0, stdout: "  88 /bin/zsh -lc pytest -x", stderr: "" } : { code: 0, stdout: "", stderr: "" });
+    : argv[0] === "sh" && argv[5] === "kids" ? { code: 0, stdout: `  88 /bin/zsh -lc pytest -x\n\n@@${argv[4]}@@\n`, stderr: "" } : { code: 0, stdout: "", stderr: "" });
   const terms = [{ address: "t7", status_ms: now - 60000 }, { address: "t8", status_ms: now - 60000 }];
   M.said.saidTick([omp, cx_], terms, cx);
   await settle();
-  assert.ok(!H.calls.some((c) => /ps -A/.test(c.argv[2] ?? "") && c.argv[4] === "77"), "no ps for omp");
+  assert.deepEqual(H.calls.filter((c) => c.argv[5] === "kids").map((c) => c.argv.slice(5)), [["kids", "88"]], "no ps for omp");
   const bg = H.store["kit.bg.v1"];
   assert.deepEqual([bg.t7.jobs, bg.t8.jobs], [["sleep 240"], ["pytest -x"]]);
   assert.deepEqual(Object.keys(busyOf([omp, cx_], terms.map((t) => ({ ...t, status_ms: 1 })), { t7: { at: 2, jobs: ["sleep 240"] }, t8: bg.t8 }, {}, now)).sort(), ["t7", "t8"]);

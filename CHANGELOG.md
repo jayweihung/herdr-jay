@@ -12,6 +12,13 @@ which) · **core** / **app** = rebuild · **keys** = see [docs/keys.md](docs/key
 Each mod also keeps its own `CHANGES.md` (shown in the mod as its version and 改動紀錄): when a change to a mod is
 user-visible, add a bullet under a new or current version at the top of that mod's `CHANGES.md`.
 
+## 2026-12-22, kit mod 1.207: smoother with many agents running
+
+- What each agent said, its sub-agents' latest step and its background shells were read by one program each, 5 to 8 a
+  second with 30 agents. Now one program per machine reads them all, every 15 seconds. 很多 agent 同時跑時 Herdr 比較順：
+  原本每格各開一次程式去讀，現在同一台機器每 15 秒合成一次讀完。
+- Needs: **mods**.
+
 ## 2026-12-21, kit mod 1.200: no "background role cell" notice for a tab just opened
 
 - A role cell opened from 放到 space… or the left column, in the seconds before Herdr sees its Claude as an agent, was

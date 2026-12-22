@@ -82,15 +82,52 @@ export function bgJobs(out, pid, kind = null) {
   }
   return jobs.slice(0, 3);
 }
-async function readBg(addr, kind = null) {
+// pid: Herdr's record's foreground program; none there: asked (hc get)
+async function readBg(addr, kind = null, pid = null) {
   if (isWindows() && !machineOf(addr)) return null;   // sh, ps and awk: not on Windows
-  const g = await hc(["get", addr, "--json"]).catch(() => null);
-  let pid = null;
-  try { const j = JSON.parse(g?.stdout ?? "{}"); pid = j.foreground?.pid ?? j.pid ?? null; } catch {}
+  if (!pid) {
+    const g = await hc(["get", addr, "--json"]).catch(() => null);
+    try { const j = JSON.parse(g?.stdout ?? "{}"); pid = j.foreground?.pid ?? j.pid ?? null; } catch {}
+  }
   if (!pid) return null;
-  const r = await exec("sh", ["-c", 'ps -A -ww -o ppid=,command= | awk -v p="$1" \'$1 == p\'', "sh", String(pid)], { timeout: 15000, on: machineOf(addr) }).catch(() => null);
-  return r ? { at: Date.now(), jobs: bgJobs(r.stdout, pid, kind) } : null;
+  const out = await want(machineOf(addr), "kids", String(pid));
+  return out == null ? null : { at: Date.now(), jobs: bgJobs(out, pid, kind) };
 }
+
+// kit mod 1.207 (#891): what the tick reads (each agent's said and subs files, each sub-agent's transcript, the background
+// shells) goes to a machine in one program for all of it, not one each: 32 agents and their sub-agents were 5 to 8
+// programs a second, and each answer drew the window again. want(machine, what, arg) -> what it printed | null (it could
+// not run); asked for in the same tick, or while the last one waits to go, they go together.
+const READS = `n="$1"; shift; P=
+while [ $# -ge 2 ]; do
+  case "$1" in
+    said|subs) cat "$HOME/.cache/nvim-jay/$1/$2" 2>/dev/null;;
+    tail) tail -c 65536 "$2" 2>/dev/null;;
+    head) head -c 8192 "$2" 2>/dev/null;;
+    kids) [ -n "$P" ] || P=$(ps -A -ww -o ppid=,command= 2>/dev/null); printf '%s\\n' "$P" | awk -v p="$2" '$1 == p';;
+  esac
+  printf '\\n@@%s@@\\n' "$n"; shift 2
+done`;
+const READS_MAX = 60;   // at most this many in one program (a transcript's tail is 64 KB, Herdr keeps 8 MB of output)
+const WANTED = new Map();   // machine ("": here) -> [{ what, arg, done }]
+function want(machine, what, arg) {
+  const k = machine ?? "", list = WANTED.get(k) ?? [];
+  if (!list.length) { WANTED.set(k, list); Promise.resolve().then(() => sendWanted(k)); }
+  return new Promise((done) => list.push({ what, arg, done }));
+}
+async function sendWanted(k) {
+  const all = WANTED.get(k) ?? [];
+  WANTED.delete(k);
+  for (let i = 0; i < all.length; i += READS_MAX) {
+    const part = all.slice(i, i + READS_MAX), n = `kit-${Math.random().toString(36).slice(2)}`;
+    exec("sh", ["-c", READS, "sh", n, ...part.flatMap((x) => [x.what, x.arg])], { timeout: 20000, on: k || null }).catch(() => null).then((r) => {
+      const got = r ? String(r.stdout ?? "").split(`\n@@${n}@@\n`) : [];
+      part.forEach((x, m) => x.done(m < got.length - 1 ? got[m] : null));   // (what follows the last mark is not an answer)
+    });
+  }
+}
+// asked again once ms has passed, at the same moments for every agent, so what falls due falls due together
+const due = (asked, now, ms) => !asked || Math.floor(now / ms) !== Math.floor(asked / ms);
 
 // one tool call in a few words: "Bash：ls ~/x", "Read：src/a.rs" (its first telling argument)
 const toolText = (name, i) => {
@@ -104,7 +141,9 @@ const firstLine = (t) => cut(String(t).trim().split("\n")[0], 80);
 // (response_item: function_call / custom_tool_call / assistant message) each write their own JSONL.
 export function lastStep(tail) {
   let step = "";
-  for (const line of String(tail ?? "").split("\n")) {
+  // from the end: the first line with a step has the last one (the rest of the 64 KB is not parsed)
+  for (const line of String(tail ?? "").split("\n").reverse()) {
+    if (step) break;
     let r = null;
     try { r = JSON.parse(line); } catch { continue; }
     if (r?.type === "response_item") {   // Codex
@@ -422,10 +461,8 @@ async function readOwn(addr, kind) {
 async function readStep(addr, path) {
   if (isWindows() && !machineOf(addr)) return null;   // sh, tail and head: not on Windows
   const meta = path.replace(/\.jsonl$/, ".meta.json");
-  const r = await exec("sh", ["-c", 'tail -c 65536 "$1" 2>/dev/null; printf "\\n@@kit-meta@@\\n"; head -c 8192 "$2" 2>/dev/null', "sh", path, meta],
-    { timeout: 15000, on: machineOf(addr) }).catch(() => null);
-  if (!r) return null;
-  const [tail, m] = String(r.stdout ?? "").split("\n@@kit-meta@@\n");
+  const [tail, m] = await Promise.all([want(machineOf(addr), "tail", path), want(machineOf(addr), "head", meta)]);
+  if (tail == null) return null;
   let desc = "";
   try { const j = JSON.parse(m ?? ""); desc = typeof j?.description === "string" ? cut(j.description, 120) : ""; } catch {}
   return { at: Date.now(), text: lastStep(tail), desc };
@@ -438,8 +475,7 @@ async function readCache(addr, kind) {
     const path = `${slash(homeDir())}/.cache/nvim-jay/${kind}/${id}`;
     return readTextFile(isWindows() ? path.replace(/\//g, "\\") : path).catch(() => null);
   }
-  const r = await exec("sh", ["-c", 'cat "$HOME/.cache/nvim-jay/$1/$2" 2>/dev/null', "sh", kind, id], { timeout: 15000, on: m }).catch(() => null);
-  return r?.stdout ?? null;
+  return want(m, kind, id);
 }
 
 // kit mod 1.113: when each was asked, for which stop, and whether a read runs, are kept here ("<key>|<address>" -> { for,
@@ -463,8 +499,9 @@ function put(key, addr, d, { fresh = false, write = setShared, read = shared, sa
 function ask(key, a, e, stop, kind, parse, cx) {
   const fresh = e?.for !== stop;
   mark(key, a.address, { for: stop, asked: Date.now(), busy: true });
+  const got = readCache(a.address, kind).catch(() => null);   // asked now, with the tick's others
   cx.spawn(async (cx) => {
-    const d = parse(await readCache(a.address, kind).catch(() => null));
+    const d = parse(await got);
     mark(key, a.address, { asked: Date.now(), busy: false });
     if (put(key, a.address, d, { fresh })) cx.notify();
   });
@@ -489,21 +526,22 @@ export function saidTick(ags, terms, cx) {
     // and that stays until it answers or works again.
     // Read again every RETRY anyway: Herdr's record of another machine's agent can keep an old status_ms, so a new
     // stop there isn't seen as one (its words then stayed those of the stop before, 問你 something already answered)
-    if (!ownKind(a) && (a.status === "done" || a.status === "idle") && !e?.busy && !(e && e.for === stop && now - e.asked < RETRY))
+    if (!ownKind(a) && (a.status === "done" || a.status === "idle") && !e?.busy && !(e && e.for === stop && !due(e.asked, now, RETRY)))
       ask(SAID, a, e, stop, "said", parseSaid, cx);
     const b = bookOf(BG, a.address, bgs[a.address]), kind = ownKind(a);
     // omp's background jobs come with its sub-agents (below)
-    if (kind !== "omp" && a.status === "done" && !a.focused && !b?.busy && (!b?.asked || now - b.asked >= BG_MS)) {
+    if (kind !== "omp" && a.status === "done" && !a.focused && !b?.busy && due(b?.asked, now, BG_MS)) {
       mark(BG, a.address, { asked: now, busy: true });
+      const got = readBg(a.address, kind, rec.get(a.address)?.foreground?.pid).catch(() => null);
       cx.spawn(async (cx) => {
-        const d = await readBg(a.address, kind).catch(() => null);
+        const d = await got;
         mark(BG, a.address, { asked: Date.now(), busy: false });
         // its at is when ps ran: the same jobs, still read after this stop, are the same (busyOf)
         if (put(BG, a.address, d, { same: (x, y) => JSON.stringify(x.jobs) === JSON.stringify(y.jobs) && (!x.jobs?.length || (y.at ?? 0) >= stop) })) cx.notify();
       });
     }
     const s = bookOf(SUBS, a.address, subs[a.address]);
-    if (!s?.busy && (!s?.asked || s.for !== stop || ((a.status === "working" || a.status === "done") && now - s.asked >= SUBS_MS))) {
+    if (!s?.busy && (!s?.asked || s.for !== stop || ((a.status === "working" || a.status === "done") && due(s.asked, now, SUBS_MS)))) {
       if (!kind) ask(SUBS, a, s, stop, "subs", parseSubs, cx);
       else {
         const fresh = s?.for !== stop;
@@ -527,10 +565,11 @@ export function saidTick(ags, terms, cx) {
   const steps = readShared(STEPS) ?? {}, subsAll = shared(SUBS);
   for (const a of ags ?? []) for (const x of subsNow(subsAll, a.address, now, a.status === "working")) {
     const k = `${a.address}|${x.id}`, e = bookOf(STEPS, k, steps[k]);
-    if (x.done || !x.path || e?.busy || (e?.asked && now - e.asked < SUBS_MS)) continue;
+    if (x.done || !x.path || e?.busy || !due(e?.asked, now, SUBS_MS)) continue;
     mark(STEPS, k, { asked: now, busy: true });
+    const got = readStep(a.address, x.path).catch(() => null);
     cx.spawn(async (cx) => {
-      const d = await readStep(a.address, x.path).catch(() => null);
+      const d = await got;
       mark(STEPS, k, { asked: Date.now(), busy: false });
       if (put(STEPS, k, d, STEP_IO)) cx.notify();
     });

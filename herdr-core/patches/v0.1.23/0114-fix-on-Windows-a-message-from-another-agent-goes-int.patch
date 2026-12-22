@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 13:35:34 +0800
-Subject: [PATCH 114/127] fix: on Windows a message from another agent goes
+Subject: [PATCH 114/128] fix: on Windows a message from another agent goes
  into Claude Code's inbox (its named pipe) instead of being typed in as the
  person's words
 

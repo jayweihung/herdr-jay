@@ -153,7 +153,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), components: await at("components.js") };
+    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), components: await at("components.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -7093,7 +7093,7 @@ test("kit mod 1.114 (ui-feel): 已答…撤銷 at the bottom for 6 s; 已處理 
 test("kit mod 1.119 (#295 §2 顏色): office.js, tasks.js and components.js name only the spec's colors (等你 accent, 出錯／卡住 ansi1, 在做 working, 做完 done, the greys and the theme's surfaces); a hex color only the channels' six, in components.js", (M) => {
   const ALLOWED = new Set(["accent", "ansi1", "working", "done", "foreground", "muted", "dim", "border", "background", "surface", "chrome", "raised", "hover", "selected", "popover", "solid", "solid_foreground", "is_dark", "appearance"]);
   const hues = new Set([...M.components.CHAN_HUES.light, ...M.components.CHAN_HUES.dark].map((c) => c.toLowerCase()));
-  for (const f of ["office.js", "tasks.js", "components.js"]) {
+  for (const f of ["office.js", "tasks.js", "task-claude.js", "components.js"]) {
     const src = readFileSync(join(MOD, f), "utf8").replace(/^\s*\/\/.*$/gm, "");
     const bad = [...new Set([...src.matchAll(/\bt\.([a-z_][a-z_0-9]*)/g)].map((m) => m[1]).filter((k) => !ALLOWED.has(k)))];
     assert.deepEqual(bad, [], `${f}: a theme color outside the spec (blocked, idle, ansi2…)`);
@@ -7597,6 +7597,53 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
   H.rights["kit-office-nav-in-zeta-t1"]({}, cx); render(nav);
   assert.ok(!H.ids.includes("kit-office-claude-t1"), "a right click again folds it");
   await nav.close?.(cx);
+});
+
+
+test("kit mod 1.208 (#927, kit api 1.76): each member of a card its own Claude model and account, an act its own over it; a click runs kit task set there; kit's refusal and claude_cant said; an older kit: only what is set", async (M) => {
+  const { wantOf, wantsOf, memberWant } = M.taskClaude;
+  assert.deepEqual([wantOf({ model: "gpt", account: "9" }), wantOf(null), wantOf({ model: "haiku", account: 2 })], [null, null, { model: "haiku", account: "2", by: null }]);
+  assert.deepEqual(memberWant(wantsOf([{ who: "dev", model: "opus", account: "3" }, { who: "t1", model: "sonnet", account: null, by: "qa" }, { who: "t2" }]), { tab: "t1", agent: "dev" }),
+    { model: "sonnet", account: "3", by: "qa" }, "its tab's part, then its agent's");
+  const acc = [{ slot: 1, has: true, days: 1, seven_d: { pct: 62, resets: 1 } }, { slot: 2, has: true, days: 1, seven_d: { pct: 8, resets: 1 } }, { slot: 3, has: false, days: null }];
+  const claude = M.machines.claudeOf({ claude_accounts: acc, claude_current: 1, claude_tabs: { t1: { account: "auto", model: "default", on: { model: "opus", account: "1" } }, t3: { account: "auto", model: "haiku", on: null } } });
+  assert.deepEqual(claude.tabs, { t1: { account: "auto", model: "default", on: { model: "opus", account: "1" } }, t3: { account: "auto", model: "haiku" } });
+  const acts = [{ k: 1, text: "畫", agent: "dev", done: false }, { k: 2, text: "審", agent: "dev", done: false, claude: { model: "haiku", account: "3", by: null }, claude_cant: "這台沒有第 3 份帳號" }, { k: 3, text: "舊", agent: "cx", done: false }];
+  const card = { id: 6, title: "一張", state: "doing", goal: "g", acts, members: [{ tab: "t1", agent: "dev", took: true, open: [1, 2] }, { tab: "t2", agent: "cx", open: [3] }], meets: [], thread: [] };
+  const show = async (api, extra, setAnswer = { id: 6 }) => {
+    fresh(); fakeKit({ api }); const before = H.answer, now = Date.now();
+    H.answer = (argv) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+      if (a[0] === "task" && a[1] === "show") return { code: 0, stdout: JSON.stringify({ ...card, ...extra }), stderr: "" };
+      if (a[0] === "task" && a[1] === "set") return { code: setAnswer.error ? 1 : 0, stdout: JSON.stringify(setAnswer), stderr: "" };
+      return before(argv); };
+    H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api, hasStatus: true, pending: [], relaunch: extra.relaunch ?? [],
+      tasks: M.machines.tasksOf([{ id: 6, title: "一張", state: "doing", agents: ["dev"], tabs: ["t1"], at: now / 1000 }]), channels: [], claude }] };
+    const v = view(M, { role: "office" }); await settle();
+    const x = M.machines.taskRows(H.store["kit.machines.v1"].rows).find((y) => y.id === 6);
+    M.agents.CARDS_READ.clear(); H.store["kit.office.page"] = "tasks"; render(v); v.part.openTask(x, cx); await settle();
+    return v;
+  };
+  let v = await show("1.76", {}), out = render(v);
+  assert.match(out, /Opus · 第 1 份/, "not set: what the cell uses now"); assert.match(out, /Haiku · 第 3 份/, "the act's own"); assert.match(out, /指定的用不了：這台沒有第 3 份帳號/);
+  assert.ok(H.ids.includes("kit-task-claude-here#6-m:t1") && !H.ids.includes("kit-task-claude-here#6-m:t2"), "a cell that isn't Claude: no chip");
+  assert.ok(H.clicks["kit-task-owner-here#6-1"] && !H.clicks["kit-task-owner-here#6-3"], "an act's owner opens its choices, a Claude cell's only");
+  H.clicks["kit-task-claude-here#6-m:t1"]({}, cx); out = render(v);
+  assert.match(out, /照這格的/); assert.match(out, /62%/); assert.match(out, /沒有指定，用這格自己的設定/);
+  assert.ok(!H.clicks["kit-task-claude-account-3"] && !H.clicks["kit-task-claude-model-own"], "a slot not there, and the one in use: no click");
+  H.calls = []; H.clicks["kit-task-claude-model-sonnet"]({}, cx); await settle();
+  const sets = () => kitCalls("task").map((c) => c.argv.slice(1)).filter((a) => a[1] === "set");
+  assert.deepEqual(sets(), [["task", "set", "6", "claude", "t1", "--model", "sonnet", "--json"]]);
+  render(v); H.clicks["kit-task-owner-here#6-2"]({}, cx); render(v); H.calls = []; H.clicks["kit-task-claude-account-own"]({}, cx); await settle();
+  assert.deepEqual(sets(), [["task", "set", "6", "claude", "#2", "--account", "auto", "--json"]], "back to its person's");
+  await v.close?.(cx);
+  v = await show("1.76", { claude: [{ who: "dev", model: "sonnet", account: null, by: "boss" }], relaunch: [{ address: "t1", tool: "claude", what: "任務指定用 sonnet（任務 #6 行動 #1）" }] }, { error: { code: "not_allowed", message: "只有站長能設" } });
+  render(v); H.clicks["kit-task-claude-here#6-m:t1"]({}, cx); assert.match(render(v), /boss 設的。等這格停下來就換，現在是 Opus · 第 1 份/);
+  H.calls = []; H.clicks["kit-task-claude-model-own"]({}, cx); await settle();
+  assert.deepEqual(sets().map((a) => [a[4], a[6]]), [["t1", "default"]], "stops at the first refusal"); assert.match(render(v), /沒換成：只有站長能設/);
+  await v.close?.(cx);
+  v = await show("1.75", { claude: [{ who: "t1", model: "sonnet", account: "2" }] }); out = render(v);
+  assert.match(out, /Sonnet · 第 2 份/); assert.ok(!H.clicks["kit-task-claude-here#6-m:t1"] && !H.clicks["kit-task-owner-here#6-1"], "an older kit: shown, not set");
+  await v.close?.(cx);
 });
 
 

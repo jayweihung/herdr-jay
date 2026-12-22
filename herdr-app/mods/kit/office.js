@@ -2158,6 +2158,35 @@ export class Office extends Agents {
     return box;
   }
 
+  // #927: the Claude model and account a card's member or one act uses (task-claude.js draws the choices): kit task set N
+  // claude, on the card's machine. null: that kit is older than api 1.76
+  claudeUse(D, x) {
+    const row = (D.d?.rows ?? []).find((r) => (x.host ? r.machine === x.host : r.here));
+    if (!row || apiCmp(apiOf(row.api) ?? [0, 0], [1, 76]) < 0) return null;
+    const st = this.useOpen?.card === x.key ? this.useOpen : null;
+    // a member's cell from here: its tab on the card's machine, or machine/tab (this computer's own: the tab alone)
+    const addr = (m) => { if (!m?.tab) return null; const a = m.tab.includes("/") ? m.tab : tabAddr(x, m.tab), [host, tab] = a.split("/");
+      return D.claude.has(a) ? a : tab && !(D.d?.rows ?? []).some((r) => r.machine === host) && D.claude.has(tab) ? tab : null; };
+    return { open: st?.key ?? null, busy: st?.busy ?? null, said: st?.said ?? null, seat: (m) => D.claude.get(addr(m)) ?? null,
+      queued: (m) => D.relaunch.some((r) => r.addr === addr(m) && new RegExp(`任務 #${x.id}(?!\\d)`).test(r.what ?? "")),
+      toggle: (key, cx) => { this.useOpen = st?.key === key ? null : { card: x.key, key }; cx.notify(); },
+      set: (key, whos, part, v, cx) => {
+        const mine = this.useOpen = { card: x.key, key, busy: { key, part, v } }; cx.notify();
+        cx.spawn(async (cx) => {
+          let bad = null;
+          for (const who of whos) {
+            const r = await kit(["task", "set", String(x.id), "claude", who, `--${part}`, v ?? (part === "model" ? "default" : "auto"), "--json"], 30000, x.host ?? null).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+            const j = kitJson(r, "kit task set"); if (j.error) { bad = j.error.message; break; }
+          }
+          mine.busy = null;
+          if (bad) mine.said = { key, bad: true, text: `沒換成：${bad}` };
+          if (this.taskOpen === x.key) this.loadTask(x, cx);
+          if (!bad) refreshPending(cx, x.host ? "all" : "here");
+          cx.notify();
+        });
+      } };
+  }
+
   // the task card on the right (畫面 4-1), as a chat app's thread panel: its head (#id, the title on up to two lines, its
   // state as a dot and words, its channel, who, which machine; ×), its fields one a row, its talk as messages; × or Esc closes it
   // the main area (kit mod 1.99 a channel page, 1.103 every page), not a 440 column on the right. talk: its 討論串
@@ -2208,7 +2237,7 @@ export class Office extends Agents {
         .child(cardView(t, z, x, shown, null, null, D.now,   // no box of its own: the bar at the bottom says on it (kit mod 1.103)
           { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk,
             // kit mod 1.119 (#295): a page opens beside this pane with ‹ 回到 任務 #N; 正在做 #M opens that one here
-            from: { id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null })));
+            from: { id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null, use: this.claudeUse(D, x) })));
   }
 
   // 主管早報 (畫面 1-1's right): kit keeps no report the supervisor wrote yet, so this says what the counts above don't:

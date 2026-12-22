@@ -13,6 +13,7 @@ import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, 
 import { avatar, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
+import { wantsOf, memberChip, actChip, claudeBox } from "./task-claude.js";
 import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf } from "./names.js";
 // kit mod 1.130 (#273): Herdr's lists once per draw or tick (common.js held), as office.js and header.js read them: 辦公室's
 // left column asked panes and spaces twice a draw (shownPage), the Agents button's tick each list again (refreshWho)
@@ -67,6 +68,7 @@ export async function showTask(task) {
     goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
     proof: typeof d.proof === "string" && d.proof.trim() ? d.proof.trim().slice(0, 600) : null,   // #731: 驗證結果 (kit task done --proof)
+    claude: wantsOf(d.claude),   // #927 (kit api 1.76): the model and account each member uses on this card
     members: membersIn(d.members), verified: verifiedIn(d.verified),   // #731: kit's own (kit f42bbe6b); older kit: null
     thread, said: saidBy(thread, acts), next: nextOf(acts),   // kit mod 1.101 (#250): each cell's last word here; 接著
     owners: [...new Set(acts.filter((a) => !a.done).map(cellOfAct).filter(Boolean))],   // kit mod 1.104 (#250): 誰在做 has them too
@@ -337,8 +339,9 @@ const unfolded = new Set();   // the task keys whose whole talk is shown (module
 const openDone = new Set();   // cards whose done acts are unfolded (this screen only)
 // talk false (辦公室 with its talk beside the card, kit mod 1.103): no 討論串 here (cardTalk draws it there)
 // from: the 辦公室 pane (a page opens beside the card, openPageTab); onTask(y, cx): open another task (誰在做's 正在做 #M);
+// use (#927): who sets a member's or an act's Claude model and account (task-claude.js); null: only what is set shows
 // flag: what kit's patrol says it is stuck at (卡住, else 在等: machines.js whereOf)
-export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true, from = null, onTask = null, flag = null } = {}) {
+export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true, from = null, onTask = null, flag = null, use = null } = {}) {
   const S = sizes(z);
   const v = plain ? v_flex().px(14).py(12).gap(10) : v_flex().ml(12).mb(8).px(8).py(8).gap(4).rounded(8).border_1().border_color(t.border);
   // kit mod 1.112 (#265, plain: 辦公室): three blocks as the CI panel's, 現在 (what it waits on, who, its goal…), 行動 k/n
@@ -390,10 +393,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       if (d.why) cur.child(field("為什麼", d.why));
       // #731 (jay: 誰有參與、哪些人負責哪個行動): a row a member, who took the card, the acts each owns
       const ms = d.members ?? membersOf(x, d.acts);
-      if (ms.length) cur.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.map((m) => h_flex().id(`kit-task-member-${x.key}-${m.tab ?? m.name}`).gap(8).items_center().min_w(0)
+      if (ms.length) cur.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.flatMap((m) => [h_flex().id(`kit-task-member-${x.key}-${m.tab ?? m.name}`).min_h(24).gap(8).items_center().min_w(0)
         .when(Boolean(m.tab) && m.tab !== m.name, (el) => el.tooltip(m.tab))
         .child(div().w(200).flex_none().truncate().text_color(t.foreground).child(m.name))
-        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(memberText(m)))))));
+        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(memberText(m)))
+        .children([memberChip(t, S, x, m, d.claude, use)].filter(Boolean)), claudeBox(t, S, x, m, null, d.claude, use)].filter(Boolean)))));
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
     // 13 to go showed the 37 first: kit mod 1.48)
@@ -408,6 +412,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
       const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : actLine(a, now);
       if (st?.said) { const q = `${st.said.at}|${st.said.text}`; if (quoted.has(q)) st.said = null; else quoted.add(q); }
+      const mb = memberOf(d.members, a.agent), canUse = Boolean(use && mb && !a.done && use.seat(mb));
       const lit = picked.get(x.key) === a.k;   // its node clicked in the chart: lit, with its proof
       list.child(rowLook(h_flex().gap(6).items_start()).when(lit, (el) => el.bg(t.selected))
         // kit mod 1.104 (#250): its cell really at it now: the turning yellow mark (1.48's at work), else ✓ / ○
@@ -423,11 +428,17 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
               .child(`「${st.said.text}」${st.said.who && st.said.who !== a.now.who ? ` — ${nameOf(st.said.who, x.host ?? null)}` : ""}`))))
           // an older kit (no now): the wait on its own line, as before
           .when(!st && Boolean(a.wait) && !a.done, (el) => { const w = waitText(a.wait, now);
-            return el.child(div().text_size(S.meta).text_color(w.over ? t.ansi1 : w.met ? t.done : t.muted).child(w.text)); }))
+            return el.child(div().text_size(S.meta).text_color(w.over ? t.ansi1 : w.met ? t.done : t.muted).child(w.text)); })
+          // #927: why its cell can't be on the model or account said for it; the choices, once opened
+          .when(Boolean(a.cant) && !a.done, (el) => el.child(div().text_size(S.meta).text_color(t.ansi1).child(`指定的用不了：${a.cant}`)))
+          .children([claudeBox(t, S, x, mb, a, d.claude, use)].filter(Boolean)))
+        .children([actChip(t, S, x, a, mb, d.claude, use)].filter(Boolean))
         // an older kit (no now): who and what it comes after on the right, as before
         // #731: who owns it, on the right of every act
-        .when(Boolean(a.agent), (el) => { const mb = memberOf(d.members, a.agent);
-          return el.child(div().id(`kit-task-owner-${x.key}-${a.k}`).flex_none().max_w(160).truncate().text_size(S.small).text_color(t.muted).tooltip(a.agent).child(mb?.short ?? a.agent)); })
+        .when(Boolean(a.agent), (el) => el.child(div().id(`kit-task-owner-${x.key}-${a.k}`).flex_none().max_w(160).truncate().text_size(S.small).text_color(t.muted)
+          .tooltip(canUse ? `${a.agent}，按一下選這個行動用哪個 model 和帳號` : a.agent)
+          .when(canUse, (e2) => e2.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => use.toggle(`a:${a.k}`, cx)))
+          .child(mb?.short ?? a.agent)))
         .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.join("、")}`))));
     }
     if (done.length > 3) list.child(foldRow());

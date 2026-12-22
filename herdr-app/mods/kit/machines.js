@@ -17,6 +17,7 @@ import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows
 const agents = () => once("agents", hostAgents);   // kit mod 1.130 (#273): once per draw or tick (辦公室's left column asked it 3 times a draw)
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 import { nameOf } from "./names.js";
+import { wantOf } from "./task-claude.js";
 
 export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, settingsError }
 export const SETTINGS_FILE = "kit-machines.json";
@@ -103,11 +104,13 @@ export function claudeOf(j) {
       // ms } or null), stopped at a limit, when it was read (ms)
       name: typeof a.name === "string" ? a.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120) || null : null,
       five_h: windowOf(a.five_h), seven_d: windowOf(a.seven_d), limited: a.limited === true, seen: ms(a.seen) ? a.seen * 1000 : null }));
-  const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "default"].includes(x.model));
+  const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "haiku", "default"].includes(x.model));
+  // kit api 1.76 (#927): what the cell really runs now (a task's setting may differ from its own); not known: left out
+  const onOf = (o) => (o && typeof o === "object" ? { on: { model: ["opus", "sonnet", "haiku"].includes(o.model) ? o.model : null, account: /^[123]$/.test(String(o.account ?? "")) ? String(o.account) : null } } : {});
   // #809: the cells the usage limit stopped that are not at work again, and kit's words why; an older kit: none
   const left = (Array.isArray(j.claude_left) ? j.claude_left : []).slice(0, 100).filter((x) => typeof x?.tab === "string" && typeof x.why === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(x.tab))
     .map((x) => ({ tab: x.tab, why: x.why.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300) }));
-  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model }])) };
+  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model, ...onOf(x.on) }])) };
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
 // from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)
@@ -269,7 +272,9 @@ export function actsOf(list) {
   return list.slice(0, 50).filter((a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0).map((a) => ({
     k: a.k, text: typeof a.text === "string" ? a.text.slice(0, 300) : "", agent: str(a.agent, 64),
     after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait), now: nowOf(a.now),
-    proof: typeof a.proof === "string" && a.proof.trim() ? a.proof.trim().slice(0, 300) : null }));
+    proof: typeof a.proof === "string" && a.proof.trim() ? a.proof.trim().slice(0, 300) : null,
+    // kit api 1.76 (#927): its own Claude model and account, why its cell can't be on it
+    ...(wantOf(a.claude) ? { claude: wantOf(a.claude) } : {}), ...(typeof a.claude_cant === "string" && a.claude_cant.trim() ? { cant: a.claude_cant.trim().slice(0, 200) } : {}) }));
 }
 // kit mod 1.99 (#245 jay: 版面多一點流程圖): acts as columns left to right by after: 0 with no after (among the same
 // acts; one on an act outside them, e.g. a done one, counts as met), else 1 + the highest of what it waits on; a column

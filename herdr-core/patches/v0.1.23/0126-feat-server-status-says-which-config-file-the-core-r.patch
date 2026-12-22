@@ -1,0 +1,226 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:06:58 +0800
+Subject: [PATCH 126/127] feat: server status says which config file the core
+ reads and what each machine may do
+
+Task: 961
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                        |  1 +
+ crates/herdr-core/src/api.rs        | 14 +++++++++
+ crates/herdr-core/src/api/types.rs  | 15 ++++++++++
+ crates/herdr-core/src/config.rs     |  2 +-
+ crates/herdr-core/tests/settings.rs | 14 +++++++++
+ docs/machines.md                    |  4 +++
+ schema/hc.openrpc.json              | 46 ++++++++++++++++++++++++++++-
+ 7 files changed, 94 insertions(+), 2 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bd7a752..e6edb05 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **The core says which settings file it reads and what each machine may do.** `hc server status --json` gains `config` (the path) and `peers` (`default`, and `named` per machine: `write` or `send`), so a list put in the wrong file shows.
+ - **A full-screen program can be scrolled a notch at a time.** `hc keys <t> wheelup wheelup` (RPC `terminal.keys`) sends mouse-wheel notches at once and together, the way the program asked for them, so a phone can scroll with the finger instead of a page at a time.
+ - **One line keeps every machine you didn't name to sending.** `peer_default = "send"` in `config.toml` applies to any machine with no `allow` under `[peers]`, a name a line dialing in made up included.
+ - **A machine kept to sending can still run a few listed programs and read a few listed folders.** `[peers.<name>]` takes `exec` (argv starting with these words, no shell line, no folder, only the `env` names listed) and `read` (folders, links followed) next to `allow = "send"`. Every run another machine asks for gets `HC_PEER=<that machine>`, set by this core, so the program knows who asked.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index d4baf1c..20311e2 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -263,9 +263,23 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
+         installed_by: crate::client::installed_by().map(String::from),
+         keeps_running_after_logout,
+         logout_linger_user,
++        config: core.paths.config.display().to_string(),
++        peers: peer_access(&core.paths.config),
+     })
+ }
+ 
++/// The same answer `remote::allowed` gives, per name.
++fn peer_access(config: &std::path::Path) -> PeerAccess {
++    match crate::config::load(config) {
++        Ok(c) => PeerAccess {
++            default: c.peer_default.unwrap_or(crate::config::Allow::Write),
++            named: c.peers.keys().map(|n| (n.clone(), c.allow(n))).collect(),
++            error: None,
++        },
++        Err(e) => PeerAccess { default: crate::config::Allow::Send, named: Default::default(), error: Some(e.message) },
++    }
++}
++
+ async fn server_stop(core: Ctx<'_>, _: Empty) -> Result<StopResult, RpcError> {
+     if core.restart.load(std::sync::atomic::Ordering::SeqCst) {
+         return Err(RpcError::new("unavailable", "the core is restarting", "run it again once it has restarted"));
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index dd68971..e210db3 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -147,6 +147,18 @@ pub struct HolderInfo {
+     pub terminals: usize,
+ }
+ 
++/// What the machines that dial in may do here, as config.toml says now.
++#[derive(Serialize, JsonSchema)]
++pub struct PeerAccess {
++    /// A machine not in `named`.
++    pub default: crate::config::Allow,
++    /// Each machine under `[peers]`.
++    pub named: std::collections::BTreeMap<String, crate::config::Allow>,
++    /// Why config.toml doesn't read. Until it does, every machine gets send.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub error: Option<String>,
++}
++
+ #[derive(Serialize, JsonSchema)]
+ pub struct StatusResult {
+     pub core: CoreInfo,
+@@ -171,6 +183,9 @@ pub struct StatusResult {
+     pub keeps_running_after_logout: Option<bool>,
+     /// Account for the administrator's loginctl enable-linger command.
+     pub logout_linger_user: Option<String>,
++    /// The config.toml this core reads (it may not exist).
++    pub config: String,
++    pub peers: PeerAccess,
+ }
+ 
+ #[derive(Deserialize, JsonSchema)]
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index 26d61a9..1775c12 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -62,7 +62,7 @@ pub struct PeerSettings {
+     pub read: Vec<String>,
+ }
+ 
+-#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
++#[derive(Deserialize, serde::Serialize, schemars::JsonSchema, Clone, Copy, PartialEq, Debug)]
+ #[serde(rename_all = "lowercase")]
+ pub enum Allow {
+     Send,
+diff --git a/crates/herdr-core/tests/settings.rs b/crates/herdr-core/tests/settings.rs
+index 007c9fc..245fb20 100644
+--- a/crates/herdr-core/tests/settings.rs
++++ b/crates/herdr-core/tests/settings.rs
+@@ -193,3 +193,17 @@ fn configured_shell_runs_its_arguments_and_leaves_explicit_programs_alone() {
+         assert_eq!(s.err(&["run", "--bg"]).1["error"]["kind"], kind);
+     }
+ }
++
++#[test]
++fn status_says_which_config_is_read_and_what_each_machine_may_do() {
++    let s = Session::new();
++    let r = s.json(&["server", "status"]);
++    assert_eq!(r["config"].as_str(), s.root.join("config/herdr-core/config.toml").to_str());
++    assert_eq!(r["peers"], serde_json::json!({"default": "write", "named": {}}));
++    config(&s, "peer_default = \"send\"\n[peers.home]\nallow = \"write\"\n[peers.box]\nexec = [\"kit task\"]\n");
++    let r = s.json(&["server", "status"]);
++    assert_eq!(r["peers"], serde_json::json!({"default": "send", "named": {"box": "send", "home": "write"}}));
++    config(&s, "peer_default = \"none\"\n");
++    let r = s.json(&["server", "status"]);
++    assert_eq!((r["peers"]["default"].as_str(), r["peers"]["error"].is_string()), (Some("send"), true));
++}
+diff --git a/docs/machines.md b/docs/machines.md
+index b4b7f87..ca74c68 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -179,6 +179,10 @@ A machine not named under `[peers]` (or named without `allow`) gets `peer_defaul
+ `peer_default = "send"` (at the top of the file, before any `[peers.…]`) keeps every machine you didn't name to sending,
+ whatever name a line dialing in gives itself.
+ 
++`hc server status --json`, run on that machine, says which file its core reads (`config`) and what it lets each machine do
++(`peers`: `default` and `named`, each `write` or `send`; `error` when the file doesn't read). Check it after a change:
++a list put in a file the core doesn't read changes nothing, and an unset machine keeps `write`.
++
+ A `send` machine can be let through for a few programs and folders:
+ 
+ ```toml
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 95c1b88..b581fca 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1,6 +1,13 @@
+ {
+   "components": {
+     "schemas": {
++      "Allow": {
++        "enum": [
++          "send",
++          "write"
++        ],
++        "type": "string"
++      },
+       "AttachResult": {
+         "properties": {
+           "automatic_input": {
+@@ -963,6 +970,34 @@
+         ],
+         "type": "object"
+       },
++      "PeerAccess": {
++        "description": "What the machines that dial in may do here, as config.toml says now.",
++        "properties": {
++          "default": {
++            "$ref": "#/components/schemas/Allow",
++            "description": "A machine not in `named`."
++          },
++          "error": {
++            "description": "Why config.toml doesn't read. Until it does, every machine gets send.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
++          "named": {
++            "additionalProperties": {
++              "$ref": "#/components/schemas/Allow"
++            },
++            "description": "Each machine under `[peers]`.",
++            "type": "object"
++          }
++        },
++        "required": [
++          "default",
++          "named"
++        ],
++        "type": "object"
++      },
+       "PutBeginResult": {
+         "properties": {
+           "transfer": {
+@@ -1612,6 +1647,10 @@
+       },
+       "StatusResult": {
+         "properties": {
++          "config": {
++            "description": "The config.toml this core reads (it may not exist).",
++            "type": "string"
++          },
+           "core": {
+             "$ref": "#/components/schemas/CoreInfo"
+           },
+@@ -1664,6 +1703,9 @@
+               "null"
+             ]
+           },
++          "peers": {
++            "$ref": "#/components/schemas/PeerAccess"
++          },
+           "pid": {
+             "format": "uint32",
+             "minimum": 0,
+@@ -1692,7 +1734,9 @@
+           "uptime_ms",
+           "holders",
+           "live",
+-          "finished"
++          "finished",
++          "config",
++          "peers"
+         ],
+         "type": "object"
+       },

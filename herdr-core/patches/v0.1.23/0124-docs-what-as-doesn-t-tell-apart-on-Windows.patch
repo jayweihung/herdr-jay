@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:17:19 +0800
+Subject: [PATCH 124/127] docs: what --as doesn't tell apart on Windows
+
+Task: 961
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/security.md | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/docs/security.md b/docs/security.md
+index 9e6fc2d..9495bf6 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -70,6 +70,8 @@ A peer's name comes from its hello unless an SSH forced command pins it (`hc con
+ checked against sshd among the caller's ancestors; on Windows, the OpenSSH service).
+ That proves the connection came through sshd, not which key it used: every key a restricted
+ machine can log in here with must carry a forced command, or it can claim any name.
++On Windows a program of the same account can also start itself as the child of a program in a live ssh
++login, and so pass for one sshd started: `--as` tells machines apart, not programs of the account core runs as.
+ Until a name is pinned, `send` doesn't hold: the machine can reconnect under a name nobody set.
+ A program in a local terminal can't join as a peer.
+ See [what another machine may do here](machines.md#what-another-machine-may-do-here).

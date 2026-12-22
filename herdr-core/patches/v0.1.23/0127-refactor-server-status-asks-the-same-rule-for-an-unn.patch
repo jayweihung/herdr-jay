@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:11:24 +0800
+Subject: [PATCH 127/127] refactor: server status asks the same rule for an
+ unnamed machine
+
+Task: 961
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 20311e2..4047242 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -272,7 +272,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
+ fn peer_access(config: &std::path::Path) -> PeerAccess {
+     match crate::config::load(config) {
+         Ok(c) => PeerAccess {
+-            default: c.peer_default.unwrap_or(crate::config::Allow::Write),
++            default: c.allow(""), // no machine has an empty name
+             named: c.peers.keys().map(|n| (n.clone(), c.allow(n))).collect(),
+             error: None,
+         },

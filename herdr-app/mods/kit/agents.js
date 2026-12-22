@@ -43,7 +43,7 @@ const agents = () => once("agents", hostAgents), terminals = () => once("termina
 const PANEL = NODES.agents;
 const BORN = Date.now();
 const WHO_TTL = 120000;   // how long a pending's agent (found by its pid) is kept
-const SHORT = 120000, STALE = 50000;
+const SHORT = 120000, STALE = 50000, ROLES_AGE = 3600000;
 const KINDS = [["rule", "rules", "規則"], ["skill", "skills", "技能"], ["mcp", "mcp", "MCP"], ["plugin", "plugins", "外掛"]];
 const TOOL_NAMES = { claude: "Claude", codex: "Codex", omp: "omp" };
 const GIT = { new: "新的，還沒送出", changed: "改過" };
@@ -56,6 +56,17 @@ async function loadAgents() {
   if (apiAtLeast(null, 22)) await tabList(null).catch(() => null);   // kit 0.17: the tabs each agent runs in here, for the cards' drag (place.js)
   return { ...data, agents, at: Date.now() };
 }
+// not read yet on this computer (or it failed: again after a minute), or an hour old
+// (failed with a good list in hand: that one kept, tried again in a minute)
+const rereadAgents = async () => {
+  const d = await loadAgents().catch((e) => ({ error: `讀不到：${e?.message ?? e}`, at: Date.now() })), old = readShared(AGENTS_DATA);
+  return d.agents || !old?.agents ? d : { ...old, at: Date.now() - ROLES_AGE + 60000 };
+};
+const rolesDue = () => {
+  if (!apiState(null)?.ok || loadingNow(AGENTS_LOAD)) return false;
+  const d = readShared(AGENTS_DATA);
+  return Date.now() - (d?.at ?? 0) > (d?.agents ? ROLES_AGE : 60000);
+};
 // its logo: the one its file names, else the one its name picks
 const botOf = (a) => a.bot ?? pickBot(a.name);
 
@@ -287,6 +298,9 @@ export class Agents {
       }));
       // who waits for the owner's OK, for Herdr's own Agents list too (agents.waiting): kit status every 10 minutes, its pending every 15 s (this computer's every 5 s)
       cx.timer.every(5000, (cx) => held(() => {
+        // 1.214 (jay 12/23, a new computer: the left column's channels were not the other's): which channel a role is in comes
+        // from kit agents --json, read until now only by an opened Agents panel
+        try { if (rolesDue()) cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, rereadAgents); cx.notify(); }); } catch {}
         try { if (machinesDue()) loadMachines(cx); else { const w = pendingDue(); if (w) refreshPending(cx, w); } whoTick(cx); publishWaiting(); } catch {}
       }));
       return;

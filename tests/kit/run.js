@@ -1466,6 +1466,23 @@ test("agents.waiting: 等站長同意 finds its agent by the pid kit pending kee
     (a) => ({ pid: a === "srv/t1p" ? 555 : 77 }));
   assert.deepEqual([w["srv/t1p"]?.hot, w["srv/t1p"]?.why], [false, "要你同意：root 升 kit"], "found by the terminal's own process above it");
 });
+test("a computer where nobody opened the Agents panel: the button reads which channel each role is in (kit agents --json), once", async (M) => {
+  fresh(); fakeKit({ agents: { kit: "0.3.0", tools: ["claude"], available: {}, agents: [{ name: "ci", path: "/k/ci.md", channels: ["infra"] }] } });
+  H.store["kit.agents.data.v1"] = null; H.store["kit.agents.load"] = null;
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", title: "", text: "", busy: false, started: Date.now(), at: Date.now() } };
+  view(M, { role: "agents-toggle" }); await settle();
+  for (let i = 0; i < 3; i++) { await tick(); await settle(); }
+  assert.deepEqual(H.store["kit.agents.data.v1"]?.agents?.map((a) => [a.name, a.channels]), [["ci", ["infra"]]]);
+  assert.equal(kitCalls("agents").length, 1, "read once, not on every tick");
+  // an hour on, kit busy: the list in hand stays (its cells would all fall under no channel), asked again a minute later
+  fakeKit({ agents: { code: 1, stdout: JSON.stringify({ error: { code: "busy", message: "kit 正在更新" } }), stderr: "" } });
+  H.store["kit.agents.data.v1"] = { ...H.store["kit.agents.data.v1"], at: Date.now() - 3700000 };
+  await tick(); await settle();
+  assert.equal(kitCalls("agents").length, 2, "read again after an hour");
+  assert.deepEqual(H.store["kit.agents.data.v1"].agents?.map((a) => a.name), ["ci"]);
+  await tick(); await settle();
+  assert.equal(kitCalls("agents").length, 2, "not at once");
+});
 test("kit pending's choices (kit api 1.27): answered in one click there (kit pending answer); an older kit or a report file: no buttons", async (M) => {
   const { pendingOf, pendingRows } = M.machines;
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);

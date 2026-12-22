@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 20:17:27 +0800
-Subject: [PATCH 117/121] fix: a line pinned with hc connect --as always joins
+Subject: [PATCH 117/123] fix: a line pinned with hc connect --as always joins
  as that machine first
 
 Task: 953

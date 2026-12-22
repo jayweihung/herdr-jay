@@ -1,0 +1,321 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:09:55 +0800
+Subject: [PATCH 123/123] feat: hc connect --as works on Windows, under the
+ OpenSSH service
+
+An ordinary account can't open what SYSTEM runs, so the process list tells it: an sshd.exe started by services.exe,
+while only one process has that name and every parent started before its child. Anything else is refused as before.
+sends.log now names the process behind a `ppid:N` caller on Windows too.
+
+Task: 961
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/Cargo.toml                  |   1 +
+ crates/herdr-core/src/api.rs                  |   2 +-
+ crates/herdr-core/src/cli.rs                  |   1 -
+ crates/herdr-core/src/platform/mod.rs         |   4 +
+ crates/herdr-core/src/platform/windows.rs     |   7 -
+ .../herdr-core/src/platform/windows_owner.rs  | 135 ++++++++++++++++++
+ crates/herdr-core/src/server.rs               |   9 +-
+ docs/commands.md                              |   2 +-
+ docs/machines.md                              |   6 +-
+ docs/security.md                              |   2 +-
+ 10 files changed, 149 insertions(+), 20 deletions(-)
+ create mode 100644 crates/herdr-core/src/platform/windows_owner.rs
+
+diff --git a/crates/herdr-core/Cargo.toml b/crates/herdr-core/Cargo.toml
+index 47aa0c2..38ea8fc 100644
+--- a/crates/herdr-core/Cargo.toml
++++ b/crates/herdr-core/Cargo.toml
+@@ -24,6 +24,7 @@ libc = "0.2"
+ 
+ [target.'cfg(windows)'.dependencies]
+ windows-sys = { version = "0.61", features = [
++    "Wdk_System_SystemInformation",
+     "Wdk_System_Threading",
+     "Win32_Foundation",
+     "Win32_Security",
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 70d625b..d4baf1c 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -596,7 +596,7 @@ async fn terminal_unqueue(core: Ctx<'_>, p: UnqueueParams) -> Result<UnqueueResu
+ /// from when another one sent it, the caller as hc gave it, the terminal, and the text's start, secrets masked. A caller
+ /// with no terminal (`ppid:N`: a script, a timer) also gets that process's and its parent's command lines, so a message
+ /// with no sender on it can be traced (an anonymous `/exit` 12/20 could not). Past 4 MB it starts again, the old one
+-/// kept as `sends.log.1`. (Windows: the caller only, its process not looked up.)
++/// kept as `sends.log.1`.
+ fn log_send(core: Ctx<'_>, caller: Option<&str>, to: u32, text: &str) {
+     let peer = core.conn.and_then(|c| crate::remote::peer_name(core, c));
+     let mut from = format!("{}{}", peer.as_deref().map_or(String::new(), |m| format!("{m}: ")), caller.unwrap_or("-"));
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 1a684bc..11499ff 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -133,7 +133,6 @@ enum Cmd {
+         /// in with (authorized_keys: command="hc connect --as mac"): it is
+         /// mac here whatever it says, and the core checks that sshd ran
+         /// this. The session comes from the command ssh was asked to run.
+-        /// Not on Windows yet.
+         #[arg(long = "as", value_name = "NAME")]
+         as_name: Option<String>,
+         /// For the forced command of a gate a person's phone comes through:
+diff --git a/crates/herdr-core/src/platform/mod.rs b/crates/herdr-core/src/platform/mod.rs
+index 462b58f..f367e83 100644
+--- a/crates/herdr-core/src/platform/mod.rs
++++ b/crates/herdr-core/src/platform/mod.rs
+@@ -377,6 +377,10 @@ mod windows_env;
+ #[cfg(windows)]
+ mod windows_foreground;
+ #[cfg(windows)]
++mod windows_owner;
++#[cfg(windows)]
++pub use windows_owner::*;
++#[cfg(windows)]
+ mod windows_session;
+ 
+ /// Whether the host is shutting down (Windows also includes logout).
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index ee12c30..efbfd99 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -678,13 +678,6 @@ fn job_kills_on_close() -> bool {
+     }
+ }
+ 
+-/// shortcut: not read on Windows yet (sshd.exe runs as SYSTEM; whether its children can be told apart from a
+-/// program faking the name is unchecked), so `hc connect --as` is refused there. Upgrade with a check run on
+-/// win-build against its OpenSSH service.
+-pub fn process_owner(_pid: u32) -> Option<(u32, u32, String)> {
+-    None
+-}
+-
+ pub fn parent_pid() -> u32 {
+     let me = std::process::id();
+     find_process(|p| p.th32ProcessID == me).map_or(0, |p| p.th32ParentProcessID)
+diff --git a/crates/herdr-core/src/platform/windows_owner.rs b/crates/herdr-core/src/platform/windows_owner.rs
+new file mode 100644
+index 0000000..ab9ff04
+--- /dev/null
++++ b/crates/herdr-core/src/platform/windows_owner.rs
+@@ -0,0 +1,135 @@
++//! Which process is the OpenSSH service, told without opening any: an ordinary account can't open what SYSTEM runs.
++
++use std::mem::size_of;
++use windows_sys::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
++use windows_sys::Win32::Foundation::{STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING};
++
++struct Process {
++    pid: u32,
++    parent: u32,
++    /// When it started, by the kernel.
++    start: i64,
++    name: String,
++}
++
++/// The start of a SYSTEM_PROCESS_INFORMATION (windows-sys hides `start` in its reserved bytes).
++#[repr(C)]
++struct Entry {
++    next: u32,
++    threads: u32,
++    reserved: [u64; 3],
++    start: i64,
++    times: [i64; 2],
++    name: UNICODE_STRING,
++    priority: i32,
++    pid: usize,
++    parent: usize,
++}
++
++/// A process's parent, owner and short name (without `.exe`). The owner is 0, as root is elsewhere, only for the
++/// OpenSSH service; Windows doesn't show an ordinary account the others': `u32::MAX`.
++pub fn process_owner(pid: u32) -> Option<(u32, u32, String)> {
++    owner_in(&processes()?, pid)
++}
++
++/// Any program can be named sshd.exe, or services.exe to start one. The real services.exe is there from boot to
++/// shutdown (Windows stops without it) and its handle, needed to pass for its child, is closed to ordinary accounts:
++/// while only one process has that name, an sshd.exe it started is the service. With two, none is told apart.
++fn owner_in(all: &[Process], pid: u32) -> Option<(u32, u32, String)> {
++    let p = all.iter().find(|p| p.pid == pid)?;
++    // Windows keeps the pid of a parent that ended, and gives it to a later process.
++    let parent = all.iter().find(|q| q.pid == p.parent && q.pid != p.pid && q.start <= p.start);
++    let is = |p: &Process, name: &str| p.name.eq_ignore_ascii_case(name);
++    let service = is(p, "sshd.exe")
++        && parent.is_some_and(|q| is(q, "services.exe"))
++        && all.iter().filter(|q| is(q, "services.exe")).count() == 1;
++    let name = if service { "sshd" } else { p.name.strip_suffix(".exe").unwrap_or(&p.name) };
++    Some((parent.map_or(0, |q| q.pid), if service { 0 } else { u32::MAX }, name.into()))
++}
++
++/// Every process of the system, at one moment.
++fn processes() -> Option<Vec<Process>> {
++    let mut buf: Vec<u64> = vec![0; 1 << 16];
++    loop {
++        let size = (buf.len() * 8) as u32;
++        let mut need = 0;
++        let status =
++            unsafe { NtQuerySystemInformation(SystemProcessInformation, buf.as_mut_ptr().cast(), size, &mut need) };
++        match status {
++            0 => break,
++            // More processes may start before the next try.
++            STATUS_INFO_LENGTH_MISMATCH => buf = vec![0; (need.max(size) as usize / 8) + (1 << 13)],
++            _ => return None,
++        }
++    }
++    let base = buf.as_ptr().cast::<u8>();
++    let mut all = Vec::new();
++    let mut at = 0;
++    while at + size_of::<Entry>() <= buf.len() * 8 {
++        // Windows wrote an entry there, its name (not nul-terminated) in the same buffer.
++        let e = unsafe { base.add(at).cast::<Entry>().read_unaligned() };
++        let name = match e.name.Buffer.is_null() {
++            true => String::new(), // the idle process
++            false => String::from_utf16_lossy(unsafe {
++                std::slice::from_raw_parts(e.name.Buffer, e.name.Length as usize / 2)
++            }),
++        };
++        all.push(Process { pid: e.pid as u32, parent: e.parent as u32, start: e.start, name });
++        if e.next == 0 {
++            break;
++        }
++        at += e.next as usize;
++    }
++    Some(all)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn table(all: &[(u32, u32, i64, &str)]) -> Vec<Process> {
++        all.iter().map(|&(pid, parent, start, name)| Process { pid, parent, start, name: name.into() }).collect()
++    }
++
++    #[test]
++    fn only_an_sshd_the_one_services_exe_started_is_the_service() {
++        // As on win-build: cmd <- sshd (the login's) <- sshd (its monitor) <- sshd (the service) <- services <- wininit
++        let mut real = vec![
++            (95, 86, 1, "wininit.exe"),
++            (88, 95, 2, "services.exe"),
++            (37, 88, 3, "sshd.exe"),
++            (85, 37, 4, "sshd.exe"),
++            (29, 85, 5, "sshd.exe"),
++            (15, 29, 6, "cmd.exe"),
++        ];
++        let owner = |all: &[_], pid| owner_in(&table(all), pid).unwrap();
++        assert_eq!(owner(&real, 37), (88, 0, "sshd".into()));
++        assert_eq!(owner(&real, 85), (37, u32::MAX, "sshd".into()), "not itself the service");
++        assert_eq!(owner(&real, 15), (29, u32::MAX, "cmd".into()));
++        assert_eq!(owner(&real, 95).0, 0, "a parent that ended");
++        assert!(owner_in(&table(&real), 1).is_none());
++
++        // An ordinary program's own sshd.exe, then its own services.exe above that.
++        real.extend([(50, 15, 7, "sshd.exe"), (51, 50, 8, "hc.exe")]);
++        assert_eq!(owner(&real, 50).1, u32::MAX);
++        real.extend([(60, 15, 7, "SERVICES.exe"), (61, 60, 8, "sshd.exe")]);
++        assert_eq!(owner(&real, 61).1, u32::MAX);
++        assert_eq!(owner(&real, 37).1, u32::MAX, "two of them: none is told apart");
++        // One whose parent ended, the pid now a later process's.
++        assert_eq!(owner(&[(88, 95, 9, "services.exe"), (70, 88, 5, "sshd.exe")], 70), (0, u32::MAX, "sshd".into()));
++    }
++
++    #[test]
++    fn a_running_program_named_sshd_is_not_the_service() {
++        let dir = std::env::temp_dir().join(format!("hc-owner-{}", crate::platform::random_hex()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let fake = dir.join("sshd.exe");
++        std::fs::copy(r"C:\Windows\System32\cmd.exe", &fake).unwrap();
++        let mut child = std::process::Command::new(&fake).stdin(std::process::Stdio::piped()).spawn().unwrap();
++        let seen = process_owner(child.id());
++        child.kill().unwrap();
++        child.wait().unwrap();
++        let _ = std::fs::remove_dir_all(&dir);
++        assert_eq!(seen, Some((std::process::id(), u32::MAX, "sshd".into())));
++    }
++}
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index ffc0338..91fdf49 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -664,11 +664,7 @@ fn not_sshd(why: &str) -> RpcError {
+     RpcError::new(
+         "denied",
+         format!("hc connect --as is for an ssh key's forced command: {why}"),
+-        if cfg!(windows) {
+-            "not on Windows yet: drop --as there"
+-        } else {
+-            "put it in authorized_keys: command=\"hc connect --as <name>\""
+-        },
++        "put it in authorized_keys: command=\"hc connect --as <name>\"",
+     )
+ }
+ 
+@@ -682,7 +678,7 @@ fn under_sshd(pid: u32) -> bool {
+ }
+ 
+ /// `owner`: a process's parent, uid and name. A name is its process's own to set, so only a root process named
+-/// sshd (`sshd-session` since OpenSSH 9.8) counts.
++/// sshd (`sshd-session` since OpenSSH 9.8) counts; on Windows, the OpenSSH service.
+ fn sshd_above(mut pid: u32, owner: impl Fn(u32) -> Option<(u32, u32, String)>) -> bool {
+     for _ in 0..64 {
+         let Some((parent, uid, name)) = owner(pid) else { return false };
+@@ -782,7 +778,6 @@ mod tests {
+         assert!(!sshd_above(9, tree(&[(9, 8, 501, "hc"), (8, 1, 0, "cron"), (1, 0, 0, "init")])));
+         assert!(!sshd_above(9, tree(&[(9, 8, 501, "hc")])), "a parent it can't read");
+         assert!(!sshd_above(9, tree(&[(9, 9, 501, "hc")])), "a loop ends");
+-        #[cfg(unix)]
+         assert_eq!(platform::process_owner(std::process::id()).expect("its own process").0, platform::parent_pid());
+     }
+ 
+diff --git a/docs/commands.md b/docs/commands.md
+index 87b6d22..cd13b94 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -107,7 +107,7 @@ Usage: hc connect [OPTIONS]
+ Options:
+       --json                  JSON output even in a terminal
+       --session <SESSION>     The hc session to reach, like HC_SESSION (one command that reads the same in sh, cmd and PowerShell)
+-      --as <NAME>             For the forced command of the ssh key another machine's core logs in with (authorized_keys: command="hc connect --as mac"): it is mac here whatever it says, and the core checks that sshd ran this. The session comes from the command ssh was asked to run. Not on Windows yet
++      --as <NAME>             For the forced command of the ssh key another machine's core logs in with (authorized_keys: command="hc connect --as mac"): it is mac here whatever it says, and the core checks that sshd ran this. The session comes from the command ssh was asked to run
+       --terminals-only <WHO>  For the forced command of a gate a person's phone comes through: only ls, events, attach, read, send and keys go through (anything else is refused), what is typed goes in terminals-only.log in the state folder (the owner's only) under WHO, and the line ends when the caller's side closes (no time limit of its own)
+   -h, --help                  Print help
+ ```
+diff --git a/docs/machines.md b/docs/machines.md
+index 5530390..0a00483 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -215,7 +215,7 @@ a terminal here from another machine lands in the log; the file is the owner's o
+ Every message sent to a terminal here, from this machine or another, adds a line to `sends.log` in the same
+ folder (mode 600): when, the machine it came from, the caller as hc gave it, the terminal, and the first 120
+ characters of the text, masked the same way. A caller with no terminal (`ppid:N`: a script, a timer) also gets
+-the command lines of that process and its parent (not on Windows yet), so a message with no sender on it can be
++the command lines of that process and its parent, so a message with no sender on it can be
+ traced. Past 4 MB the log starts again, the previous one kept as `sends.log.1`.
+ 
+ ### Pin a machine's name to its SSH key
+@@ -235,7 +235,9 @@ machine another pinned name, stop core here, take its id out of `peers.json` in
+ the command the other side asked for (`SSH_ORIGINAL_COMMAND`). That key can then only connect, as a machine:
+ the first call on the line must be the other core's `hello`, and nothing else goes through until core took it.
+ (`hc machine add` first asks what answers: a plain `hello`, one reply, and the line ends.)
+-`hc machine add`'s install and update need another way in. Not on Windows yet.
++`hc machine add`'s install and update need another way in.
++On Windows the sshd has to be the OpenSSH service. While a second program there is named `services.exe`, core can't
++tell which one is Windows' own and refuses every `--as`.
+ 
+ `--as` proves only that the connection came through sshd, not which key it used. Any key here
+ without a forced command gives a shell, and a shell can run `hc connect --as` with any name.
+diff --git a/docs/security.md b/docs/security.md
+index 9e76ac8..9e6fc2d 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -67,7 +67,7 @@ A machine not set gets `peer_default` (`peer_default = "send"` closes every name
+ dialing in made up too); with that unset it keeps `write` for now, and from 2027-01-15 it gets `send`.
+ Its writes are logged in `peer-writes.log` in the state folder, owner-only, secrets masked.
+ A peer's name comes from its hello unless an SSH forced command pins it (`hc connect --as <name>`,
+-checked against sshd among the caller's ancestors; not on Windows yet).
++checked against sshd among the caller's ancestors; on Windows, the OpenSSH service).
+ That proves the connection came through sshd, not which key it used: every key a restricted
+ machine can log in here with must carry a forced command, or it can claim any name.
+ Until a name is pinned, `send` doesn't hold: the machine can reconnect under a name nobody set.

@@ -5993,6 +5993,97 @@ machinesTest("各機器: a broken kit-machines.json says so and the other rows s
     assert.equal(H.clicks["upgrade-here"], undefined);
   } finally { H.home = "/Users/amy"; }
 });
+// ---------- the cards on another machine (#961): kit status's tasks_on ----------
+// laptop (this computer) keeps its cards on store; store's kit names its own cells t3 and laptop's laptop/t6
+const PAGE_AT = (t) => `/x/mods/agent-page/.pages/${t}/a.html`;
+const farHere = (o = {}) => ({ code: 0, stdout: JSON.stringify({ ...STATUS({ api: "1.76", kit: "0.33.0", tasks: [], office: { boss: "", tab: null }, channels: [], cells: [], tasks_on: "store", tasks_as: "laptop",
+  pending: [{ kind: "sign", name: "team", what: "team 有 1 個新 commit 等核准", commits: 1 }] }), ...o }), stderr: "" });
+const farThere = (o = {}) => ({ code: 0, stdout: JSON.stringify({ ...STATUS({ api: "1.76", kit: "0.33.0", office: { boss: "boss", tab: "t1" },
+  channels: [{ name: "herdr", agents: ["t3", "laptop/t6", "box/t2"], lead: "main", lead_tab: "laptop/t6", configured: true }],
+  tasks: [{ id: 5, title: "t3", channel: "herdr", state: "doing", agents: [], tabs: ["laptop/t6"], since: 1, at: 1, private: false },
+    { id: 6, title: "box/t2 和 t3 一起看", channel: "herdr", state: "doing", agents: [], tabs: ["t3", "box/t2"], since: 1, at: 1, private: false }],
+  cells: [{ cell: "store/t3", kind: "wait", text: "等 CI" }, { cell: "laptop/t6", kind: "todo", text: "還沒做：x" }],
+  pending: [{ kind: "owner", id: "q", what: "要你同意：上線", tab: "t3", pid: 77, up: [77, 9], choices: ["好"], pages: [{ path: PAGE_AT("t3"), title: "a" }, { path: PAGE_AT("t6"), title: "b", machine: "laptop" }] },
+    { kind: "sign", name: "agentkit", what: "agentkit 有 2 個新 commit 等核准", commits: 2 }],
+  answered: [{ id: "old", question: "可以嗎", answer: "可以", at: 5 }] }), ...o }), stderr: "" });
+const farApi = (M) => { H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", at: Date.now() }, store: { ok: true, kind: "ok", api: "1.76", at: Date.now() } }; M.common.forget("s:kit.api.v1"); };
+const argsOf = (c) => (c.argv[0] === "sh" ? c.argv.slice(4) : c.argv.slice(1));
+machinesTest("the cards on another machine (kit mod 1.211, #961): this computer's row has them as if they were here, that machine's row only its own; not reached: what was read stays, said", async (M) => {
+  fresh(); farApi(M);
+  let far = farThere();
+  H.answer = (argv, on) => {
+    const a = argsOf({ argv });
+    if (a[0] === "status") return on === "store" ? far : on ? new Error(`machine ${on} is not connected`) : farHere();
+    if (a[0] === "office" && a[1] === "patrol") return { code: 0, stdout: JSON.stringify({ stuck: on === "store" ? [{ id: 5, why: "ask", since: 1, text: "x" }] : [] }), stderr: "" };
+    if (a[0] === "office" && a[1] === "mine") return { code: 0, stdout: JSON.stringify({ counts: {}, channels: [], items: [{ id: "r1", kind: "reply", text: "好了", who: "t3" }] }), stderr: "" };
+    return { code: 0, stdout: "1.76\n", stderr: "" };
+  };
+  H.spaces = [{ machine: "store", tabs: [] }];
+  M.machines.mineAgain(); M.machines.patrolAged();
+  M.machines.loadMachines(cx); await settle();
+  const here = rowOf("here"), there = rowOf("m:store");
+  assert.deepEqual(here.tasks.map((x) => [x.id, x.tabs]), [[5, ["t6"]], [6, ["store/t3", "box/t2"]]], "its cells named from here");
+  assert.equal(here.tasks[1].title, "box/t2 和 t3 一起看", "a text with an address in it is left as it is");
+  assert.deepEqual(here.office, { boss: "boss", tab: "store/t1" });
+  assert.deepEqual([here.channels[0].agents, here.channels[0].leadTab], [["store/t3", "t6", "box/t2"], "t6"]);
+  assert.deepEqual(here.cells.map((x) => x.cell), ["store/t3", "t6"]);
+  assert.deepEqual(here.stuck.map((x) => x.id), [5], "stuck: that machine's patrol");
+  assert.equal(here.mine.items[0].who, "store/t3");
+  assert.deepEqual(here.answered.map((x) => x.id), ["old"]);
+  assert.deepEqual(here.pending.map((p) => [p.name ?? p.id, p.pid, p.up]), [["team", null, []], ["q", null, []]], "its own source to approve, and the questions there (their pid is no program here)");
+  assert.deepEqual(here.pending[1].pages.map((p) => M.machines.pageAt(p, null)), [{ dir: "store_t3", file: "a.html", machine: "store", term: "t3" }, { dir: "t6", file: "a.html", machine: null, term: "t6" }], "a page is read from where it is");
+  assert.deepEqual([there.tasks, there.channels, there.cells, there.stuck, there.answered, there.pending.map((p) => p.name)], [null, null, null, null, [], ["agentkit"]]);
+  assert.deepEqual(M.machines.taskRows(machineRows()).map((x) => [x.id, x.host]), [[5, null], [6, null]], "each card once");
+  assert.deepEqual([M.tasks.paneTask(machineRows(), null, "t6"), M.tasks.paneTask(machineRows(), "store", "store/t3")].map((x) => [x.host, x.task?.id]), [[null, 5], [null, 6]], "a pane's card, here and there");
+  // not reached: the same cards, said; nothing goes to 0
+  far = new Error("machine store is not connected");
+  M.machines.refreshPending(cx, "here"); await settle();
+  const down = rowOf("here");
+  assert.deepEqual([down.state, down.tasks.length, down.pending.length, down.channels.length, down.stale.on], ["ok", 2, 2, 1, "store"]);
+  M.machines.loadMachines(cx); await settle();
+  assert.deepEqual([rowOf("here").tasks.length, rowOf("here").stale.on, rowOf("m:store").tasks], [2, "store", null]);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const w = view(M, { role: "office" }); await settle();
+  assert.match(render(w), /(?<!、)store 這次沒讀到（那台回得太慢），顯示 剛剛讀到的/); await w.close(cx);
+  far = farThere({ tasks: [] });
+  M.machines.refreshPending(cx, "here"); await settle();
+  assert.deepEqual([rowOf("here").tasks.length, rowOf("here").stale], [0, null], "read again");
+  // never read (nothing from before): down, with why
+  fresh(); farApi(M); H.store["kit.cards.on"] = null; M.common.forgetOwn(); far = new Error("machine store is not connected");
+  const never = await M.machines.askKit(null);
+  assert.equal(never.state, "down"); assert.match(never.why, /任務卡在 store：連不到 store/);
+  H.store["kit.cards.on"] = null; M.common.forgetOwn();
+});
+test("the cards on another machine (#961): kit's words turned both ways in one place; a picture's bytes, not its path; the cards here: nothing turned, nothing more asked", async (M) => {
+  fresh(); fakeKit(); const { kit, noteCards, cardsOn } = M.common;
+  let said = {};
+  const base = H.answer;
+  H.answer = (argv, on) => { const a = argsOf({ argv });
+    if (a[0] === "task" && a[1] === "shot") return { code: 0, stdout: "aGk=\n", stderr: "" };
+    return ["task", "pending", "channel", "office", "tab"].includes(a[0]) ? { code: 0, stdout: JSON.stringify(said), stderr: "" } : base(argv, on); };
+  const ran = async (args, on = null) => { H.calls = []; const r = await kit(args, 5000, on); return [argsOf(H.calls[0]), H.calls[0].on ?? null, r.out, H.calls.length]; };
+  noteCards("store", "laptop");
+  said = { tab: "t3", with: ["laptop/t6", "box/t2"], by: { "laptop/t6": "t3：好" }, id: 5 };
+  let [a, on, out] = await ran(["task", "act", "5", "--agent", "t6,store/t3,box/t2", "--to", "reviewer", "--json", "--", "t6"]);
+  assert.deepEqual([a, on], [["task", "act", "5", "--agent", "laptop/t6,t3,box/t2", "--to", "reviewer", "--json", "--", "t6"], null], "run here (kit sends it on), the owner's words as typed");
+  assert.deepEqual(JSON.parse(out), { tab: "store/t3", with: ["t6", "box/t2"], by: { t6: "t3：好" }, id: 5 });
+  [a] = await ran(["task", "set", "5", "claude", "store/t3", "--model", "opus"]); assert.equal(a[4], "t3");
+  [a] = await ran(["channel", "order", "herdr", "--member", "t6", "--before", "store/t3"]); assert.deepEqual(a.slice(3), ["--member", "laptop/t6", "--before", "t3"]);
+  // this computer's own: its patrol, its tabs, and what is asked on a machine by name
+  for (const [args, m] of [[["office", "patrol", "--json"], null], [["tab", "list", "--json"], null], [["task", "show", "5", "--json"], "box"]]) {
+    [a, on, out] = await ran(args, m); assert.deepEqual([a, on, JSON.parse(out)], [args, m, said]); }
+  H.calls = []; await M.tasks.loadShots({ id: 5, host: null }, [{ name: "far961.png" }]);
+  assert.deepEqual(H.calls.map((c) => [argsOf(c), c.on ?? null]), [[["task", "shot", "5", "far961.png", "--base64"], null]], "the picture's path is there: its bytes asked");
+  // the cards back here
+  noteCards(null, null); assert.equal(cardsOn(), null);
+  [a, on, out] = await ran(["task", "act", "5", "--agent", "t6", "--json"]); assert.deepEqual([a, JSON.parse(out)], [["task", "act", "5", "--agent", "t6", "--json"], said]);
+  H.answer = (argv, on) => { const a = argsOf({ argv }); return a[0] === "status" ? { code: 0, stdout: JSON.stringify({ ...STATUS({ api: "1.31" }), tasks: [{ id: 1, title: "x", tabs: ["t3"] }] }), stderr: "" } : a[0] === "office" ? { code: 0, stdout: "{\"stuck\": []}", stderr: "" } : base(argv, on); };
+  H.calls = []; M.machines.patrolAged();
+  const row = await M.machines.askKit(null);
+  assert.deepEqual([row.tasks[0].tabs, "tasksOn" in row, "stale" in row], [["t3"], false, false]);
+  assert.deepEqual(H.calls.map((c) => [argsOf(c).slice(0, 2).join(" "), c.on ?? null]), [["status --json", null], ["office patrol", null]], "no more kit runs than before");
+  assert.equal("kit.cards.on" in H.store && H.store["kit.cards.on"] != null, false);
+});
 test("every mod has a mod.json (JSON) and a main.js; no .ts or jsconfig.json is tracked", () => {
   for (const m of readdirSync(MODS)) {
     const json = JSON.parse(readFileSync(join(MODS, m, "mod.json"), "utf8"));

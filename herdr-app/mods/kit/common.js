@@ -764,7 +764,49 @@ export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes
 // owner, who pressed an answer in it taking it for his own window (12/7).
 const isPreview = () => readTextFile(`${String(appHome()).replace(/[\\/]+$/, "")}/kit-preview`).then((x) => String(x ?? "").trim() === "preview", () => false);
 const PREVIEW_NO = { code: 1, out: "", err: "這是預覽視窗：kit 的動作不會做（只讀資料）" };
+// ---------- the cards on another machine (#961) ----------
+// office.conf tasks=<M> on this computer (kit status's tasks_on; tasks_as: what M calls this computer): kit here sends the
+// cards' commands there (CARD_CMDS), and M's kit names the cells from where it is: t3 is M's own, <as>/t3 this computer's.
+// Turned around here, and only here, so every page reads and writes them as if the cards were on this computer: what comes
+// in (cardsIn) has t3 for a cell here and M/t3 for M's, what goes out (cardsOut) the other way. No tasks_on: null, nothing
+// is turned. Shared (it survives a restart: a card opened before the first kit status is right too); askKit writes it
+const CARDS_ON = "kit.cards.on", CARD_CMDS = new Set(["task", "pending", "channel", "office", "recommend"]);
+export const cardsOn = () => shared(CARDS_ON) ?? null;   // { on, as } or null
+export function noteCards(on, as) {   // -> true: it changed
+  const now = cardsOn(), other = Boolean(on ? now?.on !== on || now.as !== as : now);
+  if (other) setShared(CARDS_ON, on ? { on, as } : null);
+  return other;
+}
+// a card's machine as the pages know it: the cards' own machine is this computer to them (null)
+export const cardHost = (host) => (host && host === cardsOn()?.on ? null : host ?? null);
+const CELL = /^(?:([A-Za-z0-9_][\w.-]*)\/)?(t\d[0-9a-z]{0,15})$/;   // a whole word that is a cell's address, never a part of a text
+const cellIn = (s, c) => { const m = CELL.exec(s); return !m ? s : m[1] == null ? `${c.on}/${s}` : m[1] === c.as ? m[2] : s; };
+const cellOut = (s, c) => { const m = CELL.exec(s); return !m ? s : m[1] == null ? (c.as ? `${c.as}/${s}` : s) : m[1] === c.on ? m[2] : s; };
+// a page of a card ({ path, machine }; machine none: the kit's own machine) is read where it is: M's from M, this computer's here
+const pageIn = (o, c) => (typeof o.path === "string" && o.path.includes("/agent-page/") ? { ...o, machine: o.machine == null ? c.on : o.machine === c.as ? null : o.machine } : o);
+export function cardsIn(v, c = cardsOn()) {
+  if (!c) return v;
+  const walk = (x) => (typeof x === "string" ? cellIn(x, c) : Array.isArray(x) ? x.map(walk)
+    : x && typeof x === "object" ? pageIn(Object.fromEntries(Object.entries(x).map(([k, y]) => [cellIn(k, c), walk(y)])), c) : x);
+  return walk(v);
+}
+export function cardsOut(args, c = cardsOn()) {
+  if (!c) return args;
+  const dd = args.indexOf("--"), end = dd < 0 ? args.length : dd;   // after --: the owner's words, as typed
+  return args.map((a, i) => (i < 2 || i >= end ? a : a.split(",").map((x) => cellOut(x, c)).join(",")));
+}
+const outIn = (r, c) => {
+  if (!/^\s*[[{]/.test(r.out)) return r;
+  try { return { ...r, out: JSON.stringify(cardsIn(JSON.parse(r.out), c)) }; } catch { return r; }
+};
 export function kit(args, timeout = 60000, machine = null) {
+  // (office patrol is this computer's own upkeep then, not sent on)
+  const c = !machine && CARD_CMDS.has(args[0]) && args[1] !== "patrol" ? cardsOn() : null;
+  if (!c) return askOrDo(args, timeout, machine);
+  const p = askOrDo(cardsOut(args, c), timeout, null).then((r) => outIn(r, c));
+  return isRead(args) ? p : p.finally(() => changedOn(c.on));
+}
+function askOrDo(args, timeout, machine) {
   if (!isRead(args)) return isPreview().then((p) => (p ? PREVIEW_NO : runKit(args, timeout, machine))).finally(() => changedOn(machine));
   const key = JSON.stringify([machine ?? "", CHANGES.get(machine ?? "") ?? 0, timeout, args]);
   if (!UNDER_WAY.has(key)) UNDER_WAY.set(key, runKit(args, timeout, machine).finally(() => UNDER_WAY.delete(key)));

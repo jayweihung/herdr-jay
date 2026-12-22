@@ -8,7 +8,7 @@ import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, agents as hostAgents, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
-import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards } from "./common.js";
+import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
 import { avatar, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
@@ -108,9 +108,10 @@ function shotOf(x, name) {
   const e = { state: "loading", file };
   e.p = (async () => {
     if (await files.exists(path)) return;
-    const r = await kit(["task", "shot", String(x.id), name, x.host ? "--base64" : "--path"], 60000, x.host ?? null);
+    const far = Boolean(x.host || cardsOn());   // (#961: this computer's card kept on another machine: its path is there)
+    const r = await kit(["task", "shot", String(x.id), name, far ? "--base64" : "--path"], 60000, x.host ?? null);
     if (r.code !== 0) throw new Error(clean(r.err || r.out) || `kit task shot 失敗（${r.code}）`);
-    const bytes = x.host ? fromBase64(r.out) : await files.readFile(String(r.out).trim());
+    const bytes = far ? fromBase64(r.out) : await files.readFile(String(r.out).trim());
     await files.mkdir(path.slice(0, path.lastIndexOf("/")), { recursive: true });
     await files.writeFile(path, bytes);
   })().then(() => { e.state = "ready"; }, (err) => { e.state = "failed"; e.why = clean(String(err?.message ?? err)); });
@@ -682,13 +683,14 @@ const madeKey = (host, term) => `${host ?? ""}|${String(term ?? "").split("/").p
 // the task a pane's terminal works on, from the kit status the 各機器 load keeps (machines.js; no kit call): that
 // machine's row, kit api 1.31 or newer -> { host, task } (task null: none); null: an older kit, or not read yet
 export function paneTask(rows, machine, term) {
-  const r = (rows ?? []).find((x) => x.state === "ok" && !x.reported && (machine ? x.machine === machine : x.here));
+  const host = cardHost(machine);   // (#961) a cell on the cards' machine: its cards are in this computer's row
+  const r = (rows ?? []).find((x) => x.state === "ok" && !x.reported && (host ? x.machine === host : x.here));
   if (!r || apiCmp(apiOf(r.api) ?? [0, 0], [1, 31]) < 0 || !Array.isArray(r.tasks)) return null;
   const id = String(term ?? "").split("/").pop(), made = (shared(MADE) ?? {})[madeKey(machine, term)];
-  return { host: machine ?? null, task: r.tasks.find((x) => x.tabs.includes(id)) ?? r.tasks.find((x) => x.id === made) ?? null };
+  return { host, task: r.tasks.find((x) => x.tabs.includes(machine && !host ? `${machine}/${id}` : id)) ?? r.tasks.find((x) => x.id === made) ?? null };
 }
 export const openTask = (host, id, msg = null) =>
-  openOverlay({ kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host, id, ...(msg ? { msg } : {}) }, width: 420, height: 0.7 });
+  openOverlay({ kind: "window", key: "kit-task", mod: "kit", props: { role: "task", host: cardHost(host), id, ...(msg ? { msg } : {}) }, width: 420, height: 0.7 });
 // ---------- 辦公室 (office.js): Herdr's one screen ----------
 // The sidebar's lists are the office's left column (role "office-nav"); the terminals' block stays, and 首頁, 任務, a
 // channel and a role are mod tabs in it (role "office", props.page), one tab per kind, found again by its name.
@@ -896,7 +898,7 @@ export class TaskPart {
     if (!text || this.busy) return;
     this.busy = true; this.msg = null;
     cx.spawn(async (cx) => {
-      const r = await newTask(this.host, text).catch((e) => ({ error: String(e?.message ?? e) }));
+      const r = await newTask(cardHost(this.host), text).catch((e) => ({ error: String(e?.message ?? e) }));
       if (r.error) { this.busy = false; this.msg = { ok: false, text: `沒開成：${r.error}` }; cx.notify(); return; }
       setShared(MADE, { ...(shared(MADE) ?? {}), [madeKey(this.host, p.term)]: r.id });
       let s;

@@ -13,7 +13,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, hc, appHome, readTextFile, notify, agents as hostAgents } from "herdr";
-import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey, apiAtLeast, once, heldShared as shared, heldSetShared as setShared } from "./common.js";
+import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey, apiAtLeast, once, heldShared as shared, heldSetShared as setShared, cardsOn, noteCards, cardsIn } from "./common.js";
 const agents = () => once("agents", hostAgents);   // kit mod 1.130 (#273): once per draw or tick (辦公室's left column asked it 3 times a draw)
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 import { nameOf } from "./names.js";
@@ -710,6 +710,49 @@ const PATROL_EVERY = 30000;
 let patrolLast = { at: 0, hash: null, stuck: null };
 export const patrolAged = (ms = PATROL_EVERY) => { patrolLast = { ...patrolLast, at: patrolLast.at - ms }; };   // (tests: time passing)
 const statusSeen = new Map();   // machine ("": this one) → { hash, data }: kit status's last full answer
+// kit status --json there (null: this computer) -> { r, j }: kit's run, and its JSON (kitJson's)
+async function statusOf(machine, since = apiAtLeast(machine, 67)) {
+  // kit api 1.67: --since-hash, the last answer's hash: unchanged, kit says {"same": true} and the last one is used (285 KB not read and parsed every 5 s)
+  const key = machine ?? "", seen = since ? statusSeen.get(key) : null;
+  const r = await kit(["status", "--json", ...(since ? ["--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
+  if (r.missing || r.timedOut) return { r, j: {} };
+  let j = kitJson(r, "kit status --json");
+  if (j.data?.same === true) j = seen && j.data.hash === seen.hash ? { data: seen.data } : (statusSeen.delete(key), kitJson(await kit(["status", "--json"], ASK_TTL, machine), "kit status --json"));
+  else if (typeof j.data?.hash === "string") statusSeen.set(key, { hash: j.data.hash, data: j.data });
+  return { r, j };
+}
+// (#961) the cards on another machine (common.js cardsOn): what kit status there says of them, its cells turned around, and
+// its patrol's stuck list (asked as often as this computer's) -> { s, stuck } or { why }
+let farLast = { on: null, data: null, s: null, readAt: null, at: 0, stuck: null };
+async function farCards(c) {
+  if (farLast.on !== c.on) farLast = { on: c.on, data: null, s: null, readAt: null, at: 0, stuck: null };
+  const { r, j } = await statusOf(c.on, true), fresh = j.data !== farLast.data, s = !j.data ? null : fresh ? readStatus(cardsIn(j.data, c)) : farLast.s;
+  if (!s) return { why: clean(r.missing || r.timedOut ? r.err : j.error?.message ?? "kit status 的輸出讀不懂") };
+  if (fresh || Date.now() - farLast.at >= PATROL_EVERY) {
+    const p = kitJson(await kit(["office", "patrol", "--json"], ASK_TTL, c.on), "kit office patrol");
+    farLast = { ...farLast, at: Date.now(), stuck: p.error ? farLast.stuck : stuckOf(p.data?.stuck) };
+  }
+  farLast = { ...farLast, data: j.data, s, readAt: Date.now() };
+  return { s, stuck: farLast.stuck };
+}
+// this computer's row with the cards of c.on in it; not read this time: the row's own from before stay, stale says so
+// (nothing from before: the row is down, with why). This computer's own (a source to approve, a question kept here) stay
+// its own; a question's pid there is no program here
+const CARD_PARTS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, cells: null };
+function withCards(row, c, f) {
+  if (f.s) {
+    const s = f.s;
+    return { ...row, tasks: s.tasks, office: s.office, channels: s.channels, cells: s.cells, stuck: f.stuck, tasksOn: c.on, stale: null,
+      pending: [...row.pending, ...s.pending.filter((p) => p.kind !== "sign").map((p) => ({ ...p, pid: null, up: [] }))],
+      answered: [...row.answered, ...s.answered].sort((a, b) => b.at - a.at) };
+  }
+  const was = (machinesData()?.rows ?? []).find((x) => x.here && x.tasksOn === c.on);
+  if (!was) return { state: "down", why: `任務卡在 ${c.on}：${f.why}` };
+  return { ...row, ...Object.fromEntries(Object.keys(CARD_PARTS).map((k) => [k, was[k] ?? CARD_PARTS[k]])), tasksOn: c.on,
+    stale: { on: c.on, why: f.why, since: farLast.readAt ?? was.stale?.since ?? was.asked ?? null } };
+}
+// the cards' machine's own row without them (they are in this computer's): only its sources to approve are its own
+const bare = (row) => ({ ...row, ...CARD_PARTS, pending: (row.pending ?? []).filter((p) => p.kind === "sign") });
 export async function askKit(machine) {
   // kit mod 1.113: this computer's patrol and 找我的 asked with kit status, not after it, once its kit is known to have them
   const early = !machine && apiAtLeast(null, 31), patrol = () => kit(["office", "patrol", "--json"], ASK_TTL);
@@ -717,14 +760,12 @@ export async function askKit(machine) {
   // every PATROL_EVERY, or at once when kit status changed (a card, a question, a cell): its last stuck list is kept meanwhile
   const due = early && Date.now() - patrolLast.at >= PATROL_EVERY;
   const ahead = early ? [due ? patrol() : null, apiAtLeast(null, 60) ? mineNow() : null] : null;
-  // kit api 1.67: --since-hash, the last answer's hash: unchanged, kit says {"same": true} and the last one is used (285 KB not read and parsed every 5 s)
-  const key = machine ?? "", seen = apiAtLeast(machine, 67) ? statusSeen.get(key) : null;
-  const r = await kit(["status", "--json", ...(apiAtLeast(machine, 67) ? ["--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
+  // (#961) the cards on another machine, as last time: asked beside kit status here, not after it
+  const cards = machine ? null : cardsOn(), farAhead = cards ? farCards(cards) : null;
+  const { r, j } = await statusOf(machine);
   if (r.missing || r.timedOut) return { state: "down", why: clean(r.err) };
-  let j = kitJson(r, "kit status --json");
-  if (j.data?.same === true) j = seen && j.data.hash === seen.hash ? { data: seen.data } : (statusSeen.delete(key), kitJson(await kit(["status", "--json"], ASK_TTL, machine), "kit status --json"));
-  else if (typeof j.data?.hash === "string") statusSeen.set(key, { hash: j.data.hash, data: j.data });
   const s = j.data ? readStatus(j.data) : null;
+  if (s && !machine && noteCards(str(j.data.tasks_on, 64), str(j.data.tasks_as, 64))) { mineAgain(); if (ahead) ahead[1] = null; }   // 找我的 read before it was known: again
   // this computer's kit api 1.31: what its office's patrol finds stuck (a read: kit office patrol without --nudge)
   let stuck = null;
   if (s && !machine && apiCmp(apiOf(s.api), [1, 31]) >= 0) {
@@ -735,7 +776,12 @@ export async function askKit(machine) {
   const mine = s && !machine && apiCmp(apiOf(s.api), [1, 60]) >= 0 ? await (ahead?.[1] ?? mineNow()) : null;
   if (s) noteHold(machine, j.data.hold);   // (offerRelaunch: none inside office.conf hold=)
   if (s) relaunchFromKit(j.data.relaunch, machine).catch(() => {});   // kit api 1.49 (relaunch=auto); none listed: no patrol rows either
-  if (s) return { state: "ok", ...s, stuck, mine, at: null, reportedAt: s.at, hasStatus: true, via: r.via };
+  if (s) {
+    const row = { state: "ok", ...s, stuck, mine, at: null, reportedAt: s.at, hasStatus: true, via: r.via }, c = cardsOn();
+    if (!c) return row;
+    if (machine) return machine === c.on ? bare(row) : row;
+    return withCards(row, c, await (c.on === cards?.on && c.as === cards.as ? farAhead : farCards(c)));
+  }
   // an older kit, without kit status: its version and api only
   const [a, v] = await Promise.all([kit(["api"], OLD_TTL, machine), kit(["--version"], OLD_TTL, machine)]);
   if (a.missing || a.timedOut) return { state: "down", why: clean(a.err) };
@@ -771,7 +817,8 @@ export function pendingDue() {
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
 const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
-const pendPart = (s) => Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none]));
+const pendPart = (s) => ({ ...Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none])),
+  ...(s.tasksOn ? { tasksOn: s.tasksOn, stale: s.stale ?? null } : {}) });   // (#961: the cards' machine not read now)
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped
 export function refreshPending(cx, which = "all") {
   const d = machinesData();
@@ -835,8 +882,8 @@ export function loadMachines(cx) {
       catch (e) { got = { state: "error", why: String(e?.message ?? e) }; }
       // not read this time (kit too slow on a busy machine): what was read stays, saying since when and why
       const keep = row.again && !(got.state === "ok" && got.hasStatus);
-      put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key !== row.key ? r : keep ? { ...r, again: false, stale: { why: got.why ?? "讀不到", since: r.asked ?? null } }
-        : { ...r, ...got, asked: Date.now(), again: false, stale: null })) }));
+      put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key !== row.key ? (row.here && got.tasksOn && r.machine === got.tasksOn && !r.reported && r.state === "ok" ? bare(r) : r) : keep ? { ...r, again: false, stale: { why: got.why ?? "讀不到", since: r.asked ?? null } }
+        : { ...r, ...got, asked: Date.now(), again: false, stale: got.stale ?? null })) }));
       cx.notify();
     }));
     put((d) => ({ ...d, done: true, at: Date.now() }));

@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:01:18 +0800
+Subject: [PATCH 80/82] feat: the done and needs-you notes name the agent's tab
+ and show its icon, so two at once can be told apart
+
+Task: 733
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/window.rs | 38 ++++++++++++++++++++++++++++++--------
+ 1 file changed, 30 insertions(+), 8 deletions(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index 5cfc8041..54dc0ea7 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2645,24 +2645,24 @@ impl AppWindow {
+         if looking {
+             return;
+         }
+-        let rec = self.live.get(addr);
+-        let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
+-        let name = rec
+-            .and_then(|r| r.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned))
+-            .or_else(|| app.as_deref().map(crate::programs::name))
+-            .unwrap_or_else(|| "An agent".into());
++        let own = self.live.get(addr).and_then(|r| r.get("name").and_then(Value::as_str)).unwrap_or("");
++        let app = self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name);
+         // A sub-agent lives where its top agent does.
+         let home = self.root_agent(addr);
+         let place = self.model.pane_of(&home).and_then(|pane| {
+             let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
+-            Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
++            Some((self.model.space_name(p, &self::home()), c.name.clone(), Model::tab_name(p, c)))
+         });
++        let (name, body) = alert_words(own, app, home == addr, place);
+         let (title, level) = match alert {
+             model::Alert::Blocked => (format!("{name} needs you"), "error"),
+             model::Alert::Done => (format!("{name} finished"), "info"),
+         };
++        // A picture only: a tinted icon is one flat color, black on a dark toast.
++        let program = self.program(addr);
++        let icon = program.get("icon").filter(|_| program["tint"] == false);
+         let notification = json!({
+-            "title": title, "body": place, "level": level,
++            "title": title, "body": body, "level": level, "icon": icon,
+             "action": { "name": "agent.focus", "args": { "terminal": addr } },
+         });
+         self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
+@@ -6334,6 +6334,16 @@ fn adoptable(record: &Value, space: &str, tab: Option<&str>, machine: Option<&st
+         && labeled_tab == tab.map(|t| crate::mirror::local(t, machine))
+ }
+ 
++/// Who an alert is about, and where (its second line). An agent is called by its own name, else (a top agent, not a
++/// sub-agent) by the name its tab was given, else by its program; a tab that gave the name isn't said twice.
++/// `place`: its space's name, the name its tab was given (may be empty), the tab as it shows.
++fn alert_words(own: &str, app: Option<String>, top: bool, place: Option<(String, String, String)>) -> (String, Option<String>) {
++    let given = place.as_ref().map(|(_, given, _)| given.clone()).filter(|g| top && !g.is_empty());
++    let name = Some(own.to_owned()).filter(|n| !n.is_empty()).or(given).or(app).unwrap_or_else(|| "An agent".into());
++    let body = place.map(|(space, _, tab)| if tab == name { space } else { format!("{space} / {tab}") });
++    (name, body)
++}
++
+ /// A terminal's own icon (label `herdr.icon`, see icon_ok) in place of its program's: drawn as a picture.
+ fn with_icon(mut program: Value, labels: Option<&Value>) -> Value {
+     if let Some(icon) = labels.and_then(|l| l.get("herdr.icon")).and_then(Value::as_str).filter(|p| icon_ok(p)) {
+@@ -6688,6 +6698,18 @@ mod tests {
+         assert!(dismissed.is_none());
+     }
+ 
++    #[test]
++    fn an_alert_says_which_agent_by_its_tab_s_name() {
++        let at = |given: &str, shown: &str| Some(("wiki".to_owned(), given.to_owned(), shown.to_owned()));
++        let claude = || Some("Claude Code".to_owned());
++        let words = |n: &str, b: &str| (n.to_owned(), Some(b.to_owned()));
++        assert_eq!(super::alert_words("", claude(), true, at("editor-game", "editor-game")), words("editor-game", "wiki"));
++        assert_eq!(super::alert_words("", claude(), true, at("", "2")), words("Claude Code", "wiki / 2"));
++        assert_eq!(super::alert_words("reader", claude(), false, at("editor-game", "editor-game")), words("reader", "wiki / editor-game"));
++        assert_eq!(super::alert_words("", claude(), false, at("editor-game", "editor-game")), words("Claude Code", "wiki / editor-game"));
++        assert_eq!(super::alert_words("", None, true, None), ("An agent".to_owned(), None));
++    }
++
+     #[test]
+     fn a_terminal_icon_is_a_picture_under_the_app_folder_only() {
+         use serde_json::json;

@@ -1,0 +1,374 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:39:33 +0800
+Subject: [PATCH 82/82] perf: a turning icon turns by itself instead of
+ redrawing the whole window ten times a second, once per view: many agents
+ working no longer keep the window busy
+
+Task: 891
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/gpui-kit.d.ts                      |   4 +-
+ crates/herdr-shell/src/materialize.rs  | 176 ++-----------------------
+ crates/herdr-shell/src/root.rs         |   6 -
+ crates/herdr-shell/src/tests/render.rs |  36 +++++
+ crates/herdr-shell/src/typings.rs      |   4 +-
+ crates/herdr-shell/src/view.rs         |   9 +-
+ defaults/AGENTS.md                     |   4 +-
+ 7 files changed, 57 insertions(+), 182 deletions(-)
+
+diff --git a/api/gpui-kit.d.ts b/api/gpui-kit.d.ts
+index 3314cb8e..f166e5f9 100644
+--- a/api/gpui-kit.d.ts
++++ b/api/gpui-kit.d.ts
+@@ -1280,7 +1280,9 @@ declare module "gpui-kit" {
+     loop<Self extends Element>(this: Self, property: import("gpui-shell").MotionProperty, policy: import("gpui-shell").LoopPolicy): Self;
+     /**
+      * Turns an `svg` once every `ms`, forever (a spinner: draw an arc).
+-     * Runs natively at about 30 fps, only while drawn. `ms` at least 100.
++     * Runs natively, only while drawn, without redrawing anything: use it
++     * rather than `loop` or `frames` for what shows all the time. `ms` at
++     * least 100.
+      */
+     spin<Self extends Element>(this: Self, ms: number): Self;
+ 
+diff --git a/crates/herdr-shell/src/materialize.rs b/crates/herdr-shell/src/materialize.rs
+index 5a4424d7..c8b1e207 100644
+--- a/crates/herdr-shell/src/materialize.rs
++++ b/crates/herdr-shell/src/materialize.rs
+@@ -350,8 +350,6 @@ impl<'a> ChildSpecs<'a> {
+             );
+         }
+         let inherited = refinement.text.color.unwrap_or(self.inherited);
+-        // HERDR: for hosted spinners (see `Spin`).
+-        let _fade = Fade::enter(&refinement, &states);
+         let children: Children = node
+             .children()
+             .iter()
+@@ -907,19 +905,6 @@ fn materialize_node(
+     let motion_identity = motion_element_id(id, behavior.key.clone(), &component);
+     apply_motion(motion_identity, &motions, &mut refinement, window, cx);
+     let frame_text = apply_loops(&behavior, &mut refinement, window, cx);
+-    // HERDR: for hosted spinners (see `Spin`).
+-    let _fade = Fade::enter(&refinement, &states);
+-    if matches!(
+-        component,
+-        Component::Popover(_)
+-            | Component::HoverCard(_)
+-            | Component::Popup(_)
+-            | Component::Select(_)
+-            | Component::Combobox(_)
+-            | Component::DatePicker(..)
+-    ) {
+-        KEEP_INLINE.with(|o| o.set(true));
+-    }
+     let inherited = refinement.text.color.unwrap_or(inherited);
+     let selectable_children =
+         SELECTABLE_TEXT.with(Cell::get) && keeps_text_selectable(&component, &behavior);
+@@ -1910,21 +1895,17 @@ fn materialize_media_component(
+             // still wins and an icon in a dark button comes out light.
+             warn_unhonoured_a11y(&behavior, "svg", &[]);
+             let path = crate::AppAssets::cache_key(&path);
+-            // HERDR: `spin`.
+-            if let Some(ms) = behavior.spin
+-                && HOSTED.with(|h| h.get())
+-                && !checking()
+-            {
+-                return spin_slot(window.current_view(), path, inherited, ms, &refinement);
+-            }
+             let mut image = gpui::svg().path(path);
+             image.style().refine(&refinement);
+             image.style().text.color = Some(inherited);
++            // HERDR: `spin`. The window turns the svg in the scene it already has and presents that again: nothing is
++            // rendered, laid out or painted for a step, however many spinners show (each view used to redraw the
++            // window 10 times a second for its own).
+             if let Some(ms) = behavior.spin {
+-                let turn = (loop_clock_ms() % ms) / ms;
+-                image = image.with_transformation(gpui::Transformation::rotate(gpui::radians((turn * std::f64::consts::TAU) as f32)));
+-                // ~10 fps: a small spinner looks the same, and each step redraws its whole view.
+-                wake_view_after(Duration::from_millis(100), window, cx);
++                image = image.with_timed_transformation(
++                    gpui::TimedTransformation::rotation(Duration::from_secs_f64(ms / 1000.0), gpui::Transformation::default())
++                        .with_max_fps(SPIN_FPS),
++                );
+             }
+             image.into_any_element()
+         }
+@@ -3423,8 +3404,8 @@ pub(in crate::materialize) fn resolve_ops(
+ 
+ // HERDR: looping animation, run here and never in the script. A view with a
+ // loop asks to be drawn again when its next value is due (the next frame of
+-// `frames`, ~30 fps for `loop`), so a spinner costs one native redraw of its
+-// view per step and nothing while the view isn't drawn.
++// `frames`, ~30 fps for `loop`): one native redraw of its view per step and
++// nothing while the view isn't drawn.
+ struct Loop {
+     property: MotionProperty,
+     from: f32,
+@@ -3444,143 +3425,8 @@ thread_local! {
+         RefCell::new(std::collections::HashMap::new());
+ }
+ 
+-// HERDR: a spinner in a view a ShellRoot shows is drawn by that ShellRoot.
+-// The view lays out an empty slot that says where it is; ShellRoot paints it
+-// turned, on top of its cached content, and wakes only itself. A step then
+-// redraws ShellRoot's thin layers instead of rebuilding the whole view: GPUI
+-// rebuilds everything under a cached view that changed, so a spinner that
+-// woke its view cost the view's whole materialize, layout and paint 10 times
+-// a second.
+-// Painted above the whole view, a spinner would show through anything in the
+-// view drawn over it, and keeps only the opacity it was built with: a view with
+-// a popover, a select or the like, opacity that changes on hover, press or
+-// focus (or an error banner, see ScriptView) keeps its spinners inline.
+-#[derive(Clone)]
+-struct Spin {
+-    bounds: Bounds<Pixels>,
+-    mask: gpui::ContentMask<Pixels>,
+-    path: SharedString,
+-    color: gpui::Hsla,
+-    ms: f64,
+-}
+-
+-thread_local! {
+-    static SPINS: RefCell<std::collections::HashMap<gpui::EntityId, Vec<Spin>>> =
+-        RefCell::new(std::collections::HashMap::new());
+-    /// Views ShellRoots show as their content.
+-    static SHOWN: RefCell<std::collections::HashSet<gpui::EntityId>> =
+-        RefCell::new(std::collections::HashSet::new());
+-    /// Views whose last build had something that may cover a spinner.
+-    static INLINE: RefCell<std::collections::HashSet<gpui::EntityId>> =
+-        RefCell::new(std::collections::HashSet::new());
+-    static HOSTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+-    static KEEP_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+-    /// The opacity the node being built is painted with (its ancestors' and its own).
+-    static FADE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+-}
+-
+-/// A ShellRoot shows `view` as its content (and draws its spinners).
+-pub(crate) fn show_spins_of(view: gpui::EntityId) {
+-    SHOWN.with(|s| s.borrow_mut().insert(view));
+-}
+-
+-pub(crate) fn forget_spins(view: gpui::EntityId) {
+-    SPINS.with(|s| s.borrow_mut().remove(&view));
+-    SHOWN.with(|s| s.borrow_mut().remove(&view));
+-    INLINE.with(|s| s.borrow_mut().remove(&view));
+-}
+-
+-/// Materializes `view`; `may_host`: its spinners may be left to its ShellRoot's
+-/// [`spin_layer`]. True when it must be built again at once: something that
+-/// may cover a spinner appeared, so they go back inline.
+-pub(crate) fn build_view<T>(view: gpui::EntityId, may_host: bool, build: impl FnOnce() -> T) -> (T, bool) {
+-    let hosted = may_host
+-        && SHOWN.with(|s| s.borrow().contains(&view))
+-        && !INLINE.with(|s| s.borrow().contains(&view));
+-    SPINS.with(|s| s.borrow_mut().remove(&view));
+-    HOSTED.with(|h| h.set(hosted));
+-    KEEP_INLINE.with(|o| o.set(false));
+-    let built = build();
+-    HOSTED.with(|h| h.set(false));
+-    let inline = KEEP_INLINE.with(|o| o.get());
+-    INLINE.with(|s| if inline { s.borrow_mut().insert(view) } else { s.borrow_mut().remove(&view) });
+-    (built, hosted && inline)
+-}
+-
+-/// Builds the view being rendered again on the next frame.
+-pub(crate) fn wake_view_now(window: &Window, cx: &mut App) {
+-    wake_view_after(Duration::ZERO, window, cx);
+-}
+-
+-/// While a node is built: the opacity it's painted with, for a spinner in it.
+-struct Fade(f32);
+-
+-impl Fade {
+-    fn enter(refinement: &StyleRefinement, states: &StateStyles) -> Self {
+-        let changes = |s: &Option<StyleRefinement>| s.as_ref().is_some_and(|s| s.opacity.is_some() || s.visibility.is_some());
+-        if changes(&states.hover) || changes(&states.active) || changes(&states.focus) {
+-            KEEP_INLINE.with(|o| o.set(true));
+-        }
+-        let hidden = refinement.visibility == Some(gpui::Visibility::Hidden);
+-        let own = if hidden { 0.0 } else { refinement.opacity.unwrap_or(1.0) };
+-        Fade(FADE.with(|f| f.replace(f.get() * own)))
+-    }
+-}
+-
+-impl Drop for Fade {
+-    fn drop(&mut self) {
+-        FADE.with(|f| f.set(self.0));
+-    }
+-}
+-
+-fn spin_slot(
+-    view: gpui::EntityId,
+-    path: SharedString,
+-    color: gpui::Hsla,
+-    ms: f64,
+-    refinement: &StyleRefinement,
+-) -> AnyElement {
+-    let color = color.opacity(FADE.with(|f| f.get()));
+-    let mut slot = gpui::canvas(
+-        move |bounds, window, _| {
+-            let spin = Spin { bounds, mask: window.content_mask(), path, color, ms };
+-            SPINS.with(|s| s.borrow_mut().entry(view).or_default().push(spin));
+-        },
+-        |_, _, _, _| {},
+-    );
+-    slot.style().refine(refinement);
+-    slot.into_any_element()
+-}
+-
+-/// `view`'s spinners, turned to now; while there are any, the view this is
+-/// drawn in (a ShellRoot) is woken for the next step.
+-pub(crate) fn spin_layer(view: gpui::EntityId) -> AnyElement {
+-    gpui::canvas(
+-        |_, _, _| {},
+-        move |_, _, window, cx| {
+-            let spins = SPINS.with(|s| s.borrow().get(&view).cloned()).unwrap_or_default();
+-            if spins.is_empty() || INLINE.with(|s| s.borrow().contains(&view)) {
+-                return;
+-            }
+-            let scale = window.scale_factor();
+-            for s in spins {
+-                let turn = (loop_clock_ms() % s.ms) / s.ms;
+-                let center = s.bounds.center();
+-                let matrix = gpui::TransformationMatrix::unit()
+-                    .translate(center.scale(scale))
+-                    .rotate(gpui::radians((turn * std::f64::consts::TAU) as f32))
+-                    .translate(center.scale(-scale));
+-                window.with_content_mask(Some(s.mask), |window| {
+-                    let _ = window.paint_svg(s.bounds, s.path, None, matrix, s.color, cx);
+-                });
+-            }
+-            wake_view_after(Duration::from_millis(100), window, cx);
+-        },
+-    )
+-    .absolute()
+-    .size_full()
+-    .into_any_element()
+-}
++/// HERDR: steps a second of a `spin`: a small spinner looks the same at more.
++const SPIN_FPS: f32 = 15.0;
+ 
+ /// Draws the view being rendered again after `delay`, once, however many of
+ /// its elements ask.
+diff --git a/crates/herdr-shell/src/root.rs b/crates/herdr-shell/src/root.rs
+index cd1a8586..43fed74b 100644
+--- a/crates/herdr-shell/src/root.rs
++++ b/crates/herdr-shell/src/root.rs
+@@ -786,7 +786,6 @@ impl ShellRoot {
+ 
+ impl Drop for ShellRoot {
+     fn drop(&mut self) {
+-        crate::materialize::forget_spins(self.content.entity_id());
+         if let Some(application) = self.application_generation.take() {
+             crate::engine::quickjs::cancel_application_tasks(&application);
+         }
+@@ -892,11 +891,6 @@ impl Render for ShellRoot {
+                     .cached(StyleRefinement::default().size_full())
+                     .into_any_element()
+             })
+-            // HERDR: its view's spinners, so a step doesn't rebuild the view.
+-            .child({
+-                crate::materialize::show_spins_of(self.content.entity_id());
+-                crate::materialize::spin_layer(self.content.entity_id())
+-            })
+             .children(self.sheet_layer(&colors, &spacing, cx))
+             .children(self.dialog_layer(&colors, &radius, &spacing, cx))
+             .child(self.toast_layer(&colors, &radius, &spacing, cx))
+diff --git a/crates/herdr-shell/src/tests/render.rs b/crates/herdr-shell/src/tests/render.rs
+index 6a8f8023..23881266 100644
+--- a/crates/herdr-shell/src/tests/render.rs
++++ b/crates/herdr-shell/src/tests/render.rs
+@@ -5799,6 +5799,42 @@ export default class Notes extends View {
+     assert!(tree.contains("picked=6-11 after=15-15"), "{tree}");
+ }
+ 
++// HERDR: agents at work show spinners all the time, in many views: a step must not redraw the window.
++#[gpui::test]
++fn a_spinner_turns_without_waking_its_view(cx: &mut TestAppContext) {
++    cx.update(|cx| crate::init(cx));
++    let runtime = ShellRuntime::new_isolated().expect("runtime");
++    cx.update(|cx| runtime.set_global(cx));
++    let source = r##"
++import { View, div, svg } from "gpui-kit";
++export default class Busy extends View {
++  render() { return div().size(40).child(svg("spinner.svg").size(12).text_color("#ffffff").spin(900)); }
++}
++"##;
++    let view_type = runtime.load_source("busy", source).expect("load");
++    let runtime_for_view = runtime.clone();
++    let woken = std::rc::Rc::new(std::cell::Cell::new(0));
++    let count = woken.clone();
++    let (root, context) = cx.add_window_view(move |window, cx| {
++        let object = runtime_for_view
++            .instantiate(&view_type, window, cx)
++            .expect("instantiate");
++        let view = cx.new(|_| ScriptView::new(runtime_for_view, object));
++        cx.observe(&view, move |_, _, _| count.set(count.get() + 1)).detach();
++        crate::root::ShellRoot::new(view.into(), window, cx)
++    });
++    let count = woken.clone();
++    context.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)).detach());
++    context.update(|window, cx| window.draw(cx).clear(cx));
++    context.run_until_parked();
++    woken.set(0);
++    for _ in 0..10 {
++        context.executor().advance_clock(std::time::Duration::from_millis(100));
++        context.run_until_parked();
++    }
++    assert_eq!(woken.get(), 0, "a second of turning");
++}
++
+ // HERDR: a live editor switches wrapping both ways and keeps its text and selection.
+ #[gpui::test]
+ fn a_script_editor_toggles_soft_wrap_in_place(cx: &mut TestAppContext) {
+diff --git a/crates/herdr-shell/src/typings.rs b/crates/herdr-shell/src/typings.rs
+index b0a5f476..8ece8fa2 100644
+--- a/crates/herdr-shell/src/typings.rs
++++ b/crates/herdr-shell/src/typings.rs
+@@ -1956,7 +1956,9 @@ const ELEMENT_METHODS: &str = r#"    /**
+     loop<Self extends Element>(this: Self, property: import("gpui-shell").MotionProperty, policy: import("gpui-shell").LoopPolicy): Self;
+     /**
+      * Turns an `svg` once every `ms`, forever (a spinner: draw an arc).
+-     * Runs natively at about 30 fps, only while drawn. `ms` at least 100.
++     * Runs natively, only while drawn, without redrawing anything: use it
++     * rather than `loop` or `frames` for what shows all the time. `ms` at
++     * least 100.
+      */
+     spin<Self extends Element>(this: Self, ms: number): Self;
+ 
+diff --git a/crates/herdr-shell/src/view.rs b/crates/herdr-shell/src/view.rs
+index 65197c02..a9dc84b0 100644
+--- a/crates/herdr-shell/src/view.rs
++++ b/crates/herdr-shell/src/view.rs
+@@ -297,14 +297,7 @@ impl Render for ScriptView {
+         if self.is_dirty() {
+             self.rebuild(window, cx);
+         }
+-        // HERDR: the view a ShellRoot shows leaves its spinners to it; not over an
+-        // error banner, which must cover them.
+-        let may_host = matches!(self.ownership, ViewOwnership::Root) && self.error.is_none();
+-        let (built, again) = crate::materialize::build_view(cx.entity_id(), may_host, || self.draw(window, cx));
+-        if again {
+-            crate::materialize::wake_view_now(window, cx);
+-        }
+-        built
++        self.draw(window, cx)
+     }
+ }
+ 
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 46b8b4d1..9867be47 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -1342,7 +1342,9 @@ Rules:
+   `mods/workspace-chrome/spinner.svg`), or `.loop("opacity", { from:
+   0.4, to: 1, period: 1200 })` (also width, height, left, top), and
+   `.transition(...)` for changes: they run without your script and stop
+-  when not shown. Timers are for data (a clock, a fetch), and only as often
++  when not shown. Only `spin` costs no redraw: a `loop` draws the window about 30
++  times a second, `frames` once a step, so what shows all the time (many
++  agents at work) uses `spin` or stays still. Timers are for data (a clock, a fetch), and only as often
+   as what they show changes. Mod timers keep running while the window is
+   hidden. To pause a stream or poll, check `window()?.visible` in the timer
+   and stop when it turns false. Read it in `render` and restart when true.

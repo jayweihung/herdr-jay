@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 13:21:01 +0800
+Subject: [PATCH 112/116] feat: terminal.keys takes wheelup and wheeldown, a
+ mouse-wheel notch each, so a phone scrolls a full-screen program with the
+ finger instead of a page at a time
+
+Task: 902
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                       |  1 +
+ crates/herdr-core/src/api/types.rs |  2 +-
+ crates/herdr-core/src/input.rs     | 36 ++++++++++++++++++++++++++++++
+ crates/herdr-core/tests/stitch.rs  | 14 ++++++++++++
+ docs/commands.md                   |  2 +-
+ schema/hc.openrpc.json             |  4 ++--
+ 6 files changed, 55 insertions(+), 4 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4454df6..f6c73a5 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **A full-screen program can be scrolled a notch at a time.** `hc keys <t> wheelup wheelup` (RPC `terminal.keys`) sends mouse-wheel notches at once and together, the way the program asked for them, so a phone can scroll with the finger instead of a page at a time.
+ - **One line keeps every machine you didn't name to sending.** `peer_default = "send"` in `config.toml` applies to any machine with no `allow` under `[peers]`, a name a line dialing in made up included.
+ - **A machine kept to sending can still run a few listed programs and read a few listed folders.** `[peers.<name>]` takes `exec` (argv starting with these words, no shell line, no folder, only the `env` names listed) and `read` (folders, links followed) next to `allow = "send"`. Every run another machine asks for gets `HC_PEER=<that machine>`, set by this core, so the program knows who asked.
+ - **A line for a phone that carries terminals and nothing else.** `hc connect --terminals-only <who>`, as the forced command of a gate, lets only `ls`, events, `attach`, `read`, `send` and `keys` through (anything else is refused, new calls too), logs what is sent and typed with `<who>` in `terminals-only.log` in the state folder (owner-only), and ends the line after 10 minutes without typing or 30 in all.
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index f9a65e5..c7959e8 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -648,7 +648,7 @@ pub struct KeysParams {
+     pub terminal: String,
+     #[arg(skip)]
+     pub caller: Option<String>,
+-    /// Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
++    /// Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...; or only wheelup, wheeldown (a mouse-wheel notch each)
+     #[arg(required = true)]
+     pub keys: Vec<String>,
+ }
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index d06529e..413fce4 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -357,6 +357,15 @@ pub(crate) fn env_ms(var: &str, default: u64) -> Duration {
+     Duration::from_millis(std::env::var(var).ok().and_then(|v| v.parse().ok()).unwrap_or(default))
+ }
+ 
++/// `wheelup` (true) or `wheeldown`: a mouse-wheel notch among key names.
++fn wheel(name: &str) -> Option<bool> {
++    match name.to_ascii_lowercase().as_str() {
++        "wheelup" => Some(true),
++        "wheeldown" => Some(false),
++        _ => None,
++    }
++}
++
+ /// How long a person must have stopped typing before an agent's send goes in.
+ pub fn quiet() -> Duration {
+     env_ms("HC_QUIET_MS", 3000)
+@@ -642,6 +651,9 @@ impl Core {
+ 
+     /// Named keys, after a person has paused typing.
+     pub async fn keys(&self, id: u32, names: &[String]) -> Result<(Option<String>, u64), RpcError> {
++        if names.iter().any(|n| wheel(n).is_some()) {
++            return self.scroll(id, names);
++        }
+         self.type_in(id, quiet(), false, |st, t| {
+             let screen = st.screens.get(&id).expect("live terminal has a screen");
+             let mut steps = Vec::new();
+@@ -657,6 +669,30 @@ impl Core {
+         .await
+     }
+ 
++    /// `wheelup`/`wheeldown`, one notch each: at once and together, not after a pause in typing, since a finger is
++    /// moving and a notch, like a viewer's mouse, leaves the draft alone.
++    fn scroll(&self, id: u32, names: &[String]) -> Result<(Option<String>, u64), RpcError> {
++        let notches = names.iter().map(|n| wheel(n)).collect::<Option<Vec<_>>>();
++        let notches = notches.ok_or_else(|| RpcError::invalid_params("wheelup and wheeldown go without other keys"))?;
++        let st = self.lock();
++        let t = st.reg.terminals.get(&id).ok_or_else(|| RpcError::new("not_found", "terminal removed", ""))?;
++        t.check_program()?;
++        let (Some(screen), Some(link)) = (st.screens.get(&id), st.link(id)) else {
++            return Err(RpcError::new("unavailable", "the program has ended", ""));
++        };
++        let (up, down) = (screen.wheel(true), screen.wheel(false));
++        if up.is_empty() {
++            return Err(RpcError::new(
++                "unavailable",
++                "the program doesn't take the mouse wheel",
++                "read its scrollback",
++            ));
++        }
++        let bytes: Vec<u8> = notches.iter().flat_map(|&n| if n { &up } else { &down }).copied().collect();
++        link.input(id, &bytes);
++        Ok((state_word(t), t.turn))
++    }
++
+     /// Esc for programs that report status, else ctrl+c; then watch what happens.
+     pub async fn interrupt(&self, id: u32, timeout: Duration) -> Result<(Interrupted, String), RpcError> {
+         let (reported, pid) = {
+diff --git a/crates/herdr-core/tests/stitch.rs b/crates/herdr-core/tests/stitch.rs
+index 4a26476..5bc2d79 100644
+--- a/crates/herdr-core/tests/stitch.rs
++++ b/crates/herdr-core/tests/stitch.rs
+@@ -65,6 +65,20 @@ fn a_full_screen_agent_is_read_whole_and_left_where_it_was() {
+     assert_eq!(wheels(&screen(&s, &t)), after);
+ }
+ 
++#[test]
++fn wheel_keys_scroll_a_full_screen_app_at_once() {
++    let s = session();
++    let t = app(&s, &["--lines", "50"]);
++    assert!(screen(&s, &t).contains("wheels=0"));
++    let press = |keys: &[&str]| s.hc(&[&["keys", t.as_str()], keys].concat());
++    assert!(press(&["wheelup", "wheelup", "wheelup", "wheeldown"]).status.success());
++    wait_until("four notches", || screen(&s, &t).contains("wheels=4"));
++    assert!(!screen(&s, &t).contains("line 050"), "two notches up from the end");
++    assert!(!press(&["wheelup", "enter"]).status.success(), "not with other keys");
++    let sh = s.json(&["run", "--bg", "sh", "-c", "sleep 60"])["address"].as_str().unwrap().to_string();
++    assert!(!s.hc(&["keys", &sh, "wheelup"]).status.success(), "a program that takes no wheel");
++}
++
+ #[test]
+ fn after_a_full_screen_agent_exits_its_history_is_never_called_complete() {
+     let s = session();
+diff --git a/docs/commands.md b/docs/commands.md
+index 0f31c28..87b6d22 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -328,7 +328,7 @@ Usage: hc keys [OPTIONS] <TERMINAL> <KEYS>...
+ 
+ Arguments:
+   <TERMINAL>  The terminal: `t7`, a name, or `machine/t7`
+-  <KEYS>...   Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
++  <KEYS>...   Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...; or only wheelup, wheeldown (a mouse-wheel notch each)
+ 
+ Options:
+       --json  JSON output even in a terminal
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index ca27503..5fa97fb 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3843,11 +3843,11 @@
+           }
+         },
+         {
+-          "description": "Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...",
++          "description": "Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...; or only wheelup, wheeldown (a mouse-wheel notch each)",
+           "name": "keys",
+           "required": true,
+           "schema": {
+-            "description": "Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...",
++            "description": "Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...; or only wheelup, wheeldown (a mouse-wheel notch each)",
+             "items": {
+               "type": "string"
+             },

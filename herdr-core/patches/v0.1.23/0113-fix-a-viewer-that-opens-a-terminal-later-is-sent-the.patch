@@ -1,0 +1,301 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 13:25:36 +0800
+Subject: [PATCH 113/116] fix: a viewer that opens a terminal later is sent the
+ pictures its screen shows, not only their placeholders
+
+Task: 899
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                               |   1 +
+ crates/herdr-core/src/relay.rs             |  14 +++
+ crates/herdr-core/src/relay/graphics.rs    | 105 +++++++++++++++++++++
+ crates/herdr-core/src/stitch.rs            |   2 +-
+ crates/herdr-core/src/viewers.rs           |  15 ++-
+ crates/herdr-core/tests/viewer_activity.rs |  20 ++++
+ 6 files changed, 151 insertions(+), 6 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index f6c73a5..ea41619 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **A picture an agent drew before you opened its terminal is there when you open it.** The core kept the placeholder characters of a kitty picture but not the picture, so a phone or a reopened window showed boxes or an empty frame. It now keeps each terminal's latest ones (24, up to 4 MB) and sends a new viewer those its screen shows. After the core itself restarts, pictures drawn before that are still missing.
+ - **A message from an agent on another machine says which machine in words.** A machine that dialed in names itself by its core id, so an agent here saw `<hc from="45e4…/t1d">` instead of `home/t1d`; now it is the name this core uses for that machine, as `hc send` already did when the message went the other way.
+ 
+ ## [0.1.23] - 2026-12-01
+diff --git a/crates/herdr-core/src/relay.rs b/crates/herdr-core/src/relay.rs
+index f398a9c..b34b8d9 100644
+--- a/crates/herdr-core/src/relay.rs
++++ b/crates/herdr-core/src/relay.rs
+@@ -46,6 +46,7 @@ pub struct Relay {
+     query: u64,
+     queries: Vec<(graphics::Key, std::sync::Arc<graphics::Query>)>,
+     unanswered: Vec<u64>,
++    pictures: graphics::Pictures,
+ }
+ 
+ enum Seq {
+@@ -130,6 +131,9 @@ impl Relay {
+             let image = self.graphics.push(b);
+             if self.held.is_empty() {
+                 if b == ESC {
++                    if self.apc.is_some() {
++                        self.pictures.push(&input[run..i]);
++                    }
+                     pass(screen, &mut out, &input[run..i]);
+                     self.held.push(b);
+                 }
+@@ -157,6 +161,7 @@ impl Relay {
+                     if seq == b"\x1b\\"
+                         && let Some(keep) = self.apc.take()
+                     {
++                        self.pictures.end();
+                         if screen.pending_responses() > keep
+                             && let Some(image) = image.filter(|s| graphics::expects_answer(s))
+                             && let Some(key) = graphics::key(&image)
+@@ -178,6 +183,9 @@ impl Relay {
+             }
+         }
+         if self.held.is_empty() {
++            if self.apc.is_some() {
++                self.pictures.push(&input[run..]);
++            }
+             pass(screen, &mut out, &input[run..]);
+         }
+         out
+@@ -191,6 +199,7 @@ impl Relay {
+         let Some(n) = screen.write_until_ground(&bytes) else {
+             return (bytes, None);
+         };
++        self.pictures.abandon();
+         if let Some(keep) = self.apc.take() {
+             screen.drop_responses_after(keep);
+         }
+@@ -200,6 +209,11 @@ impl Relay {
+         (out, Some((n, paint)))
+     }
+ 
++    /// What a new viewer needs besides `paint`: the pictures on the screen.
++    pub(crate) fn pictures(&self, paint: &[u8], room: usize) -> Vec<u8> {
++        self.pictures.shown(paint, room)
++    }
++
+     /// Writes a half-received sequence to the screen (before a snapshot).
+     pub fn flush(&mut self, screen: &mut Screen) {
+         screen.write(&std::mem::take(&mut self.held));
+diff --git a/crates/herdr-core/src/relay/graphics.rs b/crates/herdr-core/src/relay/graphics.rs
+index 6f1134b..89939cd 100644
+--- a/crates/herdr-core/src/relay/graphics.rs
++++ b/crates/herdr-core/src/relay/graphics.rs
+@@ -29,6 +29,34 @@ mod tests {
+         assert!(answers.pending.is_empty());
+         assert!(answers.feed(b"\x1b_Gi=31;OK\x1b\\").is_empty(), "uncertain history cannot release a newer wait");
+     }
++
++    #[test]
++    fn only_quiet_pictures_on_the_screen_are_kept_for_later_viewers() {
++        let mut pictures = Pictures::default();
++        let mut send = |parts: &[&[u8]]| {
++            for part in parts {
++                part.chunks(3).for_each(|c| pictures.push(c));
++                pictures.end();
++            }
++        };
++        send(&[b"Ga=T,U=1,q=2,f=100,i=66051,m=1;AAAA", b"Gm=0;BBBB"]); // 1;2;3
++        send(&[b"Ga=T,U=1,q=2,f=100,i=7;OLD", b"Ga=T,U=1,q=2,f=100,i=7;NEW"]);
++        send(&[b"Ga=T,U=1,f=100,i=8;LOUD", b"Ga=q,q=2,i=9;AAAA", b"Ga=d,d=i,i=7,q=2", b"Gm=0;STRAY"]);
++        let row = |colour: &str| format!("\x1b[38;2;{colour}m\u{10EEEE}").into_bytes();
++        let shown = |paint: &[u8], room| String::from_utf8(pictures.shown(paint, room)).unwrap();
++        let first = "\x1b_Ga=T,U=1,q=2,f=100,i=66051,m=1;AAAA\x1b\\\x1b_Gm=0;BBBB\x1b\\";
++        let second = "\x1b_Ga=T,U=1,q=2,f=100,i=7;NEW\x1b\\";
++        assert_eq!(shown(&row("1;2;3"), 1000), first);
++        assert_eq!(shown(&[row("1;2;3"), row("0;0;7")].concat(), 1000), format!("{second}{first}"));
++        assert_eq!(shown(&[row("1;2;3"), row("0;0;7")].concat(), 40), second, "what fits");
++        assert_eq!(shown(&[row("0;0;8"), row("0;0;9"), row("0;0;70")].concat(), 1000), "");
++        assert_eq!(shown(b"\x1b[38;2;1;2;3mtext", 1000), "", "its colour alone is not a picture");
++        let big = [b"Ga=T,U=1,q=2,i=5;".to_vec(), vec![b'A'; Pictures::BYTES]].concat();
++        pictures.push(&big);
++        pictures.end();
++        assert_eq!(pictures.shown(&row("0;0;5"), usize::MAX), b"", "too large to keep");
++        assert_eq!(pictures.shown(&row("0;0;7"), 1000), second.as_bytes(), "the others stay");
++    }
+ }
+ 
+ use std::collections::VecDeque;
+@@ -260,3 +288,80 @@ impl Answers {
+         answered
+     }
+ }
++
++/// The pictures a program drew with Unicode placeholders, as it sent them: the
++/// screen keeps the placeholders but not the picture, so a viewer that comes
++/// later is sent those its screen still shows. Only quiet ones (`q=2`): an
++/// answer to a copy must not reach the program. Deletes are not followed: a
++/// picture no longer on the screen is not sent, and later ones push it out.
++#[derive(Default)]
++pub(super) struct Pictures {
++    kept: VecDeque<(u32, Vec<u8>)>,
++    /// The APC arriving, without its introducer.
++    body: Vec<u8>,
++    /// A picture whose parts are still arriving.
++    part: Option<(u32, Vec<u8>)>,
++}
++
++impl Pictures {
++    const MOST: usize = 24;
++    const BYTES: usize = 4 << 20;
++
++    pub(super) fn push(&mut self, bytes: &[u8]) {
++        // One byte past the limit marks it as too large, without keeping the rest.
++        let room = (Self::BYTES + 1).saturating_sub(self.body.len());
++        self.body.extend_from_slice(&bytes[..bytes.len().min(room)]);
++    }
++
++    pub(super) fn abandon(&mut self) {
++        self.body = Vec::new();
++        self.part = None;
++    }
++
++    pub(super) fn end(&mut self) {
++        let body = std::mem::take(&mut self.body);
++        let Some(keys) = body.strip_prefix(b"G").and_then(|b| b.split(|b| *b == b';').next()) else { return };
++        let fields: Vec<_> = keys.split(|b| *b == b',').collect();
++        let has = |field: &[u8]| fields.contains(&field);
++        if fields.iter().any(|f| f.starts_with(b"a=") || f.starts_with(b"i=")) {
++            let id = fields.iter().find_map(|f| std::str::from_utf8(f.strip_prefix(b"i=")?).ok()?.parse().ok());
++            self.part = id.filter(|_| has(b"a=T") && has(b"U=1") && has(b"q=2")).map(|id| (id, Vec::new()));
++        }
++        let Some((id, mut picture)) = self.part.take() else { return };
++        if picture.len() + body.len() > Self::BYTES {
++            return;
++        }
++        picture.extend([b"\x1b_", body.as_slice(), b"\x1b\\"].concat());
++        if has(b"m=1") {
++            self.part = Some((id, picture));
++            return;
++        }
++        self.kept.retain(|(kept, _)| *kept != id);
++        self.kept.push_back((id, picture));
++        while self.kept.len() > Self::MOST || self.kept.iter().map(|(_, p)| p.len()).sum::<usize>() > Self::BYTES {
++            self.kept.pop_front();
++        }
++    }
++
++    /// The pictures `paint` has placeholders of (their colour is the number's
++    /// low 24 bits), the newest first to get a place in `room` bytes.
++    pub(super) fn shown(&self, paint: &[u8], room: usize) -> Vec<u8> {
++        let mut out = Vec::new();
++        if self.kept.is_empty() || !contains(paint, "\u{10EEEE}".as_bytes()) {
++            return out;
++        }
++        for (id, picture) in self.kept.iter().rev() {
++            let [_, r, g, b] = id.to_be_bytes();
++            let colour = format!("38;2;{r};{g};{b}");
++            let drawn = [b"m", b";"].iter().any(|end| contains(paint, &[colour.as_bytes(), *end].concat()));
++            if drawn && out.len() + picture.len() <= room {
++                out.extend_from_slice(picture);
++            }
++        }
++        out
++    }
++}
++
++fn contains(bytes: &[u8], what: &[u8]) -> bool {
++    bytes.windows(what.len()).any(|w| w == what)
++}
+diff --git a/crates/herdr-core/src/stitch.rs b/crates/herdr-core/src/stitch.rs
+index f24d462..5fc195a 100644
+--- a/crates/herdr-core/src/stitch.rs
++++ b/crates/herdr-core/src/stitch.rs
+@@ -207,7 +207,7 @@ impl Core {
+             link.input(id, &held);
+         }
+         if st.screens.contains_key(&id) {
+-            let paint = crate::viewers::first_paint(&st, id, 0);
++            let paint = crate::viewers::first_paint(&st, id, 0, false);
+             let recovering = st.screens[&id].continuation().is_none();
+             for v in st.viewers.get_mut(&id).into_iter().flatten() {
+                 v.recovering = recovering;
+diff --git a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+index b113c45..2173133 100644
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -97,7 +97,7 @@ impl Core {
+         if !req.observe {
+             self.apply_size(&mut st, id);
+         }
+-        let paint = first_paint(&st, id, req.history);
++        let paint = first_paint(&st, id, req.history, true);
+         st.viewers.get_mut(&id).unwrap().last_mut().unwrap().repaint_pending = false;
+         conn.with(|out| {
+             out.open_paused(channel);
+@@ -211,7 +211,7 @@ impl Core {
+             });
+         }
+         if !behind.is_empty() {
+-            let paint = first_paint(st, id, 0);
++            let paint = first_paint(st, id, 0, false);
+             let recovering = st.screens[&id].continuation().is_none();
+             let viewers = st.viewers.get_mut(&id).expect("viewers with queued output");
+             for index in behind {
+@@ -454,7 +454,7 @@ impl Core {
+         if !st.viewers.get(&id).into_iter().flatten().any(ready) {
+             return;
+         }
+-        let paint = first_paint(st, id, 0);
++        let paint = first_paint(st, id, 0, false);
+         let recovering = st.screens[&id].continuation().is_none();
+         for v in st.viewers.get_mut(&id).into_iter().flatten().filter(|v| ready(v)) {
+             v.conn.with(|out| {
+@@ -507,12 +507,17 @@ fn answering(viewers: Option<&Vec<Viewer>>) -> bool {
+ /// The screen, then the latest 7501 report of every record and whether the
+ /// program wants win32 key events (both pass through to viewers, so a new one
+ /// must see them too; a viewer repainted after falling behind gets the mode
+-/// either way).
+-pub(crate) fn first_paint(st: &State, id: u32, history: usize) -> Vec<u8> {
++/// either way). `pictures`: with those the screen shows, for a viewer that never
++/// had them; later repaints go without, a slow viewer gets many of those.
++pub(crate) fn first_paint(st: &State, id: u32, history: usize, pictures: bool) -> Vec<u8> {
+     #[cfg(test)]
+     tests::PAINTS.with(|n| n.set(n.get() + 1));
+     let screen = &st.screens[&id];
+     let mut paint = paint_state(st, id, screen.paint(history));
++    // After the screen: a terminal keeps its pictures apart for the alternate one.
++    if let Some(relay) = st.relays.get(&id).filter(|_| pictures) {
++        paint.extend(relay.pictures(&paint, (crate::wire::MAX_PENDING / 2).saturating_sub(paint.len())));
++    }
+     if let Some(continuation) = screen.continuation() {
+         paint.extend(continuation);
+     }
+diff --git a/crates/herdr-core/tests/viewer_activity.rs b/crates/herdr-core/tests/viewer_activity.rs
+index 20a7407..0ea9a9b 100644
+--- a/crates/herdr-core/tests/viewer_activity.rs
++++ b/crates/herdr-core/tests/viewer_activity.rs
+@@ -172,3 +172,23 @@ fn a_viewer_that_shows_no_images_delays_replies_only_briefly() {
+     wait_until_for("DA1 without an answer", Duration::from_secs(2), || input(&log).contains(DA1));
+     assert!(!input(&log).contains(";OK"), "{:?}", input(&log));
+ }
++
++/// A phone that opens a terminal later: the placeholders are on the screen,
++/// the picture itself went out before.
++#[test]
++fn a_viewer_that_comes_later_is_sent_the_pictures_on_the_screen() {
++    let s = Session::new();
++    let program = "printf '\\033[?1049h\\033_Ga=T,U=1,q=2,f=100,c=2,r=1,i=66051,m=1;iVBO\\033\\\\\\033_Gm=0;Rw0K\\033\\\\'; \
++         printf '\\033_Ga=T,U=1,q=2,f=100,i=9;GONE\\033\\\\'; \
++         printf '\\033[38;2;1;2;3m\\364\\216\\273\\256\\314\\205\\314\\205\\033[0m shown'; exec sleep 100";
++    let t = run(&s, &["sh", "-c", program]);
++    let mut first = Viewer::attach(&s, &t, 80, 24, json!({}));
++    first.shows("shown");
++    let mut late = Viewer::attach(&s, &t, 80, 24, json!({}));
++    late.shows("shown");
++    let raw = String::from_utf8_lossy(&late.raw).into_owned();
++    let picture = "\x1b_Ga=T,U=1,q=2,f=100,c=2,r=1,i=66051,m=1;iVBO\x1b\\\x1b_Gm=0;Rw0K\x1b\\";
++    assert_eq!(raw.matches(picture).count(), 1, "{raw:?}");
++    assert!(raw.find("\x1b[?1049h") < raw.find(picture), "the alternate screen has pictures of its own: {raw:?}");
++    assert!(!raw.contains("GONE"), "not on the screen: {raw:?}");
++}

@@ -1,0 +1,287 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 13:35:34 +0800
+Subject: [PATCH 114/116] fix: on Windows a message from another agent goes
+ into Claude Code's inbox (its named pipe) instead of being typed in as the
+ person's words
+
+Task: 901
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                              |   1 +
+ crates/herdr-core/src/claude_inbox.rs     | 128 ++++++++++++++++++----
+ crates/herdr-core/src/input.rs            |  11 +-
+ crates/herdr-core/src/platform/windows.rs |  17 +++
+ 4 files changed, 131 insertions(+), 26 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ea41619..6ad4011 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **On Windows, a message from another agent goes into Claude Code's inbox too.** It was typed in like the person's own words, so Claude Code's automatic mode could take another agent's "the person agreed" for the person. The key goes only to a pipe the Claude Code process itself serves; when the inbox can't be reached, the message is typed in as before.
+ - **A picture an agent drew before you opened its terminal is there when you open it.** The core kept the placeholder characters of a kitty picture but not the picture, so a phone or a reopened window showed boxes or an empty frame. It now keeps each terminal's latest ones (24, up to 4 MB) and sends a new viewer those its screen shows. After the core itself restarts, pictures drawn before that are still missing.
+ - **A message from an agent on another machine says which machine in words.** A machine that dialed in names itself by its core id, so an agent here saw `<hc from="45e4…/t1d">` instead of `home/t1d`; now it is the name this core uses for that machine, as `hc send` already did when the message went the other way.
+ 
+diff --git a/crates/herdr-core/src/claude_inbox.rs b/crates/herdr-core/src/claude_inbox.rs
+index e7ba1e1..79a2972 100644
+--- a/crates/herdr-core/src/claude_inbox.rs
++++ b/crates/herdr-core/src/claude_inbox.rs
+@@ -4,20 +4,31 @@
+ //! view stays put, showing "1 new message ↓". It does not touch the input line either, so a person's draft is safe.
+ //!
+ //! Claude Code labels these messages as coming from another session, not from its person: only messages that are
+-//! not the person's go this way (the App or the phone still type theirs in). Unix only: on Windows Claude Code
+-//! listens on a named pipe, and there the message is typed in as before. A Claude Code that runs under another
+-//! account or config directory has no session file here, and gets it typed in too.
++//! not the person's go this way (the App or the phone still type theirs in). On Windows the inbox is a named pipe,
++//! elsewhere a socket. A Claude Code that runs under another account or config directory has no session file here,
++//! and gets it typed in.
+ 
+ use std::path::{Path, PathBuf};
+ use std::time::Duration;
+ 
+-/// Where the Claude Code process `pid` takes messages, and the key that opens it: its session file under
+-/// `~/.claude/sessions` says. None when it has none (not Claude Code, another account, an older version).
+-pub(crate) fn find(pid: i32) -> Option<(PathBuf, Option<String>)> {
+-    if !cfg!(unix) || pid <= 0 {
++/// Where a Claude Code process takes messages, and the key that opens it.
++pub struct Inbox {
++    path: PathBuf,
++    key: Option<String>,
++    /// Only a pipe is asked who serves it; a socket's file says whose it is.
++    #[cfg_attr(unix, allow(dead_code))]
++    pid: i32,
++}
++
++/// The inbox of the Claude Code in front as process `pid`: its session file under `~/.claude/sessions` says. None
++/// when it has none (not Claude Code, another account, an older version).
++pub(crate) fn find(pid: i32) -> Option<Inbox> {
++    if pid <= 0 {
+         return None;
+     }
+     let dir = std::env::home_dir()?.join(".claude").join("sessions");
++    #[cfg(windows)]
++    let pid = started_by(pid, &dir, &crate::platform::parents())?;
+     let session: serde_json::Value =
+         serde_json::from_slice(&std::fs::read(dir.join(format!("{pid}.json"))).ok()?).ok()?;
+     if session.get("pid")?.as_i64()? != i64::from(pid) {
+@@ -32,7 +43,19 @@ pub(crate) fn find(pid: i32) -> Option<(PathBuf, Option<String>)> {
+         let name = e.file_name().into_string().ok()?;
+         (name.starts_with(&prefix) && name.ends_with(".key")).then(|| std::fs::read_to_string(e.path()).ok())?
+     });
+-    Some((path, key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty())))
++    Some(Inbox { path, key: key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()), pid })
++}
++
++/// The process with a session file that `top` is or started, the nearest one: on Windows the program in front stays
++/// `cmd /c kit.cmd open claude`, with Claude Code two processes below it.
++#[cfg(any(windows, test))]
++fn started_by(top: i32, dir: &Path, parents: &std::collections::HashMap<i32, i32>) -> Option<i32> {
++    let steps = |pid: i32| {
++        std::iter::successors(Some(pid), |p| parents.get(p).copied()).take(16).position(|p| p == top).map(|n| (n, pid))
++    };
++    let sessions = std::fs::read_dir(dir).ok()?.flatten();
++    let pids = sessions.filter_map(|e| e.file_name().to_str()?.strip_suffix(".json")?.parse().ok());
++    pids.filter(|pid| parents.contains_key(pid)).filter_map(steps).min().map(|(_, pid)| pid)
+ }
+ 
+ /// A socket, not a link, owned by whoever owns the session files: a path another account took first would get the key.
+@@ -45,39 +68,96 @@ fn ours(socket: &Path, dir: &Path) -> bool {
+     }
+ }
+ 
+-#[cfg(not(unix))]
+-fn ours(_: &Path, _: &Path) -> bool {
+-    false
++/// A pipe of this machine; whose it is, `write` asks the pipe itself.
++#[cfg(windows)]
++fn ours(pipe: &Path, _: &Path) -> bool {
++    pipe.to_str().is_some_and(|p| p.starts_with(r"\\.\pipe\"))
+ }
+ 
+ /// Hands `text` to that inbox as one user message. False when it could not (gone, refused, too slow): the caller
+ /// types it in instead.
+-pub(crate) async fn deliver(path: &Path, key: Option<&str>, text: &str) -> bool {
++pub(crate) async fn deliver(inbox: &Inbox, text: &str) -> bool {
+     let mut lines = String::new();
+-    if let Some(key) = key {
++    if let Some(key) = &inbox.key {
+         lines += &serde_json::json!({ "type": "auth", "token": key }).to_string();
+         lines.push('\n');
+     }
+     lines += &serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
+     lines.push('\n');
+-    tokio::time::timeout(Duration::from_secs(2), write(path, lines.as_bytes())).await.is_ok_and(|r| r.is_ok())
++    tokio::time::timeout(Duration::from_secs(2), write(inbox, lines.as_bytes())).await.is_ok_and(|r| r.is_ok())
+ }
+ 
+ #[cfg(unix)]
+-async fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
++async fn write(inbox: &Inbox, bytes: &[u8]) -> std::io::Result<()> {
+     use tokio::io::AsyncWriteExt;
+-    let mut s = tokio::net::UnixStream::connect(path).await?;
++    let mut s = tokio::net::UnixStream::connect(&inbox.path).await?;
+     s.write_all(bytes).await?;
+     s.shutdown().await
+ }
+ 
+-#[cfg(not(unix))]
+-async fn write(_: &Path, _: &[u8]) -> std::io::Result<()> {
+-    Err(std::io::ErrorKind::Unsupported.into())
++/// The key goes only to a pipe the Claude Code process itself serves: any account can make a pipe of that name first.
++/// (Tokio opens it so that the server can't act as us.)
++#[cfg(windows)]
++async fn write(inbox: &Inbox, bytes: &[u8]) -> std::io::Result<()> {
++    use tokio::io::AsyncWriteExt;
++    let mut pipe = loop {
++        match tokio::net::windows::named_pipe::ClientOptions::new().open(&inbox.path) {
++            Err(e) if e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32) => {
++                tokio::time::sleep(Duration::from_millis(20)).await;
++            }
++            opened => break opened?,
++        }
++    };
++    if crate::platform::pipe_server(&pipe)? != inbox.pid as u32 {
++        return Err(std::io::ErrorKind::PermissionDenied.into());
++    }
++    pipe.write_all(bytes).await?;
++    pipe.flush().await
++}
++
++#[cfg(test)]
++mod chain {
++    #[test]
++    fn the_session_in_front_is_the_nearest_the_front_program_started() {
++        let dir = std::env::temp_dir().join(format!("hc-sessions-{}", crate::platform::random_hex()));
++        std::fs::create_dir(&dir).unwrap();
++        for name in ["30.json", "40.json", "50.json", "60.json", "30.ab.key"] {
++            std::fs::write(dir.join(name), "{}").unwrap();
++        }
++        // cmd 10 > kit 20 > claude 30 > claude 40; another terminal's: 1 > claude 50; 60 is gone
++        let parents = [(10, 1), (20, 10), (30, 20), (40, 30), (50, 1)].into_iter().collect();
++        let found = [10, 30, 50, 60, 99].map(|top| super::started_by(top, &dir, &parents));
++        let _ = std::fs::remove_dir_all(&dir);
++        assert_eq!(found, [Some(30), Some(30), Some(50), None, None]);
++    }
++}
++
++#[cfg(all(test, windows))]
++mod pipes {
++    use tokio::io::AsyncReadExt;
++
++    #[tokio::test]
++    async fn the_key_goes_only_to_a_pipe_of_that_process() {
++        let path = std::path::PathBuf::from(format!(r"\\.\pipe\hc-inbox-{}", crate::platform::random_hex()));
++        for (pid, takes) in [(std::process::id() as i32, true), (std::process::id() as i32 + 1, false)] {
++            let mut server = tokio::net::windows::named_pipe::ServerOptions::new().create(&path).unwrap();
++            let inbox = super::Inbox { path: path.clone(), key: Some("k1".into()), pid };
++            let read = async {
++                server.connect().await.unwrap();
++                let mut out = Vec::new();
++                let _ = server.read_to_end(&mut out).await; // a closed pipe reads as broken
++                String::from_utf8(out).unwrap()
++            };
++            let (sent, out) = tokio::join!(super::deliver(&inbox, "hi"), read);
++            assert_eq!(sent, takes);
++            assert_eq!(out.lines().count(), if takes { 2 } else { 0 }, "{out:?}");
++        }
++    }
+ }
+ 
+ #[cfg(all(test, unix))]
+ mod tests {
++    use super::Inbox;
+     use serde_json::{Value, json};
+ 
+     fn sock() -> std::path::PathBuf {
+@@ -95,7 +175,13 @@ mod tests {
+             s.read_to_string(&mut out).await.unwrap();
+             out
+         });
+-        assert!(super::deliver(&path, Some("k1"), "<hc from=\"t3\">hi\nthere</hc>").await);
++        assert!(
++            super::deliver(
++                &Inbox { path: path.clone(), key: Some("k1".into()), pid: 1 },
++                "<hc from=\"t3\">hi\nthere</hc>"
++            )
++            .await
++        );
+         let out = got.await.unwrap();
+         let _ = std::fs::remove_file(&path);
+         let lines: Vec<Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+@@ -136,6 +222,6 @@ mod tests {
+ 
+     #[tokio::test]
+     async fn no_inbox_there_is_no_delivery() {
+-        assert!(!super::deliver(&sock(), None, "hi").await);
++        assert!(!super::deliver(&Inbox { path: sock(), key: None, pid: 1 }, "hi").await);
+     }
+ }
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 413fce4..ad0ffb7 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -325,8 +325,7 @@ pub enum Step {
+     EndDraft(Vec<u8>),
+     /// Into Claude Code's inbox (`claude_inbox`), else the steps that type it in.
+     Inbox {
+-        path: std::path::PathBuf,
+-        key: Option<String>,
++        inbox: crate::claude_inbox::Inbox,
+         text: String,
+         otherwise: Vec<Step>,
+     },
+@@ -339,7 +338,7 @@ pub(crate) fn message(t: &Terminal, person: bool, text: &str, typed: Vec<Step>)
+     let claude =
+         t.foreground.as_ref().filter(|f| program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()) == "claude");
+     match claude.filter(|_| !person && !slash_command(text)).and_then(|f| crate::claude_inbox::find(f.pid)) {
+-        Some((path, key)) => vec![Step::Inbox { path, key, text: text.into(), otherwise: typed }],
++        Some(inbox) => vec![Step::Inbox { inbox, text: text.into(), otherwise: typed }],
+         None => typed,
+     }
+ }
+@@ -480,8 +479,10 @@ impl Core {
+         let mut steps = std::collections::VecDeque::from(steps);
+         while let Some(step) = steps.pop_front() {
+             match step {
+-                Step::Inbox { path, key, text, otherwise } => {
+-                    if !crate::claude_inbox::deliver(&path, key.as_deref(), &text).await {
++                Step::Inbox { inbox, text, otherwise } => {
++                    if !crate::claude_inbox::deliver(&inbox, &text).await {
++                        // typed in, Claude Code takes it for the person's own words
++                        eprintln!("a message for a Claude Code was typed in: its inbox did not take it");
+                         otherwise.into_iter().rev().for_each(|s| steps.push_front(s));
+                     }
+                 }
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index 334669a..ee12c30 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -700,6 +700,23 @@ pub fn child_pid(pid: u32) -> Option<u32> {
+     find_process(|p| p.th32ParentProcessID == pid && p.th32ProcessID != pid && !host(p)).map(|p| p.th32ProcessID)
+ }
+ 
++/// Every process's parent.
++pub fn parents() -> std::collections::HashMap<i32, i32> {
++    let all = std::cell::RefCell::new(std::collections::HashMap::new());
++    find_process(|p| {
++        all.borrow_mut().insert(p.th32ProcessID as i32, p.th32ParentProcessID as i32);
++        false
++    });
++    all.into_inner()
++}
++
++/// The process that serves the pipe this end is connected to.
++pub fn pipe_server(pipe: &impl AsRawHandle) -> io::Result<u32> {
++    let mut pid = 0;
++    check(unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut pid) })?;
++    Ok(pid)
++}
++
+ type ProcessEntry = windows_sys::Win32::System::Diagnostics::ToolHelp::PROCESSENTRY32W;
+ 
+ /// The first process of the whole system `is` says yes to.

@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jay <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:04:57 +0800
+Subject: [PATCH 83/83] ci: a step file so CI can build the Mac app on another
+ Mac
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac-steps.json   |  7 +++++++
+ .ci/mac/app-build.sh | 18 ++++++++++++++++++
+ .ci/mac/zig.sh       | 31 +++++++++++++++++++++++++++++++
+ 3 files changed, 56 insertions(+)
+ create mode 100644 .ci/mac-steps.json
+ create mode 100755 .ci/mac/app-build.sh
+ create mode 100644 .ci/mac/zig.sh
+
+diff --git a/.ci/mac-steps.json b/.ci/mac-steps.json
+new file mode 100644
+index 00000000..2faf1e7a
+--- /dev/null
++++ b/.ci/mac-steps.json
+@@ -0,0 +1,7 @@
++{
++  "schema": "app-ci-mac/1",
++  "_doc": "Steps home's CI runs on the Mac: it names a commit and a step, the Mac reads this file at that commit.",
++  "steps": {
++    "app-build": {"run": ["/bin/bash", ".ci/mac/app-build.sh"], "timeout": 3600}
++  }
++}
+diff --git a/.ci/mac/app-build.sh b/.ci/mac/app-build.sh
+new file mode 100755
+index 00000000..baafa701
+--- /dev/null
++++ b/.ci/mac/app-build.sh
+@@ -0,0 +1,18 @@
++#!/bin/bash
++# Build the release Herdr app for the Mac. The last NOTE: line is what the CI page shows. With CI_OUT (the CI account's output
++# folder) the binary and its sha256.txt go there. Zig: zig.sh, the version
++# .github/workflows/ci.yml uses.
++set -uo pipefail
++cd "$(dirname "$0")/../.." || exit 1
++fail() { echo "NOTE: $*"; exit 1; }
++[ "$(uname -sm)" = "Darwin arm64" ] || fail "只在 Apple 晶片的 Mac 編"
++. .ci/mac/zig.sh
++export PATH=$HOME/.cargo/bin:$PATH
++s=$SECONDS
++cargo build --release --locked -q || fail "cargo build 沒過"
++b=${CARGO_TARGET_DIR:-target}/release/herdr-app
++v=$("$b" --version) || fail "編好的 App 跑不起來"
++if [ -n "${CI_OUT:-}" ]; then
++  cp "$b" "$CI_OUT/herdr-app" && (cd "$CI_OUT" && shasum -a 256 herdr-app > sha256.txt) || fail "成品放不進 CI_OUT"
++fi
++echo "NOTE: ${v}，編 $((SECONDS - s)) 秒，$(du -h "$b" | cut -f1 | tr -d ' ')，sha256 開頭 $(shasum -a 256 "$b" | cut -c1-12)"
+diff --git a/.ci/mac/zig.sh b/.ci/mac/zig.sh
+new file mode 100644
+index 00000000..0b50bcc9
+--- /dev/null
++++ b/.ci/mac/zig.sh
+@@ -0,0 +1,31 @@
++# Sourced by the build step, at the repo's root: Zig and what vendor/ghostty needs, kept in ~/.cache/herdr-zig-<version>. The Mac's
++# CI account reaches only a few sites (GitHub, PyPI, crates.io), not ziglang.org, codeberg.org or deps.files.ghostty.org. So Zig
++# comes from PyPI (the same program and lib/ as ziglang.org's, less its docs and test data) and the packages from their GitHub
++# repos: each must have the hash vendor/ghostty's build.zig.zon files pin, so where it came from doesn't matter.
++V=0.16.0 SHA=b61e5413c49508d9d62e5dcea543e3af491594154d74a00ff52f84ed508260cc
++Z=$HOME/.cache/herdr-zig-$V
++get() { curl -fsSL --retry 3 -m 900 -o "$1" "$2" || fail "抓不到 $2"; }
++t=$(mktemp -d "${TMPDIR:-/tmp}/zig.XXXXXX") || fail "建不了暫存資料夾"
++trap 'rm -rf "$t"' EXIT
++if [ ! -x "$Z/zig" ]; then
++  get "$t/z.whl" "https://files.pythonhosted.org/packages/cd/59/012f0c2800f7428b87bb16c5c78db7ef806efed274491998155955c02558/ziglang-$V-py3-none-macosx_12_0_arm64.whl"
++  [ "$(shasum -a 256 "$t/z.whl" | cut -c1-64)" = "$SHA" ] || fail "zig $V 的 sha256 不對"
++  mkdir -p "$HOME/.cache" && /usr/bin/unzip -q "$t/z.whl" -d "$t/z" && chmod 755 "$t/z/ziglang/zig" && rm -rf "$Z" && mv "$t/z/ziglang" "$Z" || fail "zig 解不開"
++fi
++export ZIG=$Z/zig ZIG_GLOBAL_CACHE_DIR=$Z/cache
++git submodule update -q --init --depth 1 || fail "拿不到子模組 vendor/ghostty"
++# (a package vendor/ghostty no longer asks for does no harm; one it asks for that is not here fails in cargo build, by name)
++while read -r h u; do
++  if [ -e "$Z/cache/p/$h" ] || [ -e "$Z/cache/p/$h.tar.gz" ]; then continue; fi
++  f=$t/${u##*/}; get "$f" "$u"
++  g=$(cd vendor/ghostty && "$ZIG" fetch "$f") && [ "$g" = "$h" ] || fail "zig 套件 $u 的雜湊是 ${g:-?}，不是 $h"
++done <<'EOF'
++N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE https://github.com/google/highway/archive/66486a10623fa0d72fe91260f96c892e41aceb06.tar.gz
++N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI https://github.com/google/wuffs-mirror-release-c/archive/7411f488fe2e2c205c3d3b3d28638b7356522930.tar.gz
++N-V-__8AADYiAAB_80AWnH1AxXC0tql9thT-R-DYO1gBqTLc https://github.com/make-github-pseudonymous-again/pixels/archive/d843c2714d32e15b48b8d7eeb480295af537f877.tar.gz
++N-V-__8AAB0eQwD-0MdOEBmz7intriBReIsIDNlukNVoNu6o https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
++uucode-0.2.0-ZZjBPuuFVgC8YZ8eld4fOKsZANLIhTFMzULQxhkLi1C7 https://github.com/jacobsandlund/uucode/archive/9d55524551411b493cca41ca06363625d90aff1e.tar.gz
++N-V-__8AADNBBQDD4MFOa3Y7R_A8PHIeWQ1IZdOiBFZS3nZ7 https://github.com/mbadolato/iTerm2-Color-Schemes/releases/download/release-20261005-151109-31756e7/ghostty-themes.tgz
++aro-0.0.0-JSD1Qk6lNgDdcDV4Vh7Sfy-34m2TluIVOdPzMmj_0BjX https://github.com/vancluever/arocc/archive/f97cdfc3779aec4b242299e2fc9a1c828c3547c6.tar.gz
++translate_c-0.0.0-Q_BUWhVNBwDOEcIqub4VFPJPB6D9dgwzUMHTX5KWr8Xr https://github.com/moderatelyConfused/translate-c/archive/4e879eb8aba615de112eabd1231ea6e01920cead.tar.gz
++EOF

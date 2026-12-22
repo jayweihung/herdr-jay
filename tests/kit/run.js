@@ -164,6 +164,8 @@ const timers = [];
 const realNow = Date.now;
 let skew = 0;
 Date.now = () => realNow() + skew;
+// today at noon: a test whose times are minutes ago, all today, is not run across midnight
+const noon = () => { skew = new Date(realNow()).setHours(12, 0, 0, 0) - realNow(); };
 const cx = {
   notify() {}, stop_propagation() {}, write_to_clipboard(text) { H.clipboard.push(text); },
   spawn: (f) => { const p = Promise.resolve().then(() => f(cx)); H.tasks.push(p); return p; },
@@ -6672,7 +6674,7 @@ test("kit mod 1.109 (#253): an answer says 答好了 (and 按了之後) where it
 });
 
 test("kit mod 1.110 (#264): the channel reads like a chat app: the newest at the bottom and kept there (↓ N 則新訊息 when reading higher up), kit's notices one grey line, 成員 N in the head, day lines and 以下是新訊息, a sender's lines in 5 minutes one group, a card's lines one row 「#N 標題 · N 則回覆」, times as 23:41 / N 分鐘前; who by Herdr's name, renamed: the next tick", async (M) => {
-  fresh(); fakeKit({ api: "1.46" });
+  fresh(); noon(); fakeKit({ api: "1.46" });
   const { talkItems, dayText, talkTime } = M.office, MIN = 60000, HOUR = 60 * MIN, now = Date.now(), sec = (ms) => Math.floor(ms / 1000);
   // the days and times, on fixed clocks
   const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
@@ -6761,7 +6763,7 @@ test("kit mod 1.110 (#264): the channel reads like a chat app: the newest at the
 });
 // ---------- kit mod 1.131 (#295 行動 11): the day line held at the top of a channel's talk ----------
 test("kit mod 1.131 (#295 行動 11, as the phone's): scrolled past the talk's first day line, the day being read stays over the talk's top (from the rows' heights, zoom taken out); the tick, a wheel or a pointer move looks again; drawn only when the day changes", async (M) => {
-  fresh(); fakeKit({ api: "1.46" });
+  fresh(); noon(); fakeKit({ api: "1.46" });
   const MIN = 60000, HOUR = 60 * MIN, now = Date.now(), sec = (ms) => Math.floor(ms / 1000), mid = new Date(now); mid.setHours(0, 0, 0, 0);
   const T0 = mid.getTime(), today = (ms) => Math.max(T0 + 60000, now - ms);
   const talk = [

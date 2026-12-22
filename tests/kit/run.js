@@ -2845,6 +2845,19 @@ test("hold (kit api 1.49's kit status hold, office.conf hold=): offerRelaunch on
   M.relaunch.noteHold("trade", null);
   assert.notEqual((await M.relaunch.offerRelaunch([{ address: "trade/t5", tool: "claude", name: "t5", what: "規則" }]))["trade/t5"], out["trade/t5"], "out of it: looked at as before");
 });
+test("cards on another machine (#961): its Herdr restarts the other machines' cells, never this one too (two typed the resume line into t6); this computer's cells as before", async (M) => {
+  fresh(); fakeKit(); fakeTerm("claude", `ok\nsession {"sessionId":"${SID}"}\ntranscript\n`);
+  const RL = M.common.RELAUNCH;
+  M.common.noteCards("store", "laptop");
+  await M.relaunch.relaunchFromKit([{ address: "t6", tool: "claude", what: "規則" }], "store");
+  assert.equal(H.store[RL]?.["store/t6"], undefined);
+  assert.deepEqual(await M.relaunch.offerRelaunch([{ address: "store/t6", tool: "claude", name: "t6", what: "規則" }]), { "store/t6": "由 store 的 Herdr 重開" });
+  await M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則" }], null);
+  assert.equal(H.store[RL].t3.state, "queued");
+  M.common.noteCards(null, null);
+  await M.relaunch.relaunchFromKit([{ address: "t6", tool: "claude", what: "規則" }], "store");
+  assert.equal(H.store[RL]["store/t6"].state, "queued", "the cards are here: this Herdr does it");
+});
 test("目標數字 (kit api 1.59, kit mod 1.78): on top of 主管早報, a goal a row: its number / its max, short of it with who carries it and its card, not measured said so; an older kit: none", async (M) => {
   fresh(); fakeKit({ api: "1.59" });
   const now = Date.now(), base = H.answer;

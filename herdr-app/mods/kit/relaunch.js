@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents as hostAgents, terminals as hostTerminals, focused, exec, hc, notify, openOverlay, closeOverlay, props, window } from "herdr";
-import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, fs, btn, isWindows, apiAtLeast, tabList, kit, once, forget, theme, shared, setShared } from "./common.js";
+import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, cardsOn, fs, btn, isWindows, apiAtLeast, tabList, kit, once, forget, theme, shared, setShared } from "./common.js";
 // kit mod 1.115: read once per tick (the header's, common.js held)
 const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
 import { claudeInFront } from "./names.js";
@@ -126,10 +126,14 @@ export const noteHold = (machine, hold) => holds.set(machine ?? null, typeof hol
 // computer) -> their addresses, as relaunchFromKit last read them. Never queued here too: two closing one cell
 const patrolled = new Map();
 const byPatrol = (addr) => [...patrolled.values()].some((s) => s.has(addr));
+// kit mod 1.212 (#961): the cards are on another machine: its window restarts the cells of every machine but this one.
+// Both windows see them: each closed t6 and typed a resume line, one of them into the Claude the other had just started
+const theirs = (machine) => Boolean(machine && cardsOn());
 export async function offerRelaunch(list) {
   const out = {}, go = [];
   for (const x of list) {
     if (byPatrol(x.address)) { out[x.address] = "patrol"; continue; }
+    if (theirs(machineOf(x.address))) { out[x.address] = `由 ${cardsOn().on} 的 Herdr 重開`; continue; }
     const h = holds.get(machineOf(x.address));
     if (h) { out[x.address] = `那台在 hold=${h} 的時段裡（例如盤中），先不重開`; continue; }
     const f = await relaunchFacts(x.address, x.tool);
@@ -155,6 +159,7 @@ export async function relaunchFromKit(rows, machine) {
   patrolled.set(machine ?? null, mine);
   // queued here before kit listed it (a change made here, offerRelaunch ran first): kit's patrol does it, not both
   for (const a of mine) if (all()[a]?.state === "queued") put(a, null);
+  if (theirs(machine)) return;
   for (const r of list) {
     if (!r?.address || !r.tool || r.by === "patrol") continue;
     const address = at(r);

@@ -7651,6 +7651,7 @@ test("kit mod 1.191 (#809): the cells the usage limit stopped and not at work ag
   fresh(); const now = Date.now(), base = { claude_current: 1, claude_accounts: [{ slot: 1, has: true, days: 0 }], claude_tabs: {} };
   const claude = (left) => M.machines.claudeOf({ ...base, ...(left ? { claude_left: left } : {}) });
   assert.deepEqual(claude([{ tab: "t1", why: "還沒換帳號：\u0007等巡邏" }, { tab: "bad id!", why: "x" }, { tab: "t3" }, null]).left, [{ tab: "t1", why: "還沒換帳號： 等巡邏" }], "a bad one left out, a control character out");
+  assert.deepEqual(claude([{ tab: "t1", why: "還沒換帳號", cut: false }, { tab: "t2", why: "還沒換帳號", cut: true }]).left.map((x) => x.tab), ["t2"], "#932: one still at work left out");
   assert.deepEqual(claude(null).left, [], "an older kit: none");
   const put = (here, home) => { H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.74", hasStatus: true, pending: [], tasks: [], claude: claude(here) },

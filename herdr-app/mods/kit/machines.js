@@ -107,8 +107,9 @@ export function claudeOf(j) {
   const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "haiku", "default"].includes(x.model));
   // kit api 1.76 (#927): what the cell really runs now (a task's setting may differ from its own); not known: left out
   const onOf = (o) => (o && typeof o === "object" ? { on: { model: ["opus", "sonnet", "haiku"].includes(o.model) ? o.model : null, account: /^[123]$/.test(String(o.account ?? "")) ? String(o.account) : null } } : {});
-  // #809: the cells the usage limit stopped that are not at work again, and kit's words why; an older kit: none
-  const left = (Array.isArray(j.claude_left) ? j.claude_left : []).slice(0, 100).filter((x) => typeof x?.tab === "string" && typeof x.why === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(x.tab))
+  // #809: the cells the usage limit stopped that are not at work again, and kit's words why; an older kit: none. #932: one
+  // kit says is not stopped (cut false: at work, moved when it is done) is no trouble, left out
+  const left = (Array.isArray(j.claude_left) ? j.claude_left : []).slice(0, 100).filter((x) => typeof x?.tab === "string" && typeof x.why === "string" && x.cut !== false && /^[A-Za-z0-9_.-]{1,64}$/.test(x.tab))
     .map((x) => ({ tab: x.tab, why: x.why.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300) }));
   return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model, ...onOf(x.on) }])) };
 }

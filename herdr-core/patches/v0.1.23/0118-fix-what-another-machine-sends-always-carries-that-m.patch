@@ -1,0 +1,432 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 20:37:33 +0800
+Subject: [PATCH 118/121] fix: what another machine sends always carries that
+ machine's name
+
+Task: 953
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                      |   1 +
+ crates/herdr-core/src/notes.rs    |   6 +-
+ crates/herdr-core/src/queue.rs    |  11 ++-
+ crates/herdr-core/src/remote.rs   |  98 +++++++++++++++++---
+ crates/herdr-core/src/server.rs   |   4 +-
+ crates/herdr-core/tests/remote.rs | 147 +++++++++++++++++++++++++++++-
+ docs/machines.md                  |   8 +-
+ 7 files changed, 247 insertions(+), 28 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 8c69556..bd7a752 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -15,6 +15,7 @@
+ 
+ ### Fixed
+ - **A line pinned with `hc connect --as` always joins as that machine first.** Its first call must be the other core's hello, and nothing after it goes through until the core took it. When a machine's core dials in again, its earlier line ends.
++- **A message from another machine always says so.** What a machine that dialed in sends is shown under that machine's name, whoever it says sent it. From one kept to `send`, a message is never taken for yours and `--force` is ignored. A core that joins with another machine's id is refused.
+ - **On Windows, a message from another agent goes into Claude Code's inbox too.** It was typed in like the person's own words, so Claude Code's automatic mode could take another agent's "the person agreed" for the person. The key goes only to a pipe the Claude Code process itself serves; when the inbox can't be reached, the message is typed in as before.
+ - **A picture an agent drew before you opened its terminal is there when you open it.** The core kept the placeholder characters of a kitty picture but not the picture, so a phone or a reopened window showed boxes or an empty frame. It now keeps each terminal's latest ones (24, up to 4 MB) and sends a new viewer those its screen shows. After the core itself restarts, pictures drawn before that are still missing.
+ - **A message from an agent on another machine says which machine in words.** A machine that dialed in names itself by its core id, so an agent here saw `<hc from="45e4…/t1d">` instead of `home/t1d`; now it is the name this core uses for that machine, as `hc send` already did when the message went the other way.
+diff --git a/crates/herdr-core/src/notes.rs b/crates/herdr-core/src/notes.rs
+index 0be9c90..eaba1f9 100644
+--- a/crates/herdr-core/src/notes.rs
++++ b/crates/herdr-core/src/notes.rs
+@@ -187,9 +187,9 @@ impl Core {
+         let target = st.reg.terminals.get(&to);
+         // The channel its `[#channel #N]` names, so the reader sees where it came from before reading it.
+         let ch = crate::queue::tagged_channel(text).map_or(String::new(), |c| format!(" channel=\"{c}\""));
+-        // A child on another machine calling back (`rohan/t7`), not a shell there (`rohan/ppid:12`).
+-        if let Some(afar) = from.filter(|f| f.rsplit_once('/').is_some_and(|(_, local)| parse_id(local).is_some()))
+-            && target.is_some_and(|t| t.reported)
++        // An agent on another machine (`rohan/t7`), not a shell there (`rohan/ppid:12`).
++        if let Some(afar) = from.filter(|f| crate::remote::agent_afar(f))
++            && target.is_some_and(|t| t.reported || crate::input::agent_in_front(t))
+         {
+             let (m, local) = afar.rsplit_once('/').unwrap_or_default();
+             return format!("<hc from=\"{}/{local}\"{ch}>{}</hc>", machine_name(&st, m), inside(text));
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 4d90d7c..44f1fd4 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -38,12 +38,13 @@ pub(crate) fn tier(
+     }
+ }
+ 
+-/// Whether `caller` is an agent: another terminal here that reports status, or `box/t3`. The person in the App
+-/// or on the phone (no caller), a shell or a script (`ppid:…`) is not.
++/// Whether `caller` is an agent: another terminal here that reports status, `box/t3`, or anything on a
++/// machine that may only send (`box/program`). The person in the App or on the phone (no caller), a shell or a
++/// script (`ppid:…`) is not.
+ pub(crate) fn from_agent(st: &State, caller: Option<&str>, to: u32) -> bool {
+-    caller.is_some_and(|c| match c.rsplit_once('/') {
+-        Some((_, local)) => parse_id(local).is_some(),
+-        None => parse_id(c).filter(|f| *f != to).and_then(|f| st.reg.terminals.get(&f)).is_some_and(|t| t.reported),
++    caller.is_some_and(|c| match c.contains('/') {
++        true => crate::remote::agent_afar(c),
++        false => parse_id(c).filter(|f| *f != to).and_then(|f| st.reg.terminals.get(&f)).is_some_and(|t| t.reported),
+     })
+ }
+ 
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index aae1bf6..9f4c306 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -684,6 +684,7 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
+             if let Some(caller) = params["caller"].as_str() {
+                 params["caller"] = format!("{}/{caller}", m.name).into();
+             }
++            held_to_send(&core, &m.name, &m.name, method, &mut params);
+             let call = crate::api::Call { core: &core, conn: None, plain: None };
+             crate::api::dispatch(&call, method, params).await
+         }
+@@ -813,20 +814,89 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+     save_peers(core, &st);
+ }
+ 
+-/// A call from a peer: its callers (`<its id>/t3`) as this core calls them.
+-pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, mut params: Value) -> Value {
+-    let Some(conn) = conn else { return params };
+-    let st = core.lock();
+-    let Some((id, (_, line))) = st.peer_lines.iter().find(|(_, (c, _))| Arc::ptr_eq(c, conn)) else { return params };
+-    negotiate_resize(line, &mut params);
+-    if let (Some(rest), Some(peer)) =
+-        (params["caller"].as_str().and_then(|c| c.strip_prefix(&format!("{id}/"))), st.peers.get(id))
+-    {
+-        params["caller"] = format!("{}/{rest}", peer.name).into();
++/// A core whose key pinned its name (`as`) says its id itself, and the id is what a machine's line, what waits for it
++/// and what it is called go by: one known here as another machine's is refused. A new id is fine (the machine was set
++/// up again): it takes the name back in `peer_joined`. An id that joined with no pinned name yet, called something
++/// else, is taken only by a machine that may write (it moves to its key); a `send` one could be passing for it.
++pub fn own_id(core: &Core, hello: &Value) -> Result<(), RpcError> {
++    let (Some(id), Some(name)) = (hello["core"]["id"].as_str(), hello["as"].as_str()) else { return Ok(()) };
++    let name = crate::addr::clean_name(name);
++    let (known, pinned) = {
++        let st = core.lock();
++        let dialed = st.machines.iter().find(|m| m.id == id).map(|m| m.name.clone());
++        let peer = st.peers.get(id);
++        let pinned = dialed.or_else(|| peer.and_then(|p| p.pinned.clone()));
++        let own = (id == core.info.id).then(|| core.info.name.clone());
++        match own.or(pinned) {
++            Some(n) => (Some(n), true),
++            None => (peer.map(|p| p.name.clone()), false),
++        }
++    };
++    let Some(whose) = known.filter(|n| *n != name) else { return Ok(()) };
++    if !pinned && writes(core, &name) {
++        return Ok(());
++    }
++    peer_log(core, &name, "refused-other-id", &format!("said it is core {id}, which is {whose} here"));
++    Err(RpcError::new(
++        "denied",
++        format!("core {id} is {whose} here, and this line's key is {name}'s"),
++        format!("if {whose} is {name} now: stop this core, take {id} out of its peers.json, start it"),
++    ))
++}
++
++/// A call from a peer, its caller as this core calls it: `<its id>/t3` is `<its name>/t3`. A line speaks for its own
++/// machine only, so a caller it names without its id is that machine's word (`<its name>/home/t3`), nobody else's.
++pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, method: &str, mut params: Value) -> Value {
++    let Some((conn, joined)) = conn.and_then(|c| Some((c, c.joined.get()?))) else { return params };
++    let called = {
++        let st = core.lock();
++        if let Some((c, line)) = st.peer_lines.get(&joined.id)
++            && Arc::ptr_eq(c, conn)
++        {
++            negotiate_resize(line, &mut params);
++        }
++        st.peers.get(&joined.id).map_or_else(|| joined.id.clone(), |p| p.name.clone())
++    };
++    if let Some(caller) = params["caller"].as_str() {
++        let rest = caller.strip_prefix(&format!("{}/", joined.id)).unwrap_or(caller);
++        params["caller"] = format!("{called}/{rest}").into();
++    }
++    if let Some(name) = peer_name(core, conn) {
++        held_to_send(core, &name, &called, method, &mut params);
+     }
+     params
+ }
+ 
++/// The caller of a message or a file from a program outside every terminal on a machine that may only `send`
++/// (`<machine>/program`): an agent to this core, as the person there has no say here.
++pub(crate) const PROGRAM: &str = "program";
++
++/// Whether `caller` is on another machine and an agent: `box/t3`, or `box/program`.
++pub(crate) fn agent_afar(caller: &str) -> bool {
++    let local = caller.rsplit_once('/').map(|(_, local)| local);
++    local.is_some_and(|l| l == PROGRAM || crate::terminals::parse_id(l).is_some())
++}
++
++/// What machine `name` (`called` here) brings into terminals, when it may only `send`: never the person's words, even
++/// with no caller, and never forced (`--force` types into a shell, which runs it, and answers an agent's dialog).
++fn held_to_send(core: &Core, name: &str, called: &str, method: &str, params: &mut Value) {
++    if !matches!(method, "terminal.send" | "terminal.put" | "terminal.put_begin")
++        || !params.is_object()
++        || writes(core, name)
++    {
++        return;
++    }
++    params["force"] = false.into();
++    if !params["caller"].as_str().is_some_and(agent_afar) {
++        params["caller"] = format!("{called}/{PROGRAM}").into();
++    }
++}
++
++/// Whether machine `name` may write here; a config that doesn't read gives nobody that.
++fn writes(core: &Core, name: &str) -> bool {
++    crate::config::load(&core.paths.config).is_ok_and(|c| c.allow(name) == crate::config::Allow::Write)
++}
++
+ /// Whether `conn` is a core that dialed in.
+ pub fn is_peer(conn: &Conn) -> bool {
+     conn.joined.get().is_some()
+@@ -1085,9 +1155,11 @@ pub fn orphaned_afar(core: &Core, st: &mut State, parent: u32) {
+ /// From a peer: its terminal `parent` finished. Children here that asked to
+ /// die with it end.
+ pub async fn orphaned(core: &Arc<Core>, conn: Option<&Arc<Conn>>, params: &Value) -> Result<Value, RpcError> {
+-    let from_peer = conn.is_some_and(|c| is_peer(c));
+-    let Some(address) = params["parent"].as_str().filter(|_| from_peer).and_then(|p| peer_address(core, p)) else {
+-        return Err(RpcError::new("denied", "only a core that dialed in says its terminals finished", ""));
++    // its own (it names them by its id), not another machine's
++    let id = conn.and_then(|c| c.joined.get()).map(|j| format!("{}/", j.id));
++    let own = |p: &&str| id.as_ref().is_some_and(|id| p.starts_with(id));
++    let Some(address) = params["parent"].as_str().filter(own).and_then(|p| peer_address(core, p)) else {
++        return Err(RpcError::new("denied", "only a core that dialed in says its own terminals finished", ""));
+     };
+     let kids: Vec<u32> = {
+         let mut st = core.lock();
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 62ce400..e17ba67 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -532,6 +532,7 @@ async fn handle(
+     if method == "hello"
+         && request["params"]["core"].is_object()
+         && let Err(e) = joins_from_outside(core, pid, request["params"]["as"].as_str())
++            .and_then(|()| crate::remote::own_id(core, &request["params"]))
+     {
+         return reply(rpc::response(request["id"].clone(), Err(e)));
+     }
+@@ -545,7 +546,8 @@ async fn handle(
+         crate::remote::log_write(core, name, method, &request["params"]);
+     }
+     let peer = conn.is_some_and(|conn| crate::remote::is_peer(conn));
+-    let mut params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
++    let mut params =
++        own_caller(core, pid, peer, crate::remote::from_peer(core, conn, method, request["params"].clone()));
+     if let (Some(name), "machine.exec") = (&peer_name, method) {
+         crate::remote::mark_peer_exec(name, &mut params);
+     }
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 51cc360..f7d31f7 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -140,9 +140,12 @@ struct AsDesk {
+ 
+ impl AsDesk {
+     fn open(s: &Session) -> AsDesk {
++        AsDesk::of(s, &["connect", "--as", "desk"])
++    }
++
++    fn of(s: &Session, args: &[&str]) -> AsDesk {
+         use std::process::Stdio;
+-        let mut child =
+-            s.cmd().args(["connect", "--as", "desk"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
++        let mut child = s.cmd().args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+         let from = std::io::BufReader::new(child.stdout.take().unwrap());
+         AsDesk { child, from }
+     }
+@@ -158,6 +161,30 @@ impl AsDesk {
+         serde_json::from_str(&line).unwrap_or_default()
+     }
+ 
++    /// The core `id` joined on a new line `hc <args>`, or why it didn't.
++    fn joined(s: &Session, args: &[&str], id: &str) -> Result<AsDesk, Value> {
++        let mut line = AsDesk::of(s, args);
++        line.write(&core_hello(json!({"framed": true, "core": {"id": id, "name": format!("says-{id}")}})));
++        let hello = line.line();
++        if hello["result"]["framed"] == true { Ok(line) } else { Err(hello["error"].clone()) }
++    }
++
++    /// One call on a joined line, `params` as it writes them, and its answer.
++    fn call(&mut self, method: &str, params: Value) -> Value {
++        let call = json!({"jsonrpc": "2.0", "id": 9, "method": method, "params": params}).to_string();
++        self.write(&herdr_core::wire::encode(0, herdr_core::wire::DATA, call.as_bytes()));
++        loop {
++            let mut header = [0u8; herdr_core::wire::HEADER];
++            std::io::Read::read_exact(&mut self.from, &mut header).unwrap();
++            let mut body = vec![0; herdr_core::wire::decode_header(&header).unwrap().2];
++            std::io::Read::read_exact(&mut self.from, &mut body).unwrap();
++            let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
++            if answer["id"] == 9 {
++                return answer;
++            }
++        }
++    }
++
+     /// Everything still to come: the line ended, or the test hangs here.
+     fn rest(mut self) -> Vec<u8> {
+         let mut rest = Vec::new();
+@@ -236,6 +263,116 @@ fn a_line_pinned_to_a_machine_carries_nothing_before_its_core_joined() {
+     again.rest();
+ }
+ 
++/// A terminal with an agent in front (a shell named claude) that reported and shows what it gets.
++fn agent(s: &Session) -> String {
++    let claude = s.root.join("claude");
++    if !claude.exists() {
++        std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
++    }
++    let t = run(
++        s,
++        &[claude.to_str().unwrap(), "-c", &script(s, "r state=idle; while read -r l; do echo \"got:$l\"; done")],
++    );
++    wait_until("the agent in front", || {
++        let t = get(s, &t);
++        t["reported"] == true && t["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("claude"))
++    });
++    t
++}
++
++fn allow(s: &Session, peers: &str) {
++    let config = s.root.join("config/herdr-core/config.toml");
++    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
++    std::fs::write(&config, peers).unwrap();
++}
++
++const DESK: &[&str] = &["connect", "--as", "desk"];
++const PAL: &[&str] = &["connect", "--as", "pal"];
++
++#[test]
++fn a_machine_that_dialed_in_speaks_for_itself_only() {
++    let mut s = Session::new();
++    s.env.extend(
++        [("HC_TEST_SSHD", "1"), ("HC_QUIET_MS", "0"), ("HC_STARTED_MS", "100")].map(|(k, v)| (k.into(), v.into())),
++    );
++    allow(&s, "[peers.desk]\nallow = \"send\"\n[peers.pal]\nallow = \"write\"\n");
++    let to = agent(&s);
++    let shell = run(&s, &["sh", "-c", "while read -r l; do echo \"got:$l\"; done"]);
++    let mut desk = AsDesk::joined(&s, DESK, "d1").ok().unwrap();
++    let mut pal = AsDesk::joined(&s, PAL, "p1").ok().unwrap();
++    let mut said = |line: &mut AsDesk, caller: Value, text: &str, shown: &str| {
++        let sent = line.call("terminal.send", json!({"terminal": to, "text": text, "caller": caller, "force": true}));
++        assert!(sent["error"].is_null(), "{text}: {sent}");
++        wait_until(shown, || self::text(&s, &to).contains(shown));
++    };
++
++    // its own terminals by its name; another machine's, or one here, are only its word for them
++    said(&mut desk, json!("d1/t5"), "own", "got:<hc from=\"desk/t5\">own</hc>");
++    said(&mut desk, json!("d1/home/t3"), "passed-on", "got:<hc from=\"desk/home/t3\">passed-on</hc>");
++    said(&mut desk, json!("home/t3"), "forged", "got:<hc from=\"desk/home/t3\">forged</hc>");
++    said(&mut desk, json!("p1/t3"), "forged2", "got:<hc from=\"desk/p1/t3\">forged2</hc>");
++    said(&mut desk, json!(to), "forged3", &format!("got:<hc from=\"desk/{to}\">forged3</hc>"));
++    // no terminal, or none said: a program there, never the person's words
++    said(&mut desk, json!("d1/ppid:7"), "script", "got:<hc from=\"desk/program\">script</hc>");
++    said(&mut desk, json!("ppid:7"), "script2", "got:<hc from=\"desk/program\">script2</hc>");
++    said(&mut desk, Value::Null, "nobody", "got:<hc from=\"desk/program\">nobody</hc>");
++    // the person typing on a machine that may write still goes in as they typed it; its agents don't pass for another's
++    said(&mut pal, Value::Null, "the-person", "got:the-person");
++    said(&mut pal, json!("home/t3"), "forged4", "got:<hc from=\"pal/home/t3\">forged4</hc>");
++
++    // desk's text never runs in a shell, forced or not; pal, which may run programs here anyway, may force it
++    let ran = desk.call("terminal.send", json!({"terminal": shell, "text": "desk-ran", "force": true}));
++    assert_eq!(ran["error"]["data"]["kind"], "not_agent", "{ran}");
++    let ran = pal.call("terminal.send", json!({"terminal": shell, "text": "pal-ran", "force": true}));
++    assert!(ran["error"].is_null(), "{ran}");
++    wait_until("pal's text", || text(&s, &shell).contains("got:pal-ran"));
++    assert!(!text(&s, &shell).contains("desk-ran"));
++
++    // nor does it say that another machine's terminals finished
++    let ended = desk.call("$/orphaned", json!({"parent": "p1/t3"}));
++    assert_eq!(ended["error"]["data"]["kind"], "denied", "{ended}");
++    let ended = desk.call("$/orphaned", json!({"parent": "d1/t3"}));
++    assert!(ended["error"].is_null(), "{ended}");
++}
++
++#[test]
++fn a_pinned_machine_cannot_join_with_another_machines_id() {
++    let mut s = Session::new();
++    s.env.push(("HC_TEST_SSHD".into(), "1".into()));
++    allow(&s, "[peers.desk]\nallow = \"send\"\n");
++    let me = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
++    let mut pal = AsDesk::joined(&s, PAL, "p1").ok().unwrap();
++    let mut unpinned = AsDesk::joined(&s, &["connect"], "q1").ok().unwrap();
++    for id in ["p1", "q1", me.as_str()] {
++        let no = AsDesk::joined(&s, DESK, id).err().unwrap_or_else(|| panic!("desk joined as {id}"));
++        assert_eq!(no["data"]["kind"], "denied", "{no}");
++        assert!(no["message"].as_str().unwrap().contains("this line's key is desk's"), "{no}");
++    }
++    // theirs go on; desk joins with its own id, and with a new one after it was set up again
++    for line in [&mut pal, &mut unpinned] {
++        assert!(line.call("terminal.list", json!({}))["error"].is_null());
++    }
++    let _first = AsDesk::joined(&s, DESK, "d1").ok().unwrap();
++    let _again = AsDesk::joined(&s, DESK, "d2").ok().unwrap();
++    assert!(peer_names(&s).contains(&"desk".to_string()), "{:?}", peer_names(&s));
++    // one that may write moves from its unpinned name to its key
++    assert!(AsDesk::joined(&s, &["connect", "--as", "quark"], "q1").is_ok());
++}
++
++#[test]
++fn an_answer_from_a_machine_kept_to_send_with_no_terminal_says_where_it_is_from() {
++    let (rohan, s) = with_rohan_env(&[("HC_QUIET_MS", "0")]);
++    allow(&s, "[peers.rohan]\nallow = \"send\"\n");
++    let asker = agent(&s);
++    let there = agent(&rohan);
++    let me = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
++    let asked = s.cmd().env("HC_TERMINAL_ID", &asker).args(["send", &format!("rohan/{there}"), "question"]).output();
++    assert!(asked.unwrap().status.success());
++    let said = rohan.hc(&["send", "--force", &format!("{me}/{asker}"), "answer"]);
++    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
++    wait_until("the answer", || text(&s, &asker).contains("got:<hc from=\"rohan/program\">answer</hc>"));
++}
++
+ #[test]
+ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing() {
+     let mut rohan = Session::new();
+@@ -243,7 +380,7 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     let config = rohan.root.join("config/herdr-core/config.toml");
+     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+     std::fs::write(&config, "[peers.desk]\nallow = \"send\"\n").unwrap();
+-    let t = run(&rohan, &["sh", "-c", "while read -r l; do echo \"got:$l\"; done"]);
++    let t = agent(&rohan);
+     std::fs::write(rohan.root.join("note.txt"), "readable\n").unwrap();
+     let mut s = Session::new();
+     s.env.push(forced_ssh(&s, &rohan, "desk"));
+@@ -266,8 +403,8 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     denied(&["file", "read", "--on", "rohan", &note]);
+     // screens, lists and sends go
+     assert!(s.json(&["ls"])["terminals"].to_string().contains(&format!("rohan/{t}")));
+-    s.json(&["send", "--force", &format!("rohan/{t}"), "hello"]);
+-    wait_until("the send", || text(&rohan, &t).contains("got:hello"));
++    s.json(&["send", &format!("rohan/{t}"), "hello"]);
++    wait_until("the send", || text(&rohan, &t).contains("got:<hc from=\"desk/program\">hello</hc>"));
+     // typing on an attached stream goes nowhere
+     let mut viewer = Viewer::attach(&s, &format!("rohan/{t}"), 80, 24, json!({}));
+     viewer.typed(b"typed\r");
+diff --git a/docs/machines.md b/docs/machines.md
+index a886108..16d7c4e 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -170,6 +170,10 @@ allow = "send" # or "write"
+   and changes to terminals and machines. `hc file read` is here because it takes any path,
+   `~/.ssh` and saved tokens included.
+ 
++What a `send` machine sends is never taken for yours: a message from no terminal there arrives as
++`<hc from="box/program">`, and `--force` is ignored, so its text can't run in a shell or answer an agent's dialog.
++From any machine that dialed in, a sender that isn't one of its own terminals is shown under its name (`box/home/t3`).
++
+ A machine not named under `[peers]` (or named without `allow`) gets `peer_default`, `write` when unset.
+ `peer_default = "send"` (at the top of the file, before any `[peers.…]`) keeps every machine you didn't name to sending,
+ whatever name a line dialing in gives itself.
+@@ -222,7 +226,9 @@ command="hc connect --as box" ssh-ed25519 AAAA... box
+ ```
+ 
+ Core accepts `--as` only when sshd is among the caller's ancestors. It uses that name whatever
+-the dialing core says and renames any other peer holding it. The session comes from
++the dialing core says and renames any other peer holding it. A core that gives the id of another machine known here
++is refused (`refused-other-id` in `peer-writes.log`); a machine set up again, with a new id, joins as before. To give a
++machine another pinned name, stop core here, take its id out of `peers.json` in the state folder, and start it. The session comes from
+ the command the other side asked for (`SSH_ORIGINAL_COMMAND`). That key can then only connect, as a machine:
+ the first call on the line must be the other core's `hello`, and nothing else goes through until core took it.
+ (`hc machine add` first asks what answers: a plain `hello`, one reply, and the line ends.)

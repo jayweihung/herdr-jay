@@ -1,0 +1,439 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 20:17:27 +0800
+Subject: [PATCH 117/121] fix: a line pinned with hc connect --as always joins
+ as that machine first
+
+Task: 953
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                      |   1 +
+ crates/herdr-core/src/api.rs      |   4 +-
+ crates/herdr-core/src/cli.rs      |  73 ++++++++++++++++++---
+ crates/herdr-core/src/remote.rs   |  51 +++++++++------
+ crates/herdr-core/src/runtime.rs  |   2 +-
+ crates/herdr-core/src/server.rs   |   2 +-
+ crates/herdr-core/src/wire.rs     |   3 +
+ crates/herdr-core/tests/remote.rs | 104 ++++++++++++++++++++++++++++++
+ docs/machines.md                  |   4 +-
+ 9 files changed, 212 insertions(+), 32 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6ad4011..8c69556 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -14,6 +14,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **A line pinned with `hc connect --as` always joins as that machine first.** Its first call must be the other core's hello, and nothing after it goes through until the core took it. When a machine's core dials in again, its earlier line ends.
+ - **On Windows, a message from another agent goes into Claude Code's inbox too.** It was typed in like the person's own words, so Claude Code's automatic mode could take another agent's "the person agreed" for the person. The key goes only to a pipe the Claude Code process itself serves; when the inbox can't be reached, the message is typed in as before.
+ - **A picture an agent drew before you opened its terminal is there when you open it.** The core kept the placeholder characters of a kitty picture but not the picture, so a phone or a reopened window showed boxes or an empty frame. It now keeps each terminal's latest ones (24, up to 4 MB) and sends a new viewer those its screen shows. After the core itself restarts, pictures drawn before that are still missing.
+ - **A message from an agent on another machine says which machine in words.** A machine that dialed in names itself by its core id, so an agent here saw `<hc from="45e4…/t1d">` instead of `home/t1d`; now it is the name this core uses for that machine, as `hc send` already did when the message went the other way.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 706f7d1..ece01b5 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -381,7 +381,7 @@ async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcEr
+     let id = resolve(core, &p.terminal)?;
+     if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
+         // `killed` says only that someone asked: say who in core.log, or it can't be found out later.
+-        let by = killed_by(p.caller.as_deref(), core.conn.map(|conn| crate::remote::is_peer(core, conn)));
++        let by = killed_by(p.caller.as_deref(), core.conn.map(|conn| crate::remote::is_peer(conn)));
+         let _ = writeln!(io::stderr(), "core: {} killed by {by} at_ms={}", crate::terminals::address(id), now_ms());
+         core.lock().killing.insert(id);
+         core.kill(&[id]).await;
+@@ -745,7 +745,7 @@ async fn machine_exec(core: Ctx<'_>, p: ExecParams) -> Result<ExecResult, RpcErr
+ }
+ 
+ fn from_afar(core: Ctx<'_>) -> bool {
+-    core.conn.is_some_and(|conn| crate::remote::is_peer(core, conn))
++    core.conn.is_some_and(|conn| crate::remote::is_peer(conn))
+ }
+ 
+ async fn file_read(core: Ctx<'_>, p: FileReadParams) -> Result<FileReadResult, RpcError> {
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index d9cfb01..1a684bc 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -795,11 +795,23 @@ fn follow_events(paths: &Paths, params: Value, json: bool) -> Result<(), RpcErro
+ fn connect(paths: &Paths, as_name: Option<String>) -> Result<(), RpcError> {
+     let stream = crate::platform::connect_for_app(paths)?;
+     let mut to_core = stream.try_clone().map_err(|e| RpcError::internal(e.to_string()))?;
+-    let owed = std::sync::Arc::new(std::sync::Mutex::new(Owed::default()));
++    // One reader for the whole run: what it read ahead of the first line is still the caller's.
++    let stdin: &'static mut std::fs::File = &mut *Box::leak(Box::new(crate::platform::console::stdin()));
++    let mut from = std::io::BufReader::new(stdin);
++    // A line pinned to a machine's name carries that machine's core and nothing else.
++    let joined = as_name.is_some();
++    if let Some(name) = &as_name
++        && !join(&mut from, &mut to_core, &mut (&stream), &mut *crate::platform::console::stdout(), name)
++    {
++        return Ok(());
++    }
++    let owed = std::sync::Arc::new(std::sync::Mutex::new(Owed { plain_ended: joined, ..Owed::default() }));
+     let input = owed.clone();
+     std::thread::spawn(move || {
+-        let mut stdin = crate::platform::console::stdin();
+-        forward(&mut std::io::BufReader::new(&mut *stdin), &mut to_core, &input, as_name.as_deref());
++        match joined {
++            true => pump(&mut from, &mut to_core),
++            false => forward(&mut from, &mut to_core, &input),
++        }
+         let mut owed = input.lock().unwrap();
+         owed.input_done = true;
+         // A pipe can't half-close, so on Windows the core never sees this end:
+@@ -841,13 +853,56 @@ struct Owed {
+     input_done: bool,
+ }
+ 
+-/// Forwards the caller's input, counting the plain-mode lines the core answers.
+-fn forward(
++/// The first thing on a line `--as` pinned to `name`: the hello of a core joining, framed, under that name. Nothing
++/// after it goes on until the core here took it. A plain hello that names no core (hc machine add asking what answers)
++/// gets its reply, anything else a refusal, and the line ends (false).
++fn join(
+     from: &mut impl std::io::BufRead,
+     to: &mut impl std::io::Write,
+-    owed: &std::sync::Mutex<Owed>,
+-    as_name: Option<&str>,
+-) {
++    core: &mut impl Read,
++    out: &mut impl std::io::Write,
++    name: &str,
++) -> bool {
++    let mut line = Vec::new();
++    use std::io::BufRead;
++    let _ = from.take(crate::wire::MAX_PAYLOAD as u64).read_until(b'\n', &mut line);
++    if line.is_empty() {
++        return false;
++    }
++    let first: Value = serde_json::from_slice(&line).unwrap_or_default();
++    let core_said = &first["params"]["core"];
++    let hello = first["method"] == "hello" && !first["id"].is_null();
++    let framed = first["params"]["framed"] == true;
++    let joins = hello && framed && core_said["id"].is_string() && core_said["name"].is_string();
++    let asks = hello && !framed && core_said.is_null();
++    if !joins && !asks {
++        let no = RpcError::new(
++            "denied",
++            format!("this line is {name}'s core's: its first call must be that core's hello, with framed: true"),
++            "run hc machine add on that machine, not a call of your own over this key",
++        );
++        let _ = out.write_all(format!("{}\n", crate::rpc::response(first["id"].clone(), Err(no))).as_bytes());
++        return false;
++    }
++    // Written again from what was checked here, so the core can't read the line another way.
++    let line = if joins { pinned(line, Some(name)) } else { format!("{first}\n").into_bytes() };
++    if to.write_all(&line).is_err() {
++        return false;
++    }
++    // Byte by byte up to the newline: what follows is frames, for whoever reads the core next.
++    let (mut reply, mut byte) = (Vec::new(), [0u8]);
++    while matches!(core.read(&mut byte), Ok(1)) {
++        reply.push(byte[0]);
++        if byte[0] == b'\n' {
++            break;
++        }
++    }
++    let sent = out.write_all(&reply).is_ok();
++    joins && sent && serde_json::from_slice::<Value>(&reply).is_ok_and(|r| r["result"]["framed"] == true)
++}
++
++/// Forwards the caller's input, counting the plain-mode lines the core answers.
++fn forward(from: &mut impl std::io::BufRead, to: &mut impl std::io::Write, owed: &std::sync::Mutex<Owed>) {
+     let mut line = Vec::new();
+     loop {
+         line.clear();
+@@ -858,7 +913,7 @@ fn forward(
+         if line.last() != Some(&b'\n') {
+             line.push(b'\n');
+         }
+-        let line = pinned(std::mem::take(&mut line), as_name);
++        let line = pinned(std::mem::take(&mut line), None);
+         let (answered, last) = plain_line(&line);
+         {
+             let mut owed = owed.lock().unwrap();
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 84a37f4..aae1bf6 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -741,6 +741,15 @@ pub struct Peer {
+     pub pinned: Option<String>,
+ }
+ 
++/// The machine whose core dialed in on a connection (`Conn::joined`).
++pub struct Joined {
++    /// Its core's id.
++    id: String,
++    /// What it was called here when it joined: what its ssh key pinned, else what it said (or its id).
++    name: String,
++    pinned: bool,
++}
++
+ fn save_peers(core: &Core, st: &State) {
+     let bytes = serde_json::to_vec(&st.peers).expect("peers serialize");
+     if let Err(e) = crate::paths::write_atomic(&core.paths.state.join("peers.json"), &bytes) {
+@@ -791,12 +800,15 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+     let peer = st.peers.entry(id.into()).or_default();
+     peer.pinned = pinned.map(|_| name.clone());
+     peer.name = if taken { id.into() } else { name };
++    let called = peer.pinned.clone().unwrap_or_else(|| peer.name.clone());
++    let _ = conn.joined.set(Joined { id: id.into(), name: called, pinned: pinned.is_some() });
+     peer.calls_me = hello["calls_you"].as_str().unwrap_or(&core.info.name).into();
+     for message in std::mem::take(&mut peer.outbox) {
+         line.message(&message);
+     }
+-    if let Some((_, old)) = st.peer_lines.insert(id.into(), (conn_key(conn), line)) {
++    if let Some((old_conn, old)) = st.peer_lines.insert(id.into(), (conn.clone(), line)) {
+         old.close();
++        old_conn.end.notify_one();
+     }
+     save_peers(core, &st);
+ }
+@@ -805,8 +817,7 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
+ pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, mut params: Value) -> Value {
+     let Some(conn) = conn else { return params };
+     let st = core.lock();
+-    let key = conn_key(conn);
+-    let Some((id, (_, line))) = st.peer_lines.iter().find(|(_, (k, _))| *k == key) else { return params };
++    let Some((id, (_, line))) = st.peer_lines.iter().find(|(_, (c, _))| Arc::ptr_eq(c, conn)) else { return params };
+     negotiate_resize(line, &mut params);
+     if let (Some(rest), Some(peer)) =
+         (params["caller"].as_str().and_then(|c| c.strip_prefix(&format!("{id}/"))), st.peers.get(id))
+@@ -817,18 +828,23 @@ pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, mut params: Value) -> Va
+ }
+ 
+ /// Whether `conn` is a core that dialed in.
+-pub fn is_peer(core: &Core, conn: &Arc<Conn>) -> bool {
+-    let key = conn_key(conn);
+-    core.lock().peer_lines.values().any(|(k, _)| *k == key)
++pub fn is_peer(conn: &Conn) -> bool {
++    conn.joined.get().is_some()
+ }
+ 
+ /// The name what the core that dialed in on `conn` may do here goes by: the one its key pinned, else what it is
+-/// called here.
++/// called here (a key pinned to that name since takes it away). None only for a line no core joined on.
+ pub fn peer_name(core: &Core, conn: &Arc<Conn>) -> Option<String> {
+-    let key = conn_key(conn);
+-    let st = core.lock();
+-    let (id, _) = st.peer_lines.iter().find(|(_, (k, _))| *k == key)?;
+-    st.peers.get(id).map(|p| p.pinned.clone().unwrap_or_else(|| p.name.clone()))
++    let joined = conn.joined.get()?;
++    if !joined.pinned {
++        let st = core.lock();
++        if let (Some((c, _)), Some(peer)) = (st.peer_lines.get(&joined.id), st.peers.get(&joined.id))
++            && Arc::ptr_eq(c, conn)
++        {
++            return Some(peer.name.clone());
++        }
++    }
++    Some(joined.name.clone())
+ }
+ 
+ /// What a machine allowed only `send` may call: messages, reads, lists, and the calls between cores that
+@@ -1022,19 +1038,18 @@ pub(crate) fn redact(text: &str) -> String {
+ }
+ 
+ pub fn peer_left(core: &Core, conn: &Arc<Conn>) {
+-    let key = conn_key(conn);
+-    core.lock().peer_lines.retain(|_, (k, line)| {
+-        if *k == key {
++    core.lock().peer_lines.retain(|_, (c, line)| {
++        let left = Arc::ptr_eq(c, conn);
++        if left {
+             line.close();
+         }
+-        *k != key
++        !left
+     });
+ }
+ 
+ /// A reply from a peer to one of our calls. False: not a peer's connection.
+ pub fn reply_in(core: &Core, conn: &Arc<Conn>, reply: Value) -> bool {
+-    let key = conn_key(conn);
+-    let line = core.lock().peer_lines.values().find(|(k, _)| *k == key).map(|(_, l)| l.clone());
++    let line = core.lock().peer_lines.values().find(|(c, _)| Arc::ptr_eq(c, conn)).map(|(_, l)| l.clone());
+     line.map(|l| l.take_reply(reply)).is_some()
+ }
+ 
+@@ -1070,7 +1085,7 @@ pub fn orphaned_afar(core: &Core, st: &mut State, parent: u32) {
+ /// From a peer: its terminal `parent` finished. Children here that asked to
+ /// die with it end.
+ pub async fn orphaned(core: &Arc<Core>, conn: Option<&Arc<Conn>>, params: &Value) -> Result<Value, RpcError> {
+-    let from_peer = conn.is_some_and(|c| core.lock().peer_lines.values().any(|(k, _)| *k == conn_key(c)));
++    let from_peer = conn.is_some_and(|c| is_peer(c));
+     let Some(address) = params["parent"].as_str().filter(|_| from_peer).and_then(|p| peer_address(core, p)) else {
+         return Err(RpcError::new("denied", "only a core that dialed in says its terminals finished", ""));
+     };
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index 1352cdd..095c7b1 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -98,7 +98,7 @@ pub struct State {
+     pub relayed: HashMap<(usize, u32), crate::remote::Relayed>,
+     /// Cores that dialed in, by id (kept), and the line to each while connected.
+     pub peers: std::collections::BTreeMap<String, crate::remote::Peer>,
+-    pub peer_lines: HashMap<String, (usize, Arc<crate::remote::Line>)>,
++    pub peer_lines: HashMap<String, (Arc<crate::wire::Conn>, Arc<crate::remote::Line>)>,
+     /// Notes from other machines for parents here, until typed.
+     pub afar_notes: HashMap<u32, Vec<String>>,
+     /// Provisional callback grants: (parent, machine) -> (runs pending, keep after failure).
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 7324977..62ce400 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -544,7 +544,7 @@ async fn handle(
+         }
+         crate::remote::log_write(core, name, method, &request["params"]);
+     }
+-    let peer = conn.is_some_and(|conn| crate::remote::is_peer(core, conn));
++    let peer = conn.is_some_and(|conn| crate::remote::is_peer(conn));
+     let mut params = own_caller(core, pid, peer, crate::remote::from_peer(core, conn, request["params"].clone()));
+     if let (Some(name), "machine.exec") = (&peer_name, method) {
+         crate::remote::mark_peer_exec(name, &mut params);
+diff --git a/crates/herdr-core/src/wire.rs b/crates/herdr-core/src/wire.rs
+index 6c9e84a..02e857d 100644
+--- a/crates/herdr-core/src/wire.rs
++++ b/crates/herdr-core/src/wire.rs
+@@ -128,6 +128,9 @@ pub struct Conn {
+     pub puts_pending: std::sync::Mutex<std::collections::HashMap<String, (usize, bool)>>,
+     /// The core ends it: it misbehaved.
+     pub end: tokio::sync::Notify,
++    /// Another machine's core dialed in on it, set once before its first frame is read: the line is held to what
++    /// that machine may do here until it ends, whatever the state says by then.
++    pub joined: std::sync::OnceLock<crate::remote::Joined>,
+     /// A viewer on it may have a resize repaint waiting, so its writer must look in the state.
+     pub repaints: std::sync::atomic::AtomicBool,
+ }
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 836e712..51cc360 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -132,6 +132,110 @@ fn a_key_pinned_to_the_name_of_a_machine_dialed_from_here_with_its_id_is_that_ma
+     rohan.json(&["machine", "rm", "desk"]); // else it dials a stopped desk back up
+ }
+ 
++/// `hc connect --as desk` here, as the forced command of desk's ssh key runs it: what comes in is desk's to write.
++struct AsDesk {
++    child: std::process::Child,
++    from: std::io::BufReader<std::process::ChildStdout>,
++}
++
++impl AsDesk {
++    fn open(s: &Session) -> AsDesk {
++        use std::process::Stdio;
++        let mut child =
++            s.cmd().args(["connect", "--as", "desk"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
++        let from = std::io::BufReader::new(child.stdout.take().unwrap());
++        AsDesk { child, from }
++    }
++
++    fn write(&mut self, bytes: &[u8]) {
++        // the line may have ended: what it says then is read below
++        let _ = std::io::Write::write_all(self.child.stdin.as_mut().unwrap(), bytes);
++    }
++
++    fn line(&mut self) -> Value {
++        let mut line = String::new();
++        std::io::BufRead::read_line(&mut self.from, &mut line).unwrap();
++        serde_json::from_str(&line).unwrap_or_default()
++    }
++
++    /// Everything still to come: the line ended, or the test hangs here.
++    fn rest(mut self) -> Vec<u8> {
++        let mut rest = Vec::new();
++        std::io::Read::read_to_end(&mut self.from, &mut rest).unwrap();
++        self.child.wait().unwrap();
++        rest
++    }
++}
++
++fn core_hello(params: Value) -> Vec<u8> {
++    format!("{}\n", json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": params})).into_bytes()
++}
++
++#[test]
++fn a_line_pinned_to_a_machine_carries_nothing_before_its_core_joined() {
++    let mut s = Session::new();
++    s.env.push(("HC_TEST_SSHD".into(), "1".into()));
++    s.json(&["server", "status"]);
++    let config = s.root.join("config/herdr-core/config.toml");
++    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
++    std::fs::write(&config, "[peers.desk]\nallow = \"send\"\n").unwrap();
++    let ran = s.root.join("ran");
++    let exec = json!({"jsonrpc": "2.0", "id": 2, "method": "machine.exec", "params": {"argv": ["touch", ran]}});
++    let plain = format!("{exec}\n").into_bytes();
++    let framed = herdr_core::wire::encode(0, herdr_core::wire::DATA, exec.to_string().as_bytes());
++    let core = json!({"id": "c1", "name": "x"});
++
++    // no hello; a hello that isn't a core's, or doesn't say who, or stays in plain mode; each with a run right behind it
++    for (what, first, run) in [
++        ("no hello", vec![], &plain),
++        ("an app's hello", core_hello(json!({"framed": true})), &framed),
++        ("a core without a name", core_hello(json!({"framed": true, "core": {"id": "c1"}})), &framed),
++        ("a core's plain hello", core_hello(json!({"core": core})), &plain),
++        ("not JSON", b"hello\n".to_vec(), &plain),
++    ] {
++        let mut line = AsDesk::open(&s);
++        line.write(&[first, run.clone()].concat());
++        let no = line.line();
++        assert!(no["error"].to_string().contains("this line is desk's core's"), "{what}: {no}");
++        assert_eq!(line.rest(), b"", "{what}: the line ended");
++    }
++    assert!(!ran.exists());
++
++    // hc machine add asking what answers: one reply, and nothing behind it goes on
++    let mut line = AsDesk::open(&s);
++    line.write(&[core_hello(json!({})), plain.clone()].concat());
++    assert_eq!(line.line()["result"]["framed"], false);
++    assert_eq!(line.rest(), b"");
++
++    // the core's hello refused: what waits behind it goes nowhere
++    let mut line = AsDesk::open(&s);
++    let refused = json!({"framed": true, "core": core, "generation": 999});
++    line.write(&[core_hello(refused), plain.clone(), framed.clone()].concat());
++    assert_eq!(line.line()["error"]["data"]["kind"], "unsupported_generation");
++    assert_eq!(line.rest(), b"");
++    assert!(!ran.exists());
++
++    // a core that joined: held to desk's `send`, what it wrote right behind its hello too
++    let mut desk = AsDesk::open(&s);
++    desk.write(&[core_hello(json!({"framed": true, "core": core})), framed.clone()].concat());
++    assert_eq!(desk.line()["result"]["framed"], true);
++    let mut header = [0u8; herdr_core::wire::HEADER];
++    std::io::Read::read_exact(&mut desk.from, &mut header).unwrap();
++    let mut reply = vec![0; herdr_core::wire::decode_header(&header).unwrap().2];
++    std::io::Read::read_exact(&mut desk.from, &mut reply).unwrap();
++    assert!(String::from_utf8_lossy(&reply).contains("peers.desk.allow"), "{}", String::from_utf8_lossy(&reply));
++
++    // the same core dials in again: the earlier line ends, and carries nothing on its way out
++    let mut again = AsDesk::open(&s);
++    again.write(&core_hello(json!({"framed": true, "core": core})));
++    assert_eq!(again.line()["result"]["framed"], true);
++    desk.write(&framed);
++    desk.rest();
++    assert!(!ran.exists());
++    drop(again.child.stdin.take());
++    again.rest();
++}
++
+ #[test]
+ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing() {
+     let mut rohan = Session::new();
+diff --git a/docs/machines.md b/docs/machines.md
+index a2835df..a886108 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -223,7 +223,9 @@ command="hc connect --as box" ssh-ed25519 AAAA... box
+ 
+ Core accepts `--as` only when sshd is among the caller's ancestors. It uses that name whatever
+ the dialing core says and renames any other peer holding it. The session comes from
+-the command the other side asked for (`SSH_ORIGINAL_COMMAND`). That key can then only connect:
++the command the other side asked for (`SSH_ORIGINAL_COMMAND`). That key can then only connect, as a machine:
++the first call on the line must be the other core's `hello`, and nothing else goes through until core took it.
++(`hc machine add` first asks what answers: a plain `hello`, one reply, and the line ends.)
+ `hc machine add`'s install and update need another way in. Not on Windows yet.
+ 
+ `--as` proves only that the connection came through sshd, not which key it used. Any key here

@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:23:32 +0800
+Subject: [PATCH 121/121] fix: the committed API schema has terminal.unqueue's
+ new field
+
+Task: 953
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ schema/hc.openrpc.json | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 5fa97fb..95c1b88 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3644,6 +3644,18 @@
+             ]
+           }
+         },
++        {
++          "description": "Of what waits, only what came from here (`machine/`): set by the core for a machine that may only send.",
++          "name": "only_from",
++          "required": false,
++          "schema": {
++            "description": "Of what waits, only what came from here (`machine/`): set by the core for a machine that may only send.",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
+         {
+           "description": "The terminal: `t7`, a name, or `machine/t7`.",
+           "name": "terminal",

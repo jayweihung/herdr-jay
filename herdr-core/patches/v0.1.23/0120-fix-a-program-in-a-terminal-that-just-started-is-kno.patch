@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:12:56 +0800
+Subject: [PATCH 120/121] fix: a program in a terminal that just started is
+ known as one here too
+
+Task: 953
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/server.rs | 9 +++++++++
+ crates/herdr-core/tests/m6.rs   | 5 +++--
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index e17ba67..ffc0338 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -645,6 +645,15 @@ fn joins_from_outside(core: &Core, client: Client, as_name: Option<&str>) -> Res
+             "machines join over ssh (hc machine add on the other machine)",
+         ));
+     }
++    // A terminal just started has no pid told here yet: what runs under a holder is in some terminal all the same.
++    let holders = core.lock().holders.iter().map(|l| (l.pid, 0)).collect();
++    if terminal_of(&holders, pid, born).is_some() {
++        return Err(RpcError::new(
++            "denied",
++            "a program in a terminal here can't join as another machine",
++            "machines join over ssh (hc machine add on the other machine)",
++        ));
++    }
+     match as_name {
+         Some(_) if !under_sshd(pid) => Err(not_sshd("sshd didn't start it")),
+         _ => Ok(()),
+diff --git a/crates/herdr-core/tests/m6.rs b/crates/herdr-core/tests/m6.rs
+index 532299c..7af5c4d 100644
+--- a/crates/herdr-core/tests/m6.rs
++++ b/crates/herdr-core/tests/m6.rs
+@@ -414,11 +414,12 @@ fn a_program_in_a_terminal_can_not_join_as_another_machine() {
+     let out = s.root.join("joined");
+     let (bin, out_) = (s.bin.display(), out.display());
+     let body = format!("printf '%s\\n' '{hello}' | {bin} connect > {out_}.part; mv {out_}.part {out_}; sleep 100");
+-    let t = run(&s, &[], &body);
++    run(&s, &[], &body);
+     wait_until("its answer", || out.exists());
+     let answer: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+     assert_eq!(answer["error"]["data"]["kind"], "denied", "{answer}");
+-    assert!(answer["error"]["message"].as_str().unwrap().contains(&t), "{answer}");
++    // (named by its terminal, or, asked before the holder told its pid, only as one here)
++    assert!(answer["error"]["message"].as_str().unwrap().contains("terminal here"), "{answer}");
+     // Outside every terminal (sshd runs a peer's hc connect), the same hello goes through.
+     assert_eq!(s.connect().call(1, "hello", hello["params"].clone())["result"]["framed"], false);
+ }

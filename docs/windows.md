@@ -687,6 +687,10 @@ For the app, also check it fits the core: `Get-Content distribution\core-version
 **At the company, the core skips this block**: `just install` would download Microsoft's ConPTY again; use the core half of
 "Scripts blocked" below. The app's `just install` downloads nothing and is fine.
 **公司更新 core 不要跑下面這段**（`just install` 會再下載 ConPTY），改用下面「Scripts blocked」那行 core 的做法；app 的 `just install` 不下載東西，照跑。
+Ran the core's `just install` there before? Its download is still in the core checkout and `hc update` would install it again:
+`Remove-Item -Recurse -Force "$env:USERPROFILE\src\herdr-core\target\release\conpty" -ErrorAction SilentlyContinue` first.
+以前跑過 core 的 `just install`：先刪掉 core 原始碼裡的 `target\release\conpty`，不然更新時會把那份下載的再裝一次。
+
 Then, in the **same window** (it uses `$repo`):
 
 ```powershell

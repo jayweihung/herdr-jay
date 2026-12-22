@@ -56,14 +56,15 @@ Tried as the company would: a clean Windows, only these guides, everything built
 
 | herdr-jay | Herdr app | Herdr core | Built from source / 自己編過 | Used / 用過 |
 |---|---|---|---|---|
+| `6407045` | v0.1.21 | v0.1.23 | 2026-12-22 | 2026-12-22 |
 | `3269a94` | v0.1.21 | v0.1.23 | 2026-12-21 | 2026-12-21 |
 | `d7073ba` | v0.1.21 | v0.1.23 | 2026-12-21 | 2026-12-21 |
 | `f8ff5a2` | v0.1.21 | v0.1.23 | 2026-12-21 | 2026-12-21 |
 | `c17d4b5` | v0.1.21 | v0.1.23 | 2026-12-21 | 2026-12-21 |
 | `for-herdr-v0.1.18-r1` | v0.1.18 | v0.1.22 | 2026-11-26 | 還沒 |
 
-`c17d4b5`, `f8ff5a2`, `d7073ba` and `3269a94` were tried on a Windows account that already had the build tools, so installing the tools from
-nothing isn't checked yet. `c17d4b5`、`f8ff5a2`、`d7073ba`、`3269a94` 是在已經裝好編譯工具的 Windows 帳號試的，從零裝工具那段還沒驗。
+`c17d4b5`, `f8ff5a2`, `d7073ba`, `3269a94` and `6407045` were tried on a Windows account that already had the build tools, so installing the tools from
+nothing isn't checked yet. `c17d4b5`、`f8ff5a2`、`d7073ba`、`3269a94`、`6407045` 是在已經裝好編譯工具的 Windows 帳號試的，從零裝工具那段還沒驗。
 
 Updating to `3269a94` at the company: its 8.2 still shows `just install` for the core, which downloads ConPTY; use the core
 half of "Scripts blocked" there instead (the newer docs say so).

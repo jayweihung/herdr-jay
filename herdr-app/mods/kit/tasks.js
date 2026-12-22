@@ -578,8 +578,10 @@ function flowEl(t, S, x, flow, now, members = null) {
         // CI running turns (kit mod 1.117: always, as office.js liveMark)
         // kit mod 1.104 (#250): 在做 turns too, only while its cell really works on it (s.live)
         .when(s.tone === "ci" || s.live === true, (el) => el.child(spin(14, c)))
-        .child(div().flex_1().min_w(0).font_family(mono()).text_size(S.meta).font_semibold().text_color(you ? t.background : t.foreground).child(`#${s.k}`))
-        .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, memberOf(members, s.agent)?.short ?? s.agent, s.tone === "doing").max_w(84))))
+        // the number keeps its width; whose shortens (「#17」 beside the turning mark stood on end)
+        .child(div().flex_none().whitespace_nowrap().font_family(mono()).text_size(S.meta).font_semibold().text_color(you ? t.background : t.foreground).child(`#${s.k}`))
+        .child(div().flex_1())
+        .when(Boolean(s.agent), (el) => el.child(faceEl(t, S, memberOf(members, s.agent)?.short ?? s.agent, s.tone === "doing").max_w(84).flex_initial())))
       .child(div().truncate().text_size(S.small).text_color(you ? t.background : s.tone === "done" ? t.muted : t.foreground).child(s.label))
       .when(Boolean(text), (el) => el.child(div().truncate().text_size(S.meta).text_color(you ? t.background : s.tone === "wait" || s.tone === "idle" ? t.muted : c).child(text)));
   };

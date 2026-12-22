@@ -37,7 +37,9 @@ export function refreshWho() {
     for (const x of taskRows(rows) ?? []) if (x.agents.length === 1 && x.tabs.length === 1) pairs.push([x.agents[0], x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0]]);
     const r = (rows ?? []).find((y) => Array.isArray(y.channels) && y.channels.length);
     for (const c of r?.channels ?? []) if (c.lead && c.leadTab) pairs.push([c.lead, r.machine && !c.leadTab.includes("/") ? `${r.machine}/${c.leadTab}` : c.leadTab]);
-    setWho(whoTable(shortNames(sidebarNames(ags, pn, sp)), pairs));   // (kit mod 1.113: each of Herdr's lists once)
+    const w = whoTable(shortNames(sidebarNames(ags, pn, sp)), pairs);   // (kit mod 1.113: each of Herdr's lists once)
+    setWho(w);
+    return JSON.stringify(w);   // for a view that draws again only when a name changed
   } catch {}
 }
 
@@ -838,7 +840,9 @@ export class TaskPart {
     // (a change while a read is under way: read once more after it)
     this.watch = this.host ? null : watchCards(cx, (ids, cx) => { if (!ids || ids.includes(this.id)) { if (this.reading) this.again = true; else this.load(cx); } });
     cx.timer.every(5000, (cx) => { if (!this.reading && (!this.watch?.live(this.id) || Date.now() - (this.loadedAt ?? 0) >= 60000)) this.load(cx); });
-    cx.timer.every(2000, (cx) => { refreshWho(); cx.notify(); });
+    // (#891: drawn again only when a name changed or the minute turned)
+    let seen = "";
+    cx.timer.every(2000, (cx) => { const now = `${refreshWho()}|${Math.floor(Date.now() / 60000)}`; if (now !== seen) { seen = now; cx.notify(); } });
   }
   // as the list has it (title, state), else enough to ask its machine
   task() {

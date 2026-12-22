@@ -7068,6 +7068,7 @@ test("kit mod 1.119 (#295 §2 顏色): office.js, tasks.js and components.js nam
     const src = readFileSync(join(MOD, f), "utf8").replace(/^\s*\/\/.*$/gm, "");
     const bad = [...new Set([...src.matchAll(/\bt\.([a-z_][a-z_0-9]*)/g)].map((m) => m[1]).filter((k) => !ALLOWED.has(k)))];
     assert.deepEqual(bad, [], `${f}: a theme color outside the spec (blocked, idle, ansi2…)`);
+    assert.doesNotMatch(src, /\.loop\b/, `${f}: a loop draws the whole page again 30 times a second (#891)`);
     assert.doesNotMatch(src, /\bt\[\s*[A-Za-z_"'`]/, `${f}: no color picked by a name made at run time`);
     const hex = [...src.matchAll(/["'`](#[0-9a-f]{3,8})["'`]/gi)].map((m) => m[1].toLowerCase());
     if (f === "components.js") assert.ok(hex.length === 12 && hex.every((h) => hues.has(h)), "components.js: the channels' six, light and dark");
@@ -7078,7 +7079,7 @@ test("kit mod 1.119 (#295 §2 顏色): office.js, tasks.js and components.js nam
   // the five meanings as marks
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) }), mark = (tone) => { H.colors = {}; H.strings = []; H.spinCount = 0; H.lastId = "m"; M.components.statusMark(t, tone); return { c: H.colors.m ?? {}, s: H.strings.join(""), spin: H.spinCount }; };
   assert.equal(mark("you").c.bg, "#accent"); assert.equal(mark("done").c.bg, "#done"); assert.equal(mark("doing").spin, 1);
-  assert.equal(mark("stuck").s, "!", "卡住: a still red !"); assert.equal(mark("wait").c.border_color, "#muted", "在等: a grey ring (it breathes)");
+  assert.equal(mark("stuck").s, "!", "卡住: a still red !"); assert.equal(mark("wait").c.border_color, "#muted", "在等: a grey ring");
 });
 test("kit mod 1.119 (#295 §2 在等 / 卡住): whereOf says a reasonable wait as 在等：<plain words> (CI 跑完, #N … 做完, 12:52, an event: the task's latest line, never its key); 卡住 only past the ETA or flagged by the patrol; 在做 only while a cell is at it", (M) => {
   const { whereOf, actsOf, actStepsOf, waitOf, waitText } = M.machines, MIN = 60000, now = Date.now();

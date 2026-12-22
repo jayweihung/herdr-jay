@@ -2,7 +2,7 @@
 // 任務, a channel, a role), 帶我走 and the task card. Only these choose colors; a page passes a meaning, never a color
 // (tests/kit: the color scan reads office.js, tasks.js and this file).
 // The five meanings (the spec's §2): 等你 the accent (orange): this one wants you; 出錯／卡住 red; 在做 yellow, turning;
-// 在等 a grey hollow ring breathing (opacity, 1.6 s) beside 「在等：<plain words>」, a thin time bar only with an ETA;
+// 在等 a grey hollow ring beside 「在等：<plain words>」, a thin time bar only with an ETA;
 // 做完 green. A channel has its own color, only in front of its name. The rest is greyscale: the text, muted, dim, lines
 // and the theme's surfaces.
 import { div, svg, image } from "gpui-kit";
@@ -18,14 +18,13 @@ export const CHAN_HUES = { light: ["#3a64a6", "#6f4aab", "#23807d", "#a63e73", "
 export const chanHue = (name) => [...String(name ?? "").replace(/^#/, "")].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 0) % 6;
 export const chanColor = (t, name) => CHAN_HUES[t.is_dark === false || t.appearance === "light" ? "light" : "dark"][chanHue(name)];
 export const chanDot = (t, id, name) => div().id(id).size(8).flex_none().rounded(4).bg(chanColor(t, name));
-// 在等 breathes (Herdr's native loop; an older Herdr without it: still)
-const breathe = (el) => (typeof el.loop === "function" ? el.loop("opacity", { from: 0.35, to: 1, period: 1600 }) : el);
-// a state's mark: you an accent dot, bad a red dot, stuck a red 「!」 (still), doing a yellow spinner, wait a breathing grey
-// ring, done a green dot; idle (nobody started) a grey dot
+// a state's mark: you an accent dot, bad a red dot, stuck a red 「!」 (still), doing a yellow spinner, wait a grey ring,
+// done a green dot; idle (nobody started) a grey dot. Only the spinner moves: a loop on the ring drew the whole page again
+// 30 times a second, and with many cells at work some row always waits (#891)
 export function statusMark(t, tone, size = 8) {
   if (tone === "doing") return spin(size + 2, t.working);
   if (tone === "stuck") return div().w(size).flex_none().flex().justify_center().font_bold().text_size(size + 4).text_color(t.ansi1).child("!");
-  if (tone === "wait") return breathe(div().size(size).flex_none().rounded(size / 2).border_1().border_color(t.muted));
+  if (tone === "wait") return div().size(size).flex_none().rounded(size / 2).border_1().border_color(t.muted);
   return div().size(size).flex_none().rounded(size / 2).bg(tone === "idle" ? t.dim : toneColor(t, tone));
 }
 
@@ -73,7 +72,7 @@ export const failState = (t, S, id, why, again, againId = `${id}-again`) => v_fl
   .child(h_flex().child(btn(t, S.small, againId, "重試", { small: true, kind: "outline", on: again })));
 
 // ---------- 流程點 ----------
-// a card's acts as small dots on one line (#240's steps): done green, at work turning, waiting a breathing ring, on you
+// a card's acts as small dots on one line (#240's steps): done green, at work turning, waiting a grey ring, on you
 // the accent; red: the step it is stuck at (a ring round it); then 第 N 步卡住 · done/all 做完
 export function stepDots(t, S, id, steps, red = null) {
   const done = steps.filter((s) => s.tone === "done").length;

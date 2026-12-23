@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:59:45 +0800
+Subject: [PATCH 86/90] ci: a step that builds the Windows x86_64 app and its
+ test programs on an Apple-silicon Mac
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac-steps.json        |  3 +-
+ .ci/mac/app-windows.sh    | 11 ++++++
+ .ci/mac/cross.sh          | 74 +++++++++++++++++++++++++++++++++++++++
+ .ci/mac/ghostty-libc.diff | 43 +++++++++++++++++++++++
+ 4 files changed, 130 insertions(+), 1 deletion(-)
+ create mode 100644 .ci/mac/app-windows.sh
+ create mode 100644 .ci/mac/cross.sh
+ create mode 100644 .ci/mac/ghostty-libc.diff
+
+diff --git a/.ci/mac-steps.json b/.ci/mac-steps.json
+index 2faf1e7a..cd995bb7 100644
+--- a/.ci/mac-steps.json
++++ b/.ci/mac-steps.json
+@@ -2,6 +2,7 @@
+   "schema": "app-ci-mac/1",
+   "_doc": "Steps home's CI runs on the Mac: it names a commit and a step, the Mac reads this file at that commit.",
+   "steps": {
+-    "app-build": {"run": ["/bin/bash", ".ci/mac/app-build.sh"], "timeout": 3600}
++    "app-build": {"run": ["/bin/bash", ".ci/mac/app-build.sh"], "timeout": 3600},
++    "app-windows": {"run": ["/bin/bash", ".ci/mac/app-windows.sh"], "timeout": 3600}
+   }
+ }
+diff --git a/.ci/mac/app-windows.sh b/.ci/mac/app-windows.sh
+new file mode 100644
+index 00000000..074a5770
+--- /dev/null
++++ b/.ci/mac/app-windows.sh
+@@ -0,0 +1,11 @@
++#!/bin/bash
++# Build the release Herdr app and its test programs for x86_64 Windows on the Mac; win-build only runs them. The last NOTE: line is what
++# the CI page shows. With CI_OUT (the CI account's output folder): herdr-app.exe, app-tests.tar.xz and their sha256.txt.
++set -uo pipefail
++cd "$(dirname "$0")/../.." || exit 1
++fail() { echo "NOTE: $*"; exit 1; }
++[ "$(uname -sm)" = "Darwin arm64" ] || fail "只在 Apple 晶片的 Mac 編"
++. .ci/mac/zig.sh
++. .ci/mac/cross.sh
++windows
++windows_pack app herdr-app.exe
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+new file mode 100644
+index 00000000..030b65f6
+--- /dev/null
++++ b/.ci/mac/cross.sh
+@@ -0,0 +1,74 @@
++# Sourced after zig.sh, at the repo's root: what building on an Apple-silicon Mac for x86_64 Linux and x86_64 Windows takes
++# besides Zig (the same file in herdr-core and herdr-app). Nothing built can run here: what checks it reads the file. /bin/bash 3.2
++RUST=1.95.0   # as CI's Linux and Windows builds
++LIN=x86_64-unknown-linux-gnu WIN=x86_64-pc-windows-msvc GLIBC=2.34
++export PATH=$HOME/.cargo/bin:$PATH RUSTUP_TOOLCHAIN=$RUST
++K=$HOME/.cache/mac-cross; mkdir -p "$K/bin" || fail "建不了 $K"
++R=${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$RUST-aarch64-apple-darwin/lib/rustlib
++[ -d "$R/$LIN/lib" ] && [ -d "$R/$WIN/lib" ] && [ -x "$R/aarch64-apple-darwin/bin/rust-lld" ] ||
++  rustup toolchain install $RUST --profile minimal --target $LIN,$WIN --no-self-update >"$t/rustup.log" 2>&1 || fail "裝不了 Rust $RUST 的 Linux、Windows 目標：$(tail -1 "$t/rustup.log")"
++
++# a small program in $K/bin: tool <name> <command line, "$@" where the arguments go>
++tool() { printf '#!/bin/bash\n%s\n' "$2" > "$K/bin/$1" && chmod 755 "$K/bin/$1" || fail "寫不了 $K/bin/$1"; }
++
++# Linux: Zig links, against its own stubs of glibc $GLIBC: the build machine's glibc never decides which machines it runs on
++linux() {
++  tool linux-cc "exec '$ZIG' cc -target x86_64-linux-gnu.$GLIBC \"\$@\""
++  export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=$K/bin/linux-cc
++}
++
++# Windows: Microsoft's CRT and SDK (its licence was accepted for CI's Windows builds), as cargo-xwin 0.24.2 unpacks them, links left
++# out. Installed on the Mac by its administrator, where no build can write: a step can't fetch them itself (cargo-xwin's TLS asks
++# trustd, which its sandbox refuses). Only ever used when every file is the one XWIN names (names in lower case: the Mac's disk
++# takes either); a new version: a new folder and XWIN here, in the same commit.
++XWIN=d1135d3c0bf8582340278ea1a5bd2add7a6f39f9512effa2725e1dabb018aeb7
++xsum() { (cd "$1" && find crt sdk -type f -print0 | xargs -0 shasum -a 256 | tr 'A-Z' 'a-z' | LC_ALL=C sort | shasum -a 256 | cut -c1-64); }
++windows() {
++  local x=${XWIN_DIR:-/usr/local/share/xwin-14.44.17.14-10.0.26100} n l
++  [ -d "$x/crt" ] || fail "這台 Mac 沒有 Windows 的 CRT／SDK（$x）"
++  n=$(xsum "$x"); [ "$n" = "$XWIN" ] || fail "$x 的內容不是釘住的那份（${n:0:12}）"
++  l="exec '$ZIG'"
++  # (a file named /Users/… reads as the option /U: the same file as /./Users/…)
++  tool clang-cl "a=(); for x in \"\$@\"; do case \$x in /Users/*) x=/.\$x ;; esac; a+=(\"\$x\"); done
++exec /usr/bin/clang --driver-mode=cl \"\${a[@]}\""
++  tool llvm-lib "$l lib \"\$@\""
++  # embed-resource wants llvm-rc: Zig's resource compiler does the same
++  tool llvm-rc "case \"\$*\" in *'/?'*) echo 'OVERVIEW: Resource Converter (zig rc)'; echo '  /no-preprocess'; exit 0 ;; esac
++a=(); for x in \"\$@\"; do [ \"\$x\" = /no-preprocess ] && x=/:no-preprocess; a+=(\"\$x\"); done
++$l rc \"\${a[@]}\""
++  # vendor/ghostty's C headers come from a libc paths file (the two diffs; without ZIG_LIBC they change nothing)
++  git -C vendor/ghostty checkout -q -- . && git -C vendor/ghostty apply ../../scripts/ghostty-xwin-libc.diff ../../.ci/mac/ghostty-libc.diff || fail "vendor/ghostty 套不上 libc 的修改"
++  printf '%s\n' "include_dir=$x/sdk/include/ucrt" "sys_include_dir=$x/crt/include" "crt_dir=$x/sdk/lib/ucrt/x86_64" \
++    "msvc_lib_dir=$x/crt/lib/x86_64" "kernel32_lib_dir=$x/sdk/lib/um/x86_64" "gcc_dir=" > "$K/zig-libc.txt"
++  local c="--target=$WIN -Wno-unused-command-line-argument /imsvc $x/crt/include /imsvc $x/sdk/include/ucrt /imsvc $x/sdk/include/um /imsvc $x/sdk/include/shared /imsvc $x/sdk/include/winrt"
++  export PATH=$K/bin:$PATH ZIG_LIBC=$K/zig-libc.txt CC_x86_64_pc_windows_msvc=clang-cl CXX_x86_64_pc_windows_msvc=clang-cl AR_x86_64_pc_windows_msvc=llvm-lib
++  export CFLAGS_x86_64_pc_windows_msvc=$c CXXFLAGS_x86_64_pc_windows_msvc="$c /EHsc" RC_x86_64_pc_windows_msvc=llvm-rc
++  export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc="--target=$WIN -isystem $x/crt/include -isystem $x/sdk/include/ucrt -isystem $x/sdk/include/um -isystem $x/sdk/include/shared"
++  export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$R/aarch64-apple-darwin/bin/rust-lld
++  # (this replaces .cargo/config.toml's flags: +crt-static again where it says so, the C runtime inside the exe)
++  grep -qs '+crt-static' .cargo/config.toml && l="-C target-feature=+crt-static " || l=
++  export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${l}-C linker-flavor=lld-link -Lnative=$x/crt/lib/x86_64 -Lnative=$x/sdk/lib/um/x86_64 -Lnative=$x/sdk/lib/ucrt/x86_64"
++}
++
++# windows_pack <core|app> <exe>: the release exe and every test program for Windows, as win-build takes them, but for xz: CI_OUT/<kind>-tests.tar.xz
++# (<exe>, deps/*.exe, SHA256SUMS, MANIFEST: the commit, tree, tools, where it was built, each test program's target)
++windows_pack() {
++  local k=$1 exe=$2 rel tree n s=$SECONDS b o=$t/pack x
++  rel=${CARGO_TARGET_DIR:-$PWD/target}/$WIN/release tree=$(git rev-parse 'HEAD^{tree}') && mkdir "$o" || fail "讀不到 commit"
++  [ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ] || fail "有沒 commit 的修改"
++  cargo build --release --locked --target $WIN >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo build（Windows）沒過"; }
++  ! LC_ALL=C grep -aqF "${tree:0:12}+dirty" "$rel/$exe" || fail "$exe 裡寫的是 +dirty"
++  b=$((SECONDS - s)) s=$SECONDS
++  cargo test --release --locked --no-run --target $WIN >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
++  sed -nE 's#^ *Executable (.*) \((.*/)?(deps/[^/]+\.exe)\)$#\3	\1#p' "$o/log" > "$o/exes"
++  n=$(grep -c . "$o/exes"); [ "$n" -gt 0 ] || fail "沒列出測試程式"
++  { echo "commit $(git rev-parse HEAD)"; echo "tree $tree"; echo "built $(date -u +%FT%TZ) on $(uname -sm)"; echo "rustc $(rustc -V)"; echo "xwin $XWIN"; echo "zig $("$ZIG" version)"
++    echo "ghostty-diff $(shasum -a 256 scripts/ghostty-xwin-libc.diff | cut -c1-64)"; [ $k != app ] || sed 's/^/shaders /' vendor/gpui-pre-windows/prebuilt/hlsl.sha256
++    echo "src $PWD"; echo "target $rel"; sed 's/^/exe /' "$o/exes"; } > "$o/MANIFEST"
++  x=$(cut -f1 "$o/exes"); (cd "$rel" && shasum -a 256 "$exe" $x) > "$o/SHA256SUMS" || fail "算 sha256 不成"
++  if [ -n "${CI_OUT:-}" ]; then
++    COPYFILE_DISABLE=1 tar --xz --options xz:compression-level=6,xz:threads=0 -cf "$CI_OUT/$k-tests.tar.xz" -C "$rel" "$exe" $x -C "$o" MANIFEST SHA256SUMS &&
++      cp "$rel/$exe" "$CI_OUT/$exe" && (cd "$CI_OUT" && shasum -a 256 "$exe" "$k-tests.tar.xz" > sha256.txt) || fail "成品放不進 CI_OUT"
++  fi
++  echo "NOTE: Windows 版（x86_64）編 $b 秒、$n 個測試程式和打包 $((SECONDS - s)) 秒；$(du -h "$rel/$exe" | cut -f1 | tr -d ' ')，sha256 開頭 $(shasum -a 256 "$rel/$exe" | cut -c1-12)"
++}
+diff --git a/.ci/mac/ghostty-libc.diff b/.ci/mac/ghostty-libc.diff
+new file mode 100644
+index 00000000..20943581
+--- /dev/null
++++ b/.ci/mac/ghostty-libc.diff
+@@ -0,0 +1,43 @@
++Applied by the Windows build on a Mac only, after scripts/ghostty-xwin-libc.diff (cross.sh; the same file in herdr-core and herdr-app).
++
++diff --git a/build.zig b/build.zig
++index d09cc17..aa8317c 100644
++--- a/build.zig
+++++ b/build.zig
++@@ -17,7 +17,36 @@ comptime {
++     buildpkg.requireZig(minimum_zig_version);
++ }
++ 
+++/// MSVC's headers and libraries (ZIG_LIBC, a libc paths file) go to what is built for MSVC only.
+++/// Zig's own processes take ZIG_LIBC for every target: on a Mac the tools the build runs then find no libSystem.
+++fn msvcLibc(b: *std.Build) void {
+++    const env = &b.graph.environ_map;
+++    const file = b.dupe(env.get("ZIG_LIBC") orelse return);
+++    _ = env.swapRemove("ZIG_LIBC");
+++    var todo: std.ArrayList(*std.Build.Step) = .empty;
+++    var seen: std.AutoHashMapUnmanaged(*anyopaque, void) = .empty;
+++    for (b.top_level_steps.values()) |t| todo.append(b.allocator, &t.step) catch @panic("OOM");
+++    while (todo.pop()) |s| {
+++        if ((seen.getOrPut(b.allocator, s) catch @panic("OOM")).found_existing) continue;
+++        todo.appendSlice(b.allocator, s.dependencies.items) catch @panic("OOM");
+++        const c = s.cast(std.Build.Step.Compile) orelse continue;
+++        if (c.rootModuleTarget().abi == .msvc) c.setLibCFile(.{ .cwd_relative = file });
+++        var mods: std.ArrayList(*std.Build.Module) = .empty;
+++        mods.append(b.allocator, c.root_module) catch @panic("OOM");
+++        while (mods.pop()) |m| {
+++            if ((seen.getOrPut(b.allocator, m) catch @panic("OOM")).found_existing) continue;
+++            mods.appendSlice(b.allocator, m.import_table.values()) catch @panic("OOM");
+++            for (m.link_objects.items) |o| switch (o) {
+++                .other_step => |x| todo.append(b.allocator, &x.step) catch @panic("OOM"),
+++                .static_path => |x| if (x == .generated) todo.append(b.allocator, x.generated.file.step) catch @panic("OOM"),
+++                else => {},
+++            };
+++        }
+++    }
+++}
+++
++ pub fn build(b: *std.Build) !void {
+++    defer msvcLibc(b);
++     // This defines all the available build options (e.g. `-D`). If you
++     // want to know what options are available, you can run `--help` or
++     // you can read `src/build/Config.zig`.

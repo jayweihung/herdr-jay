@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 12:08:30 +0800
-Subject: [PATCH 59/85] sidebar: a pane's title is the core's first, the pane's
+Subject: [PATCH 59/90] sidebar: a pane's title is the core's first, the pane's
  own only before a listing
 
 The core reads the same output and sends each title change as an event, for

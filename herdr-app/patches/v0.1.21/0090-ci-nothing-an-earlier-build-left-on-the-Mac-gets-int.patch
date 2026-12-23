@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:57:31 +0800
+Subject: [PATCH 90/90] ci: nothing an earlier build left on the Mac gets into
+ the next one
+
+A new HOME (cargo's folder with it), Zig cache and target/ each time; the Mac build takes its Rust from the same locked folder; a .cargo/config.toml in a folder above stops the build.
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/app-build.sh |  6 +++---
+ .ci/mac/cross.sh     | 16 +++++++---------
+ .ci/mac/zig.sh       | 30 +++++++++++++++++++++++-------
+ 3 files changed, 33 insertions(+), 19 deletions(-)
+
+diff --git a/.ci/mac/app-build.sh b/.ci/mac/app-build.sh
+index 152d4521..d8d3343b 100755
+--- a/.ci/mac/app-build.sh
++++ b/.ci/mac/app-build.sh
+@@ -1,13 +1,13 @@
+ #!/bin/bash
+ # Build the release Herdr app for the Mac. The last NOTE: line is what the CI page shows. With CI_OUT (the CI account's output
+-# folder) the binary and its sha256.txt go there. Zig: zig.sh, the version
+-# .github/workflows/ci.yml uses.
++# folder) the binary and its sha256.txt go there. Rust and Zig: zig.sh.
+ set -uo pipefail
+ cd "$(dirname "$0")/../.." || exit 1
+ fail() { echo "NOTE: $*"; exit 1; }
+ [ "$(uname -sm)" = "Darwin arm64" ] || fail "只在 Apple 晶片的 Mac 編"
+ . .ci/mac/zig.sh
+-export PATH=$HOME/.cargo/bin:$PATH
++rust 1.99.1 23948a0a9c162fd2952defb3fb0462c44e8fcfd1a4ab8a274a1e1bdb2cf810a3 685e563d94db1f003ffa5f5831439eec02569b9950b69867953c8213269c1eaf \
++  fe79d6ab5a0321de26463999d8c112b8ad3eafbcbcf822d66a2300b45dde1031
+ s=$SECONDS
+ nice -n 10 cargo build --release --locked -q || fail "cargo build 沒過"
+ b=${CARGO_TARGET_DIR:-target}/release/herdr-app
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+index 6a7db0d1..3930dc98 100644
+--- a/.ci/mac/cross.sh
++++ b/.ci/mac/cross.sh
+@@ -2,13 +2,11 @@
+ # besides Zig (the same file in herdr-core and herdr-app). Nothing built can run here: what checks it reads the file. /bin/bash 3.2
+ RUST=1.95.0   # as CI's Linux and Windows builds
+ LIN=x86_64-unknown-linux-gnu WIN=x86_64-pc-windows-msvc GLIBC=2.34
+-have "149e85a285b6eba58eb6c8bdf7deb1b93763890598e62cb635a712e3a8454f04  rustc-$RUST-aarch64-apple-darwin.tar.xz" \
+-  "6c2ffed8e1ac9cf4dc9e80f282a869a6b237a153e7c55cca039d33de29d80aaf  cargo-$RUST-aarch64-apple-darwin.tar.xz" \
+-  "9b30089b0f767cb91b2190ffec55a9beeb2a21a1405d8da0f664d7e09d08e6d8  rust-std-$RUST-aarch64-apple-darwin.tar.xz" \
+-  "047ea7098803d3500fa1072e9cee5392697e21525559e4458128a2bf874aa382  rust-std-$RUST-$LIN.tar.xz" \
++rust $RUST 149e85a285b6eba58eb6c8bdf7deb1b93763890598e62cb635a712e3a8454f04 6c2ffed8e1ac9cf4dc9e80f282a869a6b237a153e7c55cca039d33de29d80aaf \
++  9b30089b0f767cb91b2190ffec55a9beeb2a21a1405d8da0f664d7e09d08e6d8
++have "047ea7098803d3500fa1072e9cee5392697e21525559e4458128a2bf874aa382  rust-std-$RUST-$LIN.tar.xz" \
+   "7c659bdc88646e7e1befa370881bd311be87b26f006933a28b40dcab2f7cc832  rust-std-$RUST-$WIN.tar.xz"
+-export PATH=$C/rust-$RUST/bin:$PATH
+-K=$HOME/.cache/mac-cross; mkdir -p "$K/bin" || fail "建不了 $K"
++K=$t/cross; mkdir -p "$K/bin" || fail "建不了 $K"
+ R=$C/rust-$RUST/lib/rustlib
+ 
+ # a small program in $K/bin: tool <name> <command line, "$@" where the arguments go>
+@@ -28,7 +26,7 @@ XWIN=d1135d3c0bf8582340278ea1a5bd2add7a6f39f9512effa2725e1dabb018aeb7
+ xsum() { (cd "$1" && find crt sdk -type f -print0 | xargs -0 shasum -a 256 | tr 'A-Z' 'a-z' | LC_ALL=C sort | shasum -a 256 | cut -c1-64); }
+ windows() {
+   local x=${XWIN_DIR:-/usr/local/share/xwin-14.44.17.14-10.0.26100} n l
+-  [ -d "$x/crt" ] || fail "這台 Mac 沒有 Windows 的 CRT／SDK（$x）"
++  [ -d "$x/crt" ] || fail "這台 Mac 沒有 Windows 的 CRT／SDK（${x}）"
+   n=$(xsum "$x"); [ "$n" = "$XWIN" ] || fail "$x 的內容不是釘住的那份（${n:0:12}）"
+   l="exec '$ZIG'"
+   # (a file named /Users/… reads as the option /U: the same file as /./Users/…)
+@@ -63,10 +61,10 @@ windows_pack() {
+   export CARGO_TARGET_DIR=$at/target
+   rel=$at/target/$WIN/release tree=$(git rev-parse 'HEAD^{tree}') && mkdir "$o" || fail "讀不到 commit"
+   [ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ] || fail "有沒 commit 的修改"
+-  cargo build --release --locked --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo build（Windows）沒過"; }
++  nice -n 10 cargo build --release --locked --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo build（Windows）沒過"; }
+   ! LC_ALL=C grep -aqF "${tree:0:12}+dirty" "$rel/$exe" || fail "$exe 裡寫的是 +dirty"
+   b=$((SECONDS - s)) s=$SECONDS
+-  cargo test --release --locked --no-run --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
++  nice -n 10 cargo test --release --locked --no-run --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
+   sed -nE 's#^ *Executable (.*) \((.*/)?(deps/[^/]+\.exe)\)$#\3	\1#p' "$o/log" > "$o/exes"
+   n=$(grep -c . "$o/exes"); [ "$n" -gt 0 ] || fail "沒列出測試程式"
+   { echo "commit $(git rev-parse HEAD)"; echo "tree $tree"; echo "built $(date -u +%FT%TZ) on $(uname -sm)"; echo "rustc $(rustc -V)"; echo "xwin $XWIN"; echo "zig $("$ZIG" version)"
+diff --git a/.ci/mac/zig.sh b/.ci/mac/zig.sh
+index 4a2e14c9..138ebc32 100644
+--- a/.ci/mac/zig.sh
++++ b/.ci/mac/zig.sh
+@@ -1,20 +1,36 @@
+-# Sourced by the build step, at the repo's root: Zig and what vendor/ghostty needs. Zig (PyPI's file: the same program and lib/ as
+-# ziglang.org's, less its docs and test data) and Rust are in $C, put there by the Mac's administrator, where no build can write.
++# Sourced by the build steps, at the repo's root: Rust, Zig and what vendor/ghostty needs. Rust and Zig (PyPI's file: the same program
++# and lib/ as ziglang.org's, less its docs and test data) are in $C, put there by the Mac's administrator, where no build can write.
++# Nothing another build left behind gets in: HOME (cargo's folder with it), Zig's cache and target/ are new each time.
+ # The Mac's CI account reaches only a few sites (GitHub, PyPI, crates.io), not codeberg.org or deps.files.ghostty.org: vendor/ghostty's
+ # packages come from their GitHub repos, and each must have the hash its build.zig.zon files pin, so where it came from doesn't matter.
+ V=0.16.0 C=${CI_TOOLS:-/usr/local/lib/ci-tools}
+ # have <sha256  file>…: $C was made from these files. A new version: put there first, then named here
+ have() { local l; for l; do grep -qxF "$l" "$C/SHA256SUMS" 2>/dev/null || fail "$C 沒有 ${l#*  }，或不是這一份"; done; }
++# rust <version> <sha256 of rustc, cargo, this Mac's std>: that one, and the system's own programs, are all a build finds
++rust() {
++  local a=$1-aarch64-apple-darwin.tar.xz
++  have "$2  rustc-$a" "$3  cargo-$a" "$4  rust-std-$a"
++  export PATH=$C/rust-$1/bin:/usr/bin:/bin:/usr/sbin:/sbin
++}
+ have "b61e5413c49508d9d62e5dcea543e3af491594154d74a00ff52f84ed508260cc  ziglang-$V-py3-none-macosx_12_0_arm64.whl"
+-Z=$HOME/.cache/herdr-zig-$V
++# cargo reads .cargo/config.toml in every folder above too: only this commit's own may be there
++d=$(pwd -P)
++while :; do
++  for f in "$d/.cargo/config" "$d/.cargo/config.toml"; do
++    if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
++    [ "$d" = "$(pwd -P)" ] && git ls-files --error-unmatch "$f" >/dev/null 2>&1 && git diff --quiet HEAD -- "$f" || fail "$f 不是這個 commit 的，cargo 會讀它：拿掉再編"
++  done
++  [ "$d" != / ] || break; d=$(dirname "$d")
++done
+ get() { curl -fsSL --retry 3 -m 900 -o "$1" "$2" || fail "抓不到 $2"; }
+-t=$(mktemp -d "${TMPDIR:-/tmp}/zig.XXXXXX") || fail "建不了暫存資料夾"
+-trap 'rm -rf "$t"' EXIT
+-export ZIG=$C/zig-$V/zig ZIG_GLOBAL_CACHE_DIR=$Z/cache
++t=$(mktemp -d "${TMPDIR:-/tmp}/zig.XXXXXX") && mkdir "$t/home" || fail "建不了暫存資料夾"
++trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
++unset CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN
++export HOME=$t/home ZIG=$C/zig-$V/zig ZIG_GLOBAL_CACHE_DIR=$t/zig-cache
++rm -rf "${CARGO_TARGET_DIR:-target}" || fail "清不掉上次編的"
+ git submodule update -q --init --depth 1 || fail "拿不到子模組 vendor/ghostty"
+ # (a package vendor/ghostty no longer asks for does no harm; one it asks for that is not here fails in cargo build, by name)
+ while read -r h u; do
+-  if [ -e "$Z/cache/p/$h" ] || [ -e "$Z/cache/p/$h.tar.gz" ]; then continue; fi
+   f=$t/${u##*/}; get "$f" "$u"
+   g=$(cd vendor/ghostty && "$ZIG" fetch "$f") && [ "$g" = "$h" ] || fail "zig 套件 $u 的雜湊是 ${g:-?}，不是 $h"
+ done <<'EOF'

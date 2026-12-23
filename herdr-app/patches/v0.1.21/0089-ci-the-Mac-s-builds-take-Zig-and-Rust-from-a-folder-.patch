@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:43:52 +0800
+Subject: [PATCH 89/90] ci: the Mac's builds take Zig and Rust from a folder no
+ build can write
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/cross.sh | 11 +++++++----
+ .ci/mac/zig.sh   | 20 +++++++++-----------
+ 2 files changed, 16 insertions(+), 15 deletions(-)
+
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+index c7017415..6a7db0d1 100644
+--- a/.ci/mac/cross.sh
++++ b/.ci/mac/cross.sh
+@@ -2,11 +2,14 @@
+ # besides Zig (the same file in herdr-core and herdr-app). Nothing built can run here: what checks it reads the file. /bin/bash 3.2
+ RUST=1.95.0   # as CI's Linux and Windows builds
+ LIN=x86_64-unknown-linux-gnu WIN=x86_64-pc-windows-msvc GLIBC=2.34
+-export PATH=$HOME/.cargo/bin:$PATH RUSTUP_TOOLCHAIN=$RUST
++have "149e85a285b6eba58eb6c8bdf7deb1b93763890598e62cb635a712e3a8454f04  rustc-$RUST-aarch64-apple-darwin.tar.xz" \
++  "6c2ffed8e1ac9cf4dc9e80f282a869a6b237a153e7c55cca039d33de29d80aaf  cargo-$RUST-aarch64-apple-darwin.tar.xz" \
++  "9b30089b0f767cb91b2190ffec55a9beeb2a21a1405d8da0f664d7e09d08e6d8  rust-std-$RUST-aarch64-apple-darwin.tar.xz" \
++  "047ea7098803d3500fa1072e9cee5392697e21525559e4458128a2bf874aa382  rust-std-$RUST-$LIN.tar.xz" \
++  "7c659bdc88646e7e1befa370881bd311be87b26f006933a28b40dcab2f7cc832  rust-std-$RUST-$WIN.tar.xz"
++export PATH=$C/rust-$RUST/bin:$PATH
+ K=$HOME/.cache/mac-cross; mkdir -p "$K/bin" || fail "建不了 $K"
+-R=${RUSTUP_HOME:-$HOME/.rustup}/toolchains/$RUST-aarch64-apple-darwin/lib/rustlib
+-[ -d "$R/$LIN/lib" ] && [ -d "$R/$WIN/lib" ] && [ -x "$R/aarch64-apple-darwin/bin/rust-lld" ] ||
+-  rustup toolchain install $RUST --profile minimal --target $LIN,$WIN --no-self-update >"$t/rustup.log" 2>&1 || fail "裝不了 Rust $RUST 的 Linux、Windows 目標：$(tail -1 "$t/rustup.log")"
++R=$C/rust-$RUST/lib/rustlib
+ 
+ # a small program in $K/bin: tool <name> <command line, "$@" where the arguments go>
+ tool() { printf '#!/bin/bash\n%s\n' "$2" > "$K/bin/$1" && chmod 755 "$K/bin/$1" || fail "寫不了 $K/bin/$1"; }
+diff --git a/.ci/mac/zig.sh b/.ci/mac/zig.sh
+index 0b50bcc9..4a2e14c9 100644
+--- a/.ci/mac/zig.sh
++++ b/.ci/mac/zig.sh
+@@ -1,18 +1,16 @@
+-# Sourced by the build step, at the repo's root: Zig and what vendor/ghostty needs, kept in ~/.cache/herdr-zig-<version>. The Mac's
+-# CI account reaches only a few sites (GitHub, PyPI, crates.io), not ziglang.org, codeberg.org or deps.files.ghostty.org. So Zig
+-# comes from PyPI (the same program and lib/ as ziglang.org's, less its docs and test data) and the packages from their GitHub
+-# repos: each must have the hash vendor/ghostty's build.zig.zon files pin, so where it came from doesn't matter.
+-V=0.16.0 SHA=b61e5413c49508d9d62e5dcea543e3af491594154d74a00ff52f84ed508260cc
++# Sourced by the build step, at the repo's root: Zig and what vendor/ghostty needs. Zig (PyPI's file: the same program and lib/ as
++# ziglang.org's, less its docs and test data) and Rust are in $C, put there by the Mac's administrator, where no build can write.
++# The Mac's CI account reaches only a few sites (GitHub, PyPI, crates.io), not codeberg.org or deps.files.ghostty.org: vendor/ghostty's
++# packages come from their GitHub repos, and each must have the hash its build.zig.zon files pin, so where it came from doesn't matter.
++V=0.16.0 C=${CI_TOOLS:-/usr/local/lib/ci-tools}
++# have <sha256  file>…: $C was made from these files. A new version: put there first, then named here
++have() { local l; for l; do grep -qxF "$l" "$C/SHA256SUMS" 2>/dev/null || fail "$C 沒有 ${l#*  }，或不是這一份"; done; }
++have "b61e5413c49508d9d62e5dcea543e3af491594154d74a00ff52f84ed508260cc  ziglang-$V-py3-none-macosx_12_0_arm64.whl"
+ Z=$HOME/.cache/herdr-zig-$V
+ get() { curl -fsSL --retry 3 -m 900 -o "$1" "$2" || fail "抓不到 $2"; }
+ t=$(mktemp -d "${TMPDIR:-/tmp}/zig.XXXXXX") || fail "建不了暫存資料夾"
+ trap 'rm -rf "$t"' EXIT
+-if [ ! -x "$Z/zig" ]; then
+-  get "$t/z.whl" "https://files.pythonhosted.org/packages/cd/59/012f0c2800f7428b87bb16c5c78db7ef806efed274491998155955c02558/ziglang-$V-py3-none-macosx_12_0_arm64.whl"
+-  [ "$(shasum -a 256 "$t/z.whl" | cut -c1-64)" = "$SHA" ] || fail "zig $V 的 sha256 不對"
+-  mkdir -p "$HOME/.cache" && /usr/bin/unzip -q "$t/z.whl" -d "$t/z" && chmod 755 "$t/z/ziglang/zig" && rm -rf "$Z" && mv "$t/z/ziglang" "$Z" || fail "zig 解不開"
+-fi
+-export ZIG=$Z/zig ZIG_GLOBAL_CACHE_DIR=$Z/cache
++export ZIG=$C/zig-$V/zig ZIG_GLOBAL_CACHE_DIR=$Z/cache
+ git submodule update -q --init --depth 1 || fail "拿不到子模組 vendor/ghostty"
+ # (a package vendor/ghostty no longer asks for does no harm; one it asks for that is not here fails in cargo build, by name)
+ while read -r h u; do

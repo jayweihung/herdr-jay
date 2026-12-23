@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:21:12 +0800
-Subject: [PATCH 71/85] fix: herdr-app status lists overlay_ids, so a script
+Subject: [PATCH 71/90] fix: herdr-app status lists overlay_ids, so a script
  can close the first-run welcome; an offscreen shot on Windows waits for its
  images
 

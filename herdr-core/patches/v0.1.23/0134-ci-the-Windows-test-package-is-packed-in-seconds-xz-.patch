@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 03:56:30 +0800
+Subject: [PATCH 134/135] ci: the Windows test package is packed in seconds (xz
+ -0)
+
+Level 6 took 86 of the step's 407 seconds; -0 takes a twentieth of that for a package 63 MB large instead of 49.
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/cross.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+index 3930dc9..f5ab1e5 100644
+--- a/.ci/mac/cross.sh
++++ b/.ci/mac/cross.sh
+@@ -72,7 +72,7 @@ windows_pack() {
+     echo "src $at"; echo "target $rel"; sed 's/^/exe /' "$o/exes"; } > "$o/MANIFEST"
+   x=$(cut -f1 "$o/exes"); (cd "$rel" && shasum -a 256 "$exe" $x) > "$o/SHA256SUMS" || fail "算 sha256 不成"
+   if [ -n "${CI_OUT:-}" ]; then
+-    COPYFILE_DISABLE=1 tar --xz --options xz:compression-level=6,xz:threads=0 -cf "$CI_OUT/$k-tests.tar.xz" -C "$rel" "$exe" $x -C "$o" MANIFEST SHA256SUMS &&
++    COPYFILE_DISABLE=1 tar --xz --options xz:compression-level=0,xz:threads=0 -cf "$CI_OUT/$k-tests.tar.xz" -C "$rel" "$exe" $x -C "$o" MANIFEST SHA256SUMS &&
+       cp "$rel/$exe" "$CI_OUT/$exe" && (cd "$CI_OUT" && shasum -a 256 "$exe" "$k-tests.tar.xz" > sha256.txt) || fail "成品放不進 CI_OUT"
+   fi
+   echo "NOTE: Windows 版（x86_64）編 $b 秒、$n 個測試程式和打包 $((SECONDS - s)) 秒；$(du -h "$rel/$exe" | cut -f1 | tr -d ' ')，sha256 開頭 $(shasum -a 256 "$rel/$exe" | cut -c1-12)"

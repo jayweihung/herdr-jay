@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:27:55 +0800
+Subject: [PATCH 135/135] ci: the upgrade test runs an old release only from a
+ folder of its own
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ scripts/upgrade-test.sh | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/scripts/upgrade-test.sh b/scripts/upgrade-test.sh
+index a8b5866..128ab90 100755
+--- a/scripts/upgrade-test.sh
++++ b/scripts/upgrade-test.sh
+@@ -6,6 +6,12 @@ set -eu
+ ref=${1:?usage: scripts/upgrade-test.sh <git ref of the previous release>}
+ root=$(git rev-parse --show-toplevel)
+ sha=$(git -C "$root" rev-parse --short "$ref")
++# Everyone on the machine can write in /var/tmp: only what is under our own folder gets run.
++mkdir -p -m 755 /var/tmp/hc-upgrade
++if [ -L /var/tmp/hc-upgrade ] || [ ! -O /var/tmp/hc-upgrade ]; then
++    echo "/var/tmp/hc-upgrade belongs to another account: remove it first" >&2
++    exit 1
++fi
+ bin=/var/tmp/hc-upgrade/$sha/herdr-core
+ if [ ! -x "$bin" ]; then
+     src=/var/tmp/hc-upgrade/$sha-src

@@ -7914,6 +7914,32 @@ test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channe
   await nav.close?.(cx);
 });
 
+test("kit mod 1.219 (#1064): Herdr opened again: the left column folded and scrolled as it was, the box's unsent words back", async (M) => {
+  M.common.TABS.clear(); fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
+  H.agents = [{ address: "t1", title: "x", status: "done" }];
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.71", hasStatus: true, pending: [], office: null, tasks: [],
+    channels: M.machines.channelsOf([{ name: "zeta", agents: ["t1"], repos: [], configured: true, tasks: {}, lead: null }]) }] };
+  for (const k of ["kit.nav.fold", "kit.nav.y", "kit.office.say"]) localStorage.removeItem(k);
+  const set = [], scroll = globalThis.__stubs.ScrollHandle.new;
+  globalThis.__stubs.ScrollHandle.new = () => ({ ...scroll(), set_offset: (o) => set.push(o) });
+  const every = (ms) => timers.filter((f) => f.ms === ms).forEach((f) => f(cx));
+  try {
+    let nav = view(M, { role: "office-nav" }), w = view(M, { role: "office" }); await settle();
+    render(nav); H.clicks["kit-office-nav-fold-ch"]({}, cx);
+    H.scroll = { y: 120, content: 900, view: 400 }; every(500);
+    render(w); w.part.say.set_value("打到一半"); every(400);
+    // quit, opened again: the rows come a moment later
+    timers.length = 0; H.scroll = { y: 0, content: 400, view: 400 };
+    nav = view(M, { role: "office-nav" }); w = view(M, { role: "office" }); await settle();
+    assert.ok(render(nav).includes("▸"), "still folded");
+    assert.equal(w.part.say.value(), "打到一半");
+    every(500); assert.deepEqual(set, [], "not enough rows yet");
+    H.scroll.content = 900; every(500); every(500);
+    assert.deepEqual(set, [{ y: 120 }], "back once");
+    H.clicks["kit-office-nav-fold-ch"]({}, cx); assert.equal(localStorage.getItem("kit.nav.fold"), JSON.stringify({ ch: false, loose: false }));
+  } finally { globalThis.__stubs.ScrollHandle.new = scroll; H.scroll = null; for (const k of ["kit.nav.fold", "kit.nav.y", "kit.office.say"]) localStorage.removeItem(k); }
+});
+
 test("kit mod 1.217 (#1045): two cells of one role are dragged apart, a row takes the place of the one it's dropped on, N 格閒著 folded or not, and shows there before kit answers", async (M) => {
   // the list as dropped, and what kit is told
   assert.deepEqual(M.office.dropped(["a", "b", "c"], "a", "b"), ["b", "a", "c"], "down onto the next: after it");

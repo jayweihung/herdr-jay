@@ -434,7 +434,7 @@ function stateLook(t, x, D) {
 }
 // the tab shown now: its space's selected one
 const shownTab = () => (spaces() ?? []).find((s) => s.active)?.tabs?.find((tb) => tb.active)?.id ?? null;
-const folded = {};   // the left column's folded sections (this screen only, until the mod loads again)
+const folded = {};   // the left column's folded sections (this screen only; kept: OfficeNav)
 // #733: when each cell was last seen doing something (not done or idle), so one that just finished stays listed a while
 const busyAt = new Map(), QUIET_AFTER = 5 * 60000;
 
@@ -582,11 +582,29 @@ const movedNow = (group, known) => {
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
 // the left column this narrow or less is the sidebar's rail: icons only
 const RAIL = 100;
+const NAV_FOLD = "kit.nav.fold", NAV_Y = "kit.nav.y";
 export class OfficeNav {
   init(_p, cx) {
     this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx));
     this.keys = cx.focus_handle?.() ?? null;   // #733: the column by keyboard once a row of it is clicked
     try { this.scroll = ScrollHandle.new(); } catch { this.scroll = null; }
+    // 1.219 (#1064): Herdr opened again: the sections folded and the place scrolled to as they were left
+    try { const was = JSON.parse(localGet(NAV_FOLD) || "{}"); for (const k of ["ch", "loose"]) folded[k] = was?.[k] === true; } catch {}
+    this.y = Number(localGet(NAV_Y)) || 0; this.back = this.scroll?.set_offset ? this.y : 0; this.backBy = Date.now() + 30000;
+    if (this.scroll) cx.timer.every(500, (cx) => this.keepPlace(cx));
+  }
+  // back to the kept place once the rows are there (the cells come a moment after the start), at the latest after 30 s;
+  // scrolled by hand first: left there. Then each new place is kept
+  keepPlace(cx) {
+    const view = this.scroll.viewport_size().height, y = this.scroll.offset().y;
+    if (!view) return;
+    if (this.back > 0 && y === 0) {
+      if (this.scroll.content_size().height - view < this.back && Date.now() < this.backBy) return;
+      this.scroll.set_offset({ y: this.back }); this.back = 0; cx.notify();
+      return;
+    }
+    this.back = 0;
+    if (y !== this.y) { this.y = y; localSet(NAV_Y, String(y)); }
   }
   // #733 (t1h 12/20): ↑↓ walks every row of the column (等你, 任務, the section heads, channels, cells, roles, N 格閒著),
   // from the one clicked or shown; Enter or Space does what a click does; Esc lets it go. Cmd, Ctrl, Alt: not ours
@@ -667,7 +685,7 @@ export class OfficeNav {
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
       .when(hot, (el) => el.child(dotEl(t.accent, 8))); };   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
-    const fold = (key, label) => { const id = `kit-office-nav-fold-${key}`, flip = (cx) => { folded[key] = !folded[key]; cx.notify(); };
+    const fold = (key, label) => { const id = `kit-office-nav-fold-${key}`, flip = (cx) => { folded[key] = !folded[key]; localSet(NAV_FOLD, JSON.stringify({ ch: folded.ch, loose: folded.loose })); cx.notify(); };
       keyRows.push({ id, go: flip, at: nKids });
       if (rail) return h_flex().id(id).mx(4).mt(12).h(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(label)
         .hover((s) => s.bg(t.hover)).when(kb === id, (el) => el.border_1().border_color(t.accent))
@@ -860,6 +878,7 @@ export class OfficeNav {
 }
 
 // what the box at the bottom says, per page (Enter: 首頁 / 任務 / a channel hand it to the supervisor, a role is sent it)
+const DRAFT = "kit.office.say";   // the box's words not sent yet
 const SAY = { home: "跟主管說，會開成一個任務…", tasks: "跟主管說，會開成一個任務…", channel: "在這個頻道說一句…", role: "跟它說一句…（直接送到那格）" };
 // 等你's also names the key of the dialog (kit.office), when keys.json has one
 const sayPh = (kind) => { const k = kind === "home" ? keyFor("kit.office") : null; return k ? `${SAY[kind]}（${k} 在哪都能叫出來）` : SAY[kind]; };
@@ -950,6 +969,7 @@ export class Office extends Agents {
     this.say = InputState.new({ placeholder: sayPh(this.kind) });
     this.say.on("submit", (_e, cx) => this.compose(cx));
     this.sayPh = sayPh(this.kind);
+    this.draft = localGet(DRAFT) || ""; if (this.draft) this.say.set_value(this.draft);   // 1.219 (#1064): typed, not sent, when Herdr quit
     this.talk = null;   // the channel's talk: { ch, list, error, at, loading }
     try { this.talkScroll = ScrollHandle.new(); } catch { this.talkScroll = null; }   // kit mod 1.110: the talk's place, kept at its newest line
     const o = shared(OPEN);
@@ -1010,6 +1030,7 @@ export class Office extends Agents {
     if (FORGET.has(this.kind)) this.forgetAgain(cx);   // (every tick: a card open only; another tab picked doesn't draw a page not shown)
     if (look && this.kind === "home") this.typeBoxes(cx);
     if (look) this.sayBox(cx);
+    const draft = this.say.value(); if (draft !== this.draft) localSet(DRAFT, this.draft = draft);
     if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); this.stickyDay(cx); }
     if (this.kind === "tasks" && look && viewOf("tasks").f === "every") this.loadEvery(cx);
     this.lateDraw(cx, look);

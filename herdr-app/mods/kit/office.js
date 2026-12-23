@@ -446,15 +446,25 @@ const splitAddr = (x) => (x.includes("/") ? x.split("/") : ["", x]);
 const ROOT_CELL = /^[^/:]+\/root-[a-z0-9-]+$/;
 const roleOf = (address, name = null) => {
   const [m, tab] = splitAddr(address), tabs = TABS.get(m);
-  return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || null;
+  return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || LABELED.get(address) || null;
 };
+// #1036: the role a cell says itself (its terminal's kit.role label, set by kit open): for a machine whose kit tab list
+// this computer may not run (one it may only watch and send words to). Read with the roles, below
+const LABELED = new Map(), ROLE_NAME = /^[\w.-]{1,64}$/;   // address -> role
+// neither read: a role of its channel may be this very cell, so none there is said to be 沒開 (a click opened a second one)
+const roleUnread = (address) => !TABS.has(splitAddr(address)[0]) && !LABELED.has(address);
+// an address in a list: this machine's cells first, then by machine; a machine's in the order they were opened (t9, t12, t1h)
+const addrCmp = (a, b) => { const [m, x] = splitAddr(a), [n, y] = splitAddr(b); return m.localeCompare(n) || x.length - y.length || (x < y ? -1 : x > y ? 1 : 0); };
 // kit tab list on each machine with cells, again when its cells changed, else every 10 minutes -> whether any was read
 async function readRoles() {
   const by = new Map();
   // every terminal Herdr knows, not only those with a pane: a machine whose cells all run without one is read too (#481)
-  for (const a of [...(agents() ?? []), ...(terminals() ?? [])]) { const [m, tab] = splitAddr(a.address); by.set(m, [...new Set([...(by.get(m) ?? []), tab])]); }
+  const terms = terminals() ?? [], was = JSON.stringify([...LABELED]);
+  LABELED.clear();
+  for (const x of terms) { const l = x.labels?.["kit.role"]; if (typeof l === "string" && ROLE_NAME.test(l)) LABELED.set(x.address, l); }
+  for (const a of [...(agents() ?? []), ...terms]) { const [m, tab] = splitAddr(a.address); by.set(m, [...new Set([...(by.get(m) ?? []), tab])]); }
   const due = [...by].filter(([m, tabs]) => { const r = ROLES_READ.get(m), key = tabs.sort().join(); if (r?.key === key && Date.now() - r.at < 600000) return false; ROLES_READ.set(m, { key, at: Date.now() }); return true; });
-  return (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean);
+  return (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean) || JSON.stringify([...LABELED]) !== was;
 }
 
 // #481: a role cell kit opened (kit tab list: agent, live) that runs with no pane in this window (started in the
@@ -651,15 +661,16 @@ export class OfficeNav {
     const tailOf = (text) => div().flex_none().max_w(130).truncate().font_family(mono()).text_size(S.meta).text_color(t.muted).child(text);
     // a cell: a round face with its status dot (a chat app's presence), its name, its address after it, grey and mono: the
     // name truncates first. The same cell under two channels is two rows (id) going to the one terminal
-    // byRole (#385): under a channel a cell is named by its role (the Agents panel's agent), its tab's name only without one
+    // byRole (#385): under a channel a cell is named by its role as the Agents panel writes it (#1036: its title, as the row
+    // of one not open and the phone's list), its tab's name only without one
     const cell = (id, a, tail = null, byRole = false) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
       const role = a.as ?? roleOf(a.address, D.names[a.address]);
-      const name = (byRole && role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
+      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
+      const name = (byRole && (def?.title || role)) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
-      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
       const face = div().relative().size(S.icon).flex_none().child(bot && botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
         .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
           : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
@@ -694,6 +705,7 @@ export class OfficeNav {
     // channel order, not by which cards are open now
     const order = chs.filter((c) => !parentOf.has(c)).flatMap((c) => [c, ...chs.filter((x) => parentOf.get(x) === c)]);
     const roleHome = new Map((shared(AGENTS_DATA)?.agents ?? []).map((d) => [d?.name, (d?.channels ?? []).find((c) => c !== NONE && order.includes(c))]));
+    const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);
     const roleOfA = (a) => a.as ?? roleOf(a.address, D.names[a.address]), anyRole = new Set(D.ags.map(roleOfA));
     // a cell: its role's channel when it's in that one, else the first it's in (reviewer t2j sits in #nook, not #infra), else
     // (in none) its role's
@@ -738,7 +750,8 @@ export class OfficeNav {
       // #570: the channel's agents (their file's channels:) with no cell open anywhere, grey: a click opens one (1.156).
       // A root role (server-root) runs on root's own core, never one jay opens here: not listed
       // shortcut: a root role told by its name (server-root), as ROOT_CELL; when agent files say which account runs them, use that
-      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && roleHome.get(d?.name) === ch && !anyRole.has(d.name) && !/(^|-)root(-|$)/.test(d.name)
+      const unread = mine.some((x) => !roleOfA(byAddr.get(x)) && roleUnread(x));
+      const defs = (shared(AGENTS_DATA)?.agents ?? []).filter((d) => ch !== NONE && !unread && roleHome.get(d?.name) === ch && !anyRole.has(d.name) && !/(^|-)root(-|$)/.test(d.name)
         && !d.on_demand);   // 1.164 (#613): a role something opens when it needs it (the Gerrit panel its gerrit): not listed while none is open
       const rootsOf = ch === NONE ? [] : [...chanMembers(D, ch).keys()].filter((y) => ROOT_CELL.test(y.slice(6)) && cellHome.get(y) === ch);
       const seen = { addrs: new Set([...mine, ...rootsOf.map((y) => y.slice(6))]), roles: new Set([...mine.map((x) => roleOfA(byAddr.get(x))), ...defs.map((d) => d.name)]) };
@@ -767,15 +780,17 @@ export class OfficeNav {
       else add(((el) => (ch === NONE ? el : movable(el, "kit-order-top", ch, `#${ch}`)))(row(`kit-office-nav-ch-${ch}`, ch === NONE ? NONE : ch, face, chOn === ch, go,
         list.length, hot, mark)));
       if (shut) return { ...seen, shut };
-      // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after as before
+      // #599: cells and roles not open in kit's order for the channel (a cell by its role or its tab), the rest after. #1036:
+      // the phone's list in the same order (app.js items): kit's order, its member list, by address, then the roles not open
       const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];
-      const all = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: [roleOfA(byAddr.get(x)), kitName(x)].filter(Boolean), quiet: quiet(byAddr.get(x)), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true) })),
-        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], quiet: true, el: () => template(ch, d) }))];
-      if (mo.length) all.sort((a, b) => byRank(rankIn(mo, a.keys), rankIn(mo, b.keys)));
+      const all = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: [roleOfA(byAddr.get(x)), kitName(x)].filter(Boolean), name: titleOf(roleOfA(byAddr.get(x))) ?? kitName(x), at: live.indexOf(x), addr: kitName(x), quiet: quiet(byAddr.get(x)), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true) })),
+        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], name: d.title || d.name, quiet: true, el: () => template(ch, d) }))];
+      const late = (x) => (x.addr == null ? Infinity : x.at < 0 ? 1e6 : x.at);
+      all.sort((a, b) => byRank(rankIn(mo, a.keys), rankIn(mo, b.keys)) || byRank(late(a), late(b)) || (a.addr != null ? addrCmp(a.addr, b.addr) : 0));
       // #733: dragged only with every one shown (one dropped among hidden ones would land somewhere unseen)
       const { items, fold: idle, all: whole } = idleFold(ch, all);
       const mg = `kit-order-mem-${ch}`, many = dnd && whole && ch !== NONE && items.length > 1;
-      for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.keys[0], ch) : it.el());
+      for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.name, ch) : it.el());
       if (idle) put(idle());
       if (many) put(endSlot(mg));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
@@ -791,7 +806,7 @@ export class OfficeNav {
     }
     if (dnd && tops.filter((c) => c !== NONE).length > 1 && !folded.ch) add(endSlot("kit-order-top"));
     // kit mod 1.130: the cells under no channel, flat (named as under a channel); none: no section
-    const loose = D.ags.filter((a) => !at.has(a.address));
+    const loose = D.ags.filter((a) => !at.has(a.address)).sort((a, b) => addrCmp(kitName(a.address), kitName(b.address)));
     if (!loose.length) return root;
     add(fold("loose", "沒在頻道的格"));
     if (!folded.loose) {

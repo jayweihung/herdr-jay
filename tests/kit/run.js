@@ -7927,6 +7927,31 @@ test("kit mod 1.160 (#570 行動 115, jay: researcher under #classroom and #libr
   await nav.close?.(cx); localStorage.removeItem("kit.office.sub.kids"); M.common.setShared("kit.agents.data.v1", null);
 });
 
+test("kit mod 1.216 (#1036): the left column as the phone's list: a cell named by its role's title, kit's member list then by address; a role this computer can't read from the cell's kit.role label, none 沒開 while one is unknown", async (M) => {
+  M.common.ROLES_READ.clear(); M.common.TABS.clear(); fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
+  // win: kit tab list refused there (it may only be watched and sent words)
+  H.answer = tabKit(H.answer, (on) => (on === "win" ? null : on ? [{ tab: "t1h", agent: "reviewer", live: true }] : [{ tab: "t12", agent: "arch", live: true }, { tab: "t3", agent: "scout", live: true }, { tab: "t8", agent: "design", live: true }]));
+  const plain = H.answer; H.answer = (argv, on) => (on === "win" && argv.join(" ").includes("tab list") ? { code: 1, stdout: "", stderr: "denied" } : plain(argv, on));
+  H.agents = ["t12", "t3", "win/t18", "srv/t1h", "t8"].map((address) => ({ address, title: "old notice", status: "working" }));
+  H.terminals = H.agents.map((a) => ({ address: a.address, cwd: "/p", labels: {} }));
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { key: "here", machine: null, here: true, state: "ok", api: "1.71", hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" }, tasks: [],
+      channels: M.machines.channelsOf([{ name: "alpha", agents: ["win/t18", "srv/t1h", "t8"], repos: [], configured: true, tasks: {}, lead: null }]) }] };
+  M.common.setShared("kit.agents.data.v1", { agents: [{ name: "design", title: "設計", channels: ["alpha"] }, { name: "winner", title: "Windows 版", channels: ["alpha"] }, { name: "scout", title: "情報員", channels: ["alpha"] },
+    { name: "arch", channels: ["alpha"] }, { name: "reviewer", title: "審查", channels: ["alpha"] }, { name: "absent", title: "沒來的", channels: ["alpha"] }] });
+  let nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => H.ids.filter((x) => /^kit-office-nav-(in|tpl)-/.test(x)).map((x) => x.replace("kit-office-nav-", ""));
+  let out = render(nav);
+  assert.deepEqual(rows(), ["in-alpha-win/t18", "in-alpha-srv/t1h", "in-alpha-t8", "in-alpha-t3", "in-alpha-t12"], "kit's member list, then t3 before t12; win/t18's role unknown: no 沒開 row (it may be it)");
+  assert.match(out, /設計/); assert.match(out, /\narch(\n|$)/, "no title: its code name"); assert.doesNotMatch(out, /\ndesign\n|沒開/);
+  await nav.close?.(cx);
+  H.terminals.find((x) => x.address === "win/t18").labels = { "kit.role": "winner" };
+  nav = view(M, { role: "office-nav" }); await settle(); out = render(nav);
+  assert.deepEqual(rows().slice(-2), ["in-alpha-t12", "tpl-alpha-absent"], "its label says winner: that row is it, only the one with no cell is 沒開");
+  assert.match(out, /Windows 版/); assert.doesNotMatch(out, /old notice/);
+  await nav.close?.(cx); M.common.setShared("kit.agents.data.v1", null); M.common.TABS.clear(); M.common.ROLES_READ.clear();
+});
+
 test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on another machine), 辦公室首頁 and its column: calls into Herdr per second, per copy", async (M) => {
   const r = await costSim(M, { log: Boolean(process.env.KIT_COSTS) });
   const line = (k) => `${k}: ${r[k].calls}/s (${r[k].renders} draws/s)`;

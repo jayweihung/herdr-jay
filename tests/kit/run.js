@@ -7899,11 +7899,55 @@ test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channe
   H.dropOn.find((d) => d.key === "kit-order-mem-zeta").fn({ payload: drag("a1"), label: "a1", source: "herdr" }, cx);
   H.dropOn.find((d) => d.key === "kit-order-mem-zeta").fn({ payload: drag("alpha"), label: "#alpha", source: "herdr" }, cx);   // another list's: nothing
   await settle();
-  assert.deepEqual(kitCalls("channel").map((c) => c.argv.slice(1)), [["channel", "order", "alpha", "--before", "zeta"], ["channel", "order", "zeta"], ["channel", "order", "zeta", "--member", "a1", "--before", "a2"]]);
+  // (each drop on the list as drawn then, zeta alpha; #1045: a1 is not in kit's order yet, so all of #zeta's rows are sent)
+  assert.deepEqual(kitCalls("channel").map((c) => c.argv.slice(1)), [["channel", "order", "alpha", "--before", "zeta"], ["channel", "order", "zeta"],
+    ["channel", "order", "zeta", "--member", "a2"], ["channel", "order", "zeta", "--member", "a1", "--before", "a2"]]);
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: rowsOf("1.69") };
+  rows(); skew += 61000;   // #1045: a list just dropped is drawn so until kit's order changes, a minute at most
   assert.deepEqual(rows(), ["ch-alpha", "in-alpha-t3", "ch-zeta", "in-zeta-t2", "in-zeta-t1"], "an older kit: by name, no end slots");
   assert.ok(!H.drags.some((d) => String(d[1]).startsWith("kit-office-order:")), "nothing dragged");
   await nav.close?.(cx);
+});
+
+test("kit mod 1.217 (#1045): two cells of one role are dragged apart, a row takes the place of the one it's dropped on, N 格閒著 folded or not, and shows there before kit answers", async (M) => {
+  // the list as dropped, and what kit is told
+  assert.deepEqual(M.office.dropped(["a", "b", "c"], "a", "b"), ["b", "a", "c"], "down onto the next: after it");
+  assert.deepEqual(M.office.dropped(["a", "b", "c"], "c", "a"), ["c", "a", "b"], "up: before it");
+  assert.deepEqual(M.office.dropped(["a", "b", "c"], "a", ""), ["b", "c", "a"], "the slot under them: last");
+  assert.equal(M.office.dropped(["a", "b"], "a", "a"), null); assert.equal(M.office.dropped(["a", "b"], "b", ""), null);
+  assert.deepEqual(M.office.orderSteps(["b", "a", "c"], "a", "x", ["c", "b", "a"]), [["channel", "order", "x", "--member", "a", "--before", "c"]], "kit lists them all: one move");
+  M.common.ROLES_READ.clear(); M.common.TABS.clear(); fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
+  H.answer = tabKit(H.answer, (on) => (on ? [] : [{ tab: "t1", agent: "ci", live: true }, { tab: "t2", agent: "gpu", live: true }, { tab: "t3", agent: "ci", live: true }, { tab: "t4", agent: "rev", live: true }, { tab: "t5", agent: "air", live: true }]));
+  H.agents = ["t1", "t2", "t3", "t4", "t5"].map((address) => ({ address, title: "x", status: address === "t1" || address === "t3" ? "working" : "done" }));
+  // kit's own channel order (rs chan.rs order_cmd): the listed, then agents= not listed; the one moved before the other
+  const agents = ["t4", "t2"], put = (order) => { H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.71", hasStatus: true, pending: [], office: { boss: "boss", tab: "t9" }, tasks: [],
+    channels: M.machines.channelsOf([{ name: "infra", agents, repos: [], configured: true, tasks: {}, lead: null, ...(order ? { order } : {}) }]) }] }; };
+  const kitOrder = (v, argv) => { const [it, b] = [argv[argv.indexOf("--member") + 1], argv.includes("--before") ? argv.at(-1) : null];
+    const l = [...v, ...agents.filter((a) => !v.includes(a))].filter((x) => x !== it); if (b && !l.includes(b)) l.push(b); l.splice(b ? l.indexOf(b) : l.length, 0, it); return l; };
+  put(null); M.common.setShared("kit.agents.data.v1", { agents: ["ci", "gpu", "rev", "air"].map((name) => ({ name, channels: ["infra"] })) });
+  localStorage.setItem("kit.office.idle.infra", "open");
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => { H.ids = []; H.drags = []; H.dropKeys = []; H.dropOn = []; render(nav); return H.ids.filter((x) => /^kit-office-nav-in-/.test(x)).map((x) => x.replace("kit-office-nav-in-infra-", "")); };
+  assert.deepEqual(rows(), ["t4", "t2", "t1", "t3", "t5"], "kit's member list, then by address");
+  // the drops of a list: one a row in order, then the end slot; dropped, sent, kit's order applied and read again
+  let order = [];
+  const drop = async (it, at) => {
+    const pay = H.drags.map((d) => d[1]).find((p) => String(p).includes(`"it":"${it}"`)); assert.ok(pay, `${it} can be dragged`);
+    H.calls = []; H.dropOn.filter((d) => d.key === "kit-order-mem-infra")[at].fn({ payload: pay, label: it, source: "herdr" }, cx);
+    const shown = rows(); await settle();
+    const sent = kitCalls("channel").filter((c) => c.argv[2] === "order").map((c) => c.argv.slice(1)); for (const a of sent) order = kitOrder(order, a);
+    rows(); put(order); const after = rows();
+    assert.deepEqual(after, shown, "kit's order, read again, is the one shown at the drop");
+    return [shown, sent.length];
+  };
+  assert.deepEqual(await drop("t1", 3), [["t4", "t2", "t3", "t1", "t5"], 5], "one CI onto the other: after it; all five told, none was listed");
+  assert.deepEqual(await drop("rev", 1), [["t2", "t4", "t3", "t1", "t5"], 1], "down onto the next row, its address in agents= too: one move, and it stays");
+  assert.deepEqual(await drop("rev", 5), [["t2", "t3", "t1", "t5", "t4"], 1], "the slot under them: last");
+  localStorage.removeItem("kit.office.idle.infra"); skew += 600000;
+  assert.deepEqual(rows(), ["t3", "t1"], "the quiet three folded");
+  assert.deepEqual(await drop("t1", 0), [["t1", "t3"], 1], "still dragged");
+  assert.deepEqual(order.filter((x) => ["gpu", "t1", "t3", "air", "rev"].includes(x)), ["gpu", "t1", "t3", "air", "rev"], "the folded ones where they were");
+  await nav.close?.(cx); M.common.setShared("kit.agents.data.v1", null); M.common.TABS.clear(); M.common.ROLES_READ.clear();
 });
 
 test("kit mod 1.160 (#570 行動 115, jay: researcher under #classroom and #library read as two): each cell and role once in the left column", async (M) => {

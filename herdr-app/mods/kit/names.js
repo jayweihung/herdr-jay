@@ -40,6 +40,18 @@ export function silentClaudes(list, terms, panes, spaces) {
     });
 }
 
+// #1064 (jay 12/24: home's ci cell went from the column while kit restarted its Claude on new rules): a role cell kit
+// opened (its terminal's kit.role label) with a shell in front, an agent in this window up to BACK_WITHIN ago: its last
+// row, restarting: true. shortcut: one you quit yourself says so too until then
+const SEEN = new Map(), BACK_WITHIN = 120000;   // address -> { row, at }
+export function restartingCells(list, terms, now = Date.now()) {
+  for (const a of list ?? []) SEEN.set(a.address, { row: a, at: now });
+  for (const [k, x] of SEEN) if (now - x.at > BACK_WITHIN) SEEN.delete(k);
+  const have = new Set((list ?? []).map((a) => a.address));
+  return (terms ?? []).filter((x) => SEEN.has(x?.address) && !have.has(x.address) && (x.state ?? "live") === "live" && x.labels?.["kit.role"])
+    .map((x) => ({ ...SEEN.get(x.address).row, status: null, focused: false, restarting: true }));
+}
+
 // list: agents(); panes: panes(); spaces: spaces() -> address -> name
 export function sidebarNames(list, panes, spaces) {
   list = list ?? [];

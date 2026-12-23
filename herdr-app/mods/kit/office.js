@@ -16,7 +16,7 @@ import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
-import { sidebarNames, silentClaudes, shortNames, whoName, nameOf } from "./names.js";
+import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
@@ -284,7 +284,8 @@ export function officeData(now = Date.now()) {
   let ags = agents() ?? [];
   const pn = panes(), sp = spaces();
   // each under its own space (角色 groups by space as it goes): after the last of that space, else at the end
-  try { for (const s of silentClaudes(ags, terminals(), pn, sp)) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
+  try { const ts = terminals(), silent = silentClaudes(ags, ts, pn, sp);
+    for (const s of [...silent, ...restartingCells([...ags, ...silent], ts, now)]) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
   let names = {};
   try { names = shortNames(sidebarNames(ags, pn, sp)); } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
@@ -726,7 +727,7 @@ export class OfficeNav {
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
       // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
       const cl = D.claude.get(a.address);
-      const el = row(id, label, face, on, () => (a.as ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", tail ?? (label === a.address ? null : tailOf(a.address)))
+      const el = row(id, label, face, on, () => (a.as ? goView({ v: "role", a: a.address }) : focusCell(a.address)), 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)))
         .when(Boolean(cl), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !cl ? el : this.claudeOpen === a.address ? v_flex().w_full().flex_none().child(el).child(this.claudeMenu(t, S, a.address, cl)) : el;
     };
@@ -1440,7 +1441,7 @@ export class Office extends Agents {
         right.child(chip(t, S, "kit-office-ch-tasks", `任務 ${list.length} ›`, { click: (cx) => { this.chanTasks = v.ch; cx.notify(); } }));
     } else {
       head(D.names[v.a] ?? v.a ?? "角色");
-      if (a) side().child(div().flex_none().text_size(S.small).text_color(t.muted).child(`${a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}`))
+      if (a) side().child(div().flex_none().text_size(S.small).text_color(t.muted).child(`${a.restarting ? "重開中" : a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}`))
         .child(btn(t, S.small, "kit-office-role-open", "打開那格", { small: true, kind: "outline", on: () => focusCell(a.address) }));
     }
     if (!this.hasNav)   // a layout with no left column: 等你 / 任務 here

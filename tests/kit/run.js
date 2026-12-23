@@ -1443,6 +1443,20 @@ test("角色 (#86): a Claude in front with no status (a resumed big conversation
   const D = M.office.officeData();
   assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t9", "t3"], "角色: each under its own space (t2 in 全域 after t1), one with no space at the end");
 });
+test("kit mod 1.219 (#1064): a role cell whose Claude is being restarted (a shell in front, Herdr lists no agent) keeps its row, 重開中, for 2 minutes; a closed one and a plain terminal: gone at once", (M) => {
+  fresh();
+  const row = (address) => ({ address, app: "claude-code", status: "working", focused: true, program: { key: "claude", name: "Claude Code" }, space_name: "全域", title: address });
+  const term = (address, x = {}) => ({ address, state: "live", foreground: { argv: ["sh"], name: "sh" }, labels: { "kit.role": "ci" }, ...x });
+  const at = 1798056000000, addrs = (ms) => M.office.officeData(at + ms).ags.map((a) => a.address);
+  H.agents = ["t1", "srv/t2", "t3", "t4"].map(row); H.terminals = [term("t1"), term("srv/t2"), term("t3", { labels: {} }), term("t4", { state: "dead" })];
+  assert.deepEqual(addrs(0), ["t1", "srv/t2", "t3", "t4"]);
+  H.agents = [row("t1")];
+  const D = M.office.officeData(at + 15000), a = D.ags.find((x) => x.address === "srv/t2");
+  assert.deepEqual(D.ags.map((x) => x.address), ["t1", "srv/t2"]);
+  assert.deepEqual([a.restarting, a.status, a.focused, a.title], [true, null, false, "srv/t2"]);
+  assert.deepEqual(addrs(119000), ["t1", "srv/t2"]); assert.deepEqual(addrs(121000), ["t1"]);
+  H.agents = ["t1", "srv/t2"].map(row); assert.equal(M.office.officeData(at + 122000).ags[1].restarting, undefined, "back: its own row");
+});
 const ag = (address, status, extra = {}) => ({ address, space: "s1", tab_name: address, app: "claude-code", status, program: { key: "claude" }, ...extra });
 // kit mod 1.135 (#427): 關係 is gone; who waits for the owner is in Herdr's own Agents list (agents.waiting) and 辦公室
 test("agents.waiting: 等站長同意 finds its agent by the pid kit pending keeps (hc get there); run with sudo, by the terminal's own process above it", async (M) => {

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:31:27 +0800
+Subject: [PATCH 131/133] ci: the Windows tests built on the Mac name a path
+ Windows can have (/opt/qtrel-ci)
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/cross.sh | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+index 030b65f..c701741 100644
+--- a/.ci/mac/cross.sh
++++ b/.ci/mac/cross.sh
+@@ -52,19 +52,23 @@ $l rc \"\${a[@]}\""
+ 
+ # windows_pack <core|app> <exe>: the release exe and every test program for Windows, as win-build takes them, but for xz: CI_OUT/<kind>-tests.tar.xz
+ # (<exe>, deps/*.exe, SHA256SUMS, MANIFEST: the commit, tree, tools, where it was built, each test program's target)
++# The test programs keep the path they were built at and look for their files there. Windows lets nobody but an administrator make a
++# folder in C:\Users, so it is not /Users/…: this checkout by its other name, a link the Mac's administrator made (root's, in a folder only root writes)
+ windows_pack() {
+-  local k=$1 exe=$2 rel tree n s=$SECONDS b o=$t/pack x
+-  rel=${CARGO_TARGET_DIR:-$PWD/target}/$WIN/release tree=$(git rev-parse 'HEAD^{tree}') && mkdir "$o" || fail "讀不到 commit"
++  local k=$1 exe=$2 rel tree n s=$SECONDS b o=$t/pack x at=${WIN_AT:-/opt/qtrel-ci}/herdr-$1
++  [ "$(cd "$at" 2>/dev/null && pwd -P)" = "$(pwd -P)" ] || fail "$at 沒有指到這個資料夾"
++  export CARGO_TARGET_DIR=$at/target
++  rel=$at/target/$WIN/release tree=$(git rev-parse 'HEAD^{tree}') && mkdir "$o" || fail "讀不到 commit"
+   [ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ] || fail "有沒 commit 的修改"
+-  cargo build --release --locked --target $WIN >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo build（Windows）沒過"; }
++  cargo build --release --locked --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo build（Windows）沒過"; }
+   ! LC_ALL=C grep -aqF "${tree:0:12}+dirty" "$rel/$exe" || fail "$exe 裡寫的是 +dirty"
+   b=$((SECONDS - s)) s=$SECONDS
+-  cargo test --release --locked --no-run --target $WIN >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
++  cargo test --release --locked --no-run --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
+   sed -nE 's#^ *Executable (.*) \((.*/)?(deps/[^/]+\.exe)\)$#\3	\1#p' "$o/log" > "$o/exes"
+   n=$(grep -c . "$o/exes"); [ "$n" -gt 0 ] || fail "沒列出測試程式"
+   { echo "commit $(git rev-parse HEAD)"; echo "tree $tree"; echo "built $(date -u +%FT%TZ) on $(uname -sm)"; echo "rustc $(rustc -V)"; echo "xwin $XWIN"; echo "zig $("$ZIG" version)"
+     echo "ghostty-diff $(shasum -a 256 scripts/ghostty-xwin-libc.diff | cut -c1-64)"; [ $k != app ] || sed 's/^/shaders /' vendor/gpui-pre-windows/prebuilt/hlsl.sha256
+-    echo "src $PWD"; echo "target $rel"; sed 's/^/exe /' "$o/exes"; } > "$o/MANIFEST"
++    echo "src $at"; echo "target $rel"; sed 's/^/exe /' "$o/exes"; } > "$o/MANIFEST"
+   x=$(cut -f1 "$o/exes"); (cd "$rel" && shasum -a 256 "$exe" $x) > "$o/SHA256SUMS" || fail "算 sha256 不成"
+   if [ -n "${CI_OUT:-}" ]; then
+     COPYFILE_DISABLE=1 tar --xz --options xz:compression-level=6,xz:threads=0 -cf "$CI_OUT/$k-tests.tar.xz" -C "$rel" "$exe" $x -C "$o" MANIFEST SHA256SUMS &&

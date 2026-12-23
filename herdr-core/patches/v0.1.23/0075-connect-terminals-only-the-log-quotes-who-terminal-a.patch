@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 14:21:09 +0800
-Subject: [PATCH 075/128] connect --terminals-only: the log quotes who,
+Subject: [PATCH 075/133] connect --terminals-only: the log quotes who,
  terminal and method, and stays owner-only
 
 t1h on da17d4b: a terminal or refused method with a newline in it could forge

@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:21:12 +0800
+Subject: [PATCH 130/133] ci: the Mac build gives way to what waits on the
+ machine (nice 10)
+
+Task: 1044
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/core-build.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.ci/mac/core-build.sh b/.ci/mac/core-build.sh
+index f0fc006..581bfe8 100755
+--- a/.ci/mac/core-build.sh
++++ b/.ci/mac/core-build.sh
+@@ -9,7 +9,7 @@ fail() { echo "NOTE: $*"; exit 1; }
+ . .ci/mac/zig.sh
+ export PATH=$HOME/.cargo/bin:$PATH
+ s=$SECONDS
+-cargo build --release --locked -q || fail "cargo build 沒過"
++nice -n 10 cargo build --release --locked -q || fail "cargo build 沒過"
+ b=${CARGO_TARGET_DIR:-target}/release/herdr-core
+ v=$("$b" --version) || fail "編好的 core 跑不起來"
+ if [ -n "${CI_OUT:-}" ]; then

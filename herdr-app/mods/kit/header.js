@@ -36,7 +36,7 @@ import { unsentTick } from "./repo.js";
 import { relaunchTick, relaunchRetry, relaunchNow } from "./relaunch.js";
 import { tabTick } from "./place.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
-import { paneTask, openTask, askText, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
+import { paneTask, openTask, askText, askFull, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
 import { whoOf, answerPending, WHO } from "./agents.js";
 import { openSay, asksTick, claudeTabs } from "./office.js";
@@ -708,7 +708,7 @@ export class Header {
     const q = asks[0], text = askText(q);
     return h_flex().flex_1().min_w(0).gap(6).items_center()
       .child(div().flex_none().px(5).rounded(4).bg(t.blocked).text_size(10.5).font_semibold().text_color(t.background).child("問你"))
-      .child(div().id(`kit-ask-${p.pane}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(text).child(text))
+      .child(div().id(`kit-ask-${p.pane}`).flex_1().min_w(0).truncate().text_color(t.foreground).tooltip(askFull(q)).child(text))
       .child(answerRow(t, 13, q, (x, a, cx) => { this.answeredAt = Date.now(); answerPending(this, x, a, cx); }).flex_none())
       .when(asks.length > 1, (el) => el.child(div().flex_none().text_color(t.dim).child(`還有 ${asks.length - 1} 題`)));
   }

@@ -10,7 +10,7 @@ import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes,
 import * as files from "fs/promises";
 import { kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
-import { avatar, msgRow, stepDots, whereLine } from "./components.js";
+import { avatar, labeled, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
 import { wantsOf, memberChip, actChip, claudeBox } from "./task-claude.js";
@@ -378,6 +378,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     // kit mod 1.112: not a solid orange block, the CI panel's to-do line: 輪到你 in its color, the buttons under it
     if (youOn) cur.child(v_flex().id(`kit-task-you-${x.key}`).pb(8).gap(6).border_b(1).border_color(t.border)
       .child(div().text_size(S.body).font_semibold().line_height(1.45).text_color(t.foreground).child(`等你：${bandAsk ? askText(bandAsk) : d.stuck ?? "要你處理"}`))
+      .children(bandAsk ? rootBits(t, S, bandAsk, bandAsk.id) : [])
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
     // kit mod 1.119 (#295): 在等：<plain words> in grey, 卡住 (red) only past its ETA or flagged by the patrol
     else if (!plain && !d.part && d.stuck) cur.children([whereLine(t, S, `kit-task-where-${x.key}`, whereOf({ ...x, ...d, stuckYou: false, asks: 0 }, { acts: d.acts, steps, flag, last: d.thread?.at(-1) ?? x.last, now }), now)].filter(Boolean));   // whereOf has nothing to say: no line (child(null) breaks the page)
@@ -449,7 +450,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     const rest = asks.filter((p) => p !== bandAsk);
     if (rest.length && onAnswer) {
       const qs = v_flex().flex_1().min_w(0).gap(3);
-      for (const p of rest) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.accent))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain })));
+      for (const p of rest) qs.child(h_flex().gap(8).items_start().child(div().pt(7).flex_none().child(div().size(8).rounded(4).bg(t.accent))).child(answerBox(t, z, p, askText(p), onAnswer, { roomy: plain, more: rootBits(t, S, p, p.id) })));
       cur.child(field("等你", qs));
     }
     // a meeting (kit mod 1.46): its own faint block, the open one first in look: #m and its topic, 進行中 / 已結論 as a dot
@@ -675,7 +676,27 @@ export const faceEl = (t, S, name, on) => div().h(24).min_w(24).max_w(160).px(8)
   .text_size(S.meta).font_semibold().text_color(on ? t.foreground : t.muted).when(on, (el) => el.border_2().border_color(t.working)).child(div().min_w(0).truncate().child(name));
 // a question's text without kit's 要你同意： in front
 const noId = (p) => { const s = String(p.what ?? p.name ?? ""), id = p.id ? `${p.id}：` : null; return id && s.startsWith(id) ? s.slice(id.length) : s; };   // 「key-x：要你簽：…」: its id is not for him
-export const askText = (p) => noId(p).replace(/^要你(簽章同意|簽章|簽|同意)(（(#\d+|簽章)）)?[：:]\s*/, "");
+export const askFull = (p) => noId(p).replace(/^要你(簽章同意|簽章|簽|同意)(（(#\d+|簽章)）)?[：:]\s*/, "");
+// kit mod 1.215 (#733): kit pending add --root's question is what the fingerprint signs, nine parts (kit's rootd.rs compose):
+// path, sha256, sizes. Its title is root · the machine：the 用途 (an agent's words: never alone, t1h), who reviewed it and how to
+// stop it under it, the rest under 看簽的全文. Only exactly those parts, the machine and the file the same in both places, no
+// control or format character (a right-to-left mark could turn the words around); anything else shows as it is
+const ROOT_RUN = /^在 ([^\s｜]+) 用 root 跑 ([^（）｜]+)（用途，agent 寫的：([^｜\n]+)）｜root-mac-run v2｜機器:([^｜\n]+)｜檔:([^｜\n]+)｜sha256:[0-9a-f]{64}｜大小:\d+｜行數:(\d+)｜審查:([^｜\n]+?)(?: sha256:[0-9a-f]+)?(（[^｜\n]*）)?｜停用：(sudo launchctl bootout system\/dev\.qt\.rootd)$/;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+export const rootRun = (p) => { const s = askFull(p), m = s.match(ROOT_RUN); return m && !HIDDEN.test(s) && m[1] === m[4] && m[5].split("/").pop() === m[2] ? { host: m[1], file: m[2], use: m[3], lines: +m[6], review: m[7] + (m[8] ?? ""), stop: m[9] } : null; };
+export const askText = (p) => { const r = rootRun(p); return r ? `root · ${r.host}：${r.use}` : askFull(p); };
+const fullOpen = new Set();   // the questions whose 看簽的全文 is open (this screen only)
+// what that question will do, and the signed words whole, a press away (plain words: markdown would drop a _ or a <…>): [] for any other question
+export function rootBits(t, S, p, key) {
+  const r = rootRun(p);
+  if (!r) return [];
+  const open = fullOpen.has(key);
+  return [labeled(t, S, `kit-root-does-${key}`, "會做的", `用管理員權限跑 ${r.file}（${r.lines} 行）。標題那句用途是 agent 寫的`),
+    labeled(t, S, `kit-root-review-${key}`, "審查", r.review), labeled(t, S, `kit-root-stop-${key}`, "停用", r.stop),
+    div().id(`kit-root-full-${key}`).text_size(S.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+      .on_click((_e, cx) => { if (!fullOpen.delete(key)) fullOpen.add(key); cx.notify(); }).child(open ? "收起" : "看簽的全文"),
+    open ? div().px(12).py(8).rounded(6).bg(t.raised).font_family(mono()).text_size(S.meta).line_height(1.6).text_color(t.muted).child(askFull(p)) : null].filter(Boolean);
+}
 
 // ---------- a pane's task (header.js) and the roles "task" and "newtask" (main.js) ----------
 const MADE = "kit.task.made";   // { "<machine>|<terminal>": id }: what 開成任務 just made, on that header until its tab takes it

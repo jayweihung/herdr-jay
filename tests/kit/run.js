@@ -7315,6 +7315,39 @@ test("kit mod 1.119 (#295 從任務打開說明頁): a page opened from a task i
   [H.spaces, H.panes] = was;
   const src = readFileSync(join(MOD, "office.js"), "utf8"); assert.doesNotMatch(src, /props\(\)\?\.pane/, "never the pane Herdr doesn't tell a tab's mod");
 });
+test("kit mod 1.215 (#733): a root install to sign: the title is root · the machine：its 用途, then what runs, the review and how to stop it; the signed words whole under 看簽的全文; anything off shows as it is", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const { askText, askFull, rootRun } = M.tasks, sha = "19b2".repeat(16);
+  const raw = ({ use = "讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）", host = "Studio-1", file = "x.sh", tail = "" } = {}) => `要你簽：在 Studio-1 用 root 跑 x.sh（用途，agent 寫的：${use}）｜root-mac-run v2｜機器:${host}｜檔:/Users/j/${file}｜sha256:${sha}｜大小:15317｜行數:201｜審查:x-t9.txt sha256:92fb846ff0e59de3（紀錄在 jay 帳號寫得動，只是提醒）｜停用：sudo launchctl bootout system/dev.qt.rootd${tail}`;
+  const what = raw(), title = "root · Studio-1：讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）";
+  assert.equal(askText({ what }), title);
+  assert.deepEqual(rootRun({ what }), { host: "Studio-1", file: "x.sh", use: "讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）", lines: 201, review: "x-t9.txt（紀錄在 jay 帳號寫得動，只是提醒）", stop: "sudo launchctl bootout system/dev.qt.rootd" });
+  for (const o of [{ host: "Studio-2" }, { file: "y.sh" }, { tail: "｜多一段" }, { use: "甲｜乙" }, { use: "甲\n乙" }, { use: "甲\u202e乙" }, { use: "甲\u2066乙" }, { use: "甲\u200b乙" }]) {
+    const p = { what: raw(o) };
+    assert.equal(rootRun(p), null, JSON.stringify(o)); assert.equal(askText(p), raw(o).slice("要你簽：".length), "as it is");
+  }
+  H.store["kit.sign.here"] = { ok: false, at: Date.now() };
+  H.store["kit.machines.v1"] = guideRows(M, [gq("root-mac-x", 5, { sign: true, what })]);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const w = view(M, { role: "office" }); await settle();
+  let out = render(w);
+  for (const s of [title, "用管理員權限跑 x.sh（201 行）。標題那句用途是 agent 寫的", "x-t9.txt（紀錄在 jay 帳號寫得動，只是提醒）", "sudo launchctl bootout system/dev.qt.rootd", "看簽的全文"]) assert.ok(out.includes(s), s);
+  assert.ok(!out.includes(sha), "the sha a press away");
+  H.clicks["kit-root-full-root-mac-x"]({}, cx); out = render(w);
+  assert.ok(out.includes(askFull({ what })), "every signed word, unchanged"); assert.match(out, /收起/);
+  H.clicks["kit-root-full-root-mac-x"]({}, cx); assert.ok(!render(w).includes(sha));
+  await w.close(cx);
+});
+
+test("kit mod 1.215 (#733): a logo is drawn after its file is read, never in the draw that asks (a dozen at once took most of a draw's 50 ms: 「This view could not be rendered」)", async (M) => {
+  fresh(); let looked = 0;   // the drawing is what reads color after botStatus named the file
+  const b = { animal: "fox", get color() { looked++; return "teal"; } };
+  M.bots.botFile(b); const named = looked;   // up to the first await
+  await settle(); assert.ok(looked > named, "drawn, but later");
+  const one = { animal: "fox", get color() { throw new Error("drawn at once"); } };
+  assert.ok(named <= 2, `only the file's name was made at once (color read ${named} times)`); await assert.doesNotReject(M.bots.botFile(one));
+});
+
 test("kit mod 1.119 (#295 要簽章的題): a question only a fingerprint answers (kit's sign, or real-/key-/secret-/dbw-/del-/money-/sec-) says where to press, finger by finger (no 送到手機 until kit has a command for it); again (notice.kit-ask, a new id) on its machine", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   assert.deepEqual(["real-1", "key-a", "secret-x", "dbw-1", "del-2", "money-3", "sec-4", "accept-1", "keyword"].map((id) => M.common.signed({ id })), [true, true, true, true, true, true, true, false, false]);

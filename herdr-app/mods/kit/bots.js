@@ -93,10 +93,12 @@ let failText = null;
 let bumps = 0;
 const bump = () => setShared(BOTS_TICK, `${Date.now()}.${++bumps}`);
 
-// its SVG is written (again when what is there isn't this version's drawing)
+// its SVG is written (again when what is there isn't this version's drawing). kit mod 1.215 (#733): drawn after the read,
+// not before: up to the first await runs inside the draw that asks (botStatus), about 2 ms a logo, and 等你 asks for a dozen
+// at once when Herdr starts: most of a draw's 50 ms (「This view could not be rendered」)
 async function ensure(b, tight = false) {
-  const path = `${String(appHome()).replace(/[\\/]+$/, "")}/${DIR}/${fileName(b, tight)}`, svg = botSvg(b, tight);
-  const now = await readTextFile(path);
+  const path = `${String(appHome()).replace(/[\\/]+$/, "")}/${DIR}/${fileName(b, tight)}`;
+  const now = await readTextFile(path), svg = botSvg(b, tight);
   if (now !== svg) await writeTextFile(path, svg, now);
 }
 // a logo's tab icon (botSvg tight: <animal>[-<color>].icon.svg), written when it isn't there -> its path under Herdr's

@@ -12,7 +12,7 @@ export const SELF = "照 decide-yourself 規則自己決定，做完說一聲";
 export const answerable = (p) => Boolean(p?.kind === "owner" && p.id && p.answer && !/^allow-/.test(p.id));
 // a waiting item's text, and under it its buttons (answerRow): a task card's other questions (tasks.js cardView)
 export function answerBox(t, z, p, text, onAnswer, opts = {}) {
-  return v_flex().flex_1().min_w(0).gap(opts.roomy ? 6 : 3).child(div().child(text)).child(answerRow(t, z, p, onAnswer, opts).flex_wrap());
+  return v_flex().flex_1().min_w(0).gap(opts.roomy ? 6 : 3).child(div().child(text)).children(opts.more ?? []).child(answerRow(t, z, p, onAnswer, opts).flex_wrap());
 }
 // its buttons in one row (a pane's header puts them beside the question: header.js). roomy: 辦公室's (kit mod 1.112: 26
 // tall; the choice that says 建議 solid, the others bordered)

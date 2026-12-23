@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 15:04:16 +0800
-Subject: [PATCH 079/135] config: peer_default sets what a machine not named
+Subject: [PATCH 079/138] config: peer_default sets what a machine not named
  under [peers] may do
 
 t10v on the Mac peers draft: a line dialing in (no --as) can call itself

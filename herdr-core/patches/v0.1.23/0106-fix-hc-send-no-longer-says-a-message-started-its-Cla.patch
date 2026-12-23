@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 22:25:24 +0800
-Subject: [PATCH 106/135] fix: hc send no longer says a message started its
+Subject: [PATCH 106/138] fix: hc send no longer says a message started its
  Claude when only background shells run there: an Enter lost at that prompt is
  said as started false
 

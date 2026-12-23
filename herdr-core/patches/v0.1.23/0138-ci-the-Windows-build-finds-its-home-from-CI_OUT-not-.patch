@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 05:02:13 +0800
+Subject: [PATCH 138/138] ci: the Windows build finds its home from CI_OUT, not
+ from `id -un`
+
+The step's sandbox keeps it from the account service, so `id -un` printed
+the user's number and the check that nothing can write the receipts ended
+the step red before it tried.
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/core-windows.sh | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/.ci/mac/core-windows.sh b/.ci/mac/core-windows.sh
+index 4fb1c6d..06e2b72 100644
+--- a/.ci/mac/core-windows.sh
++++ b/.ci/mac/core-windows.sh
+@@ -9,7 +9,8 @@ fail() { echo "NOTE: $*"; exit 1; }
+ . .ci/mac/cross.sh
+ # The receipt of what this step makes counts because no step can write it, nor the mirror the source comes from: tried on the CI account
+ if [ -n "${CI_OUT:-}" ]; then
+-  h=/Users/$(id -un) o=$(find "/Users/$(id -un)/git/herdr-core.git/objects" -type f 2>/dev/null | head -n 1)
++  h=${CI_OUT%/out/*}   # not `id -un`: the sandbox keeps a step from the account service, it prints the number
++  o=$(find "$h/git/herdr-core.git/objects" -type f 2>/dev/null | head -n 1)
+   [ -d "$h/receipts" ] && [ -n "$o" ] || fail "看不到 receipts 或鏡像，試不了寫不寫得進"
+   for x in receipts git/herdr-core.git; do ! { : > "$h/$x/.try"; } 2>/dev/null || { rm -f "$h/$x/.try"; fail "步驟寫得進 ~/$x"; }; done
+   ! chmod 444 "$o" 2>/dev/null || fail "步驟改得到鏡像裡的檔"

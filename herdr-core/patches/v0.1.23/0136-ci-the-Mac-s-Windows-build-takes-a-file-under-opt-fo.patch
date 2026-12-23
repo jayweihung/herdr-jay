@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:44:12 +0800
+Subject: [PATCH 136/138] ci: the Mac's Windows build takes a file under /opt
+ for a file, not for clang-cl's option /o
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+quickjs-jit-sys preprocesses a file in the target folder, which is /opt/qtrel-ci/… on the CI account.
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/cross.sh | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+index f5ab1e5..7aeb4dc 100644
+--- a/.ci/mac/cross.sh
++++ b/.ci/mac/cross.sh
+@@ -29,8 +29,8 @@ windows() {
+   [ -d "$x/crt" ] || fail "這台 Mac 沒有 Windows 的 CRT／SDK（${x}）"
+   n=$(xsum "$x"); [ "$n" = "$XWIN" ] || fail "$x 的內容不是釘住的那份（${n:0:12}）"
+   l="exec '$ZIG'"
+-  # (a file named /Users/… reads as the option /U: the same file as /./Users/…)
+-  tool clang-cl "a=(); for x in \"\$@\"; do case \$x in /Users/*) x=/.\$x ;; esac; a+=(\"\$x\"); done
++  # (a file named /Users/… or /opt/… reads as the option /U or /o: the same file as /./Users/…)
++  tool clang-cl "a=(); for x in \"\$@\"; do case \$x in /Users/*|/opt/*) x=/.\$x ;; esac; a+=(\"\$x\"); done
+ exec /usr/bin/clang --driver-mode=cl \"\${a[@]}\""
+   tool llvm-lib "$l lib \"\$@\""
+   # embed-resource wants llvm-rc: Zig's resource compiler does the same

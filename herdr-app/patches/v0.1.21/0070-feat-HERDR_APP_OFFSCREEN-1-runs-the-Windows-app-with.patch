@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:12:01 +0800
-Subject: [PATCH 70/83] feat: HERDR_APP_OFFSCREEN=1 runs the Windows app
+Subject: [PATCH 70/85] feat: HERDR_APP_OFFSCREEN=1 runs the Windows app
  without a desktop, for herdr-app shot
 
 Task: 822

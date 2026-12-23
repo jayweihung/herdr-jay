@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:45:58 +0800
+Subject: [PATCH 85/85] web: the microphone and camera go to allowed https
+ pages only, never to one this computer serves
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/herdr.d.ts      |  2 +-
+ defaults/herdr.d.ts |  2 +-
+ src/web.rs          | 11 +++++++++++
+ src/web/macos.rs    |  8 ++++----
+ src/web/win.rs      |  8 ++++----
+ 5 files changed, 21 insertions(+), 10 deletions(-)
+
+diff --git a/api/herdr.d.ts b/api/herdr.d.ts
+index a9faec62..4ee8945b 100644
+--- a/api/herdr.d.ts
++++ b/api/herdr.d.ts
+@@ -621,7 +621,7 @@ export interface WebProps {
+  * (exact origins: scheme, host, port). Links, redirects and new windows to other sites
+  * open in the system browser and the page stays; downloads too. A new window to an allowed
+  * site loads in the element itself. The microphone (speech input) and camera are the allowed
+- * sites' only; <input type=file> opens the file picker.
++ * https sites' only; <input type=file> opens the file picker.
+  * A click in the page gives it the keyboard (Herdr's own shortcuts still work, but
+  * Cmd+C/V/X/A/Z, on Windows Ctrl+C/V/X/A/Z/Y, go to the page); a click anywhere else gives
+  * it back. alert / confirm / prompt show as dialogs.
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index a9faec62..4ee8945b 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -621,7 +621,7 @@ export interface WebProps {
+  * (exact origins: scheme, host, port). Links, redirects and new windows to other sites
+  * open in the system browser and the page stays; downloads too. A new window to an allowed
+  * site loads in the element itself. The microphone (speech input) and camera are the allowed
+- * sites' only; <input type=file> opens the file picker.
++ * https sites' only; <input type=file> opens the file picker.
+  * A click in the page gives it the keyboard (Herdr's own shortcuts still work, but
+  * Cmd+C/V/X/A/Z, on Windows Ctrl+C/V/X/A/Z/Y, go to the page); a click anywhere else gives
+  * it back. alert / confirm / prompt show as dialogs.
+diff --git a/src/web.rs b/src/web.rs
+index a7ff6b16..90631911 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -167,6 +167,13 @@ impl Rules {
+         }
+     }
+ 
++    /// Whether a page at `url` gets the microphone and camera, which nobody is
++    /// asked about: an allowed https origin only. Not a file, and not a page
++    /// this computer serves (`loopback`): another account may hold its port.
++    pub fn may_record(&self, url: &str) -> bool {
++        url::Url::parse(url).is_ok_and(|u| u.scheme() == "https") && self.decide(url) == Nav::Allow
++    }
++
+     /// A file:// URL naming a file in this mod's folder (links resolved).
+     fn inside(&self, u: &url::Url) -> bool {
+         let (Some(folder), Ok(path)) = (&self.folder, u.to_file_path()) else { return false };
+@@ -692,6 +699,10 @@ mod tests {
+         assert_eq!(r.problem, None);
+         assert_eq!(r.decide("http://127.0.0.1:8765/herdr#dark"), Nav::Allow);
+         assert!(Spec::parse(&json!({ "src": "http://127.0.0.1:8765/herdr" }), &r).is_ok());
++        assert!(!r.may_record("http://127.0.0.1:8765/"), "no microphone or camera");
++        let https = rules(json!(["https://www.example.org"]));
++        assert!(https.may_record("https://www.example.org/"));
++        assert!(!https.may_record("https://example.com/") && !https.may_record("file:///x"));
+         for out in ["http://127.0.0.1:8766/", "https://127.0.0.1:8765/", "http://localhost:8765/", "http://127.0.0.1.evil.com:8765/", "http://127.0.0.1:8765@evil.com/"] {
+             assert_eq!(r.decide(out), Nav::Outside, "{out}");
+             assert!(Spec::parse(&json!({ "src": out }), &r).is_err(), "{out}");
+diff --git a/src/web/macos.rs b/src/web/macos.rs
+index 0999c3b7..e9fba8b5 100644
+--- a/src/web/macos.rs
++++ b/src/web/macos.rs
+@@ -530,7 +530,7 @@ define_class!(
+         fn media(&self, _web: &WKWebView, origin: &WKSecurityOrigin, frame: &WKFrameInfo, _kind: WKMediaCaptureType, handler: &block2::DynBlock<dyn Fn(WKPermissionDecision)>) {
+             let rules = &self.ivars().rules;
+             let frame_origin = unsafe { frame.securityOrigin() };
+-            let ok = allowed_origin(rules, origin) && allowed_origin(rules, &frame_origin);
++            let ok = may_record(rules, origin) && may_record(rules, &frame_origin);
+             handler.call((if ok { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },));
+         }
+ 
+@@ -604,11 +604,11 @@ impl UiDelegate {
+     }
+ }
+ 
+-/// A WebKit security origin that mod.json allows.
+-fn allowed_origin(rules: &Rules, origin: &WKSecurityOrigin) -> bool {
++/// A WebKit security origin that may use the microphone and camera.
++fn may_record(rules: &Rules, origin: &WKSecurityOrigin) -> bool {
+     let (scheme, host, port) = unsafe { (origin.protocol().to_string(), origin.host().to_string(), origin.port()) };
+     let port = if port > 0 { format!(":{port}") } else { String::new() };
+-    scheme != "file" && rules.decide(&format!("{scheme}://{host}{port}/")) == super::Nav::Allow
++    rules.may_record(&format!("{scheme}://{host}{port}/"))
+ }
+ 
+ struct UrlIvars {
+diff --git a/src/web/win.rs b/src/web/win.rs
+index 36c88966..8bb795f8 100644
+--- a/src/web/win.rs
++++ b/src/web/win.rs
+@@ -254,7 +254,7 @@ impl Page {
+                     if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+                         let mut uri = PWSTR::null();
+                         args.Uri(&mut uri)?;
+-                        let ok = allowed_origin(&s.rules, &take_pwstr(uri)) && allowed_origin(&s.rules, &url_of(&core));
++                        let ok = may_record(&s.rules, &take_pwstr(uri)) && may_record(&s.rules, &url_of(&core));
+                         args.SetState(if ok { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?;
+                     }
+                     Ok(())
+@@ -460,9 +460,9 @@ fn herdr_key(vk: u32, ctrl: bool, alt: bool, shift: bool) -> bool {
+     !editing || (shift && !matches!(char::from_u32(vk), Some('V' | 'Z')))
+ }
+ 
+-/// An origin (or any URL of it) that mod.json allows; never a file.
+-fn allowed_origin(rules: &Rules, url: &str) -> bool {
+-    url::Url::parse(url).is_ok_and(|u| u.scheme() != "file" && rules.decide(&format!("{}/", u.origin().ascii_serialization())) == super::Nav::Allow)
++/// An origin (or any URL of it) that may use the microphone and camera.
++fn may_record(rules: &Rules, url: &str) -> bool {
++    url::Url::parse(url).is_ok_and(|u| rules.may_record(&format!("{}/", u.origin().ascii_serialization())))
+ }
+ 
+ /// WebView2's reason for a failed load, in words.

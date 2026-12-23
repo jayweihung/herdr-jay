@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 12:42:16 +0800
+Subject: [PATCH 84/85] web: a mod's page may be one this computer serves
+ itself (http://127.0.0.1:<port> in web.allow); every other http stays out
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/herdr.d.ts      |  2 +-
+ defaults/herdr.d.ts |  2 +-
+ src/web.rs          | 36 ++++++++++++++++++++++++++++++++----
+ 3 files changed, 34 insertions(+), 6 deletions(-)
+
+diff --git a/api/herdr.d.ts b/api/herdr.d.ts
+index dd6f2791..a9faec62 100644
+--- a/api/herdr.d.ts
++++ b/api/herdr.d.ts
+@@ -598,7 +598,7 @@ export interface FolderWatch extends Promise<string[]> {
+ 
+ /** A web element's props. Changing `src` loads it; the same value never reloads. */
+ export interface WebProps {
+-  /** https:// on an origin your mod.json allows, or file:// inside your mod's folder. */
++  /** https:// on an origin your mod.json allows, http://127.0.0.1:<port> it allows (a page a program on this computer serves), or file:// inside your mod's folder. */
+   src: string;
+   /** false (the default): sign-ins and storage last as long as the element.
+    *  true: kept per mod and id (macOS 14 or later), so a sign-in survives restarts. */
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index dd6f2791..a9faec62 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -598,7 +598,7 @@ export interface FolderWatch extends Promise<string[]> {
+ 
+ /** A web element's props. Changing `src` loads it; the same value never reloads. */
+ export interface WebProps {
+-  /** https:// on an origin your mod.json allows, or file:// inside your mod's folder. */
++  /** https:// on an origin your mod.json allows, http://127.0.0.1:<port> it allows (a page a program on this computer serves), or file:// inside your mod's folder. */
+   src: string;
+   /** false (the default): sign-ins and storage last as long as the element.
+    *  true: kept per mod and id (macOS 14 or later), so a sign-in survives restarts. */
+diff --git a/src/web.rs b/src/web.rs
+index 3fc6f3a8..a7ff6b16 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -21,7 +21,8 @@
+ //! What a page may show is the mod's to say, in its mod.json, not in props an
+ //! agent can change: `"web": { "allow": ["https://www.example.org"] }`. The
+ //! top level of a page stays on those origins (or `file://` inside the mod's
+-//! own folder); other links, redirects and windows go to the system browser.
++//! own folder); other links, redirects and windows go to the system browser. An
++//! origin is https, or `http://127.0.0.1:<port>`: a page this computer serves itself.
+ 
+ // Elsewhere pages never open, so their callbacks go unused.
+ #![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+@@ -110,6 +111,13 @@ fn origin(u: &url::Url) -> Option<(String, String, u16)> {
+     Some((u.scheme().to_owned(), u.host_str()?.to_ascii_lowercase(), u.port_or_known_default()?))
+ }
+ 
++/// `http://127.0.0.1:<port>`: a page a program on this computer serves. It never
++/// leaves the machine, so plain http is fine; a name (`localhost`) could point
++/// elsewhere, and any other http isn't taken.
++fn loopback(u: &url::Url) -> bool {
++    u.scheme() == "http" && u.host_str() == Some("127.0.0.1") && u.port().is_some()
++}
++
+ impl Rules {
+     /// Reads `"web": { "allow": [...] }` from the mod's mod.json.
+     pub fn for_mod(name: &str) -> Rules {
+@@ -129,9 +137,9 @@ impl Rules {
+         let Some(list) = meta.get("web").and_then(|w| w.get("allow")) else { return rules };
+         let mut bad = Vec::new();
+         for entry in list.as_array().into_iter().flatten() {
+-            // Exactly an origin: https, a host, maybe a port, nothing after.
++            // Exactly an origin: https (or this computer's own, `loopback`), a host, maybe a port, nothing after.
+             let parsed = entry.as_str().and_then(|s| url::Url::parse(s).ok()).filter(|u| {
+-                u.scheme() == "https" && u.username().is_empty() && u.password().is_none() && u.path() == "/" && u.query().is_none() && u.fragment().is_none()
++                (u.scheme() == "https" || loopback(u)) && u.username().is_empty() && u.password().is_none() && u.path() == "/" && u.query().is_none() && u.fragment().is_none()
+             });
+             match parsed.as_ref().and_then(origin) {
+                 Some(o) => rules.allow.push(o),
+@@ -142,7 +150,7 @@ impl Rules {
+             bad.push(list.to_string());
+         }
+         if !bad.is_empty() {
+-            rules.problem = Some(format!("mod.json web.allow takes https origins like \"https://example.com\", not {}", bad.join(", ")));
++            rules.problem = Some(format!("mod.json web.allow takes https origins like \"https://example.com\" (or this computer's own, \"http://127.0.0.1:8080\"), not {}", bad.join(", ")));
+         }
+         rules
+     }
+@@ -185,10 +193,15 @@ impl Spec {
+         let url = url::Url::parse(src).map_err(|e| format!("src {src:?}: {e}"))?;
+         match (url.scheme(), rules.decide(url.as_str())) {
+             ("https" | "file", Nav::Allow) => {}
++            // (an allowed http origin is a loopback one: `parse` takes no other)
++            ("http", Nav::Allow) => {}
+             ("https", _) => {
+                 return Err(format!("{} is not in mod.json's \"web\": {{ \"allow\": [...] }}", url.origin().ascii_serialization()));
+             }
+             ("file", _) => return Err(format!("{src} is not a file in this mod's folder")),
++            ("http", _) if loopback(&url) => {
++                return Err(format!("{} is not in mod.json's \"web\": {{ \"allow\": [...] }}", url.origin().ascii_serialization()));
++            }
+             (other, _) => return Err(format!("src must be https:// or file://, not {other}:")),
+         }
+         let persist = match props.get("persist") {
+@@ -673,6 +686,21 @@ mod tests {
+         assert_eq!(Rules::parse("demo", &json!({}), None).decide("https://x.org"), Nav::Outside);
+     }
+ 
++    #[test]
++    fn http_is_this_computers_own_only() {
++        let r = rules(json!(["http://127.0.0.1:8765"]));
++        assert_eq!(r.problem, None);
++        assert_eq!(r.decide("http://127.0.0.1:8765/herdr#dark"), Nav::Allow);
++        assert!(Spec::parse(&json!({ "src": "http://127.0.0.1:8765/herdr" }), &r).is_ok());
++        for out in ["http://127.0.0.1:8766/", "https://127.0.0.1:8765/", "http://localhost:8765/", "http://127.0.0.1.evil.com:8765/", "http://127.0.0.1:8765@evil.com/"] {
++            assert_eq!(r.decide(out), Nav::Outside, "{out}");
++            assert!(Spec::parse(&json!({ "src": out }), &r).is_err(), "{out}");
++        }
++        for bad in ["http://127.0.0.1", "http://127.0.0.2:8765", "http://localhost:8765", "http://0.0.0.0:8765", "http://[::1]:8765", "http://192.168.1.2:8765", "http://127.0.0.1:8765/x", "http://u@127.0.0.1:8765"] {
++            assert!(rules(json!([bad])).problem.is_some(), "{bad}");
++        }
++    }
++
+     #[test]
+     fn files_only_from_the_mods_folder() {
+         let root = std::env::temp_dir().join(format!("herdr-web-{}", std::process::id()));

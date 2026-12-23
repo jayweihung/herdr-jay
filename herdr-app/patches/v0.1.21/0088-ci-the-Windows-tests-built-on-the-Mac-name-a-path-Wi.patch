@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:31:28 +0800
-Subject: [PATCH 88/90] ci: the Windows tests built on the Mac name a path
+Subject: [PATCH 88/91] ci: the Windows tests built on the Mac name a path
  Windows can have (/opt/qtrel-ci)
 
 Task: 945

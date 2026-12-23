@@ -446,12 +446,28 @@ const splitAddr = (x) => (x.includes("/") ? x.split("/") : ["", x]);
 // shortcut: a root cell told apart by the root- name kit gives it; when kit's channel list says which core a member is on, use that
 const ROOT_CELL = /^[^/:]+\/root-[a-z0-9-]+$/;
 const roleOf = (address, name = null) => {
-  const [m, tab] = splitAddr(address), tabs = TABS.get(m);
+  const [m, tab] = splitAddr(address), tabs = TABS.get(m) ?? tabsWas[m];
   return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || LABELED.get(address) || null;
 };
 // #1036: the role a cell says itself (its terminal's kit.role label, set by kit open): for a machine whose kit tab list
 // this computer may not run (one it may only watch and send words to). Read with the roles, below
 const LABELED = new Map(), ROLE_NAME = /^[\w.-]{1,64}$/;   // address -> role
+// 1.220 (#1064): what both said when last read, kept: Herdr opened again names its cells by it until each machine is read
+// (10-60 s; they stood under their titles, outside their channels). Only for names: keepRoleCells and 沒開 go by TABS
+const NAV_ROLES = "kit.nav.roles";
+let tabsWas = {};   // machine -> [{ tab, agent, live }]
+function rolesBack() {
+  try {
+    const was = JSON.parse(localGet(NAV_ROLES) || "{}");
+    if (was?.tabs && typeof was.tabs === "object") tabsWas = Object.fromEntries(Object.entries(was.tabs).filter(([, l]) => Array.isArray(l)));
+    for (const [a, l] of Array.isArray(was?.labels) ? was.labels : []) if (typeof a === "string" && ROLE_NAME.test(l) && !LABELED.has(a)) LABELED.set(a, l);
+  } catch { /* not ours: read again as before */ }
+}
+function rolesKeep() {
+  for (const [m, tabs] of TABS) tabsWas[m] = tabs.filter((x) => x.agent).map((x) => ({ tab: x.tab, agent: x.agent, live: Boolean(x.live) }));
+  const now = JSON.stringify({ tabs: tabsWas, labels: [...LABELED] });
+  if (now !== localGet(NAV_ROLES)) localSet(NAV_ROLES, now);
+}
 // neither read: a role of its channel may be this very cell, so none there is said to be 沒開 (a click opened a second one)
 const roleUnread = (address) => !TABS.has(splitAddr(address)[0]) && !LABELED.has(address);
 // an address in a list: this machine's cells first, then by machine; a machine's in the order they were opened (t9, t12, t1h)
@@ -461,11 +477,14 @@ async function readRoles() {
   const by = new Map();
   // every terminal Herdr knows, not only those with a pane: a machine whose cells all run without one is read too (#481)
   const terms = terminals() ?? [], was = JSON.stringify([...LABELED]);
-  LABELED.clear();
+  const seen = new Set(terms.map((x) => splitAddr(x.address)[0]));   // a machine not connected yet: its labels as last read
+  for (const a of [...LABELED.keys()]) if (seen.has(splitAddr(a)[0])) LABELED.delete(a);
   for (const x of terms) { const l = x.labels?.["kit.role"]; if (typeof l === "string" && ROLE_NAME.test(l)) LABELED.set(x.address, l); }
   for (const a of [...(agents() ?? []), ...terms]) { const [m, tab] = splitAddr(a.address); by.set(m, [...new Set([...(by.get(m) ?? []), tab])]); }
   const due = [...by].filter(([m, tabs]) => { const r = ROLES_READ.get(m), key = tabs.sort().join(); if (r?.key === key && Date.now() - r.at < 600000) return false; ROLES_READ.set(m, { key, at: Date.now() }); return true; });
-  return (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean) || JSON.stringify([...LABELED]) !== was;
+  const read = (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean);
+  rolesKeep();
+  return read || JSON.stringify([...LABELED]) !== was;
 }
 
 // #481: a role cell kit opened (kit tab list: agent, live) that runs with no pane in this window (started in the
@@ -586,6 +605,7 @@ const RAIL = 100;
 const NAV_FOLD = "kit.nav.fold", NAV_Y = "kit.nav.y";
 export class OfficeNav {
   init(_p, cx) {
+    rolesBack();
     this.roles(cx); cx.timer.every(30000, (cx) => this.roles(cx));
     this.keys = cx.focus_handle?.() ?? null;   // #733: the column by keyboard once a row of it is clicked
     try { this.scroll = ScrollHandle.new(); } catch { this.scroll = null; }

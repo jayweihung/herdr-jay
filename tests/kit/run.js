@@ -8041,6 +8041,30 @@ test("kit mod 1.216 (#1036): the left column as the phone's list: a cell named b
   await nav.close?.(cx); M.common.setShared("kit.agents.data.v1", null); M.common.TABS.clear(); M.common.ROLES_READ.clear();
 });
 
+test("kit mod 1.220 (#1064): Herdr opened again: until each machine's kit is read, the left column names its cells by the roles last read; none opened again, none 沒開 by them", async (M) => {
+  M.common.ROLES_READ.clear(); M.common.TABS.clear(); localStorage.removeItem("kit.nav.roles"); fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
+  const plain = tabKit(H.answer, (on) => [on ? { tab: "t4c", agent: "ci", live: true } : { tab: "t8", agent: "design", live: true }]);
+  let quiet = false;   // just opened, no machine's kit has answered yet
+  H.answer = (argv, on) => ((quiet || on === "win") && argv.join(" ").includes("tab list") ? { code: 1, stdout: "", stderr: "not yet" } : plain(argv, on));
+  H.agents = ["t8", "srv/t4c", "win/t18"].map((address) => ({ address, title: `title of ${address}`, status: "working" }));
+  const terms = H.agents.map((a) => ({ address: a.address, cwd: "/p", labels: a.address === "win/t18" ? { "kit.role": "winner" } : {} }));
+  H.terminals = terms;
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.71", hasStatus: true, pending: [], office: null, tasks: [],
+    channels: M.machines.channelsOf([{ name: "alpha", agents: ["t8"], repos: [], configured: true, tasks: {}, lead: null }]) }] };
+  M.common.setShared("kit.agents.data.v1", { agents: [["design", "設計"], ["ci", "測試員"], ["winner", "Windows 版"]].map(([name, title]) => ({ name, title, channels: ["alpha"] })) });
+  const rows = () => H.ids.filter((x) => /^kit-office-nav-(in|tpl|loose)-/.test(x)).map((x) => x.replace("kit-office-nav-", ""));
+  let nav = view(M, { role: "office-nav" }); await settle(); let out = render(nav);
+  const all = ["in-alpha-t8", "in-alpha-srv/t4c", "in-alpha-win/t18"];
+  assert.deepEqual(rows(), all); await nav.close?.(cx);
+  // quit, opened again: no kit has answered, win is not connected yet (its terminals not listed)
+  quiet = true; M.common.ROLES_READ.clear(); M.common.TABS.clear(); H.terminals = terms.filter((x) => x.address !== "win/t18"); H.calls = [];
+  nav = view(M, { role: "office-nav" }); await settle(); out = render(nav);
+  assert.deepEqual(rows(), all, "the same rows under the same channel");
+  for (const x of ["設計", "測試員", "Windows 版"]) assert.ok(out.includes(x), x);
+  assert.doesNotMatch(out, /title of/);
+  await nav.close?.(cx); localStorage.removeItem("kit.nav.roles"); M.common.setShared("kit.agents.data.v1", null); M.common.ROLES_READ.clear();
+});
+
 test("kit mod 1.131 (#273 行動 9): a minute of a window with 10 agents (4 on another machine), 辦公室首頁 and its column: calls into Herdr per second, per copy", async (M) => {
   const r = await costSim(M, { log: Boolean(process.env.KIT_COSTS) });
   const line = (k) => `${k}: ${r[k].calls}/s (${r[k].renders} draws/s)`;

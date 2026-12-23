@@ -7906,6 +7906,11 @@ test("kit mod 1.162 (#599): the left column in kit's order (kit api 1.71: channe
   rows(); skew += 61000;   // #1045: a list just dropped is drawn so until kit's order changes, a minute at most
   assert.deepEqual(rows(), ["ch-alpha", "in-alpha-t3", "ch-zeta", "in-zeta-t2", "in-zeta-t1"], "an older kit: by name, no end slots");
   assert.ok(!H.drags.some((d) => String(d[1]).startsWith("kit-office-order:")), "nothing dragged");
+  // 1.218: a card on a channel kit doesn't list (an old name): drawn, never named to kit, which would refuse the whole drop
+  H.store["kit.machines.v1"].rows = [{ ...rowsOf("1.71")[0], tasks: M.machines.tasksOf([{ id: 5, title: "x", channel: "old", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }]) }];
+  assert.ok(rows().includes("ch-old"), "the card's channel drawn");
+  H.calls = []; H.dropOn.filter((d) => d.key === "kit-order-top")[0].fn({ payload: drag("alpha"), label: "#alpha", source: "herdr" }, cx); await settle();
+  assert.deepEqual(kitCalls("channel").map((c) => c.argv.slice(1)), [["channel", "order", "alpha", "--before", "zeta"]], "one move, the channel kit doesn't know left out");
   await nav.close?.(cx);
 });
 

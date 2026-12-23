@@ -836,10 +836,12 @@ export class OfficeNav {
       return seen;
     };
     const tops = chMoved("kit-order-top", chs.filter((c) => !parentOf.has(c)));
-    lists.set("kit-order-top", { keys: tops.filter((c) => c !== NONE), known: chKnown });
+    // only the channels kit lists: kit refuses to order one it doesn't know (an old name still on a card), and so the whole drop
+    const listed = (l) => ({ keys: l.filter((c) => chKnown.includes(c)), known: chKnown });
+    lists.set("kit-order-top", listed(tops));
     for (const ch of tops) {
       const seen = drawCh(ch, null), subs = chMoved(`kit-order-sub-${ch}`, chs.filter((c) => parentOf.get(c) === ch));
-      lists.set(`kit-order-sub-${ch}`, { keys: subs, known: chKnown });
+      lists.set(`kit-order-sub-${ch}`, listed(subs));
       for (const s of subs) drawCh(s, seen, seen.shut);   // a folded parent: its subs' cells still placed (not 沒在頻道的格), not drawn
       if (dnd && subs.length > 1 && !seen.shut && !folded.ch) add(under(endSlot(`kit-order-sub-${ch}`)));
     }

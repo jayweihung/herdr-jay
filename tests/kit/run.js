@@ -7319,13 +7319,16 @@ test("kit mod 1.215 (#733): a root install to sign: the title is root · the mac
   fresh(); fakeKit({ api: "1.46" });
   const { askText, askFull, rootRun } = M.tasks, sha = "19b2".repeat(16);
   const raw = ({ use = "讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）", host = "Studio-1", file = "x.sh", tail = "" } = {}) => `要你簽：在 Studio-1 用 root 跑 x.sh（用途，agent 寫的：${use}）｜root-mac-run v2｜機器:${host}｜檔:/Users/j/${file}｜sha256:${sha}｜大小:15317｜行數:201｜審查:x-t9.txt sha256:92fb846ff0e59de3（紀錄在 jay 帳號寫得動，只是提醒）｜停用：sudo launchctl bootout system/dev.qt.rootd${tail}`;
+  const q = (what, o = {}) => ({ id: "root-mac-x", sign: true, what, ...o });
   const what = raw(), title = "root · Studio-1：讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）";
-  assert.equal(askText({ what }), title);
-  assert.deepEqual(rootRun({ what }), { host: "Studio-1", file: "x.sh", use: "讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）", lines: 201, review: "x-t9.txt（紀錄在 jay 帳號寫得動，只是提醒）", stop: "sudo launchctl bootout system/dev.qt.rootd" });
+  assert.equal(askText(q(what)), title);
+  assert.deepEqual(rootRun(q(what)), { host: "Studio-1", file: "x.sh", use: "讓模擬器用 <b>自己_的_帳號</b> 跑（約 5 分鐘）", lines: 201, review: "x-t9.txt（紀錄在 jay 帳號寫得動，只是提醒）", stop: "sudo launchctl bootout system/dev.qt.rootd" });
   for (const o of [{ host: "Studio-2" }, { file: "y.sh" }, { tail: "｜多一段" }, { use: "甲｜乙" }, { use: "甲\n乙" }, { use: "甲\u202e乙" }, { use: "甲\u2066乙" }, { use: "甲\u200b乙" }]) {
-    const p = { what: raw(o) };
+    const p = q(raw(o));
     assert.equal(rootRun(p), null, JSON.stringify(o)); assert.equal(askText(p), raw(o).slice("要你簽：".length), "as it is");
   }
+  for (const o of [{ id: "allow-x" }, { id: "x-root-mac-1" }, { id: undefined }, { sign: false }]) assert.equal(rootRun(q(what, o)), null, `only a question to sign named root-mac-: ${JSON.stringify(o)}`);
+  for (const w of [what.replace("｜行數:201", ""), what.replace("x.sh（用途", "z.sh（用途"), raw({ use: "" })]) assert.equal(askText(q(w)), w.slice("要你簽：".length), "a part short, another file, no 用途: as it is");
   H.store["kit.sign.here"] = { ok: false, at: Date.now() };
   H.store["kit.machines.v1"] = guideRows(M, [gq("root-mac-x", 5, { sign: true, what })]);
   H.layout = { id: "root", children: [NAV_BLOCK] };

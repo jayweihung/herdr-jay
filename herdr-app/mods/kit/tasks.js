@@ -679,11 +679,12 @@ const noId = (p) => { const s = String(p.what ?? p.name ?? ""), id = p.id ? `${p
 export const askFull = (p) => noId(p).replace(/^要你(簽章同意|簽章|簽|同意)(（(#\d+|簽章)）)?[：:]\s*/, "");
 // kit mod 1.215 (#733): kit pending add --root's question is what the fingerprint signs, nine parts (kit's rootd.rs compose):
 // path, sha256, sizes. Its title is root · the machine：the 用途 (an agent's words: never alone, t1h), who reviewed it and how to
-// stop it under it, the rest under 看簽的全文. Only exactly those parts, the machine and the file the same in both places, no
+// stop it under it, the rest under 看簽的全文. Only exactly those parts, the machine and the file the same in both places, on a
+// question to sign named root-mac-… (t9: not any question's words), no
 // control or format character (a right-to-left mark could turn the words around); anything else shows as it is
 const ROOT_RUN = /^在 ([^\s｜]+) 用 root 跑 ([^（）｜]+)（用途，agent 寫的：([^｜\n]+)）｜root-mac-run v2｜機器:([^｜\n]+)｜檔:([^｜\n]+)｜sha256:[0-9a-f]{64}｜大小:\d+｜行數:(\d+)｜審查:([^｜\n]+?)(?: sha256:[0-9a-f]+)?(（[^｜\n]*）)?｜停用：(sudo launchctl bootout system\/dev\.qt\.rootd)$/;
 const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-export const rootRun = (p) => { const s = askFull(p), m = s.match(ROOT_RUN); return m && !HIDDEN.test(s) && m[1] === m[4] && m[5].split("/").pop() === m[2] ? { host: m[1], file: m[2], use: m[3], lines: +m[6], review: m[7] + (m[8] ?? ""), stop: m[9] } : null; };
+export const rootRun = (p) => { if (!p.sign || !/^root-mac-/.test(String(p.id ?? ""))) return null; const s = askFull(p), m = s.match(ROOT_RUN); return m && !HIDDEN.test(s) && m[1] === m[4] && m[5].split("/").pop() === m[2] ? { host: m[1], file: m[2], use: m[3], lines: +m[6], review: m[7] + (m[8] ?? ""), stop: m[9] } : null; };
 export const askText = (p) => { const r = rootRun(p); return r ? `root · ${r.host}：${r.use}` : askFull(p); };
 const fullOpen = new Set();   // the questions whose 看簽的全文 is open (this screen only)
 // what that question will do, and the signed words whole, a press away (plain words: markdown would drop a _ or a <…>): [] for any other question

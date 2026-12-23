@@ -1674,7 +1674,7 @@ export class Office extends Agents {
     box.child(band(t, S, "kit-office-done", "已處理", { n: list.length, note: "一天內答過的", open, toggle: (_e, cx) => { folded.done = open; cx.notify(); } }));
     if (open) for (const a of list) {
       const back = a.until && D.now < a.until ? { id: a.id, host: a.host, until: a.until, text: a.answer } : null;
-      box.child(listRow(t, S, `kit-office-done-${a.host ?? ""}|${a.id}`, { mark: markEl(t, "ok"), name: div().flex_1().min_w(0).truncate().text_size(S.body).text_color(t.muted).child(askText({ what: a.question })),
+      box.child(listRow(t, S, `kit-office-done-${a.host ?? ""}|${a.id}`, { mark: markEl(t, "ok"), name: div().flex_1().min_w(0).truncate().text_size(S.body).text_color(t.muted).child(askText({ id: a.id, sign: true, what: a.question })),
         sub: [`答：${a.answer}`, a.from === "phone" ? "手機" : null, a.where, agoText(a.at, D.now)].filter(Boolean).join(" · "),
         right: back ? btn(t, S.small, `kit-office-done-undo-${a.host ?? ""}|${a.id}`, answeringNow(back) != null ? "送出中…" : "撤銷", { small: true, kind: "outline", off: answeringNow(back) != null, on: (cx) => undoAnswer(this, back, cx) }) : null }));
     }

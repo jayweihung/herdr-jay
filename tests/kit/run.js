@@ -2727,7 +2727,7 @@ test("kit mod 1.117 (站長: 「是卡還是行動？沒有編號」「沒有頻
   assert.deepEqual(wm.part.keyAsks.map((p) => p.id), ["b", "a", "d", "c"], "↑↓ walks the questions as drawn");
   assert.doesNotMatch(out, /24 小時內|3 天內|更早/, "no age bands");
   H.clicks[Object.keys(H.clicks).find((k) => /^kit-office-lead-.*-a-task$/.test(k))]({}, cx); assert.equal(wm.part.taskOpen, "here#226", "its #N opens the card");
-  wm.part.taskOpen = null;
+  wm.part.closeCard(cx);
   await wm.close(cx);
   // 任務: #226 卡住 in plain words, its stuck step red among its dots
   H.store["kit.office.page"] = null;
@@ -6549,7 +6549,7 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
 });
 
 // ---------- kit mod 1.108 (#253): 首頁 is the overview; an open card keeps up and goes once it is closed ----------
-test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read; done or gone: 這張已經收了, the page underneath after 3 s; 首頁's card not kept (reload, tab left, 10 min untouched, 首頁 pressed), ‹ 等你 back (kit mod 1.119: 首頁 is 等你)", async (M) => {
+test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read; done or gone: 這張已經收了, the page underneath after 3 s; 首頁's card not kept (tab left, 10 min untouched, 首頁 pressed), ‹ 等你 back (kit mod 1.119: 首頁 is 等你)", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   const now = Date.now(), base = H.answer;
   let state = "doing";
@@ -6587,13 +6587,13 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   assert.equal(wh.part.taskOpen, "here#240"); assert.match(out, /‹ 等你/); assert.doesNotMatch(out, /沒有要你做的了/);
   H.clicks["kit-office-back-home"]({}, cx); out = render(wh);
   assert.equal(wh.part.taskOpen, null); assert.match(out, /沒有要你做的了 ✓/); assert.doesNotMatch(out, /‹ 等你/);
-  // not kept: the panel opened again (or Herdr restarted) shows the overview, though another page keeps its card
+  // kit mod 1.219 (#1064): Herdr opened again shows the card that was open, 任務 too; the keyboard stays where it was
   wh.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows)[0], cx); await settle();
   assert.deepEqual(H.store["kit.office.open"], { host: null, id: 240 });
-  const wh2 = view(M, { role: "office" }); await settle(); await tick();
-  assert.equal(wh2.part.taskOpen ?? null, null, "reopened 首頁: the overview");
+  H.focus = null; const wh2 = view(M, { role: "office" }); await settle(); await tick();
+  assert.equal(wh2.part.taskOpen, "here#240", "reopened 首頁: the card"); assert.equal(H.focus, null, "the keyboard not taken"); await wh2.close(cx);
   const wk2 = view(M, { role: "office", page: "tasks" }); await settle();
-  assert.equal(wk2.part.taskOpen ?? null, null, "kit mod 1.111: 卡片 doesn't keep it either");
+  assert.equal(wk2.part.taskOpen, "here#240", "任務 too"); await wk2.close(cx);
   // a pane header's chip asking for it just now still opens it there
   H.store["kit.office.open"] = { host: null, id: 240, at: Date.now() };
   const wh3 = view(M, { role: "office" }); await settle(); await tick(); assert.equal(wh3.part.taskOpen, "here#240", "asked for now: shown");
@@ -7143,7 +7143,7 @@ test("kit mod 1.114 (#234): a card's screenshots: small pictures under their act
   assert.match(render(view(M, { role: "shot", file: "../../etc/x.png", overlay: "o8" })), /沒有這張圖/, "only a file under data/kit/shots");
   // read again (the 5-second read, another copy): nothing fetched again; the one that failed isn't asked again either
   H.calls = []; w.part.loadTask(w.part.taskOpenTask, cx); await settle(); render(w);
-  const w2 = view(M, { role: "office", page: "tasks" }); await settle(); render(w2); H.clicks["kit-task-here#234"]({}, cx); await settle(); render(w2);
+  const w2 = view(M, { role: "office", page: "tasks" }); await settle(); render(w2); assert.equal(w2.part.taskOpen, "here#234", "kit mod 1.219: the card open there"); render(w2);
   assert.deepEqual(shotCalls(), [], "read before: not fetched again"); await w2.close(cx);
   // another machine's card: in base64 from there, written here
   w.part.closeCard(cx); render(w); H.calls = []; H.clicks["kit-task-m:srv#77"]({}, cx); await settle();

@@ -142,7 +142,7 @@ export function goView(v) {
 }
 const NONE = "還沒分";
 // kit mod 1.108 (#253) 首頁, 1.111 卡片: a card opened there isn't kept (another page, the tab left, 10 minutes untouched,
-// the page pressed again, a reload: the overview or the list again); the other pages keep theirs
+// the page pressed again: the overview or the list again); the other pages keep theirs
 const FORGET = new Set(["home", "tasks"]);
 const IDLE = 10 * 60000;   // kit mod 1.108: 首頁 back to the overview after this long untouched
 // kit mod 1.109 (#253): your last answer on each card ("<host>|<task>" -> its words), whichever copy you pressed it in:
@@ -973,11 +973,12 @@ export class Office extends Agents {
     this.talk = null;   // the channel's talk: { ch, list, error, at, loading }
     try { this.talkScroll = ScrollHandle.new(); } catch { this.talkScroll = null; }   // kit mod 1.110: the talk's place, kept at its newest line
     const o = shared(OPEN);
-    // kit mod 1.108 (#253): 首頁 is the overview (1.111: 卡片 the list): a card open there isn't shown again (reload,
-    // Herdr restarted); only one asked for just now (a pane header's chip, 回到 #N) opens, at the next tick
+    // 1.219 (#1064): the card open when Herdr quit or the mod loaded again is shown, on 首頁 and 卡片 too (1.108 left it out:
+    // a card closed long ago stayed there; cardGone takes one away now). One asked for just now (a pane header's chip,
+    // 回到 #N) opens at the next tick. Not the keyboard: you may be at a terminal
     const asked = o?.at && Date.now() - o.at < 10000;
     this.openAt = asked ? null : o?.at ?? null;
-    if (!FORGET.has(this.kind)) this.showOpen(cx);
+    this.opening = true; this.showOpen(cx); this.opening = false;
     this.touchedAt = Date.now(); this.named = 0; this.minute = Math.floor(Date.now() / 60000); this.bornAt = Date.now();
     this.tick(cx);
     cx.timer.every(400, (cx) => this.tick(cx));
@@ -1181,7 +1182,7 @@ export class Office extends Agents {
     this.viewAt = Date.now();   // another card: kit's words from before go (message)
     setShared(OPEN, this.taskOpen ? { host: x.host, id: x.id, ...(this.openAt ? { at: this.openAt } : {}) } : null);
     this.sayBox(cx);
-    try { this.keys?.focus(); } catch {}
+    if (!this.opening) try { this.keys?.focus(); } catch {}
   }
   openTask(x, cx) { if (this.taskOpen !== x.key) this.toggleTask(x, cx); }
   // kit mod 1.109 (#253 站長 answered 通過 on an open card, then nothing told him what came of it or what was next): an

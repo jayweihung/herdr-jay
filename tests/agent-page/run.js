@@ -146,14 +146,17 @@ test("進度: its time is the file's own, not the agent's updated (a date only, 
   const folder = world();
   write(folder, "status.json", STATUS({ updated: "2026-01-01", doing: ["x"] }));
   const v = await open(V);
+  await until(() => /更新 剛剛/.test(render(v)));
   assert.match(render(v), /更新 剛剛/);
   H.mtime = Date.now() - 3 * 3600000;
   write(folder, "status.json", STATUS({ updated: new Date().toISOString(), doing: ["y"] }));
   await changed(folder, ["status.json"]);
+  await until(() => /更新 3 小時前/.test(render(v)));
   assert.match(render(v), /更新 3 小時前/, "written 3 hours ago, though it says now");
   H.statFails = true;
   write(folder, "status.json", STATUS({ updated: new Date(Date.now() - 2 * 3600000).toISOString(), doing: ["z"] }));
   await changed(folder, ["status.json"]);
+  await until(() => /更新 2 小時前/.test(render(v)));
   assert.match(render(v), /更新 2 小時前/, "no file time: the agent's own");
 });
 

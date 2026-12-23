@@ -7332,6 +7332,8 @@ test("kit mod 1.215 (#733): a root install to sign: the title is root · the mac
   H.store["kit.sign.here"] = { ok: false, at: Date.now() };
   H.store["kit.machines.v1"] = guideRows(M, [gq("root-mac-x", 5, { sign: true, what })]);
   H.layout = { id: "root", children: [NAV_BLOCK] };
+  // 12/23: three questions of one cell fold into one row, never the one to sign
+  assert.equal(M.common.toSign(q(what)), true); assert.deepEqual(M.office.lotsOf([1, 2, 3].map((n) => ({ id: `a${n}`, asker: "t8" })).concat({ ...q(what), asker: "t8" })).flatMap(([, l]) => l.map((p) => p.id)), ["a1", "a2", "a3"]);
   const w = view(M, { role: "office" }); await settle();
   let out = render(w);
   for (const s of [title, "用管理員權限跑 x.sh（201 行）。標題那句用途是 agent 寫的", "x-t9.txt（紀錄在 jay 帳號寫得動，只是提醒）", "sudo launchctl bootout system/dev.qt.rootd", "看簽的全文"]) assert.ok(out.includes(s), s);

@@ -1,0 +1,430 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:01:00 +0800
+Subject: [PATCH 92/94] restart: terminals, web pages and mods' lists open
+ where they were scrolled to
+
+Quitting Herdr, or restarting into an update, lost how far a terminal was
+scrolled up. view.json keeps it now (the last save, on quit), and the core's
+replay puts the same rows back; typing or scrolling first leaves it alone.
+A mod's own file:// page with persist opens where it was. ScrollHandle gets
+set_offset, so a mod can put back an offset() it kept.
+
+Task: 1064
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/gpui-kit.d.ts                             |  5 ++
+ .../src/engine/quickjs/entity_api.rs          | 11 +++
+ crates/herdr-shell/src/engine/quickjs/mod.rs  |  7 ++
+ crates/herdr-shell/src/typings.rs             |  5 ++
+ defaults/AGENTS.md                            |  7 +-
+ src/mirror.rs                                 | 13 ++++
+ src/mods/lifecycle_tests.rs                   |  3 +
+ src/terminal.rs                               | 77 +++++++++++++++++++
+ src/web.rs                                    | 13 ++++
+ src/web/macos.rs                              |  1 +
+ src/web/win.rs                                |  1 +
+ src/window.rs                                 | 12 ++-
+ tests/fixtures/kitchen-sink/main.js           |  1 +
+ 13 files changed, 151 insertions(+), 5 deletions(-)
+
+diff --git a/api/gpui-kit.d.ts b/api/gpui-kit.d.ts
+index f166e5f9..5fd73966 100644
+--- a/api/gpui-kit.d.ts
++++ b/api/gpui-kit.d.ts
+@@ -21432,6 +21432,11 @@ declare module "gpui-base" {
+      * Requests are consumed once, after layout; already visible children stay put.
+      */
+     scroll_to_item(index: number): void;
++    /** Scrolls to an offset `offset()` gave, e.g. one kept from the last run. Past the end
++     * stops at the end as laid out now, so set it once the content is there; then `cx.notify()`.
++     * Not while rendering.
++     */
++    set_offset(offset: { x?: number; y?: number }): void;
+     /** Releases the handle. Using it afterwards throws. */
+     release(): boolean;
+   }
+diff --git a/crates/herdr-shell/src/engine/quickjs/entity_api.rs b/crates/herdr-shell/src/engine/quickjs/entity_api.rs
+index c1935310..c3559a78 100644
+--- a/crates/herdr-shell/src/engine/quickjs/entity_api.rs
++++ b/crates/herdr-shell/src/engine/quickjs/entity_api.rs
+@@ -1297,6 +1297,17 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>)
+             Ok(())
+         }),
+     )?;
++    let set_offset = runtime.clone();
++    globals.set(
++        "__scroll_set_offset",
++        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle, x: f64, y: f64| -> JsResult<()> {
++            refuse_mutation_in_render(&ctx, "ScrollHandle.set_offset()")?;
++            read_scroll(&ctx, &set_offset, handle, |scroll, scale| {
++                let px = |v: f64| gpui::px(-(v as f32) * scale);
++                scroll.set_offset(gpui::point(px(x), px(y)));
++            })
++        }),
++    )?;
+     let discard_scroll = runtime.clone();
+     globals.set(
+         "__scroll_release",
+diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
+index 4256dce6..b03d2019 100644
+--- a/crates/herdr-shell/src/engine/quickjs/mod.rs
++++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
+@@ -6826,6 +6826,13 @@ globalThis.__gpui = (() => {
+       }
+       __scroll_to_item(handle, index);
+     },
++    set_offset: (offset) => {
++      const x = offset?.x ?? 0, y = offset?.y ?? 0;
++      if (!(Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0)) {
++        throw new TypeError("set_offset({ x, y }) needs numbers of 0 or more");
++      }
++      __scroll_set_offset(handle, x, y);
++    },
+     ...scrollPosition(handle),
+     release: () => __scroll_release(handle),
+   });
+diff --git a/crates/herdr-shell/src/typings.rs b/crates/herdr-shell/src/typings.rs
+index 8ece8fa2..30568b46 100644
+--- a/crates/herdr-shell/src/typings.rs
++++ b/crates/herdr-shell/src/typings.rs
+@@ -3144,6 +3144,11 @@ const BASE: &str = r#"  /** A row. */
+      * Requests are consumed once, after layout; already visible children stay put.
+      */
+     scroll_to_item(index: number): void;
++    /** Scrolls to an offset `offset()` gave, e.g. one kept from the last run. Past the end
++     * stops at the end as laid out now, so set it once the content is there; then `cx.notify()`.
++     * Not while rendering.
++     */
++    set_offset(offset: { x?: number; y?: number }): void;
+     /** Releases the handle. Using it afterwards throws. */
+     release(): boolean;
+   }
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 9867be47..4b79c4e7 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -89,7 +89,7 @@ On Windows, an app started with `HERDR_APP_OFFSCREEN=1` runs without a desktop
+ | `programs.json` | how programs show (name, icon, tile), on top of the built-in table | live |
+ | `icons/` | the shipped program icons | written by Herdr (put your own elsewhere) |
+ | `frame/` | the app's own screens (welcome, ...) | rewritten by Herdr on every start: don't edit, it won't stick |
+-| `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Herdr |
++| `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces, seen attention and, from the last quit, how far terminals were scrolled up | written by Herdr |
+ | `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Herdr |
+ 
+ Shared state is saved atomically in the background, with the latest change winning.
+@@ -1367,6 +1367,8 @@ in init, `.track_focus(this.h).on_key_down((e, cx) => …)`, `this.h.focus()`.
+ in `init`, attach `.track_scroll(this.scroll)`, then call
+ `this.scroll.scroll_to_item(index)` to reveal a zero-based direct child with
+ only the movement needed. Requests run once after layout; visible children stay put.
++`this.scroll.set_offset({ y })` goes back to an `offset()` you kept (e.g. in
++`localStorage`): once the content is there, not in `render`, then `cx.notify()`.
+ It also says where the area is, as does a virtual list's `VirtualListScrollHandle`:
+ `offset()` (`{x, y}`, counted up from 0 at the start), `content_size()` and
+ `viewport_size()` (`{width, height}`). They are in the px you write, whatever the
+@@ -1569,7 +1571,8 @@ All of it is in `herdr.d.ts`. In short:
+   allowed sites only (the system asks once for Herdr itself). `persist: true` keeps its sign-in
+   across restarts (per mod and id; macOS 14+; on Windows in
+   `~/.config/herdr-app/web/<mod>/<id>/`); otherwise it lasts as long as
+-  the page. `zoom` multiplies Herdr's. `clickToUse: true` (for a page inside a long list):
++  the page. A `file://` page kept so also opens where it was scrolled to.
++  `zoom` multiplies Herdr's. `clickToUse: true` (for a page inside a long list):
+   the wheel over it scrolls the list until the page is clicked, then the page's until
+   a click elsewhere. The page shows only while drawn and
+   steps aside while a dialog, popup, menu or drag is over it. A click in the
+diff --git a/src/mirror.rs b/src/mirror.rs
+index 0fc4ad0d..f2c26cbc 100644
+--- a/src/mirror.rs
++++ b/src/mirror.rs
+@@ -48,6 +48,17 @@ pub struct View {
+     tabs: BTreeMap<String, TabView>,
+     recent: Vec<Recent>,
+     attention: BTreeMap<String, Seen>,
++    /// Terminals (by address) scrolled up into their history when Herdr quit.
++    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
++    pub scrolled: BTreeMap<String, Scrolled>,
++}
++
++/// A terminal's scrollback position: the first row shown, and how far that was from the end.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct Scrolled {
++    pub total: u64,
++    pub offset: u64,
++    pub from_bottom: u64,
+ }
+ 
+ #[derive(Clone, Default, Serialize, Deserialize)]
+@@ -155,6 +166,7 @@ impl View {
+             spaces: model.spaces.iter().map(|s| (s.id.clone(), s.active.clone())).collect(),
+             tabs: model.tabs().map(|t| (t.id.clone(), TabView { focused: t.focused.clone(), before: t.before.clone(), zoomed: t.zoomed.clone(), settled: t.settled })).collect(),
+             attention: model.agents.iter().map(|(a, s)| (a.clone(), Seen { word: s.word.clone(), seen: s.seen })).collect(),
++            scrolled: BTreeMap::new(),
+         }
+     }
+ 
+@@ -209,6 +221,7 @@ impl View {
+         self.spaces.extend(saved.spaces.iter().filter(|(id, _)| unloaded(id)).map(|(id, v)| (id.clone(), v.clone())));
+         self.tabs.extend(saved.tabs.iter().filter(|(id, _)| unloaded(id)).map(|(id, v)| (id.clone(), v.clone())));
+         self.attention.extend(saved.attention.iter().filter(|(id, _)| unloaded(id)).map(|(id, v)| (id.clone(), v.clone())));
++        self.scrolled.extend(saved.scrolled.iter().filter(|(id, _)| unloaded(id)).map(|(id, v)| (id.clone(), *v)));
+     }
+ 
+     pub fn apply(&self, model: &mut Model) {
+diff --git a/src/mods/lifecycle_tests.rs b/src/mods/lifecycle_tests.rs
+index a6659d4d..21f24a9e 100644
+--- a/src/mods/lifecycle_tests.rs
++++ b/src/mods/lifecycle_tests.rs
+@@ -92,6 +92,7 @@ export default class extends View {
+           this.plain.scroll_to_item(4);
+           this.rows.scroll_to_bottom();
+         }
++        if (e.key === "s") this.plain.set_offset({ y: 30 });
+         if (e.key === "r") for (const handle of [this.plain, this.rows]) {
+           const offset = handle.offset(), content = handle.content_size(), viewport = handle.viewport_size();
+           note(offset.x, offset.y, content.width, content.height, viewport.width, viewport.height);
+@@ -133,6 +134,8 @@ export default class extends View {
+     assert_eq!(read("r"), vec![[0., 0., 40., 200., 40., 120.], [0., 0., 40., 1000., 40., 100.]], "at the start");
+     read("e");
+     assert_eq!(read("r"), vec![[0., 80., 40., 200., 40., 120.], [0., 900., 40., 1000., 40., 100.]], "at the end");
++    read("s");
++    assert_eq!(read("r")[0], [0., 30., 40., 200., 40., 120.], "set");
+     visual.update(|window, _| window.remove_window());
+     visual.run_until_parked();
+ }
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 9077d492..0c9924f9 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -140,6 +140,16 @@ fn scroll_state_changed(previous: Option<u64>, current: Option<u64>) -> bool {
+     previous.map(|n| n > 0) != current.map(|n| n > 0)
+ }
+ 
++/// Where the last run left a terminal scrolled up to, put back as the core replays
++/// its history. The replay can come in several turns (and a resize reflow it), so
++/// it's put back after each until `until`, or until the person scrolls or types.
++struct Restoring {
++    to: crate::mirror::Scrolled,
++    until: Option<Instant>,
++    /// The first row shown when last put back; another one now: the person scrolled.
++    put: Option<u64>,
++}
++
+ #[derive(Default)]
+ struct ProgramPadding {
+     /// The chosen cell background, or no dominant color.
+@@ -243,6 +253,7 @@ pub struct TerminalView {
+     attach_deadline: Instant,
+     /// Last observed distance; output only publishes transitions to/from the end.
+     published_from_bottom: Option<u64>,
++    restoring: Option<Restoring>,
+     _render_hold: Option<(Instant, Task<()>)>,
+     _reader: Option<Task<()>>,
+ }
+@@ -458,6 +469,7 @@ impl TerminalView {
+             search_task: None,
+             attach_deadline,
+             published_from_bottom: None,
++            restoring: None,
+             _render_hold: None,
+             _reader: None,
+         };
+@@ -678,6 +690,7 @@ impl TerminalView {
+ 
+     /// Feeds relayed bytes in; returns false once the stream is over.
+     fn ingest(&mut self, batch: impl IntoIterator<Item = Stream>, cx: &mut Context<Self>) -> bool {
++        self.stop_restoring_scroll();
+         let mut open = true;
+         let mut size_changed = false;
+         let title = {
+@@ -731,6 +744,7 @@ impl TerminalView {
+             }
+             g.vt.take_title()
+         };
++        self.put_back_scroll();
+         if let Some(title) = title {
+             let title = if title.is_empty() { self.address.clone() } else { title };
+             self.set_title(&title, cx);
+@@ -1315,6 +1329,40 @@ impl TerminalView {
+         Some(ScrollMetrics { total: sb.total, offset: sb.offset, len: sb.len, from_bottom })
+     }
+ 
++    /// Where it's scrolled up to, for the next start; None at the end.
++    pub fn scrolled_up(&self) -> Option<crate::mirror::Scrolled> {
++        if let Some(Restoring { to, put: None, .. }) = self.restoring {
++            return Some(to); // not replayed yet
++        }
++        let m = self.scroll_metrics().filter(|m| m.from_bottom > 0)?;
++        Some(crate::mirror::Scrolled { total: m.total, offset: m.offset, from_bottom: m.from_bottom })
++    }
++
++    pub fn restore_scroll(&mut self, to: Option<crate::mirror::Scrolled>) {
++        self.restoring = to.map(|to| Restoring { to, until: None, put: None });
++    }
++
++    fn stop_restoring_scroll(&mut self) {
++        let Some(r) = &self.restoring else { return };
++        let moved = r.put.is_some() && self.scroll_metrics().map(|m| m.offset) != r.put;
++        if moved || self.typed_at.get().is_some() || r.until.is_some_and(|t| Instant::now() > t) {
++            self.restoring = None;
++        }
++    }
++
++    fn put_back_scroll(&mut self) {
++        let Some(m) = self.scroll_metrics() else { return };
++        let Some(r) = &mut self.restoring else { return };
++        r.until.get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
++        // The same row, whatever was printed since; a shorter history: as far from the end.
++        let row = if m.total >= r.to.total { r.to.offset } else { m.total.saturating_sub(m.len + r.to.from_bottom) };
++        self.grid.borrow_mut().vt.scroll_to_row(row as usize);
++        let put = self.scroll_metrics().map(|m| m.offset);
++        if let Some(r) = &mut self.restoring {
++            r.put = put;
++        }
++    }
++
+     fn publish_scroll_if_changed(&mut self, cx: &mut Context<Self>) {
+         let from_bottom = self.scroll_metrics().map(|m| m.from_bottom);
+         let previous = self.published_from_bottom;
+@@ -3909,6 +3957,35 @@ mod tests {
+         });
+     }
+ 
++    /// Quit while reading up in the history: the next start shows the same rows, also
++    /// with more printed meanwhile and the replay in two turns; typing or scrolling ends it.
++    #[gpui::test]
++    fn scrolled_up_terminals_come_back_where_they_were(cx: &mut gpui::TestAppContext) {
++        use gpui::AppContext;
++        let lines = |r: std::ops::Range<u32>| r.map(|i| format!("line {i}\r\n")).collect::<String>();
++        let view = |cx: &mut gpui::TestAppContext| cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (80, 10), cx));
++        let first = view(cx);
++        let saved = first.update(cx, |t, cx| {
++            t.ingest_test_output(lines(0..100).as_bytes(), cx);
++            assert_eq!(t.scrolled_up(), None);
++            t.scroll_history(super::ScrollTarget::Lines(-30), cx);
++            t.scrolled_up().unwrap()
++        });
++        assert_eq!((saved.offset, saved.from_bottom), (61, 30));
++
++        let next = view(cx);
++        next.update(cx, |t, cx| {
++            t.restore_scroll(Some(saved));
++            assert_eq!(t.scrolled_up(), Some(saved), "quit again before the replay");
++            t.ingest_test_output(lines(0..50).as_bytes(), cx);
++            t.ingest_test_output(lines(50..120).as_bytes(), cx);
++            assert_eq!(t.scroll_metrics().unwrap().offset, 61);
++            t.scroll_history(super::ScrollTarget::Bottom, cx);
++            t.ingest_test_output(b"more\r\n", cx);
++            assert_eq!(t.scroll_metrics().unwrap().from_bottom, 0, "the person scrolled: left alone");
++        });
++    }
++
+     #[gpui::test]
+     fn terminal_discards_replay_for_an_outdated_pane_size(cx: &mut gpui::TestAppContext) {
+         use gpui::*;
+diff --git a/src/web.rs b/src/web.rs
+index 90631911..d61683a5 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -37,6 +37,19 @@ use std::collections::{HashMap, HashSet};
+ use std::path::PathBuf;
+ use std::rc::Rc;
+ 
++/// A page of the mod's own (`file://`) opens where it was scrolled to: after Herdr
++/// restarts, with `persist` (else its storage goes with the page). Websites are left alone.
++#[cfg(any(target_os = "macos", windows))]
++const KEEP_PLACE: &str = r#"if (location.protocol === "file:") try {
++  const key = "herdr.scroll:" + location.pathname, kept = Number(localStorage.getItem(key));
++  let timer;
++  addEventListener("scroll", () => {
++    clearTimeout(timer);
++    timer = setTimeout(() => { try { localStorage.setItem(key, String(scrollY)); } catch {} }, 200);
++  }, { passive: true });
++  if (kept > 0) addEventListener("load", () => { if (!scrollY) scrollTo(0, kept); });
++} catch {}"#;
++
+ #[cfg(target_os = "macos")]
+ mod macos;
+ #[cfg(target_os = "macos")]
+diff --git a/src/web/macos.rs b/src/web/macos.rs
+index e9fba8b5..62717e71 100644
+--- a/src/web/macos.rs
++++ b/src/web/macos.rs
+@@ -131,6 +131,7 @@ impl Page {
+             .with_back_forward_navigation_gestures(true)
+             // Force click's preview would show any link's page, allowed or not.
+             .with_allow_link_preview(false)
++            .with_initialization_script(super::KEEP_PLACE)
+             .with_document_title_changed_handler(move |title| titles.title_changed(title))
+             .build_as_child(&*window)
+             .map_err(|e| format!("cannot open a web view: {e}"))?;
+diff --git a/src/web/win.rs b/src/web/win.rs
+index 8bb795f8..78495716 100644
+--- a/src/web/win.rs
++++ b/src/web/win.rs
+@@ -127,6 +127,7 @@ impl Page {
+             // No print, find, reload or zoom keys of the browser's own: those
+             // combinations are Herdr's (see `herdr_key`).
+             .with_browser_accelerator_keys(false)
++            .with_initialization_script(super::KEEP_PLACE)
+             .with_navigation_handler(move |url| super::top_level(&nav.key, &nav.rules, &url))
+             .with_download_started_handler(move |url, _path| {
+                 super::download(&downloads.key, &url);
+diff --git a/src/window.rs b/src/window.rs
+index 54dc0ea7..ad49d1ae 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1379,7 +1379,7 @@ impl AppWindow {
+             self.write_state(&state);
+         }
+         self.save_layout();
+-        self.save_view();
++        self.save_view(Default::default());
+     }
+ 
+     fn save_layout(&mut self) {
+@@ -1403,8 +1403,10 @@ impl AppWindow {
+         }
+     }
+ 
+-    fn save_view(&mut self) {
++    /// `scrolled`: where terminals are scrolled up to; only the last save, on quit, has it.
++    fn save_view(&mut self, scrolled: std::collections::BTreeMap<String, crate::mirror::Scrolled>) {
+         let mut view = crate::mirror::View::capture(&self.model);
++        view.scrolled = scrolled;
+         if let Some(saved) = &self.initial_view {
+             view.preserve_unloaded(saved, |machine| self.documents.get(machine.unwrap_or("")).is_some_and(|s| s.document.is_some()));
+         }
+@@ -1801,8 +1803,11 @@ impl AppWindow {
+             let rec = self.live.get(&address);
+             let dim = |k: &str, d: u64| rec.and_then(|r| r.get(k)).and_then(Value::as_u64).unwrap_or(d) as u16;
+             let size_hint = (dim("cols", 120), dim("rows", 40));
++            // Scrolled up when Herdr last quit: once, for its first view.
++            let scrolled = self.initial_view.as_mut().and_then(|v| v.scrolled.remove(&address));
+             let view = cx.new(|cx| {
+                 let mut view = TerminalView::attach(self.core.clone(), address.clone(), size_hint, cx);
++                view.restore_scroll(scrolled);
+                 if !displayed.contains(&id) {
+                     view.blur();
+                 }
+@@ -2387,7 +2392,8 @@ impl AppWindow {
+             let result = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
+             self.documents_updated(None, vec![result], window, cx);
+         }
+-        self.save_view();
++        let scrolled = self.terms.values().filter_map(|t| Some((t.address.clone(), t.view.read(cx).scrolled_up()?))).collect();
++        self.save_view(scrolled);
+     }
+ 
+     fn documents_updated(&mut self, machines: Option<Value>, results: Vec<(String, crate::mirror_sync::Outcome)>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
+index 1b8fba4f..f4677026 100644
+--- a/tests/fixtures/kitchen-sink/main.js
++++ b/tests/fixtures/kitchen-sink/main.js
+@@ -528,6 +528,7 @@ export default class KitchenSink extends View {
+     this.otp.focus();
+     this.scrollHandle.offset();
+     this.scrollHandle.content_size();
++    this.scrollHandle.set_offset({ y: 0 });
+     this.scrollHandle.viewport_size();
+     this.vListHandle.offset();
+ 

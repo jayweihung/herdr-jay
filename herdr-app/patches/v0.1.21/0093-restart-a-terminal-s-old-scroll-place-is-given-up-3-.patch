@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:08:58 +0800
+Subject: [PATCH 93/94] restart: a terminal's old scroll place is given up 3
+ seconds after its first output
+
+It was 3 seconds after there was history to go to: a full-screen program has none, so ending it later jumped the screen.
+
+Task: 1064
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/terminal.rs | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 0c9924f9..14de9b5a 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -1343,9 +1343,12 @@ impl TerminalView {
+     }
+ 
+     fn stop_restoring_scroll(&mut self) {
+-        let Some(r) = &self.restoring else { return };
+-        let moved = r.put.is_some() && self.scroll_metrics().map(|m| m.offset) != r.put;
+-        if moved || self.typed_at.get().is_some() || r.until.is_some_and(|t| Instant::now() > t) {
++        let offset = self.scroll_metrics().map(|m| m.offset);
++        let Some(r) = &mut self.restoring else { return };
++        // From the first bytes, also with no history to go to (a full-screen program): not long after, when that ends.
++        let until = *r.until.get_or_insert_with(|| Instant::now() + Duration::from_secs(3));
++        let moved = r.put.is_some() && offset != r.put;
++        if moved || self.typed_at.get().is_some() || Instant::now() > until {
+             self.restoring = None;
+         }
+     }
+@@ -1353,7 +1356,6 @@ impl TerminalView {
+     fn put_back_scroll(&mut self) {
+         let Some(m) = self.scroll_metrics() else { return };
+         let Some(r) = &mut self.restoring else { return };
+-        r.until.get_or_insert_with(|| Instant::now() + Duration::from_secs(1));
+         // The same row, whatever was printed since; a shorter history: as far from the end.
+         let row = if m.total >= r.to.total { r.to.offset } else { m.total.saturating_sub(m.len + r.to.from_bottom) };
+         self.grid.borrow_mut().vt.scroll_to_row(row as usize);

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 10:26:14 +0800
-Subject: [PATCH 73/91] =?UTF-8?q?feat:=20when=20the=20plain=20tab=20strip?=
+Subject: [PATCH 73/94] =?UTF-8?q?feat:=20when=20the=20plain=20tab=20strip?=
  =?UTF-8?q?=20overflows,=20tabs=20cut=20at=20an=20edge=20fade=20out=20and?=
  =?UTF-8?q?=20a=20"=E2=80=B9=20N"=20/=20"N=20=E2=80=BA"=20chip=20on=20that?=
  =?UTF-8?q?=20side=20lists=20them,=20as=20sheet-tabs=20does?=

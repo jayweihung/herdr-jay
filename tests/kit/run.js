@@ -7629,11 +7629,14 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     assert.deepEqual(asked, [["--can", "--json"]]); assert.match(o, /到手機開通打字/);
     H.runs = []; H.clicks["kit-office-root-open"]({}, cx); await settle();
     const made = H.runs.find((x) => x[0] === "tab.new"); assert.deepEqual([made?.[1].argv, made?.[1].space], [[PROG, "root/t3"], "s1"]);
-    const terms = H.terminals, label = (x) => { H.terminals = [{ address: "t99", state: "live", labels: { "kit.root": "root/t3", ...x } }]; skew += 1000; };
+    const ARGV = ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", PROG, "root/t3"], terms = H.terminals, label = (x) => { H.terminals = [{ address: "t99", state: "live", argv: [...ARGV], labels: { "kit.root": "root/t3", ...x } }]; skew += 1000; };
     label({ "kit.root.state": "open" }); o = render(w); assert.match(o, /打字的分頁：可以打字/); assert.doesNotMatch(o, /到手機開通打字/);
     H.runs = []; H.clicks["kit-office-root-go"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t99" }]]);
     { const c = H.store["kit.machines.v1"].rows[0].channels.find((x) => x.name === "herdr"), wasA = c.agents; c.agents = ["root/t3"];
-      render(nav); H.runs = []; H.clicks["kit-office-nav-in-herdr-root/t3"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t99" }]], "its row in the left column goes to that tab too"); c.agents = wasA; }
+      render(nav); H.runs = []; H.clicks["kit-office-nav-in-herdr-root/t3"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t99" }]], "its row in the left column goes to that tab too");
+      H.focused = { terminal: "t99" }; H.runs = []; H.store["kit.office.view"].role = null; H.clicks["kit-office-nav-in-herdr-root/t3"]({}, cx); H.focused = null;
+      assert.deepEqual([H.runs.filter((x) => x[0] === "pane.focus"), H.store["kit.office.view"].role], [[], { v: "role", a: "root/t3" }], "on that tab already: its page, with 任務");
+      H.terminals[0].argv = ["/bin/zsh", "-c", "read x", "root/t3"]; skew += 1000; H.runs = []; render(nav); H.clicks["kit-office-nav-in-herdr-root/t3"]({}, cx); assert.deepEqual(H.runs.filter((x) => x[0] === "pane.focus"), [], "another program with that label: not it"); c.agents = wasA; }
     // its header: how it stands, 關 ends the program
     const panesWas = H.panes, till = Date.now() + 3600000, at = new Date(till), hour = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
     H.panes = [{ pane: "p99", terminal: "t99", tab: "tb1", cwd: "/Users/amy", status: null, program: { name: "kit" } }];
@@ -7642,6 +7645,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     label({ "kit.root.state": "open", "kit.root.until": String(Math.floor(till / 1000)) }); assert.match(render(hd), new RegExp(`可以打字，最長到 ${hour}\\n(.*\\n)*關`));
     H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); assert.deepEqual(H.runs.at(-1), ["terminal.kill", { terminal: "t99", confirmed: true }]);
     label({ "kit.root.state": "closed" }); assert.match(render(hd), /關了，現在打不進去/);
+    label({ "kit.root.state": "open", "kit.root.until": "1700000000" }); assert.match(render(hd), /關了，現在打不進去/, "past its time: closed, though its label still says open");
     label({ "kit.root": "t3; x" }); assert.doesNotMatch(render(hd), /打不進去|到手機按/, "not a root cell's address: nothing");
     await hd.close?.(cx); H.panes = panesWas; H.terminals = terms; H.answer = base;
     await w.close?.(cx); H.hcAnswer = null; act.agent = who; }

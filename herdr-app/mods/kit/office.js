@@ -770,7 +770,7 @@ export class OfficeNav {
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
       // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
       const cl = D.claude.get(a.address);
-      const el = row(id, label, face, on, () => { const at = a.as && ROOT_SEEN.test(a.address) ? rootTab(a.address) : a.as ? null : a.address; at ? focusCell(at) : goView({ v: "role", a: a.address }); }, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)))
+      const el = row(id, label, face, on, () => { const at = !a.as ? a.address : ROOT_SEEN.test(a.address) ? rootTab(a.address) : null; at && !(a.as && focused()?.terminal === at) ? focusCell(at) : goView({ v: "role", a: a.address }); }, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)))
         .when(Boolean(cl), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !cl ? el : this.claudeOpen === a.address ? v_flex().w_full().flex_none().child(el).child(this.claudeMenu(t, S, a.address, cl)) : el;
     };

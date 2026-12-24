@@ -3,7 +3,7 @@
 // editors). See main.js for the parts.
 import { div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, TextView, EditorState } from "gpui-base";
-import { exec, home, keys as hostKeys, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents, terminals, hc, watchFolder } from "herdr";
+import { exec, home, keys as hostKeys, notify, settings, shared as hostShared, setShared as hostSetShared, theme as hostTheme, layout as hostLayout, window, readTextFile, appHome, agents as hostAgents, terminals as hostTerminals, hc, watchFolder } from "herdr";
 import { readFile } from "fs/promises";
 import { toolOf, sendArgs, compactStep, changeOfArgs, syncKinds, reloadTargets, reloadLine, reloadKey, RELOAD_TEXT, ruleText, pluginHooks, removedBy, reloadPlan, KIND_NAME } from "./context.js";
 import { offerRelaunch, agentName } from "./relaunch.js";
@@ -94,6 +94,26 @@ function framed(k, get) {
   return v;
 }
 export function theme() { return framed("theme", hostTheme); }
+// #1124 (jay 12/24 「只是他不是要在infra頻道」): a tab here that types to root's cell (rootopen.js) shows root's Claude, and
+// Herdr lists it as one more agent of this computer. It is root's cell, not one of ours: listed twice, and what this mod types by
+// itself into an agent that waits (/reload-plugins, 繼續, /compact, a relaunch) would be typed to root. So every part asks
+// agents() here, not Herdr's. Known by what the terminal was opened to run, not by a label: a label comes a moment later
+// shortcut: Claude started by hand in that tab after 關 isn't listed either
+export const rootProgram = () => `${slash(homeDir())}/.local/bin/root-open`;   // where its setup puts it (Macs only; not on Herdr's PATH)
+export const isRootTab = (x) => !String(x?.address ?? "/").includes("/") && x.argv?.at(-2) === rootProgram() && /^root\/t[0-9a-z]+$/.test(x.argv.at(-1));
+const terminals = () => once("terminals", hostTerminals);
+// a terminal's address: is it one. What it was opened to run never changes: the list is asked only about one not seen before
+const ROOT_TABS = new Map();
+export function rootTyping(address) {
+  if (!address || address.includes("/")) return false;
+  if (!ROOT_TABS.has(address)) for (const x of terminals() ?? []) if (x?.address && !x.address.includes("/")) ROOT_TABS.set(x.address, isRootTab(x));
+  return ROOT_TABS.get(address) === true;
+}
+export const allAgents = () => once("agents", hostAgents);
+export const agents = () => once("cells", () => {
+  const all = allAgents();
+  return all?.some((a) => rootTyping(a.address)) ? all.filter((a) => !rootTyping(a.address)) : all;
+});
 export function layout() { return framed("layout", hostLayout); }
 // kit mod 1.131 (#273): a shared key read once per draw or tick (held), and a write that forgets what was read of it,
 // whichever file wrote it (office.js, tasks.js, agents.js and machines.js use these for shared and setShared; here: the

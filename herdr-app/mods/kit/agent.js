@@ -11,10 +11,10 @@
 // account (no --dir). It asks kit list itself (no pane header has its key), again after each kit change there.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { closeOverlay, props, agents } from "herdr";
+import { closeOverlay, props } from "herdr";
 import { AGENT_CACHE, AGENT_LISTS, AGENT_WANT, MSG, MORE, headerMore, fs, mono, stop, shortDir, spin, waiting, icon, textBlock, copyOnRight, btn,
   busyNow, dropStaleBusy, giveBusy, apiState, checkApi, apiCard, messageBox, problemCard, versionCard, localGet, localSet,
-  kitAction, markChanged, squeeze, groupRows, kit, apiAtLeast, apiKnown, changesOn, partsLine, RELAUNCH_AUTO, RELAUNCH_ASK, reloadOne, sendWord, theme, shared, setShared } from "./common.js";
+  kitAction, markChanged, squeeze, groupRows, kit, apiAtLeast, apiKnown, changesOn, partsLine, RELAUNCH_AUTO, RELAUNCH_ASK, reloadOne, sendWord, theme, shared, agents, setShared } from "./common.js";
 import { POPUP_H, agentPid, loadAgent, spaceHome, spaceLabel } from "./header.js";
 import { toolOf, usedArgs, usedOf, usedLine, KIND_NAME, RELOAD_TEXT, reloadPlan, reloadLine } from "./context.js";
 import { offerRelaunch, agentName } from "./relaunch.js";

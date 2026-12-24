@@ -25,8 +25,8 @@
 // 辦公室) and the machines' pending; 辦公室 (office.js, an Agents) still opens, reads and says on task cards here.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
-import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, agents as hostAgents, terminals as hostTerminals, hc } from "herdr";
-import { AGENTS_DATA, NOTE, CELL_LINES, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards } from "./common.js";
+import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, terminals as hostTerminals, hc } from "herdr";
+import { AGENTS_DATA, NOTE, CELL_LINES, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, agents } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
 import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
@@ -38,7 +38,7 @@ import { SAID, BG, saidTick, saidNow, asks } from "./said.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
 import { showTask, sayTask, refreshWho, loadShots } from "./tasks.js";
 // kit mod 1.118: read once per tick or draw (common.js held)
-const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
+const terminals = () => once("terminals", hostTerminals);
 
 const PANEL = NODES.agents;
 const BORN = Date.now();

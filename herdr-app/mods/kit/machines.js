@@ -12,9 +12,8 @@
 // the command: nothing here ever changes a machine.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, hc, appHome, readTextFile, notify, agents as hostAgents } from "herdr";
-import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey, apiAtLeast, once, heldShared as shared, heldSetShared as setShared, cardsOn, noteCards, cardsIn } from "./common.js";
-const agents = () => once("agents", hostAgents);   // kit mod 1.130 (#273): once per draw or tick (辦公室's left column asked it 3 times a draw)
+import { spaces, machines, hc, appHome, readTextFile, notify } from "herdr";
+import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows, readShared, writeShared, answeredNow, askKey, apiAtLeast, once, heldShared as shared, heldSetShared as setShared, cardsOn, noteCards, cardsIn, agents } from "./common.js";
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 import { nameOf } from "./names.js";
 import { readMods, modsCard, notTold } from "./loaded.js";

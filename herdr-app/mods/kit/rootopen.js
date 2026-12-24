@@ -4,14 +4,12 @@
 // terminal's labels, which are only shown here:
 //   kit.root = root/t13   kit.root.state = wait | open | back (the line dropped, it is getting it back: still let in) | closed   kit.root.until = epoch seconds   kit.root.pair = 4 digits
 import { exec, hc, run, window, terminals as hostTerminals, notify } from "herdr";
-import { homeDir, isWindows, once, slash, clean, shared, setShared } from "./common.js";
+import { isWindows, once, clean, shared, setShared, isRootTab, rootProgram as program } from "./common.js";
 import { openTab, agentIcon } from "./place.js";
 
 const CELL = /^root\/t[0-9a-z]+$/, CAN_EVERY = 600000;
-// its program, where its setup puts it (on Macs only; not on Herdr's PATH)
-const program = () => `${slash(homeDir())}/.local/bin/root-open`;
 // a label alone is not it, any program here can set one: the terminal has to have been opened to run just that, for that cell
-const isTab = (x, cell) => (x.state ?? "live") === "live" && !x.address.includes("/") && CELL.test(cell ?? "") && x.argv?.at(-1) === cell && x.argv.at(-2) === program();
+const isTab = (x, cell) => (x.state ?? "live") === "live" && isRootTab(x) && x.argv.at(-1) === cell;
 const terminals = () => once("terminals", hostTerminals) ?? [];
 // how the tab in this terminal stands -> { cell, state, until, pair }, null: not one
 export function rootState(terminal) {

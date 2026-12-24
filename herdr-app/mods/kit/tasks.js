@@ -6,9 +6,9 @@
 // (role "task"); 開成任務 (role "newtask"): kit task new on its machine, then hc asks that tab to kit task take it.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState } from "gpui-base";
-import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, agents as hostAgents, terminals as hostTerminals, appHome } from "herdr";
+import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
-import { AGENTS_DATA, kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost } from "./common.js";
+import { AGENTS_DATA, kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost, agents } from "./common.js";
 import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask, shotsOf } from "./machines.js";
 import { avatar, labeled, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
@@ -17,7 +17,7 @@ import { wantsOf, memberChip, actChip, claudeBox } from "./task-claude.js";
 import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf, roleNames, roleAt } from "./names.js";
 // kit mod 1.130 (#273): Herdr's lists once per draw or tick (common.js held), as office.js and header.js read them: 辦公室's
 // left column asked panes and spaces twice a draw (shownPage), the Agents button's tick each list again (refreshWho)
-const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
+const terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
 
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;

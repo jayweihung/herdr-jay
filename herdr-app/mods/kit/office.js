@@ -6,8 +6,8 @@
 //   kit.office          ⌘K  a small dialog (role "office-say"): one line, Enter hands it to the supervisor (kit office say)
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
+import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
+import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
 import { rootTab, rootState, rootWords, canOpen, canTick, openRoot, rootOn, onTick, closeRoot, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
@@ -22,7 +22,7 @@ import { notesByAddr } from "./events.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
-const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
+const terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
 
 // the open dialog's overlay id (module code is shared by copies), so ⌘K shows or hides it
 const open = { say: null };
@@ -902,7 +902,11 @@ export class OfficeNav {
       for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.name, ch) : it.el());
       // #385: a root cell runs on root's own core (root/t13): Herdr here doesn't list it (home's own does: then it is a cell as any); shown
       // as any cell of its role; a click opens its page (its actions), not a tab here
-      for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }));
+      for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) {
+        // #1124: a tab here that types to it: lit while it is in front, and the status Herdr reads off it
+        const a = y.slice(6), tab = rootTab(a), seen = tab && (allAgents() ?? []).find((x) => x.address === tab);
+        put(cell(`kit-office-nav-in-${ch}-${a}`, { address: a, as: "server-root", status: seen?.status ?? "idle", focused: Boolean(tab) && focused()?.terminal === tab }));
+      }
       if (idle) put(idle());
       if (many) put(endSlot(mg));
       return seen;

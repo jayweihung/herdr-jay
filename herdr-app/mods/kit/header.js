@@ -25,10 +25,10 @@
 // What it computes (the bar, the numbers, the tips) is in context.js.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, settings, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
+import { panes as hostPanes, spaces as hostSpaces, terminals as hostTerminals, props, settings, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
 import { loadChanges, AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, CELL_LINES, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
-  copyOnRight, mono, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared } from "./common.js";
+  copyOnRight, mono, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared, agents, rootTyping } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText, accountUsage,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
@@ -46,7 +46,7 @@ import { openSay, asksTick, claudeTabs } from "./office.js";
 
 // kit mod 1.115: Herdr's lists and shared keys read once per render or tick (common.js held): each call copies the whole
 // answer into the script. A write forgets what was read of that key
-const panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces), agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals);
+const panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces), terminals = () => once("terminals", hostTerminals);
 const shared = (k) => once(`s:${k}`, () => hostShared(k));
 const setShared = (k, v) => { forget(`s:${k}`); return hostSetShared(k, v); };
 const CTX_STALE = 15000, CTX_IDLE = 60000;   // how often to ask how full the context is: working / not
@@ -79,7 +79,8 @@ function placeOf(p) {
     get tab() { const s = sp(), tb = s?.tabs?.find((t) => t.id === p.tab); return s && tb ? `${s.name} / ${tb.name}` : null; },
   };
 }
-const agentPanes = () => panes().filter((p) => p.terminal && p.program?.agent);
+// (#1124: not a tab that types to root's cell, though root's Claude is what it shows)
+const agentPanes = () => panes().filter((p) => p.terminal && p.program?.agent && !rootTyping(p.terminal));
 // 額度恢復後自動打「繼續」: on unless turned off in the context window (this computer)
 const autoContinue = () => once("autoContinue", () => localGet("kit.autoContinue") !== "off");   // (once a round, not once a pane: kit mod 1.118)
 // only the keys of panes that still exist (each folder change makes a new key)
@@ -207,7 +208,7 @@ const pageOpen = (p) => {
   const open = shared(`agent-page/${pageDir(p.terminal)}`);
   return open && panes().some((x) => x.pane === open && x.mod === "agent-page") ? open : null;
 };
-const pageFor = (p) => pageMod && p.terminal && p.program?.agent;
+const pageFor = (p) => pageMod && p.terminal && p.program?.agent && !rootTyping(p.terminal);
 // Pages not seen on this computer: the red dot on ⎙ (the phone app has its own). Each agent's pages and a signature of
 // each (a hash of the file here; cksum on another machine, where agent-page only copies them while open), looked at
 // every PAGES_AGAIN; what this computer has seen is kept in localStorage per folder. The first look counts what is
@@ -761,10 +762,10 @@ export class Header {
   renderHeader() {
     const t = theme(), p = this.me(), more = headerMore(shared);
     if (!p) return div();
-    if (p.terminal && p.program?.agent && p.focused) this.menuPick(p);   // (kit mod 1.131: the menu focuses its pane first; others don't look)
-    const root = p.terminal && !p.program?.agent && !p.terminal.includes("/") ? rootState(p.terminal) : null;   // #1124: a tab that types to root's cell
+    if (p.terminal && p.program?.agent && p.focused && !rootTyping(p.terminal)) this.menuPick(p);   // (kit mod 1.131: the menu focuses its pane first; others don't look)
+    const root = rootTyping(p.terminal) ? rootState(p.terminal) : null;   // #1124: a tab that types to root's cell
     const name = root?.cell || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
-    const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
+    const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent && !rootTyping(p.terminal)), live = this.hovered;
     // the task it took and what it asks you: only with 任務和題目 on (kit mod 1.115: off, neither is looked up)
     const pt = more && p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
     // kit mod 1.131: Herdr's agents list only when it is needed (任務和題目 on, or a way back to check)

@@ -15,10 +15,10 @@
 // (PLACE_ASK) and runs it itself only when no button took it; whichever copy runs it holds the lock in owner.mine, and
 // its close gives the lock back and says the tab wasn't opened (placeClosed).
 import * as host from "herdr";
-import { run, notify, agents as hostAgents, terminals as hostTerminals, spaces as hostSpaces, machines } from "herdr";
-import { AGENTS_DATA, AGENTS_MSG, PLACE_ASK, kit, isWindows, busyNow, takeBusy, giveBusy, markChanged, apiAtLeast, apiState, askApi, tabList, TABS, once, shared, setShared, layout } from "./common.js";
+import { run, notify, terminals as hostTerminals, spaces as hostSpaces, machines } from "herdr";
+import { AGENTS_DATA, AGENTS_MSG, PLACE_ASK, kit, isWindows, busyNow, takeBusy, giveBusy, markChanged, apiAtLeast, apiState, askApi, tabList, TABS, once, shared, setShared, layout, agents } from "./common.js";
 // kit mod 1.115: read once per tick (the header's, common.js held)
-const agents = () => once("agents", hostAgents), terminals = () => once("terminals", hostTerminals), spaces = () => once("spaces", hostSpaces);
+const terminals = () => once("terminals", hostTerminals), spaces = () => once("spaces", hostSpaces);
 import { pickBot, botFile } from "./bots.js";
 
 // a shared list read once (each shared() read copies the whole value out of Herdr)

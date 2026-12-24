@@ -7643,6 +7643,20 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     label({ "kit.root.state": "wait", "kit.root.pair": "4821" }); const hd = view(M, { role: "header", pane: "p99", terminal: "t99" }); await settle();
     assert.match(render(hd), /root\/t3\n(.*\n)*到手機按一次指紋，號碼 4821\n(.*\n)*取消/);
     label({ "kit.root.state": "open", "kit.root.until": String(Math.floor(till / 1000)) }); assert.match(render(hd), new RegExp(`可以打字，最長到 ${hour}\\n(.*\\n)*關`));
+    // jay 12/24 「只是他不是要在infra頻道」: Herdr sees root's Claude in that tab and lists it as an agent here. Still root's cell: one row,
+    // under its channel, lit and with that status; none of this mod's own typing (繼續, /reload-plugins, /compact) goes there
+    { const c = H.store["kit.machines.v1"].rows[0].channels.find((x) => x.name === "herdr"), was = [c.agents, H.agents, H.panes, H.focused, H.store["kit.office.view"], H.terminals]; c.agents = ["root/t3"];
+      H.terminals = [{ address: "t98", state: "live", argv: [...ARGV], labels: { "kit.root": "root/t3", "kit.root.state": "open" }, foreground: { argv: ["ssh"] } }];
+      const claude = { address: "t98", app: "claude-code", status: "idle", focused: true, pane: "p98", tab: "tb1", tab_name: "主機管理", program: { key: "claude", name: "Claude Code", agent: true } };
+      H.agents = [...(was[1] ?? []), claude]; H.panes = [{ pane: "p98", terminal: "t98", tab: "tb1", cwd: "/Users/amy", status: "idle", focused: true, program: claude.program }]; H.focused = { terminal: "t98", pane: "p98" };
+      H.store["kit.office.view"] = { ...was[4], role: null, page: null }; skew += 1000;
+      const v = render(nav); assert.equal(H.clicks["kit-office-nav-loose-t98"], undefined); assert.doesNotMatch(v, /t98/, "not a second row"); assert.match(v, /可以打字\n關/);
+      const hh = view(M, { role: "header", pane: "p98", terminal: "t98" }); await settle(); const h = render(hh);
+      assert.match(h, /root\/t3\n(.*\n)*可以打字，按「關」才關\n(.*\n)*關/, "its header says so though Claude is what it shows"); assert.doesNotMatch(h, /Kit|context|Claude Code/);
+      const mine = M.common, hdr = M.header; H.store["reload/t98"] = { at: Date.now(), text: "/reload-plugins" };
+      assert.deepEqual([mine.agents().some((x) => x.address === "t98"), mine.allAgents().some((x) => x.address === "t98")], [false, true]);
+      H.calls = []; hdr.reloadTick(Date.now()); await settle(); assert.deepEqual(H.calls.filter((x) => ["send", "keys"].includes(x.argv[1])), [], "nothing typed to root");
+      delete H.store["reload/t98"]; await hh.close?.(cx); [c.agents, H.agents, H.panes, H.focused, H.store["kit.office.view"], H.terminals] = was; skew += 1000; render(hd); }
     // 關: home drops it first, the tab goes only once home said so; one still waiting is only ended here
     const GATE = ["hc", "exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], said = (j) => ({ code: j.ok ? 0 : 1, stdout: JSON.stringify(j), stderr: "" }), gates = () => H.calls.filter((c) => c.argv[7] === GATE[7]).map((c) => c.argv);
     const kills = () => H.runs.filter((x) => x[0] === "terminal.kill").map((x) => x[1]), KILL = { terminal: "t99", confirmed: true };

@@ -7675,6 +7675,10 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       render(nav); H.runs = []; H.clicks[id]({}, cx); H.clicks[id]({}, cx); await settle(); assert.deepEqual(H.runs.filter((x) => x[0] === "tab.new").map((x) => x[1].argv), [[PROG, "root/t3"]], "one tab, pressed twice too");
       list = null; v = await look(); assert.match(v, /看不到有沒有開著\n關/, "not read: not taken for closed, 關 stays"); assert.match(render(w), /可以打字，按「關」才關（剛才的；現在看不到有沒有開著）/);
       list = [{ cell: "t3", from: "studio", state: "open", until: 1700000000 }]; assert.doesNotMatch(await look(), /可以打字/, "past its time: not open");
+      // a computer that can't type there says which one can, 關 stays; one that can says it plainly
+      { list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; const can = H.answer; assert.match(await look(), /(?<!Mac Studio )可以打字\n關/);
+        H.answer = (argv, on) => (argv[0] === PROG ? { code: 127, stdout: "", stderr: "no such file" } : can(argv, on)); await look(600001);
+        assert.match(await look(), /Mac Studio 可以打字\n關/); H.answer = can; await look(600001); assert.doesNotMatch(await look(), /Mac Studio 可以打字/); }
       // a list asked for before 關 doesn't bring it back
       list = [{ cell: "t3", from: "studio", state: "open" }]; await look(); let late; const now = H.hcAnswer; H.hcAnswer = (args) => (args.at(-1) === "open-list" ? new Promise((r) => { late = r; }) : now(args));
       skew += 30001; nav.part.rootLook(cx); await turns(); H.runs = []; H.clicks[`${id}-off`]({}, cx); await turns(); late(said({ ok: true, list })); await settle();

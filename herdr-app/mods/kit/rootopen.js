@@ -72,6 +72,8 @@ export function rootOn(cell) {
   if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
   return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
 }
+// its row's few words: a computer that can't type there itself says which one can (Air 12/24: 「可以打字」 there, and its page only looks)
+export const rootBrief = (cell, on) => (on.from && !canOpen(cell) && !rootTab(cell) ? `${on.from} 可以打字` : "可以打字");
 // home couldn't be read, on a computer that may ask to type there: not known whether it is open
 export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));
 export const UNREAD = "看不到有沒有開著";
@@ -84,7 +86,7 @@ export function onTick(cx, now = Date.now()) {
       const { list } = await gate("open-list");
       ask.read = true;
       if (round === ask.round) put({ stale: false, list: (Array.isArray(list) ? list : []).filter((x) => x?.state === "open" && /^t[0-9a-z]+$/.test(x.cell ?? ""))
-        .map((x) => ({ cell: x.cell, from: String(x.from ?? "").replace(/[^\w.-]/g, "").slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null })) });
+        .map((x) => ({ cell: x.cell, from: String(x.from ?? "").replace(/[^\w. -]/g, "").trim().slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null })) });
     } catch { put({ stale: true }); }
     ask.busy = false;
   });

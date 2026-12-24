@@ -33,6 +33,7 @@ import { RelaunchAsk } from "./relaunch.js";
 import { OfficeSay, Office, OfficeNav, OfficeToggle, Guide, officeKeys, oneScreen } from "./office.js";
 import { fs, held, drawing, theme } from "./common.js";
 import { TaskPart, ShotPart } from "./tasks.js";
+import { loadedTick } from "./loaded.js";
 
 const PARTS = { repo: Repo, "repo-toggle": Repo, editor: Repo, agent: AgentPopup, space: AgentPopup, agents: Agents, "agents-toggle": Agents, header: Header, context: Header, "relaunch-ask": RelaunchAsk };
 Object.assign(PARTS, { task: TaskPart, newtask: TaskPart, shot: ShotPart });   // a task card in a window; 開成任務's dialog (tasks.js, from header.js); a card's screenshot big (kit mod 1.114)
@@ -64,6 +65,8 @@ export default class Kit extends View {
     const role = roleOf(props() ?? {});
     this.part = role === "unknown" ? new Unknown() : new PARTS[role](role);
     if (role === "agents-toggle") { officeKeys(cx); oneScreen(cx); }   // the keys (keys.json kit.<command>) reach every shown copy: one acts; the one screen, once
+    // #1094: this window's version told from the top bar too, always shown: a window with no terminal has no pane header
+    if (role === "agents-toggle") cx.timer.every(60000, () => { loadedTick(); });
     return this.part.init(p, cx);
   }
 

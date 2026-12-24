@@ -5971,7 +5971,8 @@ machinesTest("各機器: nothing is asked until the tab is opened; then this com
   assert.equal(kitCalls("status").length, n + 3);
 });
 
-test("#1094: a load of the mod tells kit its version once, then every 10 minutes that the window is open; an older kit: told again then; a preview tells nothing", async ({ loaded: L }) => {
+test("#1094: a load of the mod tells kit its version once, then every 10 minutes that the window is open; an older kit: told again then; a preview tells nothing", async (M) => {
+  const L = M.loaded;
   fresh(); H.calls = [];
   const said = () => H.calls.map((c) => c.argv.slice(1).join(" ")).filter((x) => x.startsWith("mods")), MIN = 60000;
   let has = false;
@@ -5983,9 +5984,13 @@ test("#1094: a load of the mod tells kit its version once, then every 10 minutes
     H.files = null;
     await tell(10); assert.deepEqual(said(), [want]);
     await tell(11); assert.equal(said().length, 1, "not again within 10 minutes"); assert.equal(H.notes.length, 0, "an older kit: nothing shown");
+    assert.match(L.notTold(), /沒有這個指令：mods/, "kept for 各機器");
     has = true;
     await tell(20); assert.deepEqual(said(), [want, want], "not taken yet: the version again");
-    await tell(30); assert.equal(said()[2], "mods open kit");
+    await tell(30); assert.equal(said()[2], "mods open kit"); assert.equal(L.notTold(), null);
+    // a window with no terminal has no pane header: the top bar's Agents button tells (here with no version read: said why)
+    timers.length = 0; view(M, { role: "agents-toggle" }); for (const f of timers.filter((f) => f.ms === 60000)) f(cx);
+    assert.equal(L.notTold(), "讀不到自己的版本"); await tell(40); assert.equal(L.notTold(), null);
   } finally { H.files = null; }
 });
 machinesTest("各機器 (#1094): the mod versions each computer's window runs, an old one named; a closed or unknown one is not called old; a kit without kit mods: no such part", async (M) => {
@@ -6005,6 +6010,9 @@ machinesTest("各機器 (#1094): the mod versions each computer's window runs, a
   list = [x("studio", "kit", "1.226", { behind: null, state: "stale" })]; assert.match(await again(), /有的比不出來/);
   list = [x("studio", "kit", "1.226", { behind: null, state: "unknown" }), { machine: "new-pc", mod: null, ver: null, seen: null, open: false, state: "none" }];
   const odd = await again(); assert.match(odd, /studio 還是舊的/); assert.match(odd, /1\.226 不認得/); assert.match(odd, /沒回報/);
+  const card = (l, why) => { let c; const text = render({ render() { c = L.modsCard(M.common.theme(), 13, l, () => "", why); } }); return c && text; };
+  assert.equal(card([], null), null); assert.match(card([], "沒有這個指令"), /這個視窗沒回報成，10 分鐘後再試：沒有這個指令/);
+  assert.doesNotMatch(card([], "沒有這個指令"), /沒有開著的視窗/);
   list = null; assert.doesNotMatch(await again(), /每台視窗現在用的面板版本/);
 });
 
@@ -7163,7 +7171,7 @@ test("kit mod 1.118 (#273): with 10 agents and nothing changing, each of the Age
     for (const k of ["agents", "terminals"]) assert.ok((H.counts[k] ?? 0) <= 1, `${f.ms} ms tick: ${k} asked ${H.counts[k]} times (once at most)`);
     assert.ok(!Object.keys(H.counts).some((k) => k.startsWith("set:")), `${f.ms} ms tick, nothing changed: nothing written (${Object.keys(H.counts)})`);
   }
-  assert.deepEqual(own.map((f) => f.ms), [400, 2000, 5000], "three timers");
+  assert.deepEqual(own.map((f) => f.ms), [60000, 400, 2000, 5000], "three timers, and the version told (#1094)");
   assert.ok(per[400] <= 2, `400 ms: ${per[400]} calls`);
   assert.ok(per[2000] <= 10, `2 s: ${per[2000]} calls`);
   assert.ok(per[5000] <= 10, `5 s: ${per[5000]} calls`);

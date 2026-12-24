@@ -11,17 +11,20 @@ import { kit, kitJson, myVersion, copyOnRight, mono } from "./common.js";
 
 export const SEEN_EVERY = 600000;
 // module state: new at each load of the mod, shared by every window and copy
-let told = false, at = 0, busy = false;
+let told = false, at = 0, busy = false, why = null;   // why: this window's last telling wasn't taken
+export const notTold = () => why;
 const appVersion = () => { try { return updates().app.version ?? null; } catch { return null; } };
 export async function loadedTick(now = Date.now(), ver = myVersion()) {
+  if (!ver) why = "讀不到自己的版本";
   if (busy || !ver || (at && now - at < SEEN_EVERY)) return;
   busy = true; at = now;
   try {
     const app = appVersion();
     // until kit took it, the version is told again (a kit updated meanwhile has `kit mods` now)
-    if (told) await kit(["mods", "open", "kit"], 30000);
-    else told = (await kit(["mods", "loaded", "kit", "--ver", ver, ...(app ? ["--app", app] : [])], 30000)).code === 0;
-  } catch {} finally { busy = false; }
+    const r = await kit(told ? ["mods", "open", "kit"] : ["mods", "loaded", "kit", "--ver", ver, ...(app ? ["--app", app] : [])], 30000);
+    told ||= r.code === 0;
+    why = r.code === 0 ? null : word(String(r.err ?? "").trim().split("\n")[0], 160) ?? `kit 結束碼 ${r.code}`;
+  } catch (e) { why = word(String(e?.message ?? e), 160) ?? "叫不到 kit"; } finally { busy = false; }
 }
 
 // kit mods list --json -> [{ machine, mod, ver, app, seen, open, state }]; null: a kit without it
@@ -57,14 +60,17 @@ export function modTable(list) {
 const titleOf = (mod) => (mod === "kit" ? "Kit" : word(shared(`mod.title.${mod}`), 24) ?? mod);
 
 const COL = { mod: 104, app: 60, when: 104 };
-export function modsCard(t, z, list, agoText) {
-  if (!list?.length) return null;
+// failed: why this very window wasn't taken (notTold), said here: else its computer is only missing from the list
+export function modsCard(t, z, list, agoText, failed = null) {
+  if (!list || (!list.length && !failed)) return null;
   const v = v_flex().mt(10).pt(6).gap(3).border_t(1).border_color(t.border);
   const { mods, rows, old } = modTable(list), open = list.filter((x) => x.open);
   const cell = (w, text) => div().w(w).flex_none().min_w(0).truncate().child(text);
   v.child(h_flex().gap(8).items_center().child(div().font_semibold().text_size(z - 1).child("每台視窗現在用的面板版本"))
     .child(div().id("mods-say").flex_1().min_w(0).truncate().text_size(z - 2).text_color(old.length ? t.working : t.muted)
-      .child(old.length ? `${old.join("、")} 還是舊的` : !open.length ? "現在沒有開著的視窗" : open.some((x) => modCell(x).kind !== "ok") ? "有的比不出來" : "開著的都是最新")));
+      .child(old.length ? `${old.join("、")} 還是舊的` : failed ? "" : !open.length ? "現在沒有開著的視窗" : open.some((x) => modCell(x).kind !== "ok") ? "有的比不出來" : "開著的都是最新")));
+  if (failed) v.child(div().id("mods-failed").px(4).text_size(z - 2).text_color(t.working).child(`這個視窗沒回報成，10 分鐘後再試：${failed}`));
+  if (!list.length) return v;
   v.child(h_flex().gap(6).px(4).pb(2).text_size(z - 2).text_color(t.dim)
     .child(div().flex_1().min_w(0).child("電腦")).children(mods.map((m) => cell(COL.mod, titleOf(m)))).child(cell(COL.app, "Herdr")).child(cell(COL.when, "視窗")));
   for (const r of rows) {

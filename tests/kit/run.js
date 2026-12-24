@@ -5167,6 +5167,24 @@ test("帶我走 dialog (kit mod 1.106, #256): one question big with its card and
   await tick(); assert.match(render(g2), /第 \d 題／共 \d 題\n看清單\n本機\n3 分鐘前\n/);
   await g2.close(cx);
 });
+test("kit mod 1.225 (#1097): a question shows its pictures itself, on 等你 and in 帶我走: under its words, before the buttons, fetched once by the timer, a click opens one big; none without a card or from an older kit", async (M) => {
+  fresh(); fakeKit({ api: "1.60" });
+  const base = H.answer, PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), A = "1798000000-say-a.png", B = "1798000001-say-b.png";
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1); return a[0] === "task" && a[1] === "shot" ? { code: 0, stdout: `${Buffer.from(PNG).toString("base64")}\n`, stderr: "" } : base(argv, on); };
+  H.disk = {};
+  const pend = M.machines.pendingOf([gq("q1", 50, { task: 41, shots: [{ name: A, at: 5, by: "t7" }, { name: B, at: 6, by: "t7" }, { name: "../x", at: 7 }] }), gq("q2", 5, { task: 42 }), gq("q3", 4, { shots: [{ name: A }] }), gq("q4", 3, { task: 43, shots: Array.from({ length: 9 }, (_, i) => ({ name: `${i}.png` })) })]);
+  assert.deepEqual(pend.map((p) => p.shots.length), [2, 0, 1, 6], "a bad name left out, six at most, an older kit: none");
+  H.store["kit.machines.v1"] = guideRows(M, pend.slice(0, 3));
+  const asked = () => kitCalls("task").filter((c) => c.argv.includes("shot")).map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1).slice(2)]);
+  const w = view(M, { role: "office", page: "mine" }); await settle(); H.calls = []; H.ids = []; render(w); assert.deepEqual(asked(), [], "not while drawing");
+  await tick(); await tick(); render(w);
+  assert.deepEqual(asked(), [["srv", ["41", A, "--base64"]], ["srv", ["41", B, "--base64"]]], "each once, from its machine");
+  assert.ok(H.ids.includes(`kit-office-shots-q1-${A}`) && H.ids.includes(`kit-office-shots-q1-${B}`)); assert.ok(!H.ids.some((x) => /^kit-office-shots-q[23]/.test(x)), "no pictures, or no card to fetch them from");
+  H.overlays = []; H.clicks[`kit-office-shots-q1-${A}`]({}, cx); assert.deepEqual(H.overlays.map((o) => [o.props.role, o.props.file]), [["shot", `data/kit/shots/srv-41-${A}`]]);
+  const g = view(M, { role: "guide", overlay: "o1" }); await settle(); H.ids = []; assert.match(render(g), /題q1/); await tick(); render(g);
+  assert.ok(H.ids.includes(`kit-office-shots-q1-${A}`), "帶我走 too"); assert.equal(asked().length, 2, "not fetched again");
+  await g.close(cx); await w.close(cx);
+});
 test("kit mod 1.115 (站長 02:27): 看說明頁 pressed in 帶我走 closes the dialog (Herdr draws no web page under it); opened again it goes on at the same question", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   const page = { path: "/Users/amy/.config/herdr-app/mods/agent-page/.pages/t9/20261210-0220-tradetest-link.html", title: "tradetest-link" };
@@ -5878,8 +5896,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: null, how: null },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你", how: null }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], shots: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: null, how: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], shots: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你", how: null }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

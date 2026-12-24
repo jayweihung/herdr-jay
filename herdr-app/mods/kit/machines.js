@@ -228,8 +228,12 @@ export function pendingOf(list) {
     asker: str(p.agent, 64) ?? str(p.tab, 64),   // #564: the agent or cell that asked (home/natasha): 3 or more from one are one row on 等你
     then: str(p.then, 300),   // kit 0.32.34 (kit mod 1.106, #256): what happens once answered (帶我走 says 按了之後：…); older: none
     how: str(p.how, 600),   // kit mod 1.180 (#703): a 驗收's 身分／在哪／跑了 (kit pending add --how); older kit or other questions: none
+    shots: shotsOf(p.shots).slice(-6),   // kit mod 1.225 (#1097): the pictures to judge it by; an older kit: none
   })).filter((p) => p.what || p.name);
 }
+// [{ name, at, act (its act, null: said on the talk), by }]; a name kit wouldn't make is left out
+export const shotsOf = (list) => (Array.isArray(list) ? list : []).slice(-50).filter((x) => x && typeof x.name === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$/.test(x.name))
+  .map((x) => ({ name: x.name, at: Number.isFinite(x.at) ? x.at : null, act: Number.isInteger(x.act) ? x.act : null, by: typeof x.by === "string" ? x.by.slice(0, 64) : null }));
 // the pages a question or a card points to (kit e410398, #180: kit pending add --page, a card's pages, or 說明頁 <name> in
 // its words): [{ path, url, title, machine }], machine null = the kit's own machine; at most 6, an .html file, no "..". A path
 // outside an agent-page folder can't be shown there: left out.

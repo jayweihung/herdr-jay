@@ -9,7 +9,7 @@ import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, agents as hostAgents, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_DATA, kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost } from "./common.js";
-import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask } from "./machines.js";
+import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask, shotsOf } from "./machines.js";
 import { avatar, labeled, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
@@ -83,9 +83,7 @@ export async function showTask(task) {
 }
 
 // ---------- kit mod 1.114 (#234): a card's screenshots (kit 0.32.37: kit task show's shots, kit task shot) ----------
-// [{ name, at, act (its act, null: said on the talk), by }]; a name kit wouldn't make is left out
-export const shotsOf = (list) => (Array.isArray(list) ? list : []).slice(-50).filter((x) => x && typeof x.name === "string" && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,119}$/.test(x.name))
-  .map((x) => ({ name: x.name, at: Number.isFinite(x.at) ? x.at : null, act: Number.isInteger(x.act) ? x.act : null, by: typeof x.by === "string" ? x.by.slice(0, 64) : null }));
+export { shotsOf };   // (machines.js: a question has them too)
 // Herdr draws only pictures under its own folder (image()): each is fetched once (this computer's card: kit gives its
 // path, read here; another machine's: kit gives it in base64) and written there; one written before is not fetched
 // again. "<host>|<task>|<name>" -> { state: loading | ready | failed, file (under Herdr's folder), p, why }
@@ -123,13 +121,16 @@ export function loadShots(x, shots) {
   const todo = (shots ?? []).map((s) => shotOf(x, s.name)).filter((e) => e.state === "loading").map((e) => e.p);
   return todo.length ? Promise.all(todo).then(() => true) : Promise.resolve(false);
 }
+// a picture as big as its box lets it be, the whole of it: size_full() let the picture's own shape stretch it past the box, and it was cut
+const whole = (file) => image(file).max_w_full().max_h_full();
 // small pictures in a row (120×80, the whole picture inside): one on its way a grey box, one that failed says so; a
-// click opens it big (role "shot", a dialog: Esc or a click closes it)
-export function shotRow(t, S, x, shots, id) {
+// click opens it big (role "shot", a dialog: Esc or a click closes it). big (kit mod 1.225, #1097: a question's own): one
+// takes the whole width, several share it, two or more in a row
+export function shotRow(t, S, x, shots, id, big = false) {
   return h_flex().id(id).pt(4).gap(6).flex_wrap().children(shots.map((s) => {
-    const e = SHOTS.get(shotKey(x, s.name)), box = div().id(`${id}-${s.name}`).w(120).h(80).flex_none().rounded(6).overflow_hidden().border_1().border_color(t.border);
+    const e = SHOTS.get(shotKey(x, s.name)), box = (big ? shots.length > 1 ? div().id(`${id}-${s.name}`).flex_1().min_w(200).h(200) : div().id(`${id}-${s.name}`).w_full().h(260) : div().id(`${id}-${s.name}`).w(120).h(80).flex_none()).rounded(6).overflow_hidden().border_1().border_color(t.border);
     if (e?.state === "ready") return box.bg(t.background).cursor_pointer().hover((st) => st.border_color(t.muted)).tooltip("點一下放大")
-      .on_mouse_down("left", stop).on_click(() => openShot(e.file, `#${x.id} · ${s.name}${s.by ? ` · ${s.by}` : ""}`)).child(image(e.file).size_full());
+      .on_mouse_down("left", stop).on_click(() => openShot(e.file, `#${x.id} · ${s.name}${s.by ? ` · ${s.by}` : ""}`)).flex().items_center().justify_center().child(whole(e.file));
     if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").child("✕ 讀不到圖");
     return box.bg(t.raised);
   }));
@@ -146,8 +147,8 @@ export class ShotPart {
         .child(div().flex_none().text_size(S.meta).text_color(t.dim).child("Esc 關"))
         .child(h_flex().id("kit-shot-close").size(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer().text_size(S.title).text_color(t.muted)
           .hover((st) => st.bg(t.hover).text_color(t.foreground)).on_mouse_down("left", stop).on_click(shut).child("×")))
-      .child(div().id("kit-shot-img").flex_1().min_h(0).p(12).cursor_pointer().on_click(shut)
-        .child(this.file ? image(this.file).size_full() : div().text_color(t.muted).child("沒有這張圖")));
+      .child(div().id("kit-shot-img").flex_1().min_h(0).p(12).flex().items_center().justify_center().cursor_pointer().on_click(shut)
+        .child(this.file ? whole(this.file) : div().text_color(t.muted).child("沒有這張圖")));
   }
 }
 // kit mod 1.101 (#250): who said what last on the card, by tab and by agent -> { [who]: text }: the thread's lines (in

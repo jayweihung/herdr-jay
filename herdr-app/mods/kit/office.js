@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, agents as hostAgents, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir } from "./common.js";
 import { placeAgent } from "./place.js";
-import { sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
+import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, segChips, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
@@ -1053,6 +1053,7 @@ export class Office extends Agents {
     if (FORGET.has(this.kind)) this.forgetAgain(cx);   // (every tick: a card open only; another tab picked doesn't draw a page not shown)
     if (look && this.kind === "home") this.typeBoxes(cx);
     if (look) this.sayBox(cx);
+    this.askShots(cx);
     const draft = this.say.value(); if (draft !== this.draft) localSet(DRAFT, this.draft = draft);
     if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); this.stickyDay(cx); }
     if (this.kind === "tasks" && look && viewOf("tasks").f === "every") this.loadEvery(cx);
@@ -1689,6 +1690,8 @@ export class Office extends Agents {
     const again = (p.choices ?? []).find((c) => c === "做好了") ?? p.choices?.[0] ?? null;
     const go = (label, id, on) => btn(t, S.small, id, label, { small: true, kind: "outline", on: (cx) => { on(cx); this.away?.(); } });
     const phone = signed(p) && !canSignHere();
+    // kit mod 1.225 (#1097 站長 「像這種任務都沒附圖我哪知道成果」): its pictures first, big; fetched by the timer (askShots)
+    if (p.task && p.shots?.length) { (this.shotWant ??= new Map()).set(askKey(p), p); body.push(shotRow(t, S, { host: p.host ?? null, id: p.task }, p.shots, `kit-office-shots-${key}`, true)); }
     if (phone && path) body.push(this.signPath(t, S, key));
     body.push(...rootBits(t, S, p, key));
     if (steps && !done) body.push(this.stepsBox(t, S, p, key, 0));
@@ -1708,6 +1711,17 @@ export class Office extends Agents {
       : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
       : who ? go("打開那格", `kit-office-cell-${key}`, () => focusCell(who)) : null;
     return { body, buttons };
+  }
+  // the pictures of the questions drawn since the last tick, fetched (each once, loadShots); drawn again when they came
+  askShots(cx) {
+    const want = this.shotWant; if (!want?.size) return;
+    this.shotWant = null;
+    for (const [k, p] of want) {
+      const id = `${k}|${p.shots.map((s) => s.name).join()}`;
+      if ((this.shotAsked ??= new Set()).has(id)) continue;
+      this.shotAsked.add(id);
+      cx.spawn(async (cx) => { if (await loadShots({ host: p.host ?? null, id: p.task }, p.shots)) cx.notify(); });
+    }
   }
   // 要簽章 (#295 §3): where to press, in the order the fingers go, and that the phone was told already
   signPath(t, S, key) {
@@ -2460,6 +2474,7 @@ export class Guide extends Office {
   step(cx) {
     const D = officeData(), go = shared(GUIDE);
     if (guided.id === this.overlay) guided.live = Date.now();
+    this.askShots(cx);
     if (go?.at && go.at !== this.goAt) { this.goAt = go.at; this.f = go.f ?? null; if (go.key) this.g.cur = go.key; }
     if (!D.d?.at) { if (!this.lateShown && late(this.bornAt)) { this.lateShown = true; cx.notify(); } return; }   // kit mod 1.114: its spinner after a second
     this.now = guideStep(this.g, D.asks, D.now);

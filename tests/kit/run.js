@@ -7715,6 +7715,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
         assert.deepEqual(await click(tab("studio/t24"), tab("studio/t25")), []); assert.match(JSON.stringify(H.notes), /有兩個打字的分頁/); assert.match(render(w), /有兩個打字的分頁/); assert.doesNotMatch(render(w), /到手機開通打字|到那個分頁/);
         assert.deepEqual(await click(tab("studio/t24", FAR, "root/t3", "closed"), tab("studio/t25")), [], "home doesn't say it is open");
         list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; await look(); assert.deepEqual(await click(tab("studio/t24", FAR, "root/t3", "closed"), tab("studio/t25")), ["studio/t25"]);
+        assert.deepEqual(await click(tab("studio/t24"), tab("studio/t25")), [], "both say open: neither, though home says one is");
         H.terminals = []; H.spaces = sp; H.files = files; H.answer = can; H.hcAnswer = was; await look(600001); }
       // a list asked for before 停止 doesn't bring it back
       list = [{ cell: "t3", from: "studio", state: "open" }]; await look(); let late; const now = H.hcAnswer; H.hcAnswer = (args) => (args.at(-1) === "open-list" ? new Promise((r) => { late = r; }) : now(args));

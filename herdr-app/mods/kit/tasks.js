@@ -69,7 +69,7 @@ export async function showTask(task) {
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
     proof: typeof d.proof === "string" && d.proof.trim() ? d.proof.trim().slice(0, 600) : null,   // #731: 驗證結果 (kit task done --proof)
     claude: wantsOf(d.claude),   // #927 (kit api 1.76): the model and account each member uses on this card
-    members: membersIn(d.members), verified: verifiedIn(d.verified),   // #731: kit's own (kit f42bbe6b); older kit: null
+    members: membersIn(d.members, task.host ?? null), verified: verifiedIn(d.verified),   // #731: kit's own (kit f42bbe6b); older kit: null
     thread, said: saidBy(thread, acts), next: nextOf(acts),   // kit mod 1.101 (#250): each cell's last word here; 接著
     owners: [...new Set(acts.filter((a) => !a.done).map(cellOfAct).filter(Boolean))],   // kit mod 1.104 (#250): 誰在做 has them too
     // kit api 1.45: whom the owner's oldest line not answered yet went to (null: all answered, or an older kit)
@@ -616,12 +616,13 @@ function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts
   const here = (a) => (acts ?? []).some((b) => !b.done && cellOfAct(b) && cellAddr(x, cellOfAct(b)) === a && b.move?.k === "moving");
   const faces = [...(x.tabs ?? []), ...(owners ?? [])].filter((tb) => !seen.has(cellAddr(x, tb)) && seen.add(cellAddr(x, tb))).map((tb) => {
     const a = cellAddr(x, tb), g = ags.find((y) => y.address === a), working = g?.status === "working";
-    return { tb, a, name: memberOf(members, tb)?.short ?? memberOf(members, a)?.short ?? names.get(a) ?? tb, here: Boolean(g), working, on: working && here(a) }; });
+    const mb = memberOf(members, tb) ?? memberOf(members, a);
+    return { tb, a, name: mb?.short ?? names.get(a) ?? tb, agent: mb?.agent ?? null, here: Boolean(g), working, on: working && here(a) }; });
   const on = faces.filter((f) => f.on), terms = on.length ? terminals() ?? [] : [];
   const busy = on.length ? null : faces.find((f) => f.working), there = busy ? movingTask((taskRows(machinesData()?.rows) ?? []).filter((y) => y.key !== x.key), busy.a, ags, now) : null;
   const still = x.last?.at && now - x.last.at > 10 * 60000 ? `這張 ${agoText(x.last.at, now).replace(/前$/, "")}沒動` : null;
   // who took it with no face for them (no cell, or an older kit's): by the role's title, not its code (kit mod 1.222, t18 on #733)
-  const took = [...new Set((x.agents ?? []).map((a) => memberOf(members, a)?.short ?? nameOf(a, x.host ?? null)))].filter((n) => !faces.some((f) => f.name === n));
+  const took = [...new Set((x.agents ?? []).filter((a) => !faces.some((f) => f.agent === a)).map((a) => memberOf(members, a)?.short ?? nameOf(a, x.host ?? null)))].filter((n) => !faces.some((f) => f.name === n));
   const words = on.length ? [`${on.map((f) => f.name).join("、")} 正在做`, x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ")
     : busy ? null : [took.join("、"), still ?? (x.last?.at ? agoText(x.last.at, now) : null)].filter(Boolean).join(" · ");
   const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.name}（${f.a}）` : `${f.name}（${f.a}）不在這台的清單上：點一下複製位址`)
@@ -648,13 +649,19 @@ const ks = (l) => (Array.isArray(l) ? l.filter((k) => Number.isInteger(k) && k >
 // name kit's label (「#herdr › Herdr 設計」, kit 2d8aab86), short its title or role (a face, an act's owner); the address
 // (tab) only in the tooltip
 const s64 = (x) => (typeof x === "string" && x.trim() ? x.trim().slice(0, 64) : null);
-export function membersIn(l) {
+// kit mod 1.224 (#733: #961 listed 審查 five times): two cells of one role, on this card or in the office, are told apart by
+// address, as on the other pages (names.js roleNames)
+export function membersIn(l, host = null) {
   if (!Array.isArray(l)) return null;
-  return l.slice(0, 30).map((m) => { const tab = s64(m?.tab), agent = s64(m?.agent), short = s64(m?.title) ?? agent ?? tab;
-    return { name: s64(m?.label) ?? short, short, tab, agent, took: m?.took === true, todo: ks(m?.open), done: ks(m?.done) }; }).filter((m) => m.name);
+  const ms = l.slice(0, 30).map((m) => { const tab = s64(m?.tab), agent = s64(m?.agent), role = s64(m?.title) ?? agent ?? tab;
+    return { name: s64(m?.label) ?? role, short: role, role, tab, agent, took: m?.took === true, todo: ks(m?.open), done: ks(m?.done) }; }).filter((m) => m.name);
+  return ms.map((m) => { const at = m.tab && m.tab !== m.role ? `（${host && !m.tab.includes("/") ? `${host}/` : ""}${m.tab}）` : null;
+    return at && (ms.some((o) => o !== m && o.role === m.role) || whoName(null, m.tab, host).name.endsWith(at)) ? { ...m, name: m.name + at, short: m.role + at } : m; });
 }
-// a cell address or a role (an act's agent, a card's tab) -> the member it is (kit's members), or null
-export const memberOf = (ms, who) => (who ? (ms ?? []).find((m) => m.tab === who || m.agent === who) ?? null : null);
+// a cell address or a role (an act's agent, a card's tab) -> the member it is (kit's members), or null. A role two of them
+// have: the first, by the role's name alone (which of them isn't known)
+export const memberOf = (ms, who) => { if (!who) return null; const l = (ms ?? []).filter((m) => m.tab === who), r = l.length ? l : (ms ?? []).filter((m) => m.agent === who);
+  return r.length > 1 ? { ...r[0], short: r[0].role ?? r[0].short } : r[0] ?? null; };
 // kit's verified { state: done|answered|asking|none, by, how, result, at } -> its words, null: none
 export function verifiedIn(v) {
   if (!v || typeof v !== "object" || !["done", "answered", "asking"].includes(v.state)) return null;

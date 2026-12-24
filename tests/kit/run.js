@@ -1859,6 +1859,12 @@ test("任務卡 (kit api 1.43, #731): 目標、邊界條件、驗收方式、驗
   assert.deepEqual(kms.map((m) => [m.name, m.short, m.tab]), [["#herdr › reviewer", "reviewer", "home/t1h"], ["#herdr › Herdr 設計", "Herdr 設計", "t5"]]);
   assert.equal(M.tasks.memberOf(kms, "dev")?.short, "Herdr 設計", "a role finds its member too"); assert.equal(M.tasks.memberOf(kms, "home/t5"), null, "another machine's t5 is not this one's");
   const named = card({ acts: [{ k: 2, text: "審", agent: "home/t1h", after: [], done: false }], members: kms });
+  { // kit mod 1.224 (#733): two cells of one role by their addresses; an act that names only the role: the role alone; who took it isn't said twice
+    const two = M.tasks.membersIn([{ tab: "home/t1h", agent: "reviewer", title: "審查", label: "#infra › 審查", took: true, open: [2] }, { tab: "t2c", agent: "reviewer", title: "審查", label: "#infra › 審查", open: [3] }, { tab: "t5", agent: "dev", title: "Herdr 設計", open: [] }], "box");
+    assert.deepEqual(two.map((m) => [m.name, m.short]), [["#infra › 審查（home/t1h）", "審查（home/t1h）"], ["#infra › 審查（box/t2c）", "審查（box/t2c）"], ["Herdr 設計", "Herdr 設計"]]);
+    assert.equal(M.tasks.memberOf(two, "reviewer").short, "審查", "which of the two isn't known"); assert.equal(M.tasks.memberOf(two, "t2c").short, "審查（box/t2c）");
+    H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3, tabs: ["home/t1h"], agents: ["reviewer"] }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], members: two } }, {}, () => {}, Date.now());
+    assert.match(H.strings.join("\n"), /^審查（home\/t1h）\n誰在做\n/, "the face alone, no 審查 beside it"); }
   assert.match(named, /#herdr › reviewer\n負責 #2/); assert.match(named, /#2 審[\s\S]*\nreviewer\n/, "the act's owner by its Agents panel name"); assert.doesNotMatch(named, /\nhome\/t1h\n/, "not the address");
 });
 test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in what, the ways with the supervisor's pick, a closed one's conclusion folded; 放行: the 3 shas, kit's ok and same; an older kit: as before", async (M) => {

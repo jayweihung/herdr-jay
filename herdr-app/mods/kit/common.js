@@ -237,9 +237,11 @@ export function tint(c, a) {
   const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(c ?? ""));
   return m ? `#${m[1]}${Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0")}` : c;
 }
-// kit mod 1.132: the platform once for good (it doesn't change; window() is null only while Herdr checks a mod)
+// kit mod 1.132: the platform once for good (it doesn't change; window() is null while Herdr checks a mod, and now and
+// then in its first moments). kit mod 1.223: until it is there the home folder says it (a drive letter or \\server), not
+// kept: taken as not Windows, it ran ~/.local/bin/kit there and the pages said 找不到 kit (t18 12/24)
 let PLATFORM = null;
-export const isWindows = () => (PLATFORM ??= window()?.platform ?? null) === "windows";
+export const isWindows = () => ((PLATFORM ??= window()?.platform ?? null) ? PLATFORM === "windows" : /^([A-Za-z]:|\\\\)/.test(homeDir() ?? ""));
 // kit mod 1.192 (#822): the key keys.json gives a command, as this system writes it (⌘K, Ctrl+Shift+M); null: none bound
 const MAC = { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };
 export function keyFor(action) {

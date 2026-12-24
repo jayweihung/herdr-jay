@@ -1314,7 +1314,12 @@ test("running kit: kit from PATH here (kit.cmd on Windows), else kit's install f
   H.window = { platform: "windows" }; H.home = "C:\\Users\\amy"; H.calls = [];
   await C.kit(["api"]);
   assert.deepEqual(H.calls.map((c) => c.argv[0]), ["kit.cmd", "C:\\Users\\amy\\AppData\\Local\\Programs\\agentkit\\kit.cmd"]);
-  H.window = { platform: "macos" }; H.home = "/Users/amy";
+  // kit mod 1.223: window() not there yet: the home folder says which, and the platform is still read once it is
+  H.window = null; H.calls = [];
+  await C.kit(["api"]);
+  assert.equal(H.calls[0].argv[0], "kit.cmd"); assert.equal(H.calls.length, 2);
+  H.home = "/Users/amy"; assert.equal(C.isWindows(), false);
+  H.window = { platform: "macos" };
 });
 test("running kit, when it fails: only a kit that can't start is missing; kit's own exit codes are kit's; a timeout is said apart", async ({ common: C }) => {
   fresh();

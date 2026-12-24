@@ -719,9 +719,9 @@ export class Header {
 
   // #1124: the tab that types to root's cell: how it stands, and 關 (home drops it, then the tab goes); one still waiting for the phone is only ended
   rootBar(t, p, r) {
-    const open = r.state === "open", closing = open && rootOn(r.cell)?.closing === true;
+    const open = r.state === "open" || r.state === "back", closing = open && rootOn(r.cell)?.closing === true;
     return h_flex().id(`kit-root-${p.pane}`).flex_1().min_w(0).gap(8).items_center()
-      .child(statusMark(t, r.state === "open" ? "done" : r.state === "wait" ? "wait" : "idle"))
+      .child(statusMark(t, r.state === "open" ? "done" : r.state === "closed" ? "idle" : "wait"))
       .child(div().min_w(0).truncate().text_color(r.state === "open" ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
       .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "切斷中…" : open ? "關" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn((cx) => closeRoot(r.cell, cx)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } })));
   }

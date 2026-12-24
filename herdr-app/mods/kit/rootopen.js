@@ -2,7 +2,7 @@
 // right to: it opens a tab that runs `~/.local/bin/root-open root/t13`, a plain terminal; home's gate lets that one connection in
 // once the owner's phone has signed it, and cuts it when the time is up. That program says how it stands in its own
 // terminal's labels, which are only shown here:
-//   kit.root = root/t13   kit.root.state = wait | open | closed   kit.root.until = epoch seconds   kit.root.pair = 4 digits
+//   kit.root = root/t13   kit.root.state = wait | open | back (the line dropped, it is getting it back: still let in) | closed   kit.root.until = epoch seconds   kit.root.pair = 4 digits
 import { exec, hc, run, window, terminals as hostTerminals, notify } from "herdr";
 import { homeDir, isWindows, once, slash, clean, shared, setShared } from "./common.js";
 import { openTab, agentIcon } from "./place.js";
@@ -19,14 +19,14 @@ export function rootState(terminal) {
   if (!x || !isTab(x, cell)) return null;
   const sec = Number(l["kit.root.until"]), until = Number.isFinite(sec) && sec > 0 ? sec * 1000 : null, pair = l["kit.root.pair"], said = l["kit.root.state"];
   // past its time it is closed, whatever a program that died there last said
-  const state = said === "open" && until && until < Date.now() ? "closed" : ["wait", "open", "closed"].includes(said) ? said : "wait";
+  const state = said === "open" && until && until < Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
   return { cell, state, until, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
 }
 // this computer's tab for that root cell -> its terminal's address, or null
 export const rootTab = (cell) => terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell))?.address ?? null;
 const two = (n) => String(n).padStart(2, "0");
 export const hourOf = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「關」才關" : r.state === "closed" ? "關了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
+export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「關」才關" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "關了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
 
 // whether this computer can ask for it at all (no such program, or a computer home doesn't know: no button). Asked every 10 minutes
 // while root's page or the left column is shown; every copy shares the answer
@@ -72,7 +72,7 @@ const nameIn = (cell) => cell.split("/").pop();
 export function rootOn(cell) {
   const s = shared(ON), x = (s?.list ?? []).find((x) => x.cell === nameIn(cell)), at = rootTab(cell), mine = at && rootState(at);
   if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
-  return mine?.state === "open" ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
+  return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
 }
 // home couldn't be read, on a computer that may ask to type there: not known whether it is open
 export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));

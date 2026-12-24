@@ -7666,6 +7666,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       skew += 30001; nav.part.rootLook(cx); await turns(); H.runs = []; H.clicks[`${id}-off`]({}, cx); await turns(); late(said({ ok: true, list })); await settle();
       assert.doesNotMatch(render(nav), /可以打字/); assert.deepEqual(kills(), [], "no tab: nothing to end"); H.hcAnswer = now;
       list = null; v = await look(); assert.match(v, /看不到有沒有開著(?!\n關)/, "nothing seen open before: said, no 關"); assert.match(render(w), /看不到有沒有開著。要打字就開一個分頁/); list = []; assert.doesNotMatch(await look(), /看不到|可以打字/); c.agents = wasA; }
+    label({ "kit.root.state": "back" }); assert.match(render(hd), /斷線了，正在自己接回來\n(.*\n)*關/); H.hcAnswer = () => said({ ok: true }); H.calls = []; H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], [KILL]], "still let in: 關 goes to home too");
     label({ "kit.root.state": "closed" }); assert.match(render(hd), /關了，現在打不進去/);
     label({ "kit.root.state": "open", "kit.root.until": "1700000000" }); assert.match(render(hd), /關了，現在打不進去/, "past its time: closed, though its label still says open");
     label({ "kit.root": "t3; x" }); assert.doesNotMatch(render(hd), /打不進去|到手機按/, "not a root cell's address: nothing");

@@ -5990,11 +5990,11 @@ test("#1094: a load of the mod tells kit its version once, then every 10 minutes
 });
 machinesTest("各機器 (#1094): the mod versions each computer's window runs, an old one named; a closed or unknown one is not called old; a kit without kit mods: no such part", async (M) => {
   fresh();
-  const L = M.loaded, x = (machine, mod, ver, o = {}) => ({ machine, mod, ver, app: "0.1.21", sha: SHA("a"), loaded: 1, seen: Date.now(), open: true, behind: 0, ...o });
-  assert.equal(L.modsOf(undefined), null); assert.deepEqual(L.modsOf([null, { machine: "a" }, 3]), []);
-  assert.deepEqual([x("a", "kit", "1.2"), x("a", "kit", "1.1", { behind: 2 }), x("a", "kit", "1.1", { behind: 2, open: false }), x("a", "kit", "1.2", { behind: null }), null].map((y) => L.modCell(y).kind), ["ok", "old", "off", "unknown", "none"]);
+  const L = M.loaded, x = (machine, mod, ver, o = {}) => ({ machine, mod, ver, app: "0.1.21", sha: SHA("a"), loaded: 1, seen: Date.now(), open: true, behind: 0, state: "new", ...o });
+  assert.equal(L.modsOf(undefined), null); assert.deepEqual(L.modsOf([null, { mod: "kit" }, 3]), []);
+  assert.deepEqual([x("a", "kit", "1.2"), x("a", "kit", "1.1", { behind: 2, state: "behind" }), x("a", "kit", "1.1", { behind: 2, state: "behind", open: false }), x("a", "kit", "1.2", { behind: null, state: "stale" }), x("a", "kit", "1.2", { behind: null, state: "unknown" }), x("a", "kit", null, { seen: null, open: false, state: "none" }), null].map((y) => L.modCell(y).kind), ["ok", "old", "off", "unknown", "old", "none", "none"]);
   fleet({ "": { status: STATUS() } });
-  const base = H.answer; let list = [x("studio", "kit", "1.226"), x("studio", "board", "1.32"), x("air", "kit", "1.225", { behind: 1 }), x("pc", "kit", "1.200", { open: false, behind: 9, seen: Date.now() - 3 * 36e5 })];
+  const base = H.answer; let list = [x("studio", "kit", "1.226"), x("studio", "board", "1.32"), x("air", "kit", "1.225", { behind: 1, state: "behind" }), x("pc", "kit", "1.200", { open: false, behind: 9, state: "behind", seen: Date.now() - 3 * 36e5 })];
   H.answer = (argv, on) => (argv[1] === "mods" ? (list ? { code: 0, stdout: JSON.stringify({ mods: list }), stderr: "" } : { code: 1, stdout: "", stderr: "kit: 沒有這個指令" }) : base(argv, on));
   H.store["mod.title.board"] = "看板";
   const { v, open } = await machinesPanel(M), text = await open();
@@ -6002,7 +6002,9 @@ machinesTest("各機器 (#1094): the mod versions each computer's window runs, a
   assert.match(text, /1\.225 舊的/); assert.match(text, /沒開（3 小時前）/); assert.match(text, /看板/);
   const again = async () => { render(v); H.clicks["machines-reload"]({}, cx); await settle(); return render(v); };
   list = [x("studio", "kit", "1.226")]; assert.match(await again(), /開著的都是最新/);
-  list = [x("studio", "kit", "1.226", { behind: null })]; assert.match(await again(), /有的比不出來/);
+  list = [x("studio", "kit", "1.226", { behind: null, state: "stale" })]; assert.match(await again(), /有的比不出來/);
+  list = [x("studio", "kit", "1.226", { behind: null, state: "unknown" }), { machine: "new-pc", mod: null, ver: null, seen: null, open: false, state: "none" }];
+  const odd = await again(); assert.match(odd, /studio 還是舊的/); assert.match(odd, /1\.226 不認得/); assert.match(odd, /沒回報/);
   list = null; assert.doesNotMatch(await again(), /每台視窗現在用的面板版本/);
 });
 

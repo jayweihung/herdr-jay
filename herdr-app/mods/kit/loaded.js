@@ -24,29 +24,32 @@ export async function loadedTick(now = Date.now(), ver = myVersion()) {
   } catch {} finally { busy = false; }
 }
 
-// kit mods list --json -> [{ machine, mod, ver, app, seen, open, behind }]; null: a kit without it
+// kit mods list --json -> [{ machine, mod, ver, app, seen, open, state }]; null: a kit without it
+//   state: new, behind, unknown (no commit is that version: counted as old, never as fine), stale (what CI tested couldn't be
+//   read) or none (that computer never told; no mod); a word this mod doesn't know: as stale
 const word = (v, n = 40) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
 export function modsOf(list) {
   if (!Array.isArray(list)) return null;
   return list.map((x) => ({ machine: word(x?.machine, 64), mod: word(x?.mod), ver: word(x?.ver), app: word(x?.app),
-    seen: Number.isFinite(x?.seen) ? x.seen : null, open: x?.open === true, behind: Number.isFinite(x?.behind) ? x.behind : null })).filter((x) => x.machine && x.mod);
+    seen: Number.isFinite(x?.seen) ? x.seen : null, open: x?.open === true, state: word(x?.state) })).filter((x) => x.machine);
 }
 export async function readMods() { return modsOf(kitJson(await kit(["mods", "list", "--json"], 20000), "kit mods list").data?.mods); }
 
 // what a computer's cell says: { text, kind: "ok" | "old" | "off" | "unknown" | "none" }
 export function modCell(x) {
   if (!x) return { text: "—", kind: "none" };
+  if (x.state === "none" || (!x.ver && x.seen == null)) return { text: "沒回報", kind: "none" };
   const ver = x.ver ?? "版本不明";
   if (!x.open) return { text: ver, kind: "off" };
-  if (x.behind == null) return { text: `${ver} 比不出來`, kind: "unknown" };
-  return x.behind === 0 ? { text: ver, kind: "ok" } : { text: `${ver} 舊的`, kind: "old" };
+  return x.state === "new" ? { text: ver, kind: "ok" } : x.state === "behind" ? { text: `${ver} 舊的`, kind: "old" }
+    : x.state === "unknown" ? { text: `${ver} 不認得`, kind: "old" } : { text: `${ver} 比不出來`, kind: "unknown" };
 }
-// one row a computer, one column a mod (this one first): { mods, rows: [{ machine, by, app, open, seen }], old: [machine] }
+// one row a computer, one column a mod (this one first): { mods, rows: [{ machine, by, app, open, seen, none }], old: [machine] }
 export function modTable(list) {
-  const mods = [...new Set(list.map((x) => x.mod))].sort((a, b) => (b === "kit") - (a === "kit") || a.localeCompare(b));
+  const mods = [...new Set(list.map((x) => x.mod).filter(Boolean))].sort((a, b) => (b === "kit") - (a === "kit") || a.localeCompare(b));
   const rows = [...new Set(list.map((x) => x.machine))].sort((a, b) => a.localeCompare(b)).map((machine) => {
     const of = list.filter((x) => x.machine === machine), last = of.reduce((a, b) => ((b.seen ?? 0) > (a.seen ?? 0) ? b : a));
-    return { machine, by: Object.fromEntries(of.map((x) => [x.mod, x])), app: last.app ?? of.find((x) => x.app)?.app ?? null, open: of.some((x) => x.open), seen: last.seen };
+    return { machine, by: Object.fromEntries(of.filter((x) => x.mod).map((x) => [x.mod, x])), app: last.app ?? of.find((x) => x.app)?.app ?? null, open: of.some((x) => x.open), seen: last.seen, none: !of.some((x) => x.mod) };
   });
   return { mods, rows, old: rows.filter((r) => Object.values(r.by).some((x) => modCell(x).kind === "old")).map((r) => r.machine) };
 }
@@ -61,7 +64,7 @@ export function modsCard(t, z, list, agoText) {
   const cell = (w, text) => div().w(w).flex_none().min_w(0).truncate().child(text);
   v.child(h_flex().gap(8).items_center().child(div().font_semibold().text_size(z - 1).child("每台視窗現在用的面板版本"))
     .child(div().id("mods-say").flex_1().min_w(0).truncate().text_size(z - 2).text_color(old.length ? t.working : t.muted)
-      .child(old.length ? `${old.join("、")} 還是舊的` : !open.length ? "現在沒有開著的視窗" : open.some((x) => x.behind == null) ? "有的比不出來" : "開著的都是最新")));
+      .child(old.length ? `${old.join("、")} 還是舊的` : !open.length ? "現在沒有開著的視窗" : open.some((x) => modCell(x).kind !== "ok") ? "有的比不出來" : "開著的都是最新")));
   v.child(h_flex().gap(6).px(4).pb(2).text_size(z - 2).text_color(t.dim)
     .child(div().flex_1().min_w(0).child("電腦")).children(mods.map((m) => cell(COL.mod, titleOf(m)))).child(cell(COL.app, "Herdr")).child(cell(COL.when, "視窗")));
   for (const r of rows) {
@@ -69,11 +72,11 @@ export function modsCard(t, z, list, agoText) {
     v.child(h_flex().id(`mods-${r.machine}`).gap(6).px(4).py(3).items_center().rounded(6).hover((s) => s.bg(t.hover)).text_size(z - 1).text_color(fg)
       .child(copyOnRight(div().flex_1().min_w(0).truncate().child(r.machine), r.machine))
       .children(mods.map((m) => {
-        const c = modCell(r.by[m]);
+        const c = modCell(r.none ? { state: "none" } : r.by[m]);
         return cell(COL.mod, c.text).font_family(mono()).text_size(z - 2).text_color(c.kind === "old" ? t.working : c.kind === "ok" ? fg : c.kind === "unknown" ? t.muted : t.dim);
       }))
       .child(cell(COL.app, r.app ?? "—").font_family(mono()).text_size(z - 2))
-      .child(cell(COL.when, r.open ? "開著" : `沒開${r.seen ? `（${agoText(r.seen)}）` : ""}`).text_size(z - 2).text_color(r.open ? t.muted : t.dim)));
+      .child(cell(COL.when, r.open ? "開著" : r.seen == null ? "—" : `沒開（${agoText(r.seen)}）`).text_size(z - 2).text_color(r.open ? t.muted : t.dim)));
   }
   return v;
 }

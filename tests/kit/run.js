@@ -7647,7 +7647,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     const GATE = ["hc", "exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], said = (j) => ({ code: j.ok ? 0 : 1, stdout: JSON.stringify(j), stderr: "" }), gates = () => H.calls.filter((c) => c.argv[7] === GATE[7]).map((c) => c.argv);
     const kills = () => H.runs.filter((x) => x[0] === "terminal.kill").map((x) => x[1]), KILL = { terminal: "t99", confirmed: true };
     H.calls = []; H.runs = []; H.notes = []; const turns = async () => { for (let i = 0; i < 9; i++) await new Promise((r) => setImmediate(r)); };   // (settle waits for the one that isn't answered)
-    let busy; H.hcAnswer = () => new Promise((r) => { busy = r; }); H.clicks["kit-root-off-p99"]({}, cx); await turns(); assert.match(render(hd), /切斷中…/); busy(said({ ok: false, why: "home 忙" })); await settle();
+    let busy; H.hcAnswer = () => new Promise((r) => { busy = r; }); H.clicks["kit-root-off-p99"]({}, cx); await turns(); assert.match(render(hd), /切斷中…/); assert.doesNotMatch(JSON.stringify(H.store), /"closing"/, "not kept: a reload in the middle would leave it for good"); busy(said({ ok: false, why: "home 忙" })); await settle();
     assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], []], "not closed there: its tab stays"); assert.match(render(hd), /可以打字.*\n(.*\n)*關/);
     H.hcAnswer = () => said({ ok: true }); H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual(kills(), [KILL]);
     label({ "kit.root.state": "wait" }); render(hd); H.calls = []; H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual([gates(), kills()], [[], [KILL]]);

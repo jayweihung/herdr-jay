@@ -781,7 +781,7 @@ export class OfficeNav {
         goView({ v: "role", a: a.address }); };
       const el = row(id, rail && (open || unread) ? `${label}（${unread ? UNREAD : "可以打字"}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : unread && !open ? tailOf(UNREAD) : open ? h_flex().flex_none().gap(6).items_center()
         .child(div().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(unread ? UNREAD : "可以打字"))
-        .child(btn(t, S.small, `${id}-off`, open.closing ? "切斷中…" : "關", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn(() => closeRoot(a.address)); } })) : tail ?? (label === a.address ? null : tailOf(a.address)))
+        .child(btn(t, S.small, `${id}-off`, open.closing ? "切斷中…" : "關", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })) : tail ?? (label === a.address ? null : tailOf(a.address)))
         .when(Boolean(cl), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !cl ? el : this.claudeOpen === a.address ? v_flex().w_full().flex_none().child(el).child(this.claudeMenu(t, S, a.address, cl)) : el;
     };
@@ -2330,12 +2330,12 @@ export class Office extends Agents {
     const s = this.rootShot, a = s?.a, at = a && rootTab(a), can = a && canOpen(a), on = a && rootOn(a), unread = a && rootUnread(a), stale = s?.err && s.lines;
     const words = stale ? `這次沒讀到，上面是剛才的畫面：${s.err}` : on ? `${on.from ? `${on.from} ` : ""}${rootWords({ state: "open", until: on.until })}${unread ? `（剛才的；現在${UNREAD}）` : ""}` : at ? `打字的分頁：${rootWords(rootState(at))}`
       : can ? `${unread ? `${UNREAD}。` : "這裡只看。"}要打字就開一個分頁，手機按一次指紋` : "只看，不能在這裡打字。要交代它做事，在頻道說或開一張卡";
-    const b = (id, label, go, off) => btn(t, S.small, `kit-office-root-${id}`, label, { small: true, kind: "outline", off, on: (cx) => { cx.spawn(async () => go()); } });
+    const b = (id, label, go, off) => btn(t, S.small, `kit-office-root-${id}`, label, { small: true, kind: "outline", off, on: (cx) => { cx.spawn(async (cx) => go(cx)); } });
     return h_flex().id("kit-office-root-foot").flex_none().px(14).py(8).min_h(44).gap(12).items_center().border_t(1).border_color(t.border).text_size(S.small).text_color(t.muted)
       .child(statusMark(t, stale || unread ? "wait" : "done")).child(div().flex_1().min_w(0).truncate().child(words))
       .when(Boolean(at), (el) => el.child(b("go", "到那個分頁", () => focusCell(at))))
       .when(Boolean(can && !at), (el) => el.child(b("open", on ? "開分頁打字" : "到手機開通打字", () => openRootTab(a))))
-      .when(Boolean(on), (el) => el.child(b("off", on.closing ? "切斷中…" : "關", () => closeRoot(a), on.closing)));
+      .when(Boolean(on), (el) => el.child(b("off", on.closing ? "切斷中…" : "關", (cx) => closeRoot(a, cx), on.closing)));
   }
   // a role (one agent): what it is doing (its kit note), what it asks you, its tasks and their acts
   rolePage(t, S, D, v) {

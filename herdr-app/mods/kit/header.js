@@ -723,7 +723,7 @@ export class Header {
     return h_flex().id(`kit-root-${p.pane}`).flex_1().min_w(0).gap(8).items_center()
       .child(statusMark(t, r.state === "open" ? "done" : r.state === "wait" ? "wait" : "idle"))
       .child(div().min_w(0).truncate().text_color(r.state === "open" ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
-      .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "切斷中…" : open ? "關" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn(() => closeRoot(r.cell)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } })));
+      .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "切斷中…" : open ? "關" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn((cx) => closeRoot(r.cell, cx)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } })));
   }
 
   // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines

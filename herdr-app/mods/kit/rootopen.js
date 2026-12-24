@@ -55,9 +55,11 @@ export async function openRoot(cell, name, space) {
 // separate words, no shell; neither can let anyone in; one at a time, 10 s at most. Not read (home gone, refused, an older
 // one): never taken for closed (t9): said so where this computer may ask to type (rootUnread), and what was last seen open
 // keeps its 關. A home never read is asked again every 10 minutes.
-// { list, stale, closing }, written only when it changed: Herdr then draws every part that shows it
+// { list, stale }, written only when it changed: Herdr then draws every part that shows it. closing (the cell 關 was pressed for) is
+// this module's only: kept there, a reload in the middle would leave 切斷中… for good
 const ON = "kit.root.on", GATE = ["exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], SEEN_EVERY = 30000;
 const ask = { at: 0, busy: false, read: false, round: 0 };
+let closing = null;
 const put = (v) => { const was = shared(ON), next = { ...was, ...v }; if (JSON.stringify(was ?? null) !== JSON.stringify(next)) setShared(ON, next); };
 async function gate(...args) {
   const r = await hc([...GATE, ...args]); let j = null;
@@ -69,8 +71,8 @@ const nameIn = (cell) => cell.split("/").pop();
 // may this root cell be typed to now -> { from, until, stale, closing }, null: no. A tab here that says so counts before home is asked
 export function rootOn(cell) {
   const s = shared(ON), x = (s?.list ?? []).find((x) => x.cell === nameIn(cell)), at = rootTab(cell), mine = at && rootState(at);
-  if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: s.closing === true };
-  return mine?.state === "open" ? { from: null, until: mine.until, stale: false, closing: s?.closing === true } : null;
+  if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
+  return mine?.state === "open" ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
 }
 // home couldn't be read, on a computer that may ask to type there: not known whether it is open
 export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));
@@ -89,14 +91,14 @@ export function onTick(cx, now = Date.now()) {
     ask.busy = false;
   });
 }
-export async function closeRoot(cell) {
-  if (!CELL.test(cell) || shared(ON)?.closing) return;
-  put({ closing: true });
+export async function closeRoot(cell, cx) {
+  if (!CELL.test(cell) || closing) return;
+  closing = cell; cx.notify();
   try {
     await gate("open-close", nameIn(cell));
     ask.round++;   // (a list asked for before this still has it)
     put({ list: (shared(ON)?.list ?? []).filter((x) => x.cell !== nameIn(cell)) });
     const at = rootTab(cell); if (at) run("terminal.kill", { terminal: at, confirmed: true });
   } catch (e) { notify({ title: "沒關成，還打得進去", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
-  put({ closing: false });
+  closing = null; cx.notify();
 }

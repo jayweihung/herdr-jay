@@ -451,14 +451,18 @@ const ROOT_CELL = /^(?:root\/t[0-9a-z]+|[^/:]+\/root-[a-z0-9-]+)$/;
 // own, as separate words, no shell. Its lines as drawn: the empty ones at the end dropped, a long rule cut (it would wrap)
 // shortcut: that machine by name; when kit says which machine reaches a cell, use that
 const ROOT_SEEN = /^root\/t[0-9a-z]+$/, ROOT_VIA = "home", ROOT_EVERY = 3000, ROOT_CHUNK = 40;
+const rootErr = (raw) => {
+  let m = String(raw).trim(); try { m = JSON.parse(m).error.message ?? m; } catch {}   // (hc says why as JSON)
+  return /unknown machine "?home\b/i.test(m) ? "這台沒有接 home，看不到 root 的畫面" : clean(String(m)).slice(0, 200);
+};
 async function rootScreen(address) {
   if (!ROOT_SEEN.test(address)) return { err: `${address} 不是 root 的格` };
   try {
     const r = await hc(["exec", "--on", ROOT_VIA, "--", "hc", "read", address, "--json", "--lines", "200"]);
-    if (r?.code !== 0) return { err: clean(String(r?.stderr || r?.stdout || `exit ${r?.code}`)).slice(0, 200) };
+    if (r?.code !== 0) return { err: rootErr(r?.stderr || r?.stdout || `exit ${r?.code}`) };
     const text = JSON.parse(r.stdout).text;
     return typeof text === "string" ? { lines: text.trimEnd().split("\n").map((l) => l.trimEnd().replace(/([─━═╌-])\1{39,}/g, (m) => m.slice(0, 40))) } : { err: "回來的不是畫面" };
-  } catch (e) { return { err: String(e?.message ?? e).slice(0, 200) }; }
+  } catch (e) { return { err: rootErr(e?.message ?? e) }; }
 }
 // an agent's name for people (its file's title:), else the agent's own; null: none
 const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);

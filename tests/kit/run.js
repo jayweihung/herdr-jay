@@ -7616,6 +7616,10 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     w.part.rootTick(cx); await settle(); assert.equal(reads().length, 1, "not again within 3 s");
     w.part.rootShot.at = 0; H.hcAnswer = () => ({ code: 1, stdout: "", stderr: "home 沒連上" }); w.part.rootTick(cx); await settle(); o = render(w);
     assert.match(o, /● 裝好了/); assert.match(o, /這次沒讀到，上面是剛才的畫面：home 沒連上/, "a failed read keeps the last screen and says so");
+    w.part.rootShot.at = 0; H.hcAnswer = () => ({ code: 4, stdout: "", stderr: JSON.stringify({ error: { kind: "machine_unknown", message: 'unknown machine "home"' } }) }); w.part.rootTick(cx); await settle(); o = render(w);
+    assert.match(o, /這台沒有接 home，看不到 root 的畫面/); assert.doesNotMatch(o, /machine_unknown/, "why in words, not hc's JSON");
+    w.part.rootShot.at = 0; H.hcAnswer = () => ({ code: 4, stdout: "", stderr: JSON.stringify({ error: { message: 'unknown machine "root"' } }) }); w.part.rootTick(cx); await settle(); o = render(w);
+    assert.match(o, /unknown machine "root"/); assert.doesNotMatch(o, /沒有接 home/, "home reached, root not: not blamed on home");
     H.clicks["kit-office-root-tasks"]({}, cx); o = render(w); assert.match(o, /#1 派給它、還沒做完的：1 驗派工/); assert.doesNotMatch(o, /● 裝好了/);
     const n = reads().length; w.part.rootShot.at = 0; w.part.rootTick(cx); await settle(); assert.equal(reads().length, n, "任務 shown: its screen isn't read");
     await w.close?.(cx); H.hcAnswer = null; act.agent = who; }

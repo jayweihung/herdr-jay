@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
-import { rootTab, rootTabAny, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, rootUnread, UNREAD } from "./rootopen.js";
+import { rootTab, rootTabAny, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
@@ -692,6 +692,13 @@ export class OfficeNav {
       .child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod)))
       .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "閒著時重開：換模型接回同一個對話，換帳號開新的（舊的留著）"));
   }
+  // #1124 (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): the tab that types to root's cell, closed from its row. It stays let in
+  rootMenu(t, S, addr, open) {
+    return v_flex().id(`kit-office-root-${addr}`).ml(32).mr(8).mt(2).mb(6).p(4).gap(2).rounded(8).bg(t.raised).border_1().border_color(t.border)
+      .child(h_flex().id(`kit-office-root-close-${addr}`).h(S.row).px(8).items_center().rounded(4).cursor_pointer().text_size(S.body).text_color(t.foreground).hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; closeRootTabs(addr); cx.notify(); }).child("關掉分頁"))
+      .when(Boolean(open), (el) => el.child(div().px(8).pb(4).text_size(S.meta).text_color(t.dim).child("還是可以打字，點這列再開")));
+  }
   claudeSet(addr, c, key, v, label, cx) {
     this.claudeBusy = { addr, key, v }; this.claudeSaid = null; cx.notify();
     cx.spawn(async (cx) => {
@@ -773,17 +780,19 @@ export class OfficeNav {
       const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
       // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
       const cl = D.claude.get(a.address);
-      // #1124: root's cell that can be typed to says so here for as long as it can, with 關; a click then opens a tab when none is
+      // #1124: root's cell that can be typed to says so here for as long as it can, with 停止; a click then opens a tab when none is
       const root = a.as && ROOT_SEEN.test(a.address), open = root ? rootOn(a.address) : null, unread = root && rootUnread(a.address), brief = unread ? UNREAD : open ? rootBrief(a.address, open) : "";
+      const tab = root && !rail && rootTabAny(a.address);   // a right click: that tab can be closed from here
       const go = (cx) => { const at = root ? rootTab(a.address) : a.as ? null : a.address;
         if (at && !(root && focused()?.terminal === at)) return focusCell(at);
         if (open && !at && canOpen(a.address)) return void cx.spawn(() => openRootTab(a.address));
         goView({ v: "role", a: a.address }); };
       const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : unread && !open ? tailOf(UNREAD) : open ? h_flex().flex_none().gap(6).items_center()
         .child(div().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(brief))
-        .child(btn(t, S.small, `${id}-off`, open.closing ? "切斷中…" : "關", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })) : tail ?? (label === a.address ? null : tailOf(a.address)))
-        .when(Boolean(cl), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
-      return !cl ? el : this.claudeOpen === a.address ? v_flex().w_full().flex_none().child(el).child(this.claudeMenu(t, S, a.address, cl)) : el;
+        .child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })) : tail ?? (label === a.address ? null : tailOf(a.address)))
+        .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
+      return !(cl || tab) || this.claudeOpen !== a.address ? el : v_flex().w_full().flex_none().child(el)
+        .when(Boolean(tab), (x) => x.child(this.rootMenu(t, S, a.address, open))).when(Boolean(cl), (x) => x.child(this.claudeMenu(t, S, a.address, cl)));
     };
     const under = (el) => (rail ? el : div().w_full().flex_none().pl(16).child(el));
     const template = (ch, def) => {
@@ -2339,7 +2348,7 @@ export class Office extends Agents {
       .child(statusMark(t, stale || unread ? "wait" : "done")).child(div().flex_1().min_w(0).truncate().child(words))
       .when(Boolean(at), (el) => el.child(b("go", "到那個分頁", () => focusCell(at))))
       .when(Boolean(can && !at), (el) => el.child(b("open", on ? "開分頁打字" : "到手機開通打字", () => openRootTab(a))))
-      .when(Boolean(on), (el) => el.child(b("off", on.closing ? "切斷中…" : "關", (cx) => closeRoot(a, cx), on.closing)));
+      .when(Boolean(on), (el) => el.child(b("off", on.closing ? "停止中…" : "停止打字", (cx) => closeRoot(a, cx), on.closing)));
   }
   // a role (one agent): what it is doing (its kit note), what it asks you, its tasks and their acts
   rolePage(t, S, D, v) {

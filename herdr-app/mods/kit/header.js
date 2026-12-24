@@ -718,13 +718,14 @@ export class Header {
       .when(asks.length > 1, (el) => el.child(div().flex_none().text_color(t.dim).child(`還有 ${asks.length - 1} 題`)));
   }
 
-  // #1124: the tab that types to root's cell: how it stands, and 關 (home drops it, then the tab goes); one still waiting for the phone is only ended
+  // #1124: the tab that types to root's cell: how it stands, and 停止打字 (home drops it, then the tab goes); one still waiting for the
+  // phone, or stopped from elsewhere, is only ended. Not 「關」 (jay 12/24: read as closing the tab)
   rootBar(t, p, r) {
     const open = r.state === "open" || r.state === "back", closing = open && rootOn(r.cell)?.closing === true;
     return h_flex().id(`kit-root-${p.pane}`).flex_1().min_w(0).gap(8).items_center()
       .child(statusMark(t, r.state === "open" ? "done" : r.state === "closed" ? "idle" : "wait"))
       .child(div().min_w(0).truncate().text_color(r.state === "open" ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
-      .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "切斷中…" : open ? "關" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn((cx) => closeRoot(r.cell, cx)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } })));
+      .child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "停止中…" : open ? "停止打字" : r.state === "closed" ? "關掉分頁" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn((cx) => closeRoot(r.cell, cx)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } }));
   }
 
   // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines

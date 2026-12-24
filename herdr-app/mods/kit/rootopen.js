@@ -24,9 +24,11 @@ export function rootState(terminal) {
 export const rootTab = (cell) => terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell))?.address ?? null;
 // the tab its row in the left column follows (lit, its status): this computer's, else another's
 export const rootTabAny = (cell) => rootTab(cell) ?? terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell, isRootTabAny))?.address ?? null;
+// ends the program, so its tab goes, on whichever computer it is; what home let in stays as it was
+export const closeRootTabs = (cell) => { for (const x of terminals()) if (isTab(x, cell, isRootTabAny)) run("terminal.kill", { terminal: x.address, confirmed: true }); };
 const two = (n) => String(n).padStart(2, "0");
 export const hourOf = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「關」才關" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "關了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
+export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「停止打字」才停" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "停了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
 
 // whether this computer can ask for it at all (no such program, or a computer home doesn't know: no button). Asked every 10 minutes
 // while root's page or the left column is shown; every copy shares the answer
@@ -51,12 +53,12 @@ export async function openRoot(cell, name, space) {
 }
 
 // Once let in it may stay so with no tab here (jay 12/24 「都可以一直開通」): whether it is, as home's record says, asked again
-// every 30 s while the left column is there, and 關: home drops the record, then the line. The two calls the phone makes, as
+// every 30 s while the left column is there, and 停止打字: home drops the record, then the line. The two calls the phone makes, as
 // separate words, no shell; neither can let anyone in; one at a time, 10 s at most. Not read (home gone, refused, an older
 // one): never taken for closed (t9): said so where this computer may ask to type (rootUnread), and what was last seen open
-// keeps its 關. A home never read is asked again every 10 minutes.
-// { list, stale }, written only when it changed: Herdr then draws every part that shows it. closing (the cell 關 was pressed for) is
-// this module's only: kept there, a reload in the middle would leave 切斷中… for good
+// keeps its 停止打字. A home never read is asked again every 10 minutes.
+// { list, stale }, written only when it changed: Herdr then draws every part that shows it. closing (the cell 停止打字 was pressed for) is
+// this module's only: kept there, a reload in the middle would leave 停止中… for good
 const ON = "kit.root.on", GATE = ["exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], SEEN_EVERY = 30000;
 const ask = { at: 0, busy: false, read: false, round: 0 };
 let closing = null;
@@ -100,7 +102,7 @@ export async function closeRoot(cell, cx) {
     await gate("open-close", nameIn(cell));
     ask.round++;   // (a list asked for before this still has it)
     put({ list: (shared(ON)?.list ?? []).filter((x) => x.cell !== nameIn(cell)) });
-    const at = rootTab(cell); if (at) run("terminal.kill", { terminal: at, confirmed: true });
-  } catch (e) { notify({ title: "沒關成，還打得進去", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
+    closeRootTabs(cell);   // another computer's too: it stayed there with nothing left to press (jay 12/24 「要怎麼關掉」)
+  } catch (e) { notify({ title: "沒停成，還打得進去", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
   closing = null; cx.notify();
 }

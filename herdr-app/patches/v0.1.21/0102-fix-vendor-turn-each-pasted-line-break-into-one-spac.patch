@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:17:57 +0800
+Subject: [PATCH 102/111] fix(vendor): turn each pasted line break into one
+ space, except in number masks
+
+Backports longbridge/gpui-kit#4739 (2c38bbad) to the vendored gpui-base.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../crates/base/src/input/base/state.rs       | 71 ++++++++++++++++---
+ 1 file changed, 62 insertions(+), 9 deletions(-)
+
+diff --git a/vendor/gpui-kit/crates/base/src/input/base/state.rs b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+index 2a21ba74..db4190de 100644
+--- a/vendor/gpui-kit/crates/base/src/input/base/state.rs
++++ b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+@@ -3487,10 +3487,10 @@ impl<M: InputModeKind> InputBaseState<M> {
+     }
+ 
+     /// Inserts the clipboard text the way `Paste` does: one atomic edit,
+-    /// newlines dropped on a single-line input, one line per selection when
+-    /// the counts match on a multi-line one. A clipboard without text (an
+-    /// image, say) is left alone rather than replacing the selection with
+-    /// nothing.
++    /// line breaks pasted as spaces on a single-line input, one line per
++    /// selection when the counts match on a multi-line one. A clipboard
++    /// without text (an image, say) is left alone rather than replacing the
++    /// selection with nothing.
+     fn insert_clipboard(
+         &mut self,
+         clipboard: ClipboardItem,
+@@ -3508,8 +3508,8 @@ impl<M: InputModeKind> InputBaseState<M> {
+         if !self.is_multi_line() {
+             // Each line break in pasted text becomes one space, as browsers do
+             // for a one-line field, so `12\n34` stays two words. A number field
+-            // keeps dropping them: a space is not a digit. Tabs are still
+-            // dropped by `normalize_input`. See issue #4718.
++            // keeps dropping them: a space is not a digit. HERDR: tabs are
++            // kept (B23). See issue #4718.
+             if !matches!(self.mask_pattern, MaskPattern::Number { .. }) {
+                 new_text = new_text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+             } else {
+@@ -9566,12 +9566,12 @@ mod tests {
+                 assert_eq!(state.value(), "a b c d");
+             });
+ 
+-            // Issue #4718: a pasted line break separates words; a tab is still dropped.
++            // Issue #4718: a pasted line break separates words.
+             for (clip, expected) in [
+                 ("12\n34", "12 34"),
+                 ("12\r\n34", "12 34"),
+                 ("12\r34", "12 34"),
+-                ("12\t34", "1234"),
++                ("12\t34", "12\t34"), // HERDR: tabs are kept (B23)
+             ] {
+                 cx.write_to_clipboard(ClipboardItem::new_string(clip.to_string()));
+                 input.update(cx, |state, cx| {
+@@ -9585,6 +9585,31 @@ mod tests {
+         cx.run_until_parked();
+     }
+ 
++    /// A number field keeps dropping pasted line breaks: a space is not a
++    /// digit, so `12\n34` still pastes as `1234`. See issue #4718.
++    #[gpui::test]
++    fn test_single_line_number_paste_still_drops_line_breaks(cx: &mut TestAppContext) {
++        let input_view = InputView::build(cx, |state| {
++            state.mask_pattern(MaskPattern::Number {
++                separator: None,
++                fraction: None,
++            })
++        });
++        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
++        let input = input_view.input;
++
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.set_value("", window, cx);
++                cx.write_to_clipboard(ClipboardItem::new_string("12\n34".to_string()));
++                state.paste(&Paste, window, cx);
++                assert_eq!(state.value(), "1234");
++            });
++        });
++
++        cx.run_until_parked();
++    }
++
+     /// Tab is bound to `IndentInline`, which a single-line input propagates.
+     /// Unhandled, the keystroke reaches the input as text, so the field
+     /// drops the tab as it drops a newline. See issue #4069.
+@@ -9600,7 +9625,7 @@ mod tests {
+                 cx.write_to_clipboard(ClipboardItem::new_string("a\tb\nc".to_string()));
+                 state.set_value("", window, cx);
+                 state.paste(&Paste, window, cx);
+-                assert_eq!(state.value(), "a\tbc");
++                assert_eq!(state.value(), "a\tb c");
+                 state.set_value("c\td\ne", window, cx);
+                 assert_eq!(state.value(), "c\tde");
+             });
+@@ -9739,6 +9764,34 @@ mod tests {
+         });
+     }
+ 
++    /// Pasting text with line breaks into a single-line input keeps the
++    /// tokens apart: each `\n`, `\r\n` or `\r` becomes one space, as a
++    /// browser does. See issue #4718.
++    #[gpui::test]
++    fn test_single_line_paste_turns_line_breaks_into_spaces(cx: &mut TestAppContext) {
++        let input_view = InputView::build(cx, |state| state);
++        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
++        let input = input_view.input;
++
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                for (clip, expected) in [
++                    ("12\n34", "12 34"),
++                    ("12\r\n34", "12 34"),
++                    ("12\r34", "12 34"),
++                    ("12\t34", "12\t34"), // HERDR: tabs are kept (B23)
++                ] {
++                    state.set_value("", window, cx);
++                    cx.write_to_clipboard(ClipboardItem::new_string(clip.to_string()));
++                    state.paste(&Paste, window, cx);
++                    assert_eq!(state.value(), expected, "pasting {clip:?}");
++                }
++            });
++        });
++
++        cx.run_until_parked();
++    }
++
+     /// `replace_all` on a multi-line (non-code-editor) input clears the
+     /// selection to `0..0` and resets the scroll offset, but does not set a
+     /// deferred scroll offset (single-line only).

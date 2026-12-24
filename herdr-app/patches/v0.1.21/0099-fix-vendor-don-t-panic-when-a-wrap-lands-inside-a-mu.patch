@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:17:57 +0800
+Subject: [PATCH 099/111] fix(vendor): don't panic when a wrap lands inside a
+ multi-byte character
+
+Backports longbridge/gpui-kit#4307 (a4f38b21) to the vendored gpui-base.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../crates/base/src/text/inline_flow.rs       | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/vendor/gpui-kit/crates/base/src/text/inline_flow.rs b/vendor/gpui-kit/crates/base/src/text/inline_flow.rs
+index 1aebb594..77d12bb2 100644
+--- a/vendor/gpui-kit/crates/base/src/text/inline_flow.rs
++++ b/vendor/gpui-kit/crates/base/src/text/inline_flow.rs
+@@ -1670,7 +1670,11 @@ fn hanging_len(flow: &FlowItems, ix: usize, end: usize) -> usize {
+     if ix == item.start {
+         return 0;
+     }
+-    let rest = &text[ix - item.start..end.min(item.end) - item.start];
++    // The wrapper may report a boundary inside a multi-byte character
++    // (#4306); nothing can hang there, so keep the break as it is.
++    let Some(rest) = text.get(ix - item.start..end.min(item.end) - item.start) else {
++        return 0;
++    };
+     let marks: usize = rest
+         .chars()
+         .take(2)
+@@ -2284,6 +2288,19 @@ pub(super) fn slice_ranges<T, U>(
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn hanging_len_ignores_a_break_inside_a_character() {
++        let items = [MeasureItem::Text {
++            text: "abc与def".into(),
++            links: Arc::from([]),
++            highlights: Arc::from([]),
++        }];
++        let flow = FlowItems::new(&items, gpui::px(16.), gpui::px(16.));
++        // '与' covers bytes 3..6.
++        assert_eq!(super::hanging_len(&flow, 4, 9), 0);
++        assert_eq!(super::hanging_len(&flow, 6, 9), 0);
++    }
++
+     use super::*;
+     use gpui::SharedUri;
+ 

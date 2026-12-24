@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:30:15 +0800
+Subject: [PATCH 109/111] fix(vendor): drop line breaks at the end of a
+ single-line paste
+
+B38 turned them into a space, so a line copied whole from a terminal
+into Find no longer matched. Those between words still become spaces.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ vendor/PATCHES.md                                   | 2 +-
+ vendor/gpui-kit/crates/base/src/input/base/state.rs | 9 +++++++--
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
+index 2596edc8..9b699d52 100644
+--- a/vendor/PATCHES.md
++++ b/vendor/PATCHES.md
+@@ -210,7 +210,7 @@ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
+ | `gpui-base` | B35 · `fix(vendor): don't panic when a wrap lands inside a multi-byte character` | `hanging_len` ignores a break that is not on a character boundary. (`src/text/inline_flow.rs`) | No crash on CJK text in a narrow `TextView`. | Backport of `a4f38b21` (`#4307`, in v1.0.0) | `just test-base hanging_len_ignores_a_break_inside_a_character` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B36 · `fix(vendor): keep hanging_len from splitting inline element fragments` | Hanging punctuation never cuts an inline code or element fragment. (`src/text/inline_flow.rs`) | No split or crash where CJK punctuation follows inline code. | Backport of `d11f4c07` (`#4309`, in v1.0.0) | `just test-base hanging_punctuation_does_not_split_inline_code_element_or_panic_on_cjk` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B37 · `fix(vendor): paste line breaks as spaces in a single-line input` | Pasted line breaks become spaces instead of being dropped. (`src/input/base/state.rs`) | Two pasted lines stay two words. | Backport of `548de6f7` (`#4721`, in v1.0.0) | `just test-base test_single_line_removes_newlines` | The base moves to v1.0.0 or later. |
+-| `gpui-base` | B38 · `fix(vendor): turn each pasted line break into one space, except in number masks` | `\r\n` is one space; a number mask still drops line breaks. The tests expect tabs kept, as B23 does. (`src/input/base/state.rs`) | Completes B37. | Backport of `2c38bbad` (`#4739`, in v1.0.0) | `just test-base test_single_line_paste_turns_line_breaks_into_spaces` + `just test-base test_single_line_number_paste_still_drops_line_breaks` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B38 · `fix(vendor): turn each pasted line break into one space, except in number masks` | `\r\n` is one space; a number mask still drops line breaks. Herdr's own: line breaks at the end are dropped (upstream leaves a space there), and the tests expect tabs kept, as B23 does. (`src/input/base/state.rs`) | Completes B37. | Backport of `2c38bbad` (`#4739`, in v1.0.0) | `just test-base test_single_line_paste_turns_line_breaks_into_spaces` + `just test-base test_single_line_number_paste_still_drops_line_breaks` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B39 · `fix(vendor): drop wrapped rows of text replaced before the first layout` | `TextWrapper` forgets rows wrapped for text replaced before its first layout. (`src/input/editor/display_map/text_wrapper.rs`) | An editor whose text is set twice before it is drawn has the right row count. | Backport of `57f1bbf9` (`#4389`, in v1.0.0) | `just test-base text_replaced_before_the_first_layout_drops_rows_wrapped_for_the_old_text` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B40 · `fix(vendor): scan local rope chunks for word boundaries instead of copying the document` | Word moves and deletes read the rope around the caret. B24's Ctrl+Delete still goes through the next word. (`src/input/base/rope_ext.rs`, `src/input/base/state.rs`) | Moving by word in a large file no longer copies the whole file. | Backport of `c872452b` (`#4629`, in v1.0.0) | `just test-base test_word_boundaries_match` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B41 · `fix(vendor): grow an auto-grow Textarea when a new font re-wraps it` | Height follows a re-wrap at an unchanged width. (`src/input/base/element.rs`) | The composer is not cut off after a font change. | Backport of `57db94a3` (`#4291`, in v1.0.0) | `just test-base auto_grow_textarea_follows_rewrap_at_unchanged_width` | The base moves to v1.0.0 or later. |
+diff --git a/vendor/gpui-kit/crates/base/src/input/base/state.rs b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+index a7819a1c..05ca5444 100644
+--- a/vendor/gpui-kit/crates/base/src/input/base/state.rs
++++ b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+@@ -3496,9 +3496,13 @@ impl<M: InputModeKind> InputBaseState<M> {
+             // Each line break in pasted text becomes one space, as browsers do
+             // for a one-line field, so `12\n34` stays two words. A number field
+             // keeps dropping them: a space is not a digit. HERDR: tabs are
+-            // kept (B23). See issue #4718.
++            // kept (B23), and line breaks at the end are dropped: a whole line
++            // copied from a terminal pastes without a space after it. See issue #4718.
+             if !matches!(self.mask_pattern, MaskPattern::Number { .. }) {
+-                new_text = new_text.replace("\r\n", " ").replace(['\r', '\n'], " ");
++                new_text = new_text
++                    .trim_end_matches(['\r', '\n'])
++                    .replace("\r\n", " ")
++                    .replace(['\r', '\n'], " ");
+             } else {
+                 new_text = new_text.replace('\n', "");
+             }
+@@ -9766,6 +9770,7 @@ mod tests {
+                     ("12\n34", "12 34"),
+                     ("12\r\n34", "12 34"),
+                     ("12\r34", "12 34"),
++                    ("12\n34\r\n", "12 34"), // HERDR: none left at the end
+                     ("12\t34", "12\t34"), // HERDR: tabs are kept (B23)
+                 ] {
+                     state.set_value("", window, cx);

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:36:41 +0800
+Subject: [PATCH 111/111] test: a field's paste of two lines keeps them two
+ words
+
+B37/B38: a line break in a single-line paste is a space now, not dropped.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/terminal.rs | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 14de9b5a..cab0dfb4 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -4393,7 +4393,7 @@ mod tests {
+         cx.dispatch_action(menu_action("Paste"));
+         cx.run_until_parked();
+         root.read_with(cx, |root, app| {
+-            assert_eq!(root.input.read(app).value().as_str(), "pastedtext");
++            assert_eq!(root.input.read(app).value().as_str(), "pasted text");
+             assert!(root.terminal.read(app).typed_at.get().is_none(), "paste reached the terminal behind the field");
+         });
+ 
+@@ -4412,7 +4412,7 @@ mod tests {
+             cx.run_until_parked();
+             root.read_with(cx, |root, app| {
+                 assert!(root.terminal.read(app).typed_at.get().is_some(), "plain focus swallowed paste (menu={from_menu})");
+-                assert_eq!(root.input.read(app).value().as_str(), "pastedtext");
++                assert_eq!(root.input.read(app).value().as_str(), "pasted text");
+             });
+             if from_menu {
+                 cx.dispatch_action(menu_action("Copy"));
+@@ -4434,7 +4434,7 @@ mod tests {
+         cx.run_until_parked();
+         root.read_with(cx, |root, app| {
+             assert!(root.terminal.read(app).typed_at.get().is_some(), "focused terminal did not receive paste");
+-            assert_eq!(root.input.read(app).value().as_str(), "pastedtext");
++            assert_eq!(root.input.read(app).value().as_str(), "pasted text");
+         });
+ 
+         cx.update(|window, app| root.read_with(app, |root, _| root.terminal.clone()).update(app, |terminal, cx| {

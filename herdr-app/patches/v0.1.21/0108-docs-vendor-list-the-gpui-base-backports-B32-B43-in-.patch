@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:27:23 +0800
+Subject: [PATCH 108/111] docs(vendor): list the gpui-base backports B32-B43 in
+ PATCHES.md
+
+Twelve fixes from gpui-kit v1.0.0/v1.1.0 (IME on blur, CJK wrap panic,
+selection over long text, single-line paste, auto-grow Textarea). #4370
+is left out: under gpui-pre it turns off reuse of the last frame's
+shaped text.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ vendor/PATCHES.md | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
+index 355e172a..2596edc8 100644
+--- a/vendor/PATCHES.md
++++ b/vendor/PATCHES.md
+@@ -27,7 +27,7 @@ To upgrade a crate later, import the new pristine tarball and replay only the `f
+ | `quickjs-jit-runtime` | `vendor/quickjs-jit-runtime` | `0.12.11` | 2 | Kept untouched for Stage 2a; verified `0.14.1` still lacks both Q1 and Q2 |
+ | `zed-xim` | `vendor/zed-xim` | `0.4.0-zed` | 2 | Kept untouched (`gpui-pre-linux 0.3.14` still pins `0.4.0-zed`) |
+ | `xim-ctext` | `vendor/xim-ctext` | `0.3.0` | 1 | Kept untouched (`zed-xim 0.4.0-zed` still pins `0.3.0`) |
+-| `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 27 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; tested on Linux via `just test-base`) |
++| `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 39 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; B32–B43 are backports from v1.0.0 and v1.1.0; tested on Linux via `just test-base`) |
+ | `gpui-fps` | `vendor/gpui-kit/crates/fps` | `832cfdc0` (v0.11.0+) | 0 | Updated `1ccf011 -> 832cfdc0` (pristine upstream, 0 patches) |
+ | `taffy` | *(deleted)* | `0.15.x` (crates.io) | 0 | Dropped — fix is upstream in `taffy 0.15.0` (used by `gpui-pre 0.3.14`) |
+ 
+@@ -173,7 +173,7 @@ Pristine import commit: `chore(vendor): import gpui-pre-windows 0.3.14`
+ 
+ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
+ 
+-#### Carried patches (26)
++#### Carried patches (39)
+ 
+ | Crate | Patch / Commit | What | Why | Upstream status (`832cfdc0`) | How it's tested | Delete-when |
+ | --- | --- | --- | --- | --- | --- | --- |
+@@ -204,6 +204,18 @@ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
+ | `gpui-base` | B28 · `fix(vendor): keep macOS and Linux native tab stops in inputs and editors` | Returns `px(0.)` from `tab_stop_width` on macOS and Linux via `expands_tabs_for_os(OperatingSystem)` so only Windows DirectWrite runs custom tab expansion. (`src/input/base/tab_stops.rs`) | Preserves macOS CoreText and Linux cosmic-text (4-space) tab widths from `1ccf011` while keeping the Windows DirectWrite zero-width fix. | Diverges from upstream `#3622`/`#3983` on macOS/Linux by design | `just test-base tab_expansion_runs_only_on_windows` + `just test-base linux_keeps_native_cosmic_text_four_space_tab_width` (`test_prewrap_uses_the_configured_tab_stops` is `#[cfg(target_os = "windows")]` and does not run in Linux-only `gpui-base` CI; native Windows check still to do) | Herdr explicitly opts into custom tab-stop widths on macOS/Linux. |
+ | `gpui-base` | B30 · `fix(vendor): keep Backspace deleting one code point back` | Adds `InputBaseState::previous_codepoint_boundary` and uses it in `backspace` while leaving arrow keys and forward `Delete` on grapheme-cluster boundaries. (`src/input/base/state.rs`) | Preserves `1ccf011` Backspace behavior so users editing decomposed accents or Indic/Thai vowel signs can delete a combining mark without erasing the base character. | Diverges from upstream `#3887` for Backspace by design | `just test-base backspace_deletes_one_code_point_while_arrows_and_delete_stay_grapheme` | Herdr explicitly opts into whole-grapheme Backspace. |
+ | `gpui-base` | B31 · `61a8dc8` | Replaces `instant::Instant` with `web_time::Instant` and uses `std::time::Duration` where only durations are needed. Removes the `instant` dependency from the vendored workspace and base manifests. | Drops an unmaintained crate while keeping monotonic timing on native and browser targets. | Base `832cfdc0` uses `instant`. | `just test-base` | Upstream replaces `instant`. |
++| `gpui-base` | B32 · `fix(vendor): notify the view when unmark_text clears the marked range` | Calls `cx.notify()` when `unmark_text` clears a marked range. (`src/input/base/state.rs`) | The IME underline no longer stays on screen after the composition ends. | Backport of `aa1720ba` (`#4230`, in v1.0.0) | `just test-base test_unmark_text_notifies_when_clearing_marked_range` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B33 · `fix(vendor): commit the IME composition when an input loses focus` | Commits the marked text on blur. (`src/input/base/state.rs`) | Clicking elsewhere while composing (Zhuyin, Pinyin) keeps what was typed. Upstream says Windows also needs a newer GPUI for the system side; not checked by hand on macOS or Windows. | Backport of `ce736a72` (`#4823`, in v1.1.0) | `just test-base test_blur_commits_ime_composition` | The base moves to v1.1.0 or later. |
++| `gpui-base` | B34 · `fix(vendor): walk wrapped rows instead of every character when projecting a selection` | `project_selection` goes by wrapped rows through `project_selection_lines`. Upstream's `PaintedSelectionLayout::rows_extent` is left out (only its caret code, not here, uses it). (`src/text/inline.rs`, `src/text_selection.rs`) | Dragging a selection over long text costs rows, not characters. | Backport of `6f1aca47` (`#4423`, in v1.0.0) | `just test-base row_projection_matches_the_character_walk` + `just test-base project_selection_lines_handles_non_monotonic_rtl_glyphs` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B35 · `fix(vendor): don't panic when a wrap lands inside a multi-byte character` | `hanging_len` ignores a break that is not on a character boundary. (`src/text/inline_flow.rs`) | No crash on CJK text in a narrow `TextView`. | Backport of `a4f38b21` (`#4307`, in v1.0.0) | `just test-base hanging_len_ignores_a_break_inside_a_character` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B36 · `fix(vendor): keep hanging_len from splitting inline element fragments` | Hanging punctuation never cuts an inline code or element fragment. (`src/text/inline_flow.rs`) | No split or crash where CJK punctuation follows inline code. | Backport of `d11f4c07` (`#4309`, in v1.0.0) | `just test-base hanging_punctuation_does_not_split_inline_code_element_or_panic_on_cjk` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B37 · `fix(vendor): paste line breaks as spaces in a single-line input` | Pasted line breaks become spaces instead of being dropped. (`src/input/base/state.rs`) | Two pasted lines stay two words. | Backport of `548de6f7` (`#4721`, in v1.0.0) | `just test-base test_single_line_removes_newlines` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B38 · `fix(vendor): turn each pasted line break into one space, except in number masks` | `\r\n` is one space; a number mask still drops line breaks. The tests expect tabs kept, as B23 does. (`src/input/base/state.rs`) | Completes B37. | Backport of `2c38bbad` (`#4739`, in v1.0.0) | `just test-base test_single_line_paste_turns_line_breaks_into_spaces` + `just test-base test_single_line_number_paste_still_drops_line_breaks` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B39 · `fix(vendor): drop wrapped rows of text replaced before the first layout` | `TextWrapper` forgets rows wrapped for text replaced before its first layout. (`src/input/editor/display_map/text_wrapper.rs`) | An editor whose text is set twice before it is drawn has the right row count. | Backport of `57f1bbf9` (`#4389`, in v1.0.0) | `just test-base text_replaced_before_the_first_layout_drops_rows_wrapped_for_the_old_text` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B40 · `fix(vendor): scan local rope chunks for word boundaries instead of copying the document` | Word moves and deletes read the rope around the caret. B24's Ctrl+Delete still goes through the next word. (`src/input/base/rope_ext.rs`, `src/input/base/state.rs`) | Moving by word in a large file no longer copies the whole file. | Backport of `c872452b` (`#4629`, in v1.0.0) | `just test-base test_word_boundaries_match` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B41 · `fix(vendor): grow an auto-grow Textarea when a new font re-wraps it` | Height follows a re-wrap at an unchanged width. (`src/input/base/element.rs`) | The composer is not cut off after a font change. | Backport of `57db94a3` (`#4291`, in v1.0.0) | `just test-base auto_grow_textarea_follows_rewrap_at_unchanged_width` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B42 · `fix(vendor): lay out a new auto-grow Textarea at its wrapped height in its first frame` | Measures the wrapped height in the first frame. (`src/input/base/element.rs`) | A textarea opened with long text does not jump one frame later. | Backport of `38686fcf` (`#4601`, in v1.0.0) | `just test-base auto_grow_textarea_has_its_wrapped_height_in_the_first_frame` | The base moves to v1.0.0 or later. |
++| `gpui-base` | B43 · `fix(vendor): prepare at most one overdraw row in VirtualList` | `visible_range` adds one row past the viewport, not two. (`src/virtual_list.rs`) | Long lists build one row fewer each frame. | Backport of `e159c264` (`#4743`, in v1.0.0) | `just test-base visible_range_starts_at_the_first_item_crossing_the_viewport` | The base moves to v1.0.0 or later. |
+ 
+ #### Host compatibility overrides (not vendored — applied in `herdr-shell`)
+ 

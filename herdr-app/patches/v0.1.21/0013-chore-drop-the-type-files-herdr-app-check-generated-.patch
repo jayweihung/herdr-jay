@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 15 Nov 2026 23:06:05 +0800
-Subject: [PATCH 13/95] chore: drop the type files herdr-app check generated in
- the agents mod
+Subject: [PATCH 013/111] chore: drop the type files herdr-app check generated
+ in the agents mod
 
 ---
  defaults/mods/agents/gpui-kit.d.ts | 22703 ---------------------------

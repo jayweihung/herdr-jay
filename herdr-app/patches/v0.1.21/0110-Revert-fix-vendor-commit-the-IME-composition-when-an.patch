@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:31:03 +0800
+Subject: [PATCH 110/111] Revert "fix(vendor): commit the IME composition when
+ an input loses focus"
+
+The system's composition is not cancelled with it (upstream waits for
+cancel_ime, zed-industries/gpui#218): clicking away and back while
+composing Zhuyin could insert the same text twice. Back when the base has
+that hook.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ vendor/PATCHES.md                             |  7 +--
+ .../crates/base/src/input/base/state.rs       | 54 -------------------
+ 2 files changed, 4 insertions(+), 57 deletions(-)
+
+diff --git a/vendor/PATCHES.md b/vendor/PATCHES.md
+index 9b699d52..d219e37d 100644
+--- a/vendor/PATCHES.md
++++ b/vendor/PATCHES.md
+@@ -27,7 +27,7 @@ To upgrade a crate later, import the new pristine tarball and replay only the `f
+ | `quickjs-jit-runtime` | `vendor/quickjs-jit-runtime` | `0.12.11` | 2 | Kept untouched for Stage 2a; verified `0.14.1` still lacks both Q1 and Q2 |
+ | `zed-xim` | `vendor/zed-xim` | `0.4.0-zed` | 2 | Kept untouched (`gpui-pre-linux 0.3.14` still pins `0.4.0-zed`) |
+ | `xim-ctext` | `vendor/xim-ctext` | `0.3.0` | 1 | Kept untouched (`zed-xim 0.4.0-zed` still pins `0.3.0`) |
+-| `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 39 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; B32–B43 are backports from v1.0.0 and v1.1.0; tested on Linux via `just test-base`) |
++| `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 38 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; B32, B34–B43 are backports from v1.0.0; tested on Linux via `just test-base`) |
+ | `gpui-fps` | `vendor/gpui-kit/crates/fps` | `832cfdc0` (v0.11.0+) | 0 | Updated `1ccf011 -> 832cfdc0` (pristine upstream, 0 patches) |
+ | `taffy` | *(deleted)* | `0.15.x` (crates.io) | 0 | Dropped — fix is upstream in `taffy 0.15.0` (used by `gpui-pre 0.3.14`) |
+ 
+@@ -173,7 +173,7 @@ Pristine import commit: `chore(vendor): import gpui-pre-windows 0.3.14`
+ 
+ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
+ 
+-#### Carried patches (39)
++#### Carried patches (38)
+ 
+ | Crate | Patch / Commit | What | Why | Upstream status (`832cfdc0`) | How it's tested | Delete-when |
+ | --- | --- | --- | --- | --- | --- | --- |
+@@ -205,7 +205,6 @@ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
+ | `gpui-base` | B30 · `fix(vendor): keep Backspace deleting one code point back` | Adds `InputBaseState::previous_codepoint_boundary` and uses it in `backspace` while leaving arrow keys and forward `Delete` on grapheme-cluster boundaries. (`src/input/base/state.rs`) | Preserves `1ccf011` Backspace behavior so users editing decomposed accents or Indic/Thai vowel signs can delete a combining mark without erasing the base character. | Diverges from upstream `#3887` for Backspace by design | `just test-base backspace_deletes_one_code_point_while_arrows_and_delete_stay_grapheme` | Herdr explicitly opts into whole-grapheme Backspace. |
+ | `gpui-base` | B31 · `61a8dc8` | Replaces `instant::Instant` with `web_time::Instant` and uses `std::time::Duration` where only durations are needed. Removes the `instant` dependency from the vendored workspace and base manifests. | Drops an unmaintained crate while keeping monotonic timing on native and browser targets. | Base `832cfdc0` uses `instant`. | `just test-base` | Upstream replaces `instant`. |
+ | `gpui-base` | B32 · `fix(vendor): notify the view when unmark_text clears the marked range` | Calls `cx.notify()` when `unmark_text` clears a marked range. (`src/input/base/state.rs`) | The IME underline no longer stays on screen after the composition ends. | Backport of `aa1720ba` (`#4230`, in v1.0.0) | `just test-base test_unmark_text_notifies_when_clearing_marked_range` | The base moves to v1.0.0 or later. |
+-| `gpui-base` | B33 · `fix(vendor): commit the IME composition when an input loses focus` | Commits the marked text on blur. (`src/input/base/state.rs`) | Clicking elsewhere while composing (Zhuyin, Pinyin) keeps what was typed. Upstream says Windows also needs a newer GPUI for the system side; not checked by hand on macOS or Windows. | Backport of `ce736a72` (`#4823`, in v1.1.0) | `just test-base test_blur_commits_ime_composition` | The base moves to v1.1.0 or later. |
+ | `gpui-base` | B34 · `fix(vendor): walk wrapped rows instead of every character when projecting a selection` | `project_selection` goes by wrapped rows through `project_selection_lines`. Upstream's `PaintedSelectionLayout::rows_extent` is left out (only its caret code, not here, uses it). (`src/text/inline.rs`, `src/text_selection.rs`) | Dragging a selection over long text costs rows, not characters. | Backport of `6f1aca47` (`#4423`, in v1.0.0) | `just test-base row_projection_matches_the_character_walk` + `just test-base project_selection_lines_handles_non_monotonic_rtl_glyphs` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B35 · `fix(vendor): don't panic when a wrap lands inside a multi-byte character` | `hanging_len` ignores a break that is not on a character boundary. (`src/text/inline_flow.rs`) | No crash on CJK text in a narrow `TextView`. | Backport of `a4f38b21` (`#4307`, in v1.0.0) | `just test-base hanging_len_ignores_a_break_inside_a_character` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B36 · `fix(vendor): keep hanging_len from splitting inline element fragments` | Hanging punctuation never cuts an inline code or element fragment. (`src/text/inline_flow.rs`) | No split or crash where CJK punctuation follows inline code. | Backport of `d11f4c07` (`#4309`, in v1.0.0) | `just test-base hanging_punctuation_does_not_split_inline_code_element_or_panic_on_cjk` | The base moves to v1.0.0 or later. |
+@@ -217,6 +216,8 @@ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
+ | `gpui-base` | B42 · `fix(vendor): lay out a new auto-grow Textarea at its wrapped height in its first frame` | Measures the wrapped height in the first frame. (`src/input/base/element.rs`) | A textarea opened with long text does not jump one frame later. | Backport of `38686fcf` (`#4601`, in v1.0.0) | `just test-base auto_grow_textarea_has_its_wrapped_height_in_the_first_frame` | The base moves to v1.0.0 or later. |
+ | `gpui-base` | B43 · `fix(vendor): prepare at most one overdraw row in VirtualList` | `visible_range` adds one row past the viewport, not two. (`src/virtual_list.rs`) | Long lists build one row fewer each frame. | Backport of `e159c264` (`#4743`, in v1.0.0) | `just test-base visible_range_starts_at_the_first_item_crossing_the_viewport` | The base moves to v1.0.0 or later. |
+ 
++Left out: `ce736a72` (`#4823`, commit the IME composition on blur; was B33). It clears the field's marked range while the system's composition goes on (upstream waits for `cancel_ime`, zed-industries/gpui#218), so typing on after coming back could insert the composed text twice instead of replacing it. `#4370`: under `gpui-pre` it turns off reuse of the last frame's shaped text.
++
+ #### Host compatibility overrides (not vendored — applied in `herdr-shell`)
+ 
+ | Crate | Patch | What | Why | Upstream Status | Verification | Drop Condition |
+diff --git a/vendor/gpui-kit/crates/base/src/input/base/state.rs b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+index 05ca5444..f1331e80 100644
+--- a/vendor/gpui-kit/crates/base/src/input/base/state.rs
++++ b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+@@ -4302,14 +4302,6 @@ impl<M: InputModeKind> InputBaseState<M> {
+     fn on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         self.cancel_mouse_gesture(cx);
+         self.revealed_viewport = None;
+-        // Commit an in-progress IME composition. The marked text becomes
+-        // plain text, so a field that lost focus stops reporting a preedit
+-        // to the next input handler instead of leaving the composition
+-        // pinned to it. Cancelling the platform composition itself is the
+-        // platform layer's job.
+-        if self.ime_marked_range.is_some() {
+-            self.unmark_text(window, cx);
+-        }
+         if M::is_context_menu_open(self, cx) {
+             return;
+         }
+@@ -10474,52 +10466,6 @@ mod tests {
+         assert_eq!(change_count.get(), 1);
+     }
+ 
+-    /// Leaving a field commits an in-progress IME composition instead of
+-    /// leaving it marked: the preedit becomes text, and the field no longer
+-    /// reports a marked range to the next input handler.
+-    #[gpui::test]
+-    fn test_blur_commits_ime_composition(cx: &mut TestAppContext) {
+-        use std::cell::Cell;
+-        use std::rc::Rc;
+-
+-        let input_view = InputView::build_textarea(cx, |state| state.default_value(""));
+-        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
+-        let input = input_view.input;
+-
+-        let changes = Rc::new(Cell::new(0usize));
+-        let observed = changes.clone();
+-        let _subscription = cx.update(|_, cx| {
+-            cx.subscribe(&input, move |_, event: &InputEvent, _| {
+-                if matches!(event, InputEvent::Change) {
+-                    observed.set(observed.get() + 1);
+-                }
+-            })
+-        });
+-
+-        cx.update(|window, cx| {
+-            input.update(cx, |state, cx| {
+-                state.focus(window, cx);
+-                state.replace_and_mark_text_in_range(None, "ni", Some(2..2), window, cx);
+-                assert!(state.marked_text_range(window, cx).is_some());
+-            });
+-        });
+-        cx.run_until_parked();
+-        changes.set(0);
+-
+-        // Focus moves away, for example to a button or another field.
+-        cx.update(|window, cx| {
+-            input.update(cx, |state, cx| state.on_blur(window, cx));
+-        });
+-
+-        cx.update(|window, cx| {
+-            input.update(cx, |state, cx| {
+-                assert!(state.marked_text_range(window, cx).is_none());
+-                assert_eq!(state.value(), "ni");
+-            });
+-        });
+-        assert_eq!(changes.get(), 1);
+-    }
+-
+     #[gpui::test]
+     fn test_set_selected_range_clips_to_utf8_boundaries(cx: &mut TestAppContext) {
+         let input_view = InputView::build(cx, |state| state.default_value("éx"));

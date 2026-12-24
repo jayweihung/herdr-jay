@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jay <3034830+jayweihung@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:04:57 +0800
-Subject: [PATCH 83/95] ci: a step file so CI can build the Mac app on another
- Mac
+Subject: [PATCH 083/111] ci: a step file so CI can build the Mac app on
+ another Mac
 
 Task: 945
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:17:57 +0800
+Subject: [PATCH 101/111] fix(vendor): paste line breaks as spaces in a
+ single-line input
+
+Backports longbridge/gpui-kit#4721 (548de6f7) to the vendored gpui-base.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../crates/base/src/input/base/state.rs       | 27 +++++++++++++++++--
+ 1 file changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/vendor/gpui-kit/crates/base/src/input/base/state.rs b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+index b2f9cd1a..2a21ba74 100644
+--- a/vendor/gpui-kit/crates/base/src/input/base/state.rs
++++ b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+@@ -3506,7 +3506,15 @@ impl<M: InputModeKind> InputBaseState<M> {
+         self.undo_manager.set_pending_intent(EditIntent::Atomic);
+ 
+         if !self.is_multi_line() {
+-            new_text = new_text.replace('\n', "");
++            // Each line break in pasted text becomes one space, as browsers do
++            // for a one-line field, so `12\n34` stays two words. A number field
++            // keeps dropping them: a space is not a digit. Tabs are still
++            // dropped by `normalize_input`. See issue #4718.
++            if !matches!(self.mask_pattern, MaskPattern::Number { .. }) {
++                new_text = new_text.replace("\r\n", " ").replace(['\r', '\n'], " ");
++            } else {
++                new_text = new_text.replace('\n', "");
++            }
+             self.replace_text_in_range_silent(None, &new_text, window, cx);
+             return;
+         }
+@@ -9555,8 +9563,23 @@ mod tests {
+             input.update(cx, |state, cx| {
+                 state.set_value("", window, cx);
+                 state.paste(&Paste, window, cx);
+-                assert_eq!(state.value(), "abcd");
++                assert_eq!(state.value(), "a b c d");
+             });
++
++            // Issue #4718: a pasted line break separates words; a tab is still dropped.
++            for (clip, expected) in [
++                ("12\n34", "12 34"),
++                ("12\r\n34", "12 34"),
++                ("12\r34", "12 34"),
++                ("12\t34", "1234"),
++            ] {
++                cx.write_to_clipboard(ClipboardItem::new_string(clip.to_string()));
++                input.update(cx, |state, cx| {
++                    state.set_value("", window, cx);
++                    state.paste(&Paste, window, cx);
++                    assert_eq!(state.value(), expected, "{clip:?}");
++                });
++            }
+         });
+ 
+         cx.run_until_parked();

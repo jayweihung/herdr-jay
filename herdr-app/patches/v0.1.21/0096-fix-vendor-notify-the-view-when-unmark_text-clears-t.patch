@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:17:56 +0800
+Subject: [PATCH 096/111] fix(vendor): notify the view when unmark_text clears
+ the marked range
+
+Backports longbridge/gpui-kit#4230 (aa1720ba) to the vendored gpui-base.
+
+Task: 1141
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../crates/base/src/input/base/state.rs       | 83 ++++++++++++++++++-
+ 1 file changed, 82 insertions(+), 1 deletion(-)
+
+diff --git a/vendor/gpui-kit/crates/base/src/input/base/state.rs b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+index 99817fb6..bf6b5924 100644
+--- a/vendor/gpui-kit/crates/base/src/input/base/state.rs
++++ b/vendor/gpui-kit/crates/base/src/input/base/state.rs
+@@ -4997,7 +4997,7 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+     }
+ 
+     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+-        self.ime_marked_range = None;
++        let had_marked_range = self.ime_marked_range.take().is_some();
+         self.undo_manager.commit_transaction();
+         // Unmarking keeps the preedit as committed text, which marked edits
+         // never reported. Android keyboards compose every word and often end
+@@ -5007,6 +5007,9 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
+         } else if self.ime_original_text.is_some() && self.emit_events {
+             self.emit_change(cx);
+         }
++        if had_marked_range {
++            cx.notify();
++        }
+     }
+ 
+     /// Replace text in range.
+@@ -10317,6 +10320,84 @@ mod tests {
+         });
+     }
+ 
++    #[gpui::test]
++    fn test_unmark_text_notifies_when_clearing_marked_range(cx: &mut TestAppContext) {
++        use std::cell::Cell;
++        use std::rc::Rc;
++
++        let input_view = InputView::build(cx, |state| state.default_value("hello"));
++        let mut cx = VisualTestContext::from_window(input_view.window_handle.into(), cx);
++        let input = input_view.input;
++
++        let notify_count = Rc::new(Cell::new(0usize));
++        let change_count = Rc::new(Cell::new(0usize));
++        let _subscriptions = cx.update(|_window, cx| {
++            let notify_count = notify_count.clone();
++            let observe = cx.observe(&input, move |_, _| {
++                notify_count.set(notify_count.get() + 1);
++            });
++            let change_count = change_count.clone();
++            let subscribe = cx.subscribe(&input, move |_, event: &InputEvent, _| {
++                if matches!(event, InputEvent::Change) {
++                    change_count.set(change_count.get() + 1);
++                }
++            });
++            (observe, subscribe)
++        });
++
++        // Case 1: marked range covers existing text (text unchanged from ime_original_text).
++        // unmark_text must still notify so the composition underline is cleared.
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.replace_and_mark_text_in_range(Some(0..5), "hello", None, window, cx);
++                assert!(state.marked_text_range(window, cx).is_some());
++            });
++        });
++        cx.run_until_parked();
++        notify_count.set(0);
++        change_count.set(0);
++
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.unmark_text(window, cx);
++                assert!(state.marked_text_range(window, cx).is_none());
++            });
++        });
++        cx.run_until_parked();
++        assert_eq!(notify_count.get(), 1);
++        assert_eq!(change_count.get(), 0);
++
++        // Calling unmark_text again without a marked range should not emit a redundant notify.
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.unmark_text(window, cx);
++            });
++        });
++        cx.run_until_parked();
++        assert_eq!(notify_count.get(), 1);
++
++        // Case 2: marked text changed the content; unmark_text emits Change and notifies.
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.replace_and_mark_text_in_range(None, "!", Some(1..1), window, cx);
++                assert!(state.marked_text_range(window, cx).is_some());
++            });
++        });
++        cx.run_until_parked();
++        notify_count.set(0);
++        change_count.set(0);
++
++        cx.update(|window, cx| {
++            input.update(cx, |state, cx| {
++                state.unmark_text(window, cx);
++                assert!(state.marked_text_range(window, cx).is_none());
++            });
++        });
++        cx.run_until_parked();
++        assert_eq!(notify_count.get(), 1);
++        assert_eq!(change_count.get(), 1);
++    }
++
+     #[gpui::test]
+     fn test_set_selected_range_clips_to_utf8_boundaries(cx: &mut TestAppContext) {
+         let input_view = InputView::build(cx, |state| state.default_value("éx"));

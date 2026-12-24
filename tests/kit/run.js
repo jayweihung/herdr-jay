@@ -7577,6 +7577,12 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   const out = render(nav);
   assert.doesNotMatch(out, /02:00|主機|\nmac\n|角色/, "no name: its address, not a line handed to it; not by machine; no 角色 section");
   assert.match(out, /\nsrv\/root-herdr\nserver-root\n/, "#385: a root cell on root's own core (Herdr here never lists it): a row as any cell's, its role and its address");
+  // #1118: root's cell by its own machine's address (root/t3), and this computer has a t3 of its own: still root's row
+  { const c = H.store["kit.machines.v1"].rows[0].channels.find((x) => x.name === "herdr"), was = c.agents;
+    c.agents = [...was.slice(0, 3), "root/t3"];
+    const got = rows(); assert.ok(got.includes("in-herdr-root/t3") && got.includes("loose-t3") && !got.includes("in-herdr-t3"), got.join(" "));
+    assert.match(render(nav), /\nroot\/t3\nserver-root\n/);
+    c.agents = was; rows(); }
   // #385: a click opens its page: not seen from here, what was handed to it by name (not another cell's)
   H.runs = []; H.clicks["kit-office-nav-in-herdr-srv/root-herdr"]({}, cx);
   assert.deepEqual([H.runs.filter((x) => x[0] === "pane.focus"), H.store["kit.office.view"]?.role], [[], { v: "role", a: "srv/root-herdr" }]);

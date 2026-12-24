@@ -333,6 +333,7 @@ const leadOf = (D, ch) => {
 const memberAddr = (D, m) => {
   const live = (x) => D.ags.some((g) => g.address === x), [host, tab] = m.includes("/") ? m.split("/") : [null, m];
   if (live(chanAddr(D, m))) return chanAddr(D, m);
+  if (ROOT_CELL.test(m)) return null;   // #1118: root/t13 is on root's core, never this computer's own t13
   // kit mod 1.127: box/t2 on box itself is t2 here (a machine Herdr shows terminals of is another one)
   if (host && live(tab) && !D.ags.some((g) => g.address.startsWith(`${host}/`)) && !(D.d?.rows ?? []).some((r) => r.machine === host)) return tab;
   return D.ags.find((g) => D.tabNames[g.address] === tabNameOf(m, D.chanHost))?.address ?? null;
@@ -443,8 +444,9 @@ const busyAt = new Map(), QUIET_AFTER = 5 * 60000;
 // kit tab is its terminal (the Agents panel opens --tab-env HC_TERMINAL_ID); one opened under a name (kit open --tab
 // reviewer-qt-app, #385) is named that in Herdr: name, a live kit tab of that name there
 const splitAddr = (x) => (x.includes("/") ? x.split("/") : ["", x]);
-// shortcut: a root cell told apart by the root- name kit gives it; when kit's channel list says which core a member is on, use that
-const ROOT_CELL = /^[^/:]+\/root-[a-z0-9-]+$/;
+// shortcut: a root cell told apart by its address, the machine root (root/t13, #1118) or the root- name kit gave it before
+// (home/root-herdr); when kit's channel list says which core a member is on, use that
+const ROOT_CELL = /^(?:root\/t[0-9a-z]+|[^/:]+\/root-[a-z0-9-]+)$/;
 const roleOf = (address, name = null) => {
   const [m, tab] = splitAddr(address), tabs = TABS.get(m) ?? tabsWas[m];
   return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || LABELED.get(address) || null;
@@ -870,8 +872,8 @@ export class OfficeNav {
       for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.name, ch) : it.el());
       if (idle) put(idle());
       if (many) put(endSlot(mg));
-      // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
-      // a click opens its page (its actions), not a tab here
+      // #385: a root cell runs on root's own core (root/t13): Herdr here doesn't list it (home's own does: then it is a cell as any); shown
+      // as any cell of its role; a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }));
       return seen;
     };
@@ -2260,7 +2262,7 @@ export class Office extends Agents {
       .child(div().text_size(S.body).line_height(1.45).child(D.notes[a.address])));
     // #385: a root cell: on root's own core, its screen not seen from here; what was handed to it by name
     const me = (c) => !c.done && (a.root ? c.agent === a.address : !c.agent || c.agent === a.address.split("/").pop());
-    if (a.root) box.child(this.quiet(t, S, "這格在 root 自己的 core 上跑，這台看不到它的畫面；下面是派給它的任務和行動"));
+    if (a.root) box.child(this.quiet(t, S, `這格在 root 自己的 core 上跑，這台看不到它的畫面${a.address.startsWith("root/") ? `，要看就在 ${D.chanHost ?? "home"} 的終端機打 hc attach ${a.address}` : ""}；下面是派給它的任務和行動`));
     const mine = a.root ? D.tasks.filter((x) => x.acts?.some(me)) : tasksOfRole(a, D);
     const asks = D.asks.filter((p) => askerOf(p, D.who) === a.address || mine.some((x) => p.task === x.id && sameHost(p.host, x.host)));
     box.child(this.section(t, S, "等你", asks.length));

@@ -792,7 +792,8 @@ export class OfficeNav {
         goView({ v: "role", a: a.address }); };
       const says = open || unread ? h_flex().w_full().flex_none().pl(S.icon + 8).pb(6).gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(brief))
-        .when(Boolean(open), (x) => x.child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } }))) : null;
+        .when(Boolean(open), (x) => x.child(div().id(`${id}-held`).flex_none().on_mouse_down("left", stop).on_click(stop)   // 停止中… is off, so takes no press: not the row's, which would open a tab
+          .child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })))) : null;
       const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)), says)
         .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !(cl || tab) || this.claudeOpen !== a.address ? el : v_flex().w_full().flex_none().child(el)

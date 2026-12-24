@@ -7689,6 +7689,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       let list = [{ cell: "t3", from: "studio", state: "open" }, { cell: "t9", state: "wait" }]; H.hcAnswer = (args) => (args.at(-1) === "open-list" ? (list ? said({ ok: true, list }) : { code: 255, stdout: "", stderr: "連不上" }) : said({ ok: true }));
       const look = async (ms = 30001) => { skew += ms; nav.part.rootLook(cx); await settle(); return render(nav); };
       H.calls = []; let v = await look(600001); assert.deepEqual(gates(), [[...GATE, "open-list"]]); assert.match(v, /可以打字\n停止/);
+      { let held = 0; H.clicks[`${id}-held`]({}, { ...cx, stop_propagation: () => held++ }); assert.equal(held, 1, "a press on 停止中… (off) stays there: the row's would open a tab"); }
       await look(1000); assert.equal(gates().length, 1, "not again within 30 s");
       o = render(w); assert.match(o, /studio 可以打字，按「停止打字」才停\n開分頁打字\n停止打字/);
       delete H.clicks["kit-office-root-type"]; render(w); assert.equal(H.clicks["kit-office-root-type"], undefined, "open already: only its buttons are pressed, not the box round 停止打字");

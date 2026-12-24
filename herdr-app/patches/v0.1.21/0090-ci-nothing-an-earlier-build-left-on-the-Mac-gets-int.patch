@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:57:31 +0800
-Subject: [PATCH 90/94] ci: nothing an earlier build left on the Mac gets into
+Subject: [PATCH 90/95] ci: nothing an earlier build left on the Mac gets into
  the next one
 
 A new HOME (cargo's folder with it), Zig cache and target/ each time; the Mac build takes its Rust from the same locked folder; a .cargo/config.toml in a folder above stops the build.

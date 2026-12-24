@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 04:08:58 +0800
-Subject: [PATCH 93/94] restart: a terminal's old scroll place is given up 3
+Subject: [PATCH 93/95] restart: a terminal's old scroll place is given up 3
  seconds after its first output
 
 It was 3 seconds after there was history to go to: a full-screen program has none, so ending it later jumped the screen.

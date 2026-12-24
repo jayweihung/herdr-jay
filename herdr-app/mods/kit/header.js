@@ -27,12 +27,13 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes as hostPanes, spaces as hostSpaces, agents as hostAgents, terminals as hostTerminals, props, settings, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
-import { AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, CELL_LINES, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
+import { loadChanges, AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, CELL_LINES, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
   copyOnRight, mono, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText, accountUsage,
   compactKey, compactStep, compactLive, compactedAfter, compactWords, autoCompactText, autoCompactDue, autoCompactReset, reloadKey, relaunchWords } from "./context.js";
 import { unsentTick } from "./repo.js";
+import { loadedTick } from "./loaded.js";
 import { relaunchTick, relaunchRetry, relaunchNow } from "./relaunch.js";
 import { tabTick } from "./place.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
@@ -532,7 +533,8 @@ export class Header {
     cx.timer.every(1500, (cx) => this.tick(cx));
     this.tick(cx);
     // 有改動還沒送出 (repo.js, kit at most every 5 minutes) and 有一件要你做 with the Dock's number (office.js): the lead's
-    cx.timer.every(60000, (cx) => { if (lead.pane === this.paneId) unsentTick(cx); });
+    loadChanges(cx);
+    cx.timer.every(60000, (cx) => { if (lead.pane === this.paneId) { unsentTick(cx); loadedTick(); } });
     cx.timer.every(3000, (cx) => { if (lead.pane === this.paneId) asksTick(cx); });
   }
 

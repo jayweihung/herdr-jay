@@ -1,0 +1,79 @@
+// Which version of a mod each computer's window really runs (#1094): the files on disk can be new while the window still
+// shows the old mod, and nobody saw it. Each load tells this computer's kit once, then says every 10 minutes that the
+// window is open; kit keeps every computer's (kit mods list --json) and the 各機器 tab draws them.
+//   kit mods loaded kit --ver 1.226 --app 0.1.21     kit mods open kit
+// An older kit has no `kit mods`: nothing is shown and it is asked again 10 minutes later. A preview window tells nothing
+// (common.js kit(): an action there is refused).
+import { div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { shared, updates } from "herdr";
+import { kit, kitJson, myVersion, copyOnRight, mono } from "./common.js";
+
+export const SEEN_EVERY = 600000;
+// module state: new at each load of the mod, shared by every window and copy
+let told = false, at = 0, busy = false;
+const appVersion = () => { try { return updates().app.version ?? null; } catch { return null; } };
+export async function loadedTick(now = Date.now(), ver = myVersion()) {
+  if (busy || !ver || (at && now - at < SEEN_EVERY)) return;
+  busy = true; at = now;
+  try {
+    const app = appVersion();
+    // until kit took it, the version is told again (a kit updated meanwhile has `kit mods` now)
+    if (told) await kit(["mods", "open", "kit"], 30000);
+    else told = (await kit(["mods", "loaded", "kit", "--ver", ver, ...(app ? ["--app", app] : [])], 30000)).code === 0;
+  } catch {} finally { busy = false; }
+}
+
+// kit mods list --json -> [{ machine, mod, ver, app, seen, open, behind }]; null: a kit without it
+const word = (v, n = 40) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
+export function modsOf(list) {
+  if (!Array.isArray(list)) return null;
+  return list.map((x) => ({ machine: word(x?.machine, 64), mod: word(x?.mod), ver: word(x?.ver), app: word(x?.app),
+    seen: Number.isFinite(x?.seen) ? x.seen : null, open: x?.open === true, behind: Number.isFinite(x?.behind) ? x.behind : null })).filter((x) => x.machine && x.mod);
+}
+export async function readMods() { return modsOf(kitJson(await kit(["mods", "list", "--json"], 20000), "kit mods list").data?.mods); }
+
+// what a computer's cell says: { text, kind: "ok" | "old" | "off" | "unknown" | "none" }
+export function modCell(x) {
+  if (!x) return { text: "—", kind: "none" };
+  const ver = x.ver ?? "版本不明";
+  if (!x.open) return { text: ver, kind: "off" };
+  if (x.behind == null) return { text: `${ver} 比不出來`, kind: "unknown" };
+  return x.behind === 0 ? { text: ver, kind: "ok" } : { text: `${ver} 舊的`, kind: "old" };
+}
+// one row a computer, one column a mod (this one first): { mods, rows: [{ machine, by, app, open, seen }], old: [machine] }
+export function modTable(list) {
+  const mods = [...new Set(list.map((x) => x.mod))].sort((a, b) => (b === "kit") - (a === "kit") || a.localeCompare(b));
+  const rows = [...new Set(list.map((x) => x.machine))].sort((a, b) => a.localeCompare(b)).map((machine) => {
+    const of = list.filter((x) => x.machine === machine), last = of.reduce((a, b) => ((b.seen ?? 0) > (a.seen ?? 0) ? b : a));
+    return { machine, by: Object.fromEntries(of.map((x) => [x.mod, x])), app: last.app ?? of.find((x) => x.app)?.app ?? null, open: of.some((x) => x.open), seen: last.seen };
+  });
+  return { mods, rows, old: rows.filter((r) => Object.values(r.by).some((x) => modCell(x).kind === "old")).map((r) => r.machine) };
+}
+// a mod's name on the screen: Kit's own, or what that mod calls itself (it writes mod.title.<name>)
+const titleOf = (mod) => (mod === "kit" ? "Kit" : word(shared(`mod.title.${mod}`), 24) ?? mod);
+
+const COL = { mod: 104, app: 60, when: 104 };
+export function modsCard(t, z, list, agoText) {
+  if (!list?.length) return null;
+  const v = v_flex().mt(10).pt(6).gap(3).border_t(1).border_color(t.border);
+  const { mods, rows, old } = modTable(list), open = list.filter((x) => x.open);
+  const cell = (w, text) => div().w(w).flex_none().min_w(0).truncate().child(text);
+  v.child(h_flex().gap(8).items_center().child(div().font_semibold().text_size(z - 1).child("每台視窗現在用的面板版本"))
+    .child(div().id("mods-say").flex_1().min_w(0).truncate().text_size(z - 2).text_color(old.length ? t.working : t.muted)
+      .child(old.length ? `${old.join("、")} 還是舊的` : !open.length ? "現在沒有開著的視窗" : open.some((x) => x.behind == null) ? "有的比不出來" : "開著的都是最新")));
+  v.child(h_flex().gap(6).px(4).pb(2).text_size(z - 2).text_color(t.dim)
+    .child(div().flex_1().min_w(0).child("電腦")).children(mods.map((m) => cell(COL.mod, titleOf(m)))).child(cell(COL.app, "Herdr")).child(cell(COL.when, "視窗")));
+  for (const r of rows) {
+    const fg = r.open ? t.foreground : t.dim;
+    v.child(h_flex().id(`mods-${r.machine}`).gap(6).px(4).py(3).items_center().rounded(6).hover((s) => s.bg(t.hover)).text_size(z - 1).text_color(fg)
+      .child(copyOnRight(div().flex_1().min_w(0).truncate().child(r.machine), r.machine))
+      .children(mods.map((m) => {
+        const c = modCell(r.by[m]);
+        return cell(COL.mod, c.text).font_family(mono()).text_size(z - 2).text_color(c.kind === "old" ? t.working : c.kind === "ok" ? fg : c.kind === "unknown" ? t.muted : t.dim);
+      }))
+      .child(cell(COL.app, r.app ?? "—").font_family(mono()).text_size(z - 2))
+      .child(cell(COL.when, r.open ? "開著" : `沒開${r.seen ? `（${agoText(r.seen)}）` : ""}`).text_size(z - 2).text_color(r.open ? t.muted : t.dim)));
+  }
+  return v;
+}

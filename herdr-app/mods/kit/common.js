@@ -363,6 +363,7 @@ export function loadChanges(cx) {
   changesRead ??= (async () => { try { changes = parseChanges(await readFile(`${slash(appHome()).replace(/\/+$/, "")}/mods/kit/CHANGES.md`, "utf8")); } catch {} })();
   cx.spawn(async (cx) => { await changesRead; cx.notify(); });
 }
+export const myVersion = () => changes[0]?.v ?? null;   // null: not read yet
 const CHANGES_OPEN = "kit.changes";   // "1": 改動紀錄 open; kit.changes.<version>: that version's list ("1" / "0"; the newest open by default)
 // v1.2 beside a panel's title; a click opens or closes 改動紀錄 (changesBox)
 export const versionLabel = (t, z, id) => (changes.length
@@ -758,6 +759,7 @@ const isRead = (args) => READS.has(args[0]) || (["tab", "task", "channel"].inclu
   || (args[0] === "office" && args[1] === "patrol" && !args.includes("--nudge"))
   || (args[0] === "office" && ["report", "mine"].includes(args[1]) && args.slice(2).every((a) => a === "--json"))   // reading the morning report, 找我的
   || (args[0] === "push" && args[1] === "--status")   // kit api 1.62: how far a push is (the panel asks every 2 s)
+  || (args[0] === "mods" && args[1] === "list")   // #1094: every computer's mod versions
   || (args[0] === "recommend" && args[1] === "list");   // #615: what the tool scout found
 const UNDER_WAY = new Map(), CHANGES = new Map();   // key -> its run; machine -> change generation
 const changedOn = (machine) => CHANGES.set(machine ?? "", (CHANGES.get(machine ?? "") ?? 0) + 1);

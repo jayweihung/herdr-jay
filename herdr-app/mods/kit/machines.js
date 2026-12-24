@@ -17,9 +17,10 @@ import { mono, clean, spin, textBlock, copyOnRight, btn, kit, kitJson, isWindows
 const agents = () => once("agents", hostAgents);   // kit mod 1.130 (#273): once per draw or tick (辦公室's left column asked it 3 times a draw)
 import { relaunchFromKit, noteHold } from "./relaunch.js";
 import { nameOf } from "./names.js";
+import { readMods, modsCard } from "./loaded.js";
 import { wantOf } from "./task-claude.js";
 
-export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, settingsError }
+export const MACHINES = "kit.machines.v1";   // { seq, started, done, at, rows, mods, settingsError }
 export const SETTINGS_FILE = "kit-machines.json";
 export const REPORT_MAX = 65536;             // a report file bigger than this is not read
 const ASK_TTL = 20000, OLD_TTL = 15000;      // kit status; kit api / --version of an older kit
@@ -880,6 +881,7 @@ export function loadMachines(cx) {
       });
     put((d) => ({ ...d, rows, settingsError: settings.error, at: Date.now() }));
     cx.notify();
+    const mods = readMods().then((m) => { put((d) => ({ ...d, mods: m })); cx.notify(); }, () => {});   // #1094
     await Promise.all(rows.filter((r) => r.state === "loading" || r.again).map(async (row) => {
       let got;
       try { got = row.reported ? await askReport(row) : await askKit(row.machine); }
@@ -890,6 +892,7 @@ export function loadMachines(cx) {
         : { ...r, ...got, asked: Date.now(), again: false, stale: got.stale ?? null })) }));
       cx.notify();
     }));
+    await mods;
     put((d) => ({ ...d, done: true, at: Date.now() }));
     cx.notify();
   });
@@ -910,6 +913,8 @@ export function machinesTab(t, z) {
     .child(cell(COL.ok, "核准")).child(cell(COL.when, "上次回報")));
   for (const r of rows) box.child(machineRow(t, z, r, top, rows));
   if (d.settingsError) box.child(div().pt(4).text_size(z - 2).text_color(t.ansi1).child(textBlock("machines-settings", d.settingsError)));
+  const mods = modsCard(t, z, d.mods, agoText);
+  if (mods) box.child(mods);
   box.child(sourcesCard(t, z, rows));
   return box;
 }

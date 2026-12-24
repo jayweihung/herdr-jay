@@ -126,7 +126,7 @@ globalThis.__stubs = {
   // the keys (keys.json kit.<command>) a test gives in H.commands; none left: the loop ends, as when its copy closes
   nextCommand: async () => { if (H.commands?.length) return H.commands.shift(); throw new Error("no command"); },
   panes: () => (count("panes"), H.panes), spaces: () => (count("spaces"), H.spaces), machines: () => H.machines, agents: () => (count("agents"), H.agents ?? []), terminals: () => (count("terminals"), H.terminals ?? []), focused: () => H.focused ?? null,
-  layouts: () => H.layoutNames ?? ["main", "jay"],
+  layouts: () => H.layoutNames ?? ["main", "jay"], updates: () => ({ app: { version: "0.1.21" } }),
 };
 // H.all = {} to count every synchronous call into Herdr's module by name (what Herdr's mod_costs counts as calls; exec,
 // hc and file reads are async and not counted there); H.allKeys = {} also counts each shared key read
@@ -153,7 +153,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), components: await at("components.js") };
+    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), loaded: await at("loaded.js"), components: await at("components.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -5969,6 +5969,41 @@ machinesTest("各機器: nothing is asked until the tab is opened; then this com
   assert.equal(kitCalls("status").length, n);
   render(v); H.clicks["machines-reload"]({}, cx); await settle();
   assert.equal(kitCalls("status").length, n + 3);
+});
+
+test("#1094: a load of the mod tells kit its version once, then every 10 minutes that the window is open; an older kit: told again then; a preview tells nothing", async ({ loaded: L }) => {
+  fresh(); H.calls = [];
+  const said = () => H.calls.map((c) => c.argv.slice(1).join(" ")).filter((x) => x.startsWith("mods")), MIN = 60000;
+  let has = false;
+  H.answer = (argv) => (argv[1] === "mods" && !has ? { code: 1, stdout: "", stderr: "kit: 沒有這個指令：mods（打 kit help）" } : { code: 0, stdout: "", stderr: "" });
+  const t0 = Date.now() + 1e9, want = "mods loaded kit --ver 1.226 --app 0.1.21", tell = (n, ver = "1.226") => L.loadedTick(t0 + n * MIN, ver);
+  try {
+    H.files = { "/Users/amy/.config/herdr-app/kit-preview": "preview\n" };
+    await tell(-20, null); await tell(0); assert.deepEqual(said(), [], "its version not read yet, or a preview window");
+    H.files = null;
+    await tell(10); assert.deepEqual(said(), [want]);
+    await tell(11); assert.equal(said().length, 1, "not again within 10 minutes"); assert.equal(H.notes.length, 0, "an older kit: nothing shown");
+    has = true;
+    await tell(20); assert.deepEqual(said(), [want, want], "not taken yet: the version again");
+    await tell(30); assert.equal(said()[2], "mods open kit");
+  } finally { H.files = null; }
+});
+machinesTest("各機器 (#1094): the mod versions each computer's window runs, an old one named; a closed or unknown one is not called old; a kit without kit mods: no such part", async (M) => {
+  fresh();
+  const L = M.loaded, x = (machine, mod, ver, o = {}) => ({ machine, mod, ver, app: "0.1.21", sha: SHA("a"), loaded: 1, seen: Date.now(), open: true, behind: 0, ...o });
+  assert.equal(L.modsOf(undefined), null); assert.deepEqual(L.modsOf([null, { machine: "a" }, 3]), []);
+  assert.deepEqual([x("a", "kit", "1.2"), x("a", "kit", "1.1", { behind: 2 }), x("a", "kit", "1.1", { behind: 2, open: false }), x("a", "kit", "1.2", { behind: null }), null].map((y) => L.modCell(y).kind), ["ok", "old", "off", "unknown", "none"]);
+  fleet({ "": { status: STATUS() } });
+  const base = H.answer; let list = [x("studio", "kit", "1.226"), x("studio", "board", "1.32"), x("air", "kit", "1.225", { behind: 1 }), x("pc", "kit", "1.200", { open: false, behind: 9, seen: Date.now() - 3 * 36e5 })];
+  H.answer = (argv, on) => (argv[1] === "mods" ? (list ? { code: 0, stdout: JSON.stringify({ mods: list }), stderr: "" } : { code: 1, stdout: "", stderr: "kit: 沒有這個指令" }) : base(argv, on));
+  H.store["mod.title.board"] = "看板";
+  const { v, open } = await machinesPanel(M), text = await open();
+  assert.match(text, /每台視窗現在用的面板版本/); assert.match(text, /air 還是舊的/); assert.doesNotMatch(text, /pc[^\n]*還是舊的/);
+  assert.match(text, /1\.225 舊的/); assert.match(text, /沒開（3 小時前）/); assert.match(text, /看板/);
+  const again = async () => { render(v); H.clicks["machines-reload"]({}, cx); await settle(); return render(v); };
+  list = [x("studio", "kit", "1.226")]; assert.match(await again(), /開著的都是最新/);
+  list = [x("studio", "kit", "1.226", { behind: null })]; assert.match(await again(), /有的比不出來/);
+  list = null; assert.doesNotMatch(await again(), /每台視窗現在用的面板版本/);
 });
 
 machinesTest("各機器: 複製升級指令 copies (Mac / Linux, or PowerShell where kit runs as kit.cmd) and runs nothing", async (M) => {

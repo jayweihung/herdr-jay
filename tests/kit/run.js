@@ -7655,6 +7655,8 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       H.agents = [...(was[1] ?? []), claude]; H.panes = [{ pane: "p98", terminal: "t98", tab: "tb1", cwd: "/Users/amy", status: "idle", focused: true, program: claude.program }]; H.focused = { terminal: "t98", pane: "p98" };
       H.store["kit.office.view"] = { ...was[4], role: null, page: null }; skew += 1000;
       const v = render(nav); assert.equal(H.clicks["kit-office-nav-loose-t98"], undefined); assert.doesNotMatch(v, /t98/, "not a second row"); assert.match(v, /可以打字\n停止/);
+      // jay 12/24 「這個要秀地址啊」: its address at its line's end as any cell's, 可以打字 and 停止 on the line under
+      assert.match(v, /可以打字\n停止\nroot\/t3\n/);
       // a right click on its row (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): 關掉分頁 ends that tab only, home isn't asked; no tab, no menu
       { const id = "kit-office-nav-in-herdr-root/t3", close = "kit-office-root-close-root/t3"; delete H.clicks[close]; render(nav); assert.equal(H.clicks[close], undefined, "not before a right click");
         H.rights[id]({}, cx); assert.match(render(nav), /關掉分頁\n還是可以打字，點這列再開/); H.calls = []; H.runs = []; H.clicks[close]({}, cx); await settle();
@@ -7732,7 +7734,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       list = [{ cell: "t3", from: "studio", state: "open" }]; await look(); let late; const now = H.hcAnswer; H.hcAnswer = (args) => (args.at(-1) === "open-list" ? new Promise((r) => { late = r; }) : now(args));
       skew += 30001; nav.part.rootLook(cx); await turns(); H.runs = []; H.clicks[`${id}-off`]({}, cx); await turns(); late(said({ ok: true, list })); await settle();
       assert.doesNotMatch(render(nav), /可以打字/); assert.deepEqual(kills(), [], "no tab: nothing to end"); H.hcAnswer = now;
-      list = null; v = await look(); assert.match(v, /看不到有沒有開著(?!\n停止)/, "nothing seen open before: said, no 停止"); assert.match(render(w), /看不到有沒有開著。要對它打字，點這裡/); list = []; assert.doesNotMatch(await look(), /看不到|可以打字/); c.agents = wasA; }
+      list = null; v = await look(); assert.match(v, /看不到有沒有開著\nroot\/t3\n/, "nothing seen open before: said, no 停止"); assert.match(render(w), /看不到有沒有開著。要對它打字，點這裡/); list = []; assert.doesNotMatch(await look(), /看不到|可以打字/); c.agents = wasA; }
     label({ "kit.root.state": "back" }); assert.match(render(hd), /斷線了，正在自己接回來\n(.*\n)*停止打字/); H.hcAnswer = () => said({ ok: true }); H.calls = []; H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], [KILL]], "still let in: 停止打字 goes to home too");
     label({ "kit.root.state": "closed" }); assert.match(render(hd), /停了，現在打不進去\n(.*\n)*關掉分頁/);
     // stopped from elsewhere, its tab still here: it can be closed, home isn't asked (jay 12/24 「要怎麼關掉」)

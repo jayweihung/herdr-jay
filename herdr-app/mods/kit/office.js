@@ -725,20 +725,22 @@ export class OfficeNav {
     // #733 (1.197): the sidebar folded to its rail (44 wide): each row its icon alone, centred, its name in a tooltip, no
     // indent and no 辦公室 title (they were cut to 「辦公」 and pushed the faces out); a dot on the icon where you're wanted
     const rail = this.width > 0 && this.width < RAIL;
-    const row = (id, label, face, on, go, n = 0, hot = false, tail = null) => { keyRows.push({ id, go, at: nKids }); if (on) this.kbdOn = id;
+    // sub: a second line under the name (#1124: root's 可以打字 and 停止, so its address has the first line's end as every cell's)
+    const row = (id, label, face, on, go, n = 0, hot = false, tail = null, sub = null) => { keyRows.push({ id, go, at: nKids }); if (on) this.kbdOn = id;
       if (rail) return h_flex().id(id).mx(4).h(S.row).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(String(label))
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .when(kb === id, (el) => el.border_1().border_color(t.accent))
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); })
         .child(div().relative().flex_none().child(face).when(hot, (el) => el.child(div().absolute().top(-2).right(-2).child(dotEl(t.accent, 6)))));
-      return h_flex().id(id).mx(8).px(8).h(S.row).flex_none().gap(8).items_center().rounded(6).cursor_pointer()
-      .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
-      .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); })
-      .child(face)
+      const line = (el) => el.h(S.row).gap(8).items_center().child(face)
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
-      .when(hot, (el) => el.child(dotEl(t.accent, 8))); };   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
+      .when(hot, (el) => el.child(dotEl(t.accent, 8)));   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
+      const box = (sub ? v_flex() : h_flex()).id(id).mx(8).px(8).flex_none().rounded(6).cursor_pointer()
+        .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+        .when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
+        .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); });
+      return sub ? box.child(line(h_flex().w_full().flex_none())).child(sub) : line(box); };
     const fold = (key, label) => { const id = `kit-office-nav-fold-${key}`, flip = (cx) => { folded[key] = !folded[key]; localSet(NAV_FOLD, JSON.stringify({ ch: folded.ch, loose: folded.loose })); cx.notify(); };
       keyRows.push({ id, go: flip, at: nKids });
       if (rail) return h_flex().id(id).mx(4).mt(12).h(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(label)
@@ -788,9 +790,10 @@ export class OfficeNav {
         if (root && rootTwo(a.address)) return void notify({ title: TWO, level: "error", timeout: 8000 });
         if (open && !at && canOpen(a.address)) return void cx.spawn(() => openRootTab(a.address));
         goView({ v: "role", a: a.address }); };
-      const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : unread && !open ? tailOf(UNREAD) : open ? h_flex().flex_none().gap(6).items_center()
-        .child(div().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(brief))
-        .child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })) : tail ?? (label === a.address ? null : tailOf(a.address)))
+      const says = open || unread ? h_flex().w_full().flex_none().pl(S.icon + 8).pb(6).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(brief))
+        .when(Boolean(open), (x) => x.child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } }))) : null;
+      const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)), says)
         .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !(cl || tab) || this.claudeOpen !== a.address ? el : v_flex().w_full().flex_none().child(el)
         .when(Boolean(tab), (x) => x.child(this.rootMenu(t, S, a.address, open))).when(Boolean(cl), (x) => x.child(this.claudeMenu(t, S, a.address, cl)));

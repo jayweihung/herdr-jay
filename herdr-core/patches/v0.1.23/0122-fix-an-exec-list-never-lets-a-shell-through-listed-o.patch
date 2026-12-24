@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 23:05:44 +0800
-Subject: [PATCH 122/138] =?UTF-8?q?fix:=20an=20exec=20list=20never=20lets?=
+Subject: [PATCH 122/139] =?UTF-8?q?fix:=20an=20exec=20list=20never=20lets?=
  =?UTF-8?q?=20a=20shell=20through,=20listed=20or=20not:=20cmd=20/c=20kit?=
  =?UTF-8?q?=20=E2=80=A6=20let=20the=20caller=20add=20&=20and=20any=20comma?=
  =?UTF-8?q?nd?=

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:37:43 +0800
-Subject: [PATCH 107/138] fix: a message queued with --queue goes in after 15
+Subject: [PATCH 107/139] fix: a message queued with --queue goes in after 15
  minutes even while its target works, as held ones do; only a /command waits
  for the turn to end: 26 of kit's waited 4 hours behind one long turn
 

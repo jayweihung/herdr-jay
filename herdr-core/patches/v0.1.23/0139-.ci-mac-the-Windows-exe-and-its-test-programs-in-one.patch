@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 07:18:36 +0800
+Subject: [PATCH 139/139] .ci/mac: the Windows exe and its test programs in one
+ build; Zig's packages fetched at the same time
+
+cargo build came first and cargo test then built the exe again (its dev-dependencies change the features), so what CI took was
+already the second one: only that one is built now. Here 167 seconds become 105 (herdr-app 145, 99). Byte for byte the exe is the
+same but for its timestamps and the temporary folder's name. The eight packages: 5.6 seconds become 1.6, each still checked by hash;
+curl says 0 with --parallel even when one isn't there, so each file is looked for.
+
+Task: 945
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/cross.sh |  6 +++---
+ .ci/mac/zig.sh   | 12 +++++++-----
+ 2 files changed, 10 insertions(+), 8 deletions(-)
+
+diff --git a/.ci/mac/cross.sh b/.ci/mac/cross.sh
+index 7aeb4dc..5a18820 100644
+--- a/.ci/mac/cross.sh
++++ b/.ci/mac/cross.sh
+@@ -61,10 +61,10 @@ windows_pack() {
+   export CARGO_TARGET_DIR=$at/target
+   rel=$at/target/$WIN/release tree=$(git rev-parse 'HEAD^{tree}') && mkdir "$o" || fail "讀不到 commit"
+   [ -z "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ] || fail "有沒 commit 的修改"
+-  nice -n 10 cargo build --release --locked --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo build（Windows）沒過"; }
++  # (the exe comes out of this too: a cargo build before it made one that this built again)
++  nice -n 10 cargo test --release --locked --no-run --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
+   ! LC_ALL=C grep -aqF "${tree:0:12}+dirty" "$rel/$exe" || fail "$exe 裡寫的是 +dirty"
+   b=$((SECONDS - s)) s=$SECONDS
+-  nice -n 10 cargo test --release --locked --no-run --target $WIN --manifest-path "$at/Cargo.toml" >"$o/log" 2>&1 || { grep -v '^ *cargo:' "$o/log" | tail -n 60 | cut -c1-300; fail "cargo test --no-run（Windows）沒過"; }
+   sed -nE 's#^ *Executable (.*) \((.*/)?(deps/[^/]+\.exe)\)$#\3	\1#p' "$o/log" > "$o/exes"
+   n=$(grep -c . "$o/exes"); [ "$n" -gt 0 ] || fail "沒列出測試程式"
+   { echo "commit $(git rev-parse HEAD)"; echo "tree $tree"; echo "built $(date -u +%FT%TZ) on $(uname -sm)"; echo "rustc $(rustc -V)"; echo "xwin $XWIN"; echo "zig $("$ZIG" version)"
+@@ -75,5 +75,5 @@ windows_pack() {
+     COPYFILE_DISABLE=1 tar --xz --options xz:compression-level=0,xz:threads=0 -cf "$CI_OUT/$k-tests.tar.xz" -C "$rel" "$exe" $x -C "$o" MANIFEST SHA256SUMS &&
+       cp "$rel/$exe" "$CI_OUT/$exe" && (cd "$CI_OUT" && shasum -a 256 "$exe" "$k-tests.tar.xz" > sha256.txt) || fail "成品放不進 CI_OUT"
+   fi
+-  echo "NOTE: Windows 版（x86_64）編 $b 秒、$n 個測試程式和打包 $((SECONDS - s)) 秒；$(du -h "$rel/$exe" | cut -f1 | tr -d ' ')，sha256 開頭 $(shasum -a 256 "$rel/$exe" | cut -c1-12)"
++  echo "NOTE: Windows 版（x86_64）和 $n 個測試程式編 $b 秒、打包 $((SECONDS - s)) 秒；$(du -h "$rel/$exe" | cut -f1 | tr -d ' ')，sha256 開頭 $(shasum -a 256 "$rel/$exe" | cut -c1-12)"
+ }
+diff --git a/.ci/mac/zig.sh b/.ci/mac/zig.sh
+index 138ebc3..44d1e70 100644
+--- a/.ci/mac/zig.sh
++++ b/.ci/mac/zig.sh
+@@ -22,7 +22,6 @@ while :; do
+   done
+   [ "$d" != / ] || break; d=$(dirname "$d")
+ done
+-get() { curl -fsSL --retry 3 -m 900 -o "$1" "$2" || fail "抓不到 $2"; }
+ t=$(mktemp -d "${TMPDIR:-/tmp}/zig.XXXXXX") && mkdir "$t/home" || fail "建不了暫存資料夾"
+ trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
+ unset CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN
+@@ -30,10 +29,7 @@ export HOME=$t/home ZIG=$C/zig-$V/zig ZIG_GLOBAL_CACHE_DIR=$t/zig-cache
+ rm -rf "${CARGO_TARGET_DIR:-target}" || fail "清不掉上次編的"
+ git submodule update -q --init --depth 1 || fail "拿不到子模組 vendor/ghostty"
+ # (a package vendor/ghostty no longer asks for does no harm; one it asks for that is not here fails in cargo build, by name)
+-while read -r h u; do
+-  f=$t/${u##*/}; get "$f" "$u"
+-  g=$(cd vendor/ghostty && "$ZIG" fetch "$f") && [ "$g" = "$h" ] || fail "zig 套件 $u 的雜湊是 ${g:-?}，不是 $h"
+-done <<'EOF'
++cat > "$t/zig-packages" <<'EOF'
+ N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE https://github.com/google/highway/archive/66486a10623fa0d72fe91260f96c892e41aceb06.tar.gz
+ N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI https://github.com/google/wuffs-mirror-release-c/archive/7411f488fe2e2c205c3d3b3d28638b7356522930.tar.gz
+ N-V-__8AADYiAAB_80AWnH1AxXC0tql9thT-R-DYO1gBqTLc https://github.com/make-github-pseudonymous-again/pixels/archive/d843c2714d32e15b48b8d7eeb480295af537f877.tar.gz
+@@ -43,3 +39,9 @@ N-V-__8AADNBBQDD4MFOa3Y7R_A8PHIeWQ1IZdOiBFZS3nZ7 https://github.com/mbadolato/iT
+ aro-0.0.0-JSD1Qk6lNgDdcDV4Vh7Sfy-34m2TluIVOdPzMmj_0BjX https://github.com/vancluever/arocc/archive/f97cdfc3779aec4b242299e2fc9a1c828c3547c6.tar.gz
+ translate_c-0.0.0-Q_BUWhVNBwDOEcIqub4VFPJPB6D9dgwzUMHTX5KWr8Xr https://github.com/moderatelyConfused/translate-c/archive/4e879eb8aba615de112eabd1231ea6e01920cead.tar.gz
+ EOF
++# (curl's exit code says nothing here: with --retry it is 0 even when a file wasn't there)
++(cd "$t" && curl -fsSL --parallel --retry 3 --retry-all-errors -m 900 --remote-name-all $(cut -d' ' -f2 zig-packages))
++while read -r h u; do
++  f=$t/${u##*/}; [ -f "$f" ] || fail "抓不到 $u"
++  g=$(cd vendor/ghostty && "$ZIG" fetch "$f") && [ "$g" = "$h" ] || fail "zig 套件 $u 的雜湊是 ${g:-?}，不是 $h"
++done < "$t/zig-packages"

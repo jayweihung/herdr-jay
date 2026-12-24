@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 21:12:56 +0800
-Subject: [PATCH 120/138] fix: a program in a terminal that just started is
+Subject: [PATCH 120/139] fix: a program in a terminal that just started is
  known as one here too
 
 Task: 953

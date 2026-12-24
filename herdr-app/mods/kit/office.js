@@ -16,7 +16,7 @@ import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
-import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf } from "./names.js";
+import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
@@ -160,10 +160,10 @@ const MINE_F = [[null, "全部"], ["q", "題目"], ["reply", "回你"]];   // �
 // (role: kit's agent of another machine's cell, which isn't found here by its address: machines.js asker)
 export function askerFace(t, S, who, D, role0 = null) {
   if (!who && !role0) return null;
-  const a = who ? D.ags.find((g) => g.address === who) : null, role = a?.as ?? (who ? roleOf(who, D.names[who]) : null) ?? role0;
+  const tabNames = D.tabNames ?? D.names, a = who ? D.ags.find((g) => g.address === who) : null, role = a?.as ?? (who ? roleOf(who, tabNames[who]) : null) ?? role0;
   // kit mod 1.204 (#876): kit's tab list not read yet (Herdr just started, a machine slow to answer): a tab named as a role
   // (the Agents panel names it so) is that role, so a task row's face is the same animal as its questions' on 等你
-  const defs = shared(AGENTS_DATA)?.agents ?? [], def = defs.find((x) => x?.name === role) ?? (who && D.names[who] ? defs.find((x) => x?.name === D.names[who]) : null), bot = def && (def.bot ?? pickBot(def.name));
+  const defs = shared(AGENTS_DATA)?.agents ?? [], def = defs.find((x) => x?.name === role) ?? (who && tabNames[who] ? defs.find((x) => x?.name === tabNames[who]) : null), bot = def && (def.bot ?? pickBot(def.name));
   if (bot && botStatus(bot, true) === "ready") return div().size(S.avatar).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().child(botIcon(t, bot, S.face, true));
   return avatar(t, S.avatar, { program: a?.program, name: (who && D.names[who]) ?? who ?? role0 });
 }
@@ -286,14 +286,14 @@ export function officeData(now = Date.now()) {
   // each under its own space (角色 groups by space as it goes): after the last of that space, else at the end
   try { const ts = terminals(), silent = silentClaudes(ags, ts, pn, sp);
     for (const s of [...silent, ...restartingCells([...ags, ...silent], ts, now)]) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
-  let names = {};
-  try { names = shortNames(sidebarNames(ags, pn, sp)); } catch {}
+  let tabNames = {}, names = {};   // Herdr's (what a kit name is matched by), and as shown: a role's title (names.js roleNames)
+  try { names = tabNames = shortNames(sidebarNames(ags, pn, sp)); names = roleNames(tabNames, roleOf, shared(AGENTS_DATA)?.agents).shown; } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
   const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
   // cards: what the lists show; related: how many are yours (null: no kit says, all shown, no toggle). A card from an
   // older kit (forYou null) is shown either way
   const rel = tasks.some((x) => x.forYou) ? tasks.filter((x) => x.forYou !== "none") : null;
-  return { d, tasks, cards: rel && !showAll() ? rel : tasks, related: rel ? rel.length : null, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, mine: office?.mine ?? null, ags, names, stuck, stuckKeys: new Set([...stuck.map((s) => `here#${s.id}`), ...(office?.mine?.items ?? []).filter((i) => i.kind === "stuck" && i.card).map((i) => `here#${i.card}`)]),
+  return { d, tasks, cards: rel && !showAll() ? rel : tasks, related: rel ? rel.length : null, ...chanSource(rows), asks: all.filter((p) => !p.fyi), fyi: all.filter((p) => p.fyi), office, mine: office?.mine ?? null, ags, names, tabNames, stuck, stuckKeys: new Set([...stuck.map((s) => `here#${s.id}`), ...(office?.mine?.items ?? []).filter((i) => i.kind === "stuck" && i.card).map((i) => `here#${i.card}`)]),
     notes: notesByAddr(shared(NOTE)), hasTasks: Boolean(taskRows(rows)), loading: !d?.done, now,
     // kit mod 1.114 (ui-feel): 載入中, 出錯 and 真的空 apart: no machine read yet is loading, or (all asked) an error, its why
     phase: (rows ?? []).some((r) => r.state === "ok") ? "ok" : d?.done ? "error" : "loading", why: (rows ?? []).find((r) => r.why)?.why ?? null,
@@ -327,7 +327,7 @@ const chanAddr = (D, tab) => (tab && D.chanHost && !tab.includes("/") ? `${D.cha
 const leadOf = (D, ch) => {
   if (!D.talk) return null;
   const c = D.chans.find((x) => x.name === ch);
-  return c?.leadTab ? chanAddr(D, c.leadTab) : leadAddr(c?.lead ?? null, D.ags, D.names);   // kit api 1.46 matched it; older: by name
+  return c?.leadTab ? chanAddr(D, c.leadTab) : leadAddr(c?.lead ?? null, D.ags, D.tabNames);   // kit api 1.46 matched it; older: by name
 };
 // a channel's member as kit names it (a tab, this computer's own machine/tab, an agent's name) -> its terminal here, or null
 const memberAddr = (D, m) => {
@@ -335,7 +335,7 @@ const memberAddr = (D, m) => {
   if (live(chanAddr(D, m))) return chanAddr(D, m);
   // kit mod 1.127: box/t2 on box itself is t2 here (a machine Herdr shows terminals of is another one)
   if (host && live(tab) && !D.ags.some((g) => g.address.startsWith(`${host}/`)) && !(D.d?.rows ?? []).some((r) => r.machine === host)) return tab;
-  return D.ags.find((g) => D.names[g.address] === nameOf(m, D.chanHost))?.address ?? null;
+  return D.ags.find((g) => D.tabNames[g.address] === tabNameOf(m, D.chanHost))?.address ?? null;
 };
 // who is in a channel: address (agent:<name>: no terminal now) -> name; configured: kit's list, else who its tasks have
 export function chanMembers(D, ch) {
@@ -469,6 +469,7 @@ function rolesKeep() {
   if (now !== localGet(NAV_ROLES)) localSet(NAV_ROLES, now);
 }
 // neither read: a role of its channel may be this very cell, so none there is said to be 沒開 (a click opened a second one)
+setRoleAt(roleOf);
 const roleUnread = (address) => !TABS.has(splitAddr(address)[0]) && !LABELED.has(address);
 // an address in a list: this machine's cells first, then by machine; a machine's in the order they were opened (t9, t12, t1h)
 const addrCmp = (a, b) => { const [m, x] = splitAddr(a), [n, y] = splitAddr(b); return m.localeCompare(n) || x.length - y.length || (x < y ? -1 : x > y ? 1 : 0); };
@@ -731,13 +732,13 @@ export class OfficeNav {
     const tailOf = (text) => div().flex_none().max_w(130).truncate().font_family(mono()).text_size(S.meta).text_color(t.muted).child(text);
     // a cell: a round face with its status dot (a chat app's presence), its name, its address after it, grey and mono: the
     // name truncates first. The same cell under two channels is two rows (id) going to the one terminal
-    // byRole (#385): under a channel a cell is named by its role as the Agents panel writes it (#1036: its title, as the row
-    // of one not open and the phone's list), its tab's name only without one
-    const cell = (id, a, tail = null, byRole = false) => {
+    // a cell is named by its role as the Agents panel writes it (#385, #1036: its title, as the row of one not open and the
+    // phone's list), its tab's name only without one; not D.names' title, which has the address after it when two share it
+    const cell = (id, a, tail = null) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
-      const role = a.as ?? roleOf(a.address, D.names[a.address]);
+      const role = a.as ?? roleOf(a.address, D.tabNames[a.address]);
       const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
-      const name = (byRole && (def?.title || role)) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
+      const name = def?.title || role || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
@@ -777,7 +778,7 @@ export class OfficeNav {
     const order = chs.filter((c) => !parentOf.has(c)).flatMap((c) => [c, ...chs.filter((x) => parentOf.get(x) === c)]);
     const roleHome = new Map((shared(AGENTS_DATA)?.agents ?? []).map((d) => [d?.name, (d?.channels ?? []).find((c) => c !== NONE && order.includes(c))]));
     const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);
-    const roleOfA = (a) => a.as ?? roleOf(a.address, D.names[a.address]), anyRole = new Set(D.ags.map(roleOfA));
+    const roleOfA = (a) => a.as ?? roleOf(a.address, D.tabNames[a.address]), anyRole = new Set(D.ags.map(roleOfA));
     // a cell: its role's channel when it's in that one, else the first it's in (reviewer t2j sits in #nook, not #infra), else
     // (in none) its role's
     const cellHome = new Map(), inChs = new Map();
@@ -835,8 +836,8 @@ export class OfficeNav {
       // hover, who is at which card: the cell may be listed under its own channel (nook-backend under #nook)
       const who = busy ? list.flatMap((x) => (x.steps ?? []).filter((s) => s.live).map((s) => {
         const c = cellOfAct((x.acts ?? []).find((a) => a.k === s.k)), y = c && (c.includes("/") ? c : tabAddr(x, c)), a = y && byAddr.get(y);
-        const n = (a && roleOfA(a)) || (y && D.names[y]);
-        return `${n && y ? `${n}（${y}）` : y || n || "有一格"} 在做 #${x.id} ${(x.title ?? "").slice(0, 30)}`;
+        const n = y && D.names[y];
+        return `${n && y && !n.endsWith(`（${y}）`) ? `${n}（${y}）` : n || y || "有一格"} 在做 #${x.id} ${(x.title ?? "").slice(0, 30)}`;
       })) : [];
       const mark = busy ? div().id(`kit-office-nav-live-${ch}`).flex_none().child(liveMark(t, "working", 10)).tooltip([...new Set(who)].join("\n")) : null;
       // 1.163 (#588, jay 12/18 11:32 「主channel可以是這種 > 符號嗎 這樣我就不用點進去主頁」「只是單純收攏」): a channel with
@@ -857,7 +858,7 @@ export class OfficeNav {
       const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];
       const roles = mine.filter((x) => !upper?.addrs.has(x)).map((x) => roleOfA(byAddr.get(x)));
       const namesOf = (x) => { const r = roleOfA(byAddr.get(x)), k = kitName(x); return !r ? [k] : roles.filter((y) => y === r).length > 1 ? [k, r] : [r, k]; };
-      const all = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: namesOf(x), name: titleOf(roleOfA(byAddr.get(x))) ?? kitName(x), at: live.indexOf(x), addr: kitName(x), quiet: quiet(byAddr.get(x)), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, true) })),
+      const all = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: namesOf(x), name: titleOf(roleOfA(byAddr.get(x))) ?? kitName(x), at: live.indexOf(x), addr: kitName(x), quiet: quiet(byAddr.get(x)), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x)) })),
         ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], name: d.title || d.name, quiet: true, el: () => template(ch, d) }))];
       const late = (x) => (x.addr == null ? Infinity : x.at < 0 ? 1e6 : x.at);
       const mg = `kit-order-mem-${ch}`, by = movedNow(mg, mo) ?? mo;
@@ -871,7 +872,7 @@ export class OfficeNav {
       if (many) put(endSlot(mg));
       // #385: a root cell runs on root's own core (home/root-herdr): Herdr here never lists it; shown as any cell of its role,
       // a click opens its page (its actions), not a tab here
-      for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }, null, true));
+      for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }));
       return seen;
     };
     const tops = chMoved("kit-order-top", chs.filter((c) => !parentOf.has(c)));
@@ -890,7 +891,7 @@ export class OfficeNav {
     if (!loose.length) return root;
     add(fold("loose", "沒在頻道的格"));
     if (!folded.loose) {
-      const { items, fold: idle } = idleFold("loose", loose.map((a) => ({ quiet: quiet(a), el: () => cell(`kit-office-nav-loose-${a.address}`, a, null, true) })));
+      const { items, fold: idle } = idleFold("loose", loose.map((a) => ({ quiet: quiet(a), el: () => cell(`kit-office-nav-loose-${a.address}`, a) })));
       for (const it of items) add(it.el());
       if (idle) add(idle());
     }
@@ -1109,8 +1110,8 @@ export class Office extends Agents {
     if (!C.talk) return `在 #${v.ch} 說一句（交給主管，開成這個頻道的任務）…`;
     let names = {};
     try { names = shortNames(sidebarNames(agents() ?? [], panes(), spaces())); } catch {}
-    const who = leadAddr(lead, agents() ?? [], names);
-    return lead ? `在 #${v.ch} 問一句，${names[who] ?? who} 會回…` : `在 #${v.ch} 問一句…`;
+    const who = leadAddr(lead, agents() ?? [], names), shown = roleNames(names, roleOf, shared(AGENTS_DATA)?.agents).shown;
+    return lead ? `在 #${v.ch} 問一句，${shown[who] ?? nameOf(who)} 會回…` : `在 #${v.ch} 問一句…`;
   }
   // the channel's talk (kit api 1.44): read when its page shows a channel, again every 15 s, at once after you say one
   loadTalk(cx, force = false) {
@@ -1454,7 +1455,7 @@ export class Office extends Agents {
       side();
       if (lead) right.child(h_flex().id("kit-office-lead").flex_none().gap(8).items_center()
         .child(avatar(t, S.face, { program: D.ags.find((g) => g.address === lead)?.program, name: D.names[lead] ?? lead }))
-        .child(div().text_size(S.small).text_color(t.muted).child(`負責 ${D.names[lead] ?? lead}`)));
+        .child(div().text_size(S.small).text_color(t.muted).child(`負責 ${D.names[lead] ?? nameOf(lead)}`)));
       // kit mod 1.110 (#264): 成員 N opens its members under the head (1.120: the tasks are the right column)
       right.child(chip(t, S, "kit-office-members-btn", `成員 ${chanMembers(D, v.ch).size}`, { on: Boolean(this.membersOpen), click: (cx) => { this.membersOpen = !this.membersOpen; cx.notify(); } }));
       if (chat && this.width > 0 && this.width < CHAN_NARROW && !this.taskOpen && this.chanTasks !== v.ch)
@@ -1581,10 +1582,10 @@ export class Office extends Agents {
   }
   // #564: one row for a cell that asked 3 or more: who, N 題, the newest; a click opens them (newest first) under it
   lotBox(t, S, D, box, who, l) {
-    const k = `lot:${who}`, open = this.lotOpen === k, nw = l.reduce((a, b) => ((b.since ?? 0) > (a.since ?? 0) ? b : a)), name = String(D.names[nw.asker] ?? nw.asker).replace(/^.*\//, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+    const k = `lot:${who}`, open = this.lotOpen === k, nw = l.reduce((a, b) => ((b.since ?? 0) > (a.since ?? 0) ? b : a)), name = String(D.names[nw.asker] ?? nameOf(nw.asker)).replace(/^[\w.-]+\//, "").replace(/^[a-z]/, (c) => c.toUpperCase());
     // kit mod 1.203 (#876): a row like the questions': who asked (its face, its name first), N 題 and when on the right
-    box.child(itemRow(t, S, `kit-office-lot-${who}`, { mark: statusMark(t, "you"), face: askerFace(t, S, D.ags.some((g) => g.address === nw.asker) ? nw.asker : null, D, D.names[nw.asker] ?? nw.asker), on: open,
-      lead: leadLine(t, S, `kit-office-lot-${who}-lead`, { who: D.names[nw.asker] ?? nw.asker, right: () => rowRight(t, S, `${l.length} 題`, nw.since, D.now) }),
+    box.child(itemRow(t, S, `kit-office-lot-${who}`, { mark: statusMark(t, "you"), face: askerFace(t, S, D.ags.some((g) => g.address === nw.asker) ? nw.asker : null, D, D.tabNames[nw.asker] ?? nw.asker), on: open,
+      lead: leadLine(t, S, `kit-office-lot-${who}-lead`, { who: D.names[nw.asker] ?? nameOf(nw.asker), right: () => rowRight(t, S, `${l.length} 題`, nw.since, D.now) }),
       main: div().min_w(0).truncate().text_size(S.name).font_medium().child(`${name} 問的 ${l.length} 題 ${open ? "▾" : "›"}`),
       sub: open ? null : `最新：${cut(askText(nw), 60)}`, click: (cx) => { this.lotOpen = open ? null : k; cx.notify(); } }));
     if (open) for (const p of [...l].sort((a, b) => (b.since ?? 0) - (a.since ?? 0))) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
@@ -1668,7 +1669,7 @@ export class Office extends Agents {
       : cs.length ? `按 1–${cs.length} 選答案（${cs.map((c, n) => `${n + 1} ${c === SELF ? "你自己決定" : c}`).join("、")}）· ↑↓ 換題` : "這題不能用鍵盤回答 · ↑↓ 換題";
     const c = card ? cardOf(D, p.task, p.host, p.taskChannel, p.taskTitle) : null;
     const h12 = (x) => String(x ?? "").replace(/^[^：:]{1,24}[：:]/, "").slice(0, 12), same = c?.title && h12(c.title) === h12(p.what ?? p.name);   // #564: Natasha 問：… is the question
-    const lch = c && ![NONE, UNKNOWN].includes(c.ch) ? c.ch : null, lwho = who ? D.names[who] ?? who : p.asker ?? null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
+    const lch = c && ![NONE, UNKNOWN].includes(c.ch) ? c.ch : null, lwho = who ? D.names[who] ?? who : p.asker ? nameOf(p.asker, p.host ?? null) : null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
     // kit mod 1.203 (#876): what it wants and how long on the first line's right, as an inbox's time; the card's title and the machine under the words
     const right = () => rowRight(t, S, askKind(p), p.since, D.now, p.sign ? t.accent : null);
     const leadEl = () => leadLine(t, S, `kit-office-lead-${p.kind}-${key}`, { task: c?.id ?? null, ch: lch, who: lwho, right, go: c?.x ? (cx) => this.openTask(c.x, cx) : null });
@@ -1952,7 +1953,7 @@ export class Office extends Agents {
     if (v.f === "ci") return ci.length ? box : box.child(emptyState(t, S, "kit-office-ci-none", "CI 全綠 ✓"));
     if (v.f === "every") return this.everyBox(t, S, D, box);
     const q = this.find.value().trim().toLowerCase().replace(/^#(?=\d)/, "");
-    const hit = (x) => !q || String(x.id) === q || [x.title, x.channel, whoText(x, D)].some((s) => String(s ?? "").toLowerCase().includes(q));
+    const hit = (x) => !q || String(x.id) === q || [x.title, x.channel, whoText(x, D), ...x.agents, ...x.tabs.map((tb) => D.tabNames[tabAddr(x, tb)])].some((s) => String(s ?? "").toLowerCase().includes(q));
     // #575: a parent picked: its sub-channels' cards too, from the same list (what you could see already, nothing more)
     const up = subParents(D.chans);
     return this.groupsBox(t, S, D, D.cards.filter((x) => (v.ch == null || chOf(x) === v.ch || up.get(chOf(x)) === v.ch) && (v.f !== "stuck" || groupOf(x, D.stuckKeys) === "stuck") && hit(x)), box);
@@ -2045,7 +2046,7 @@ export class Office extends Agents {
     this.groupsBox(t, S, D, list, box);
     const said = list.filter((x) => x.last).sort((a, b) => (b.last.at ?? 0) - (a.last.at ?? 0)).slice(0, 12);
     box.child(this.section(t, S, "最近的話", said.length, "每件任務最新的一句；點一下看全部"));
-    const by = (x) => x.last.agent ?? (x.last.tab ? D.names[tabAddr(x, x.last.tab)] ?? x.last.tab : "你");
+    const by = (x) => whoName(x.last.agent, x.last.tab, x.host ?? null).name;
     said.forEach((x, i) => box.child(msgRow(t, `kit-office-said-${x.key}`, { name: by(x), face: x.last.tab ? faceOf({ ...x, tabs: [x.last.tab] }, D) : null, at: x.last.at, now: D.now,
       same: i > 0 && by(said[i - 1]) === by(x), click: (cx) => this.openTask(x, cx), body: lineText(x.last), sub: `#${x.id} ${x.title || ""}` })));
     return box;
@@ -2057,7 +2058,7 @@ export class Office extends Agents {
   // yet says whom it waits for; one that became a task (開成任務 #N) opens that card. Each row is a child of the scroll
   // area (talkLast: the last one's index, for ScrollHandle.scroll_to_item)
   talkBox(t, S, D, v, box) {
-    const tk = this.talk?.ch === v.ch ? this.talk : null, lead = leadOf(D, v.ch), leadName = lead ? D.names[lead] ?? lead : null;
+    const tk = this.talk?.ch === v.ch ? this.talk : null, lead = leadOf(D, v.ch), leadName = lead ? D.names[lead] ?? nameOf(lead) : null;
     const msgs = tk?.list ?? [];
     let n = 0;
     // kit mod 1.131 (#295 行動 11): each row's height kept (Herdr says it after layout, in window px), for the day line held
@@ -2079,6 +2080,7 @@ export class Office extends Agents {
     const went = (m) => {
       const d = m.delivered;
       if (!d || d.state === "answered" || m.answered) return null;
+      if (d.tab && d.tab === m.tab) return null;   // kit mod 1.221 (#733): the lead's own line goes to no one
       const to = d.tab ? nm(d.tab).name : d.to ? nm(d.to).name : "?";   // kit mod 1.120 (#295 名字): Herdr's name, no address
       return d.state === "failed" ? [`沒送到 ${to}`, t.ansi1] : d.state === "queued" ? [`已送到 ${to} · 對方在忙，排隊中`, t.working]
         : [`已送到 ${to}${D.ags.find((g) => g.address === chanAddr(D, d.tab))?.status === "working" ? " · 在跑，等它回" : " · 等它回"}`, t.muted];
@@ -2381,7 +2383,7 @@ export class Office extends Agents {
     const feed = this.feedRows ?? feedOf(D);
     if (feed.length) box.child(head("動態"));
     for (const x of feed) {
-      const l = x.last, just = D.now - l.at < JUST, who = l.agent ?? (l.tab ? D.names[tabAddr(x, l.tab)] ?? l.tab : "你");
+      const l = x.last, just = D.now - l.at < JUST, who = whoName(l.agent, l.tab, x.host ?? null).name;
       box.child(v_flex().id(`kit-office-feed-${x.key}`).px(14).py(6).gap(2).border_b(1).border_color(t.border).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => this.openTask(x, cx))
         .child(h_flex().gap(6).items_center().text_size(S.small)
@@ -2494,7 +2496,7 @@ export class Guide extends Office {
       .when(sn, (el) => el.child(this.snack(t, S)));
     const p = s.p, key = p.id ?? p.name, who = askerOf(p, D.who);
     const task = p.task ? D.tasks.find((x) => x.id === p.task && sameHost(x.host, p.host)) : null;
-    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lch = ch && ![NONE, UNKNOWN].includes(ch) ? ch : null, lwho = who ? D.names[who] ?? who : p.asker ?? null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
+    const ch = p.taskChannel ?? (task ? cardOf(D, task.id, task.host).ch : null), lch = ch && ![NONE, UNKNOWN].includes(ch) ? ch : null, lwho = who ? D.names[who] ?? who : p.asker ? nameOf(p.asker, p.host ?? null) : null;   // jay 12/22 「完全沒agent 名」: another machine's cell isn't found by its pid; kit's agent (its role), else its tab (machines.js asker)
     const from = [p.here ? null : p.where, p.since ? agoText(p.since, D.now) : null].filter(Boolean).join(" · ");
     // kit mod 1.119 (#295 §5 帶我走: the same question card, big); 1.202: #N (a link to its card) #頻道 · 誰問 on top, its title,
     // where and how long under the question

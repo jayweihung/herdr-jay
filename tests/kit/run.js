@@ -8224,6 +8224,41 @@ test("kit mod 1.204 (#876): a cell whose role kit's tab list hasn't given yet, i
   assert.deepEqual(H.images, ["icons/claude.svg"], "a name no role has: its program's icon, as before");
   delete H.images; H.store["kit.agents.data.v1"] = null;
 });
+test("kit mod 1.221 (#733): a cell with a role goes by the role's title everywhere, as in the left column; Herdr's names still find it; the lead's own line isn't 沒送到 the lead", async (M) => {
+  const now = Date.now(), sec = (ms) => Math.floor(ms / 1000), day = new Date(now).setHours(0, 0, 0, 0), at = sec(Math.max(day, now - 60000));
+  const to = { to: "designer", tab: "t41" };
+  const talk = [{ id: 1, from: "designer", tab: "t41", at, text: "設計稿好了", reply_to: null, delivered: { ...to, state: "failed" } },
+    { id: 2, from: "judge", tab: "t42", at, text: "看過了", reply_to: null, delivered: { ...to, state: "failed" } },
+    { id: 3, from: "gone", at, text: "先走了", reply_to: null }];
+  const base = H.answer;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    return a[0] === "channel" && a[1] === "show" ? { code: 0, stdout: JSON.stringify(talk), stderr: "" } : base(argv, on); };
+  H.store["kit.agents.data.v1"] = { agents: [{ name: "designer", title: "設計" }, { name: "judge", title: "審查" }, { name: "gone", title: "前任" }] };
+  const kept = H.terminals, was = { spaces: H.spaces, agents: H.agents };
+  // t9 is in a tab nobody named: Herdr calls it by its conversation's title
+  H.spaces = [{ id: "s1", name: "Mac", machine: null, tabs: [{ id: "a", name: "designer", named: true }, { id: "b", name: "9", named: false }] }];
+  H.agents = [{ address: "t41", tab: "a", space_name: "Mac", status: "working", title: "x" }, { address: "t42", tab: "b", space_name: "Mac", status: "working", title: "用量巡邏換份", program: { name: "Claude Code", key: "claude-code" } }];
+  H.terminals = [{ address: "t41", state: "live", labels: { "kit.role": "designer" } }, { address: "t42", state: "live", labels: { "kit.role": "judge" } }];
+  H.panes = [{ terminal: "t42", tab: "b", title: "用量巡邏換份", program: { agent: true, name: "Claude Code", key: "claude-code" } }];
+  H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", here: true, state: "ok", api: "1.80", hasStatus: true, pending: [],
+    tasks: M.machines.tasksOf([{ id: 7, title: "改名字", channel: "herdr", state: "doing", agents: ["judge"], tabs: ["t42"], since: now, at: now, private: false }]),
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["designer", "t42"], configured: true, lead: "designer" }]) }] };
+  H.layout = { id: "root", children: [NAV_BLOCK] }; H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
+  const nav = view(M, { role: "office-nav" }); await settle(); await tick(); render(nav);   // reads the roles
+  const w = view(M, { role: "office", page: "channel" }); await settle(); await tick();
+  const out = render(w);
+  assert.match(out, /負責 設計\n/, "the lead, matched by its tab's name (designer), shown by its title");
+  assert.match(out, /設計、審查 正在做…/); assert.match(out, /成員 2\n/);
+  assert.match(out, /\n前任\n/, "no cell now: its role's title all the same");
+  assert.doesNotMatch(out, /designer|judge|用量巡邏換份/, "neither the role's code nor a conversation's title");
+  assert.equal(out.match(/沒送到 設計/g)?.length, 1, "the other cell's line says so, the lead's own doesn't");
+  assert.equal(M.names.nameOf("t42"), "審查"); assert.equal(M.names.nameOf("judge"), "審查"); assert.equal(M.names.nameOf("nobody"), "nobody");
+  assert.deepEqual(M.names.roleNames({ t1: "judge", t2: "9" }, () => null, [{ name: "judge", title: "審查" }]).shown, { t1: "審查", t2: "9" }, "no machine's roles read yet: a tab named as a role is that role");
+  const two = M.names.roleNames({ t1: "judge", "box/t2": "9", t3: "9" }, (x) => (x === "box/t2" ? "judge" : null), [{ name: "judge", title: "審查" }]).shown;
+  assert.deepEqual(two, { t1: "審查（t1）", "box/t2": "審查（box/t2）", t3: "9" }, "two cells of one role: each with its address");
+  await w.close(cx); await nav.close(cx);
+  H.terminals = kept; Object.assign(H, was); H.panes = []; H.answer = base; H.store["kit.agents.data.v1"] = null; H.store["kit.office.view"] = null;
+});
 for (const [name, fn] of tests) {
   try { await fn(M); console.log(`ok    ${name}`); }
   catch (e) { fail++; console.log(`FAIL  ${name}\n      ${String(e.stack ?? e).split("\n").slice(0, 14).join("\n      ")}`); }

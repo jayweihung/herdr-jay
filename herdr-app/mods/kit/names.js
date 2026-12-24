@@ -92,6 +92,19 @@ export const shortNames = (names) => Object.fromEntries(Object.entries(names).ma
 // anew at the next tick
 const CELL_RE = /^([\w.-]+\/)?t\w{1,12}$/;
 let WHO = { names: {}, agents: {} };
+// kit mod 1.221 (#733; the phone since #839, jay 12/20: names don't change by themselves): a cell with a role goes by the
+// role's title everywhere, as in the left column (its tab's name read nook-backend here, Nook 後端 there; a tab nobody named
+// read as its conversation's title, a new one every time). names (Herdr's) stay what a kit name is matched by.
+// roleAt(address, Herdr's name) -> its role or null (not read yet: a tab named as a role is that role, as askerFace has it); defs: kit agents -> { shown: address -> name, titles: role -> title }
+export function roleNames(names, roleAt, defs) {
+  const titles = Object.fromEntries((defs ?? []).filter((d) => d?.name && d.title).map((d) => [d.name, d.title]));
+  const shown = Object.entries(names).map(([a, n]) => { const r = roleAt(a, n) ?? n; return [a, titles[r] ?? r]; }), count = new Map();
+  for (const [, n] of shown) count.set(n, (count.get(n) ?? 0) + 1);
+  return { titles, shown: Object.fromEntries(shown.map(([a, n]) => [a, count.get(n) > 1 ? `${n}（${a}）` : n])) };   // two cells of one role: told apart by address, as the left column's grey one
+}
+let ROLE_AT = () => null;   // office.js's roleOf (it reads kit tab list), for the timers' table (tasks.js refreshWho)
+export const setRoleAt = (f) => { ROLE_AT = f; };
+export const roleAt = (address, name) => ROLE_AT(address, name);
 export const setWho = (w) => { WHO = w; };
 // names: address -> Herdr's name; pairs: [kit agent, address] seen together (a card one agent took in one tab, a
 // channel's lead and its tab): an agent goes to the address it was seen with most
@@ -105,8 +118,13 @@ export function whoTable(names, pairs) {
 export function whoName(agent, tab = null, host = null) {
   if (!tab && CELL_RE.test(agent ?? "")) { tab = agent; agent = null; }
   const addr = tab ? (host && !tab.includes("/") ? `${host}/${tab}` : tab) : agent ? WHO.agents[agent] ?? null : null;
-  const n = addr ? WHO.names[addr] : null;
+  const n = addr ? WHO.shown?.[addr] ?? WHO.names[addr] : null;
   if (n) return { name: n, cell: tab ?? addr };
-  return { name: agent ?? tab ?? "你", cell: agent && tab ? tab : null };
+  return { name: (agent && WHO.titles?.[agent]) ?? agent ?? tab ?? "你", cell: agent && tab ? tab : null };
 }
+// Herdr's own name for what whoName finds (a channel's member matched to its cell), else as given
+export const tabNameOf = (s, host = null) => {
+  const addr = CELL_RE.test(s ?? "") ? (host && !s.includes("/") ? `${host}/${s}` : s) : WHO.agents[s];
+  return WHO.names[addr] ?? s;
+};
 export const nameOf = (s, host = null) => (s ? whoName(s, null, host).name : s);

@@ -870,11 +870,11 @@ export class OfficeNav {
       const many = dnd && ch !== NONE && all.length > 1;
       lists.set(mg, { keys: all.map((x) => x.keys[0]), known: mo, ch });
       for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.name, ch) : it.el());
-      if (idle) put(idle());
-      if (many) put(endSlot(mg));
       // #385: a root cell runs on root's own core (root/t13): Herdr here doesn't list it (home's own does: then it is a cell as any); shown
       // as any cell of its role; a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) put(cell(`kit-office-nav-in-${ch}-${y.slice(6)}`, { address: y.slice(6), as: "server-root", status: "idle" }));
+      if (idle) put(idle());
+      if (many) put(endSlot(mg));
       return seen;
     };
     const tops = chMoved("kit-order-top", chs.filter((c) => !parentOf.has(c)));

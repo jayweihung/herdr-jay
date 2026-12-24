@@ -7754,17 +7754,17 @@ test("kit mod 1.185 (#733): a channel lists its cells at work; 3 or more quiet o
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.69", hasStatus: true, office: { boss: "boss", tab: "t9" }, tasks: M.machines.tasksOf([]),
       pending: M.machines.pendingOf([{ kind: "ask", name: "q1", what: "要不要", tab: "q5", choices: ["好"] }]),
-      channels: M.machines.channelsOf([ch("nook", Object.keys(st))]) }] };
+      channels: M.machines.channelsOf([ch("nook", [...Object.keys(st), "root/t3"])]) }] };
   M.common.setShared("kit.office.view", { home: { v: "home" } });
   const nav = view(M, { role: "office-nav" }); await settle();
   const rows = () => { render(nav); return H.ids.filter((x) => /^kit-office-nav-(in|idle)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")); };
-  assert.deepEqual(rows(), ["in-nook-q1", "in-nook-q5", "in-nook-q6", "idle-nook"], "q1 at work, q5 asked something, q6 no status (a shell left): listed; q2–q4 quiet, one row");
+  assert.deepEqual(rows(), ["in-nook-q1", "in-nook-q5", "in-nook-q6", "in-nook-root/t3", "idle-nook"], "root's cell with the listed ones (#1118); q1 at work, q5 asked something, q6 no status (a shell left): listed; q2–q4 quiet, one row");
   assert.match(render(nav), /\n\+\n3 格閒著$/, "its row last: a ring with +, N 格閒著");
   H.clicks["kit-office-nav-idle-nook"]({}, cx);
   assert.equal(localStorage.getItem("kit.office.idle.nook"), "open", "kept per channel");
-  assert.deepEqual(rows(), ["in-nook-q1", "in-nook-q2", "in-nook-q3", "in-nook-q4", "in-nook-q5", "in-nook-q6", "idle-nook"], "open: all in order, then 收起");
+  assert.deepEqual(rows(), ["in-nook-q1", "in-nook-q2", "in-nook-q3", "in-nook-q4", "in-nook-q5", "in-nook-q6", "in-nook-root/t3", "idle-nook"], "open: all in order, then 收起");
   assert.match(render(nav), /\n−\n收起$/);
-  H.clicks["kit-office-nav-idle-nook"]({}, cx); assert.equal(rows().length, 4, "收起 folds them again");
+  H.clicks["kit-office-nav-idle-nook"]({}, cx); assert.equal(rows().length, 5, "收起 folds them again");
   // one that was at work a moment ago stays listed (not the list jumping as it finishes)
   H.agents = H.agents.map((a) => (a.address === "q2" ? { ...a, status: "working" } : a)); rows();
   H.agents = H.agents.map((a) => (a.address === "q2" ? { ...a, status: "done" } : a));

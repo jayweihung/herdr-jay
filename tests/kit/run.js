@@ -5991,6 +5991,12 @@ test("#1094: a load of the mod tells kit its version once, then every 10 minutes
     // a window with no terminal has no pane header: the top bar's Agents button tells (here with no version read: said why)
     timers.length = 0; view(M, { role: "agents-toggle" }); for (const f of timers.filter((f) => f.ms === 60000)) f(cx);
     assert.equal(L.notTold(), "讀不到自己的版本"); await tell(40); assert.equal(L.notTold(), null);
+    // 1.230: only the top bar in a window just opened (the mod loaded anew, its version not read by any panel): it is read and told
+    H.appHome = dirname(MODS); H.calls = []; timers.length = 0;
+    const M2 = await loadMod(); assert.equal(M2.common.myVersion(), null);
+    view(M2, { role: "agents-toggle" }); await settle(); for (const f of timers.filter((f) => f.ms === 60000)) f(cx);
+    for (let i = 0; i < 20 && !said().length; i++) await new Promise((ok) => setTimeout(ok, 5));
+    assert.deepEqual(said(), [`mods loaded kit --ver ${M2.common.myVersion()} --app 0.1.21`]); assert.match(M2.common.myVersion(), /^1\.\d+$/);
   } finally { H.files = null; }
 });
 machinesTest("各機器 (#1094): the mod versions each computer's window runs, an old one named; a closed or unknown one is not called old; a kit without kit mods: no such part", async (M) => {
@@ -7595,8 +7601,25 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
   H.runs = []; H.clicks["kit-office-nav-in-herdr-srv/root-herdr"]({}, cx);
   assert.deepEqual([H.runs.filter((x) => x[0] === "pane.focus"), H.store["kit.office.view"]?.role], [[], { v: "role", a: "srv/root-herdr" }]);
   const wr = view(M, { role: "office", page: "role" }); await settle(); const ro = render(wr);
-  assert.match(ro, /這格在 root 自己的 core 上跑/); assert.match(ro, /#1 還沒做完的行動：1 驗派工；2 t2 的/); assert.doesNotMatch(ro, /現在不在/);
-  await wr.close?.(cx); H.store["kit.office.view"] = null;
+  assert.match(ro, /這格在 root 自己的 core 上跑/); assert.match(ro, /#1 派給它、還沒做完的：1 驗派工(?!；2)/, "its own, not another cell's"); assert.doesNotMatch(ro, /現在不在/);
+  await wr.close?.(cx);
+  // #1124: root/t3: its screen on the page, read through home as separate words (nothing typed), again after 3 s and only while
+  // shown; what was handed to it on 任務; no box (this computer can't send there)
+  { const act = H.store["kit.machines.v1"].rows[0].tasks[0].acts[0], who = act.agent; act.agent = "root/t3";
+    H.store["kit.office.view"] = { ...H.store["kit.office.view"], role: { v: "role", a: "root/t3" } };
+    let text = `● 裝好了\n${"─".repeat(200)}\n❯\n\n\n`; const reads = () => H.calls.filter((c) => c.argv[1] === "exec");
+    H.calls = []; H.hcAnswer = (args) => (args[0] === "exec" ? { code: 0, stdout: JSON.stringify({ text }), stderr: "" } : undefined);
+    const w = view(M, { role: "office", page: "role" }); await settle(); let o = render(w);
+    assert.deepEqual(reads()[0].argv, ["hc", "exec", "--on", "home", "--", "hc", "read", "root/t3", "--json", "--lines", "200"]);
+    assert.match(o, /● 裝好了\n─{40}\n❯(?!\n\n)/, "as drawn: a long rule cut, no empty end"); assert.doesNotMatch(o, /驗派工|hc attach|送出/);
+    H.store["kit.agents.data.v1"] = { agents: [{ name: "server-root", title: "主機管理" }] }; assert.match(render(w), /主機管理\n(.*\n)*root\/t3/, "named as in the left column"); delete H.store["kit.agents.data.v1"];
+    w.part.rootTick(cx); await settle(); assert.equal(reads().length, 1, "not again within 3 s");
+    w.part.rootShot.at = 0; H.hcAnswer = () => ({ code: 1, stdout: "", stderr: "home 沒連上" }); w.part.rootTick(cx); await settle(); o = render(w);
+    assert.match(o, /● 裝好了/); assert.match(o, /這次沒讀到，上面是剛才的畫面：home 沒連上/, "a failed read keeps the last screen and says so");
+    H.clicks["kit-office-root-tasks"]({}, cx); o = render(w); assert.match(o, /#1 派給它、還沒做完的：1 驗派工/); assert.doesNotMatch(o, /● 裝好了/);
+    const n = reads().length; w.part.rootShot.at = 0; w.part.rootTick(cx); await settle(); assert.equal(reads().length, n, "任務 shown: its screen isn't read");
+    await w.close?.(cx); H.hcAnswer = null; act.agent = who; }
+  H.store["kit.office.view"] = null;
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");
   assert.match(out.split("沒在頻道的格\n")[0], /⌄\nherdr\n.\nt2\nboss\n.\nsrv\/t5\nreviewer\n/, "#385 (1.163: a channel with cells has its ⌄, not #): under a channel a cell is its role, not its tab's name (herdr app)");
   assert.match(out.split("沒在頻道的格\n")[0], /\nsrv\/t6\nreviewer\n/, "#385: a cell kit opened under a name (kit open --tab reviewer-qt-app): its kit tab by its name, its role");

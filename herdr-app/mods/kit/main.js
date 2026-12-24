@@ -31,7 +31,7 @@ import { Agents } from "./agents.js";
 import { Header } from "./header.js";
 import { RelaunchAsk } from "./relaunch.js";
 import { OfficeSay, Office, OfficeNav, OfficeToggle, Guide, officeKeys, oneScreen } from "./office.js";
-import { fs, held, drawing, theme } from "./common.js";
+import { fs, held, drawing, theme, loadChanges } from "./common.js";
 import { TaskPart, ShotPart } from "./tasks.js";
 import { loadedTick } from "./loaded.js";
 
@@ -66,7 +66,8 @@ export default class Kit extends View {
     this.part = role === "unknown" ? new Unknown() : new PARTS[role](role);
     if (role === "agents-toggle") { officeKeys(cx); oneScreen(cx); }   // the keys (keys.json kit.<command>) reach every shown copy: one acts; the one screen, once
     // #1094: this window's version told from the top bar too, always shown: a window with no terminal has no pane header
-    if (role === "agents-toggle") cx.timer.every(60000, () => { loadedTick(); });
+    // (1.230: and it reads the version itself; with no Agents or Kit panel open either, nothing else had)
+    if (role === "agents-toggle") { loadChanges(cx); cx.timer.every(60000, () => { loadedTick(); }); }
     return this.part.init(p, cx);
   }
 

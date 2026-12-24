@@ -447,6 +447,21 @@ const splitAddr = (x) => (x.includes("/") ? x.split("/") : ["", x]);
 // shortcut: a root cell told apart by its address, the machine root (root/t13, #1118) or the root- name kit gave it before
 // (home/root-herdr); when kit's channel list says which core a member is on, use that
 const ROOT_CELL = /^(?:root\/t[0-9a-z]+|[^/:]+\/root-[a-z0-9-]+)$/;
+// #1124: what root's cell shows, read (never typed) through the one machine that knows root's core: only an address of root's
+// own, as separate words, no shell. Its lines as drawn: the empty ones at the end dropped, a long rule cut (it would wrap)
+// shortcut: that machine by name; when kit says which machine reaches a cell, use that
+const ROOT_SEEN = /^root\/t[0-9a-z]+$/, ROOT_VIA = "home", ROOT_EVERY = 3000, ROOT_CHUNK = 40;
+async function rootScreen(address) {
+  if (!ROOT_SEEN.test(address)) return { err: `${address} 不是 root 的格` };
+  try {
+    const r = await hc(["exec", "--on", ROOT_VIA, "--", "hc", "read", address, "--json", "--lines", "200"]);
+    if (r?.code !== 0) return { err: clean(String(r?.stderr || r?.stdout || `exit ${r?.code}`)).slice(0, 200) };
+    const text = JSON.parse(r.stdout).text;
+    return typeof text === "string" ? { lines: text.trimEnd().split("\n").map((l) => l.trimEnd().replace(/([─━═╌-])\1{39,}/g, (m) => m.slice(0, 40))) } : { err: "回來的不是畫面" };
+  } catch (e) { return { err: String(e?.message ?? e).slice(0, 200) }; }
+}
+// an agent's name for people (its file's title:), else the agent's own; null: none
+const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);
 const roleOf = (address, name = null) => {
   const [m, tab] = splitAddr(address), tabs = TABS.get(m) ?? tabsWas[m];
   return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || LABELED.get(address) || null;
@@ -779,7 +794,6 @@ export class OfficeNav {
     // channel order, not by which cards are open now
     const order = chs.filter((c) => !parentOf.has(c)).flatMap((c) => [c, ...chs.filter((x) => parentOf.get(x) === c)]);
     const roleHome = new Map((shared(AGENTS_DATA)?.agents ?? []).map((d) => [d?.name, (d?.channels ?? []).find((c) => c !== NONE && order.includes(c))]));
-    const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);
     const roleOfA = (a) => a.as ?? roleOf(a.address, D.tabNames[a.address]), anyRole = new Set(D.ags.map(roleOfA));
     // a cell: its role's channel when it's in that one, else the first it's in (reviewer t2j sits in #nook, not #infra), else
     // (in none) its role's
@@ -1058,6 +1072,7 @@ export class Office extends Agents {
     this.askShots(cx);
     const draft = this.say.value(); if (draft !== this.draft) localSet(DRAFT, this.draft = draft);
     if (this.kind === "channel") { if (look) { this.loadTalk(cx); this.loadDone(cx); } this.talkEnd(cx); this.stickyDay(cx); }
+    if (this.kind === "role") this.rootTick(cx);
     if (this.kind === "tasks" && look && viewOf("tasks").f === "every") this.loadEvery(cx);
     this.lateDraw(cx, look);
   }
@@ -1303,6 +1318,8 @@ export class Office extends Agents {
     const chat = v.v === "channel" && D.talk && Boolean(v.ch) && v.ch !== NONE && Boolean(this.talkScroll);
     const scroll = (id, inner) => (chat ? this.talkArea(t, S, inner.id(id).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.talkScroll)) : v_flex().id(id).flex_1().min_h(0).overflow_y_scrollbar().child(inner));
     const bar = (el) => el.when(chat && this.talkNew > 0, (e2) => e2.child(this.newBar(t, S)));
+    // #1124: root's cell: its screen the whole page (畫面), or what was handed to it (任務)
+    if (!split && this.rootSeen(v)) return head(root).child(this.rootTasks ? scroll("kit-office-body", page()) : this.rootView(t, S)).child(this.rootFoot(t, S));
     if (chat) return this.chanLayout(t, z, S, D, v, x, head(root), (el) => bar(el.child(scroll("kit-office-body", page()))));
     if (!split) return root.child(h_flex().flex_1().min_h(0).items_start()
       .child(bar(head(v_flex().flex_1().h_full().min_w(0)).child(scroll("kit-office-body", page()))).child(this.composer(t, S, v))));
@@ -1464,7 +1481,12 @@ export class Office extends Agents {
       if (chat && this.width > 0 && this.width < CHAN_NARROW && !this.taskOpen && this.chanTasks !== v.ch)
         right.child(chip(t, S, "kit-office-ch-tasks", `任務 ${list.length} ›`, { click: (cx) => { this.chanTasks = v.ch; cx.notify(); } }));
     } else {
-      head(D.names[v.a] ?? v.a ?? "角色");
+      const seen = this.rootSeen(v);
+      head((seen ? titleOf("server-root") : null) ?? D.names[v.a] ?? v.a ?? "角色");
+      if (seen) side().child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(seen));
+      if (seen) { const go = (on) => (cx) => { this.rootTasks = on; if (this.rootShot) { this.rootShot.pin = true; this.rootShot.end = true; } cx.notify(); };
+        chips = segChips(t, S, "kit-office-root-seg", [{ id: "kit-office-root-show", label: "畫面", on: !this.rootTasks, click: go(false) }, { id: "kit-office-root-tasks", label: "任務", on: Boolean(this.rootTasks), click: go(true),
+          n: D.tasks.filter((x) => x.acts?.some((c) => !c.done && c.agent === v.a)).length || null }]); }
       if (a) side().child(div().flex_none().text_size(S.small).text_color(t.muted).child(`${a.restarting ? "重開中" : a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}`))
         .child(btn(t, S.small, "kit-office-role-open", "打開那格", { small: true, kind: "outline", on: () => focusCell(a.address) }));
     }
@@ -2252,6 +2274,45 @@ export class Office extends Agents {
     return h_flex().id("kit-office-typing").px(S.pad).pt(6).gap(8).items_center().text_size(S.small).text_color(t.muted)
       .child(liveMark(t, "working", 10)).child(div().min_w(0).truncate().child(`${run.slice(0, 3).join("、")}${run.length > 3 ? ` 等 ${run.length} 個` : ""} 正在做…`));
   }
+  // #1124 (jay 12/24 「我要看到啊」: a click on root's cell opened a page of words that told him to type a command elsewhere):
+  // its screen, read again every 3 s while this page is shown on it; kept in this copy only (no shared state, no file).
+  // Opened at the bottom and kept there; scrolled up, it stays where you read
+  rootSeen(v = viewOf(this.kind)) { return this.kind === "role" && ROOT_SEEN.test(v.a ?? "") ? v.a : null; }
+  rootTick(cx) {
+    const a = this.rootSeen(), now = Date.now();
+    if (!a) { this.rootShot = null; return; }
+    if (this.rootShot?.a !== a) this.rootShot = { a, lines: null, err: null, at: 0, end: true };
+    const s = this.rootShot, h = this.talkScroll;
+    if (this.rootTasks || once("window", window)?.visible === false) return;
+    if (s.drawn && h) {
+      if (s.pin) { s.pin = false; try { h.scroll_to_item(Math.ceil((s.lines?.length ?? 0) / ROOT_CHUNK)); } catch {} }
+      else try { const o = h.offset(), c = h.content_size(), w = h.viewport_size(); s.end = o.y + w.height >= c.height - 24; } catch {}
+    }
+    if (s.busy || now - s.at < ROOT_EVERY) return;
+    s.busy = true;
+    cx.spawn(async (cx) => {
+      const r = await rootScreen(a), was = s.lines?.join("\n"), bad = s.err;
+      s.busy = false; s.at = Date.now(); s.err = r.err ?? null;
+      if (r.lines) s.lines = r.lines;
+      if (this.rootShot !== s || (s.lines?.join("\n") === was && s.err === bad)) return;
+      s.pin = s.end; cx.notify();
+    });
+  }
+  rootView(t, S) {
+    const s = this.rootShot, L = s?.lines;
+    if (s) s.drawn = Boolean(L);
+    const box = v_flex().id("kit-office-root-screen").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(10).font_family(mono()).text_size(S.small).line_height(1.45);
+    if (!L) return box.child(this.quiet(t, S, s?.err ? `讀不到它的畫面，會自己再試：${s.err}` : "正在讀它的畫面…"));
+    if (this.talkScroll) box.track_scroll(this.talkScroll);
+    for (let i = 0; i < L.length; i += ROOT_CHUNK) box.child(div().flex_none().whitespace_normal().child(L.slice(i, i + ROOT_CHUNK).join("\n")));
+    return box.child(div().flex_none().h(1));
+  }
+  // under it, where the others have the box: this computer has no way to type there
+  rootFoot(t, S) {
+    const s = this.rootShot;
+    return h_flex().id("kit-office-root-foot").flex_none().px(14).py(10).gap(8).items_center().border_t(1).border_color(t.border).text_size(S.small).text_color(t.muted)
+      .child(statusMark(t, s?.err && s.lines ? "wait" : "done")).child(div().flex_1().min_w(0).truncate().child(s?.err && s.lines ? `這次沒讀到，上面是剛才的畫面：${s.err}` : "只看，不能在這裡打字。要交代它做事，在頻道說或開一張卡"));
+  }
   // a role (one agent): what it is doing (its kit note), what it asks you, its tasks and their acts
   rolePage(t, S, D, v) {
     const box = v_flex().pb(16).gap(4), a = D.ags.find((y) => y.address === v.a) ?? (ROOT_CELL.test(v.a ?? "") ? { address: v.a, root: true } : null);
@@ -2261,8 +2322,9 @@ export class Office extends Agents {
       .child(div().text_size(S.small).text_color(t.muted).child("在做什麼"))
       .child(div().text_size(S.body).line_height(1.45).child(D.notes[a.address])));
     // #385: a root cell: on root's own core, its screen not seen from here; what was handed to it by name
+    // (its screen is the page's other half, rootView; 1.230)
     const me = (c) => !c.done && (a.root ? c.agent === a.address : !c.agent || c.agent === a.address.split("/").pop());
-    if (a.root) box.child(this.quiet(t, S, `這格在 root 自己的 core 上跑，這台看不到它的畫面${a.address.startsWith("root/") ? `，要看就在 ${D.chanHost ?? "home"} 的終端機打 hc attach ${a.address}` : ""}；下面是派給它的任務和行動`));
+    if (a.root && !ROOT_SEEN.test(a.address)) box.child(this.quiet(t, S, "這格在 root 自己的 core 上跑，這台看不到它的畫面；下面是派給它的任務和行動"));
     const mine = a.root ? D.tasks.filter((x) => x.acts?.some(me)) : tasksOfRole(a, D);
     const asks = D.asks.filter((p) => askerOf(p, D.who) === a.address || mine.some((x) => p.task === x.id && sameHost(p.host, x.host)));
     box.child(this.section(t, S, "等你", asks.length));
@@ -2272,7 +2334,7 @@ export class Office extends Agents {
     if (!mine.length) return box.child(this.quiet(t, S, "手上沒有任務（它接了任務，就會在這裡）"));
     this.groupsBox(t, S, D, mine, box);
     for (const x of mine.filter((y) => y.acts?.some(me)))
-      box.child(div().px(14).pt(8).text_size(S.small).text_color(t.muted).child(`#${x.id} 還沒做完的行動：${x.acts.filter((c) => !c.done).map((c) => `${c.k} ${c.text}`).join("；")}`));
+      box.child(div().px(14).pt(8).text_size(S.small).text_color(t.muted).child(`#${x.id} ${a.root ? "派給它、還沒做完的" : "還沒做完的行動"}：${x.acts.filter((c) => (a.root ? me(c) : !c.done)).map((c) => `${c.k} ${c.text}`).join("；")}`));
     return box;
   }
 

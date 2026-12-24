@@ -7689,6 +7689,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       H.calls = []; let v = await look(600001); assert.deepEqual(gates(), [[...GATE, "open-list"]]); assert.match(v, /可以打字\n停止/);
       await look(1000); assert.equal(gates().length, 1, "not again within 30 s");
       o = render(w); assert.match(o, /studio 可以打字，按「停止打字」才停\n開分頁打字\n停止打字/);
+      delete H.clicks["kit-office-root-type"]; render(w); assert.equal(H.clicks["kit-office-root-type"], undefined, "open already: only its buttons are pressed, not the box round 停止打字");
       render(nav); H.runs = []; H.clicks[id]({}, cx); H.clicks[id]({}, cx); await settle(); assert.deepEqual(H.runs.filter((x) => x[0] === "tab.new").map((x) => x[1].argv), [[PROG, "root/t3"]], "one tab, pressed twice too");
       list = null; v = await look(); assert.match(v, /看不到有沒有開著\n停止/, "not read: not taken for closed, 停止 stays"); assert.match(render(w), /可以打字，按「停止打字」才停（剛才的；現在看不到有沒有開著）/);
       list = [{ cell: "t3", from: "studio", state: "open", until: 1700000000 }]; assert.doesNotMatch(await look(), /可以打字/, "past its time: not open");

@@ -2349,7 +2349,8 @@ export class Office extends Agents {
     const b = (id, label, go, off) => btn(t, S.small, `kit-office-root-${id}`, label, { small: true, kind: "outline", off, on: (cx) => { cx.spawn(async (cx) => go(cx)); } });
     // it can be typed to, no tab yet: looks as the box the others have, there to be clicked (jay 12/24 「要跟其他人依樣畫面 也可以打字啊」)
     if (can && !at && !two) return h_flex().id("kit-office-root-foot").flex_none().px(S.pad).py(8).child(h_flex().id("kit-office-root-type").w_full().h(44).px(12).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.background)
-      .cursor_pointer().hover((st) => st.border_color(t.muted)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.spawn(() => openRootTab(a)); })
+      // (open already: its buttons only, a press on 停止中… would go through to the box and open one more)
+      .when(!on, (el) => el.cursor_pointer().hover((st) => st.border_color(t.muted)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.spawn(() => openRootTab(a)); }))
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(t.muted).child(words))
       .child(btn(t, S.small, "kit-office-root-open", on ? "開分頁打字" : "到手機開通打字", { small: true, kind: "primary", on: (cx) => { cx.spawn(() => openRootTab(a)); } }))
       .when(Boolean(on), (el) => el.child(b("off", on.closing ? "停止中…" : "停止打字", (cx) => closeRoot(a, cx), on.closing))));

@@ -1,0 +1,870 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:06:10 +0800
+Subject: [PATCH 140/141] hc file read --out saves any file, not only text
+
+A zip, a picture or an exe on another machine could only come as base64
+text. `file.read_bytes` gives a file in pieces of at most 1 MB, and the
+SHA-256 of the whole file with the last one; the CLI puts them together
+beside the target and renames it in only when that matches and neither size
+nor time changed on the way. Who may read what, and the line in
+peer-writes.log (one per piece), are file.read's. A core without the call
+answers needs_update; file read without --out is as it was.
+
+Task: 693
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                          |   1 +
+ crates/herdr-core/src/SKILL.md        |   8 +-
+ crates/herdr-core/src/api.rs          |   8 ++
+ crates/herdr-core/src/api/types.rs    |  25 ++++
+ crates/herdr-core/src/cli.rs          |   5 +-
+ crates/herdr-core/src/cli/file.rs     |  31 ++++-
+ crates/herdr-core/src/files.rs        | 158 +++++++++++++++++++++++---
+ crates/herdr-core/src/help.txt        |   3 +-
+ crates/herdr-core/src/remote.rs       |  13 ++-
+ crates/herdr-core/src/remote/tests.rs |  27 +++--
+ crates/herdr-core/tests/files.rs      |  38 +++++++
+ crates/herdr-core/tests/remote.rs     |   7 ++
+ crates/herdr-core/tests/upgrade.rs    |   7 ++
+ docs/commands.md                      |   8 +-
+ docs/machines.md                      |   7 +-
+ schema/hc.openrpc.json                | 141 +++++++++++++++++++++++
+ 16 files changed, 449 insertions(+), 38 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e6edb05..aef6f59 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **Any file can be fetched from another machine, not only text.** `hc file read --on <machine> <path> --out <file>` saves a zip, a picture or a program here, of any size, once its SHA-256 matches. The same machines may read the same files as before. The machine needs this version too.
+ - **The core says which settings file it reads and what each machine may do.** `hc server status --json` gains `config` (the path) and `peers` (`default`, and `named` per machine: `write` or `send`), so a list put in the wrong file shows.
+ - **A full-screen program can be scrolled a notch at a time.** `hc keys <t> wheelup wheelup` (RPC `terminal.keys`) sends mouse-wheel notches at once and together, the way the program asked for them, so a phone can scroll with the finger instead of a page at a time.
+ - **One line keeps every machine you didn't name to sending.** `peer_default = "send"` in `config.toml` applies to any machine with no `allow` under `[peers]`, a name a line dialing in made up included.
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 768b154..068e26a 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -10,7 +10,7 @@ It does not arrange windows; use `herdr-app --skill` for that.
+ `$HC_TERMINAL_ID` is your address. Terminals you start are your children.
+ They end when you end, unless started with `--outlive-parent`.
+ `<t>` below means an ID (`t7`), a name (`review`), or `machine/t7`.
+-Piped output is JSON except `run`, `exec`, `read`, and `file read` (text).
++Piped output is JSON except `run`, `exec`, `read`, and `file read` without `--out` (text).
+ Use `hc ls --table` for a plain-text table in captured or piped output.
+ Use `hc <command> --help` for exact arguments; `hc --help` lists commands.
+ 
+@@ -258,6 +258,7 @@ hc run --on vps --cwd /srv/app cargo test    # returns vps/t3; use that full add
+ hc run --bg --on vps --cwd /srv/app cargo build
+ hc exec --on vps --cwd /srv/app git diff    # short command, exact output, no terminal
+ hc file read --on vps /srv/app/src/x.rs --offset 200 --limit 100
++hc file read --on vps /srv/app/build.zip --out build.zip   # any file, any size, saved here
+ hc file edit --on vps /srv/app/src/x.rs --old 'exact text' --new 'replacement'
+ hc file write --on vps /srv/app/src/y.rs < content.txt
+ hc doc get --on vps notice.build              # a core's named JSON document
+@@ -266,7 +267,10 @@ hc doc set --on vps notice.build '{"ok":true}'
+ 
+ `exec` ends the command and everything it started after 60 s by default
+ (`--timeout S`, at most 600); use `run` for anything longer.
+-`exec -i` feeds piped input to the command. File writes replace the whole
++`exec -i` feeds piped input to the command. `file read` prints text only; with
++`--out FILE` it saves any file here (zip, image, exe; no base64 needed), checks its
++SHA-256 and replaces a file already there; `changed` means it was being written: read it again.
++File writes replace the whole
+ file and create parent folders. Edits require the old text exactly once;
+ `edit_failed` means add enough context to make it unique. Repeat `--old` and
+ `--new` pairs for multiple changes; all succeed or none do. No remote shell
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 4047242..e02c57d 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -150,6 +150,9 @@ methods! { Ctx<'_>;
+     "file.read" => file_read, FileReadParams => FileReadResult,
+         "Read a text file here or on a machine (`on`): lines from `offset`, at most `limit` and 8 MB, and how many it has.",
+         errors ["invalid_params", "not_found", "not_text", "io", "machine_unknown", "unavailable", "needs_update"];
++    "file.read_bytes" => file_read_bytes, FileBytesParams => FileBytesResult,
++        "Read any file here or on a machine (`on`) in pieces: at most 1 MB from `offset`, base64. Ask again from the next byte until `sha256` comes: the whole file's, to check what you put together. Allowed and logged as file.read is.",
++        errors ["invalid_params", "not_found", "changed", "io", "machine_unknown", "unavailable", "needs_update"];
+     "file.write" => file_write, FileWriteParams => FileResult,
+         "Write a file here or on a machine (`on`), making missing folders. Swapped in whole: a reader sees old or new, never half. An existing file keeps its mode; a symlink is followed.",
+         errors ["invalid_params", "io", "machine_unknown", "unavailable", "needs_update"];
+@@ -768,6 +771,11 @@ async fn file_read(core: Ctx<'_>, p: FileReadParams) -> Result<FileReadResult, R
+     blocking(move || crate::files::read(p, afar)).await
+ }
+ 
++async fn file_read_bytes(core: Ctx<'_>, p: FileBytesParams) -> Result<FileBytesResult, RpcError> {
++    let afar = from_afar(core);
++    blocking(move || crate::files::read_bytes(p, afar)).await
++}
++
+ async fn file_write(core: Ctx<'_>, p: FileWriteParams) -> Result<FileResult, RpcError> {
+     let afar = from_afar(core);
+     blocking(move || crate::files::write(p, afar)).await
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index e210db3..283d57a 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -847,6 +847,31 @@ pub struct FileReadParams {
+     #[arg(long)]
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub limit: Option<usize>,
++    /// Save the file here instead, any bytes, any size, checked by SHA-256 (from where hc runs; replaces a file there).
++    #[arg(long, value_name = "FILE", conflicts_with_all = ["offset", "limit"])]
++    #[serde(skip)]
++    #[schemars(skip)]
++    pub out: Option<std::path::PathBuf>,
++}
++
++#[derive(Serialize, Deserialize, JsonSchema)]
++pub struct FileBytesParams {
++    #[serde(flatten)]
++    pub at: FileAt,
++    /// The first byte to give, from 0.
++    #[serde(default)]
++    pub offset: u64,
++}
++
++#[derive(Serialize, Deserialize, JsonSchema)]
++pub struct FileBytesResult {
++    /// The bytes from `offset`, base64, at most 1 MB raw.
++    pub data: String,
++    /// The file's size and when it last changed (Unix ms): not the same in every piece means it changed on the way.
++    pub size: u64,
++    pub modified_ms: u64,
++    /// With the last piece: the SHA-256 of the whole file, lowercase hex. Null: more follows.
++    pub sha256: Option<String>,
+ }
+ 
+ #[derive(Serialize, JsonSchema)]
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index 11499ff..aaadf88 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -1003,12 +1003,13 @@ pub const COMMANDS: &[(&str, &str)] = &[
+     ("machine set", "machine.set"),
+     ("machine rm", "machine.rm"),
+ ];
+-/// Methods without a command: handshake, opaque document storage, and the
+-/// pieces of a put between cores.
++/// Methods without a command of their own: handshake, opaque document storage,
++/// the pieces of a put between cores and of `file read --out`.
+ pub const API_ONLY: &[&str] = &[
+     "hello",
+     "doc.get",
+     "doc.set",
++    "file.read_bytes",
+     "terminal.put_begin",
+     "terminal.put_chunk",
+     "terminal.put_finish",
+diff --git a/crates/herdr-core/src/cli/file.rs b/crates/herdr-core/src/cli/file.rs
+index 43b050a..bc4848f 100644
+--- a/crates/herdr-core/src/cli/file.rs
++++ b/crates/herdr-core/src/cli/file.rs
+@@ -1,11 +1,12 @@
+ //! `hc file …`: read, write and edit files here or on a machine.
+ 
+ use super::*;
+-use crate::api::{Edit, FileAt, FileEditParams, FileReadParams, FileWriteParams};
++use crate::api::{Edit, FileAt, FileBytesParams, FileEditParams, FileReadParams, FileWriteParams};
++use std::path::Path;
+ 
+ #[derive(Subcommand)]
+ pub(super) enum FileCmd {
+-    /// Print a text file, or lines of it (--offset, --limit).
++    /// Print a text file, or lines of it (--offset, --limit); --out saves any file.
+     Read(FileReadParams),
+     /// Write what is piped in as the file, making missing folders.
+     Write(FileWriteParams),
+@@ -34,6 +35,29 @@ fn here_unless_on(at: &mut FileAt) {
+     }
+ }
+ 
++/// `file read --out`: any file, in pieces, into one here.
++fn save(at: FileAt, out: &Path, call: impl Fn(&str, Value) -> Result<Value, RpcError>) -> Result<Out, RpcError> {
++    let out = std::path::absolute(out).map_err(|e| RpcError::invalid_params(format!("--out: {e}")))?;
++    let from = at.on.as_ref().map_or(at.path.clone(), |on| format!("{} on {on}", at.path));
++    let mut p = FileBytesParams { at, offset: 0 };
++    let next = |offset| {
++        p.offset = offset;
++        let r = call("file.read_bytes", to(&p)).map_err(|e| match e.kind.as_str() {
++            // a machine's core says so itself (`needs_update`): this is the one here
++            "unknown_method" => RpcError::new(
++                "needs_update",
++                "the core running here is older than this hc and can't read bytes",
++                "hc server restart",
++            ),
++            _ => e,
++        })?;
++        serde_json::from_value(r).map_err(|e| RpcError::internal(e.to_string()))
++    };
++    let (saved, sha256) = crate::files::save(&out, &from, next)?;
++    let human = format!("saved {} ({} bytes, sha256 {sha256})", saved.path, saved.bytes);
++    Ok(Out { json: json!({"path": saved.path, "bytes": saved.bytes, "sha256": sha256}), human })
++}
++
+ pub(super) fn file(
+     action: FileCmd,
+     asked: bool,
+@@ -42,6 +66,9 @@ pub(super) fn file(
+     Ok(Some(match action {
+         FileCmd::Read(mut p) => {
+             here_unless_on(&mut p.at);
++            if let Some(out) = p.out {
++                return save(p.at, &out, call).map(Some);
++            }
+             let r = call("file.read", to(&p))?;
+             if asked {
+                 return Ok(Some(Out { json: r, human: String::new() }));
+diff --git a/crates/herdr-core/src/files.rs b/crates/herdr-core/src/files.rs
+index b238e9d..040f70d 100644
+--- a/crates/herdr-core/src/files.rs
++++ b/crates/herdr-core/src/files.rs
+@@ -1,8 +1,13 @@
+-//! `file.read`, `file.write`, `file.edit`: an agent's hands on files on the
+-//! machine that has them, whatever harness it runs in.
++//! `file.read`, `file.read_bytes`, `file.write`, `file.edit`: an agent's hands
++//! on files on the machine that has them, whatever harness it runs in.
+ 
+-use crate::api::{Edit, FileAt, FileEditParams, FileReadParams, FileReadResult, FileResult, FileWriteParams};
++use crate::api::{
++    Edit, FileAt, FileBytesParams, FileBytesResult, FileEditParams, FileReadParams, FileReadResult, FileResult,
++    FileWriteParams,
++};
+ use crate::rpc::RpcError;
++use sha2::{Digest, Sha256};
++use std::io::{Read, Seek, Write};
+ use std::path::{Path, PathBuf};
+ 
+ /// Raw bytes one read gives or one write takes (inline in one message).
+@@ -24,19 +29,97 @@ pub fn read(p: FileReadParams, from_afar: bool) -> Result<FileReadResult, RpcErr
+     })
+ }
+ 
++/// The bytes from `offset`, one piece of at most `put::MAX_PIECE`. The last one carries the SHA-256 of the whole
++/// file, read again here: pieces that don't add up to it came from a file that changed on the way.
++pub fn read_bytes(p: FileBytesParams, from_afar: bool) -> Result<FileBytesResult, RpcError> {
++    let path = resolve(&p.at, from_afar);
++    regular(&path)?;
++    let mut f = std::fs::File::open(&path).map_err(|e| io(&path, e))?;
++    piece(&mut f, p.offset).map_err(|e| io(&path, e))?.ok_or_else(|| changed(&path.display().to_string()))
++}
++
++/// `None`: the file changed while this read it.
++fn piece(f: &mut std::fs::File, offset: u64) -> std::io::Result<Option<FileBytesResult>> {
++    let was = f.metadata()?;
++    let mut bytes = Vec::new();
++    f.seek(std::io::SeekFrom::Start(offset))?;
++    (&*f).take(crate::put::MAX_PIECE as u64).read_to_end(&mut bytes)?;
++    let last = bytes.len() < crate::put::MAX_PIECE || offset + bytes.len() as u64 == was.len();
++    let sha256 = if last {
++        let mut hash = Sha256::new();
++        f.rewind()?;
++        std::io::copy(f, &mut hash)?;
++        Some(format!("{:x}", hash.finalize()))
++    } else {
++        None
++    };
++    let now = f.metadata()?;
++    if (now.len(), now.modified()?) != (was.len(), was.modified()?) {
++        return Ok(None);
++    }
++    let modified = was.modified()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
++    let modified_ms = modified.as_millis() as u64;
++    Ok(Some(FileBytesResult { data: crate::put::encode(&bytes), size: was.len(), modified_ms, sha256 }))
++}
++
++fn changed(path: &str) -> RpcError {
++    RpcError::new("changed", format!("{path} changed while it was read"), "nothing was saved; read it again")
++}
++
++/// Saves the file `next` gives in pieces (by offset) as `out`: there only once whole, its SHA-256 the one the last
++/// piece names. `from` names the file in errors.
++pub fn save(
++    out: &Path,
++    from: &str,
++    mut next: impl FnMut(u64) -> Result<FileBytesResult, RpcError>,
++) -> Result<(FileResult, String), RpcError> {
++    if out.exists() {
++        regular(out)?;
++    }
++    // before anything is made here: it may not be there, or not be ours to read
++    let mut piece = next(0)?;
++    let (size, modified_ms) = (piece.size, piece.modified_ms);
++    let mut sha256 = String::new();
++    let saved = swap_in(out, |f| {
++        let (mut hash, mut got) = (Sha256::new(), 0);
++        loop {
++            let bytes = crate::put::decode(&piece.data).ok_or_else(|| RpcError::internal("a piece is not base64"))?;
++            f.write_all(&bytes).map_err(|e| io(out, e))?;
++            hash.update(&bytes);
++            got += bytes.len() as u64;
++            if let Some(whole) = piece.sha256 {
++                sha256 = format!("{:x}", hash.finalize());
++                return if sha256 == whole { Ok(got as usize) } else { Err(changed(from)) };
++            }
++            if bytes.is_empty() {
++                return Err(RpcError::internal("an empty piece before the end"));
++            }
++            piece = next(got)?;
++            if (piece.size, piece.modified_ms) != (size, modified_ms) {
++                return Err(changed(from));
++            }
++        }
++    })?;
++    Ok((saved, sha256))
++}
++
+ pub fn write(p: FileWriteParams, from_afar: bool) -> Result<FileResult, RpcError> {
+     let bytes = crate::put::decode(&p.data).ok_or_else(|| RpcError::invalid_params("data is not base64"))?;
+     if bytes.len() > MAX_BYTES {
+         return Err(RpcError::invalid_params(format!("at most {} MB per write", MAX_BYTES >> 20)));
+     }
+     let path = resolve(&p.at, from_afar);
+-    swap_in(&path, &bytes)
++    swap_in(&path, |f| all(f, &bytes, &path))
+ }
+ 
+ pub fn edit(p: FileEditParams, from_afar: bool) -> Result<FileResult, RpcError> {
+     let path = resolve(&p.at, from_afar);
+     let edited = apply(&text_of(&path)?, &p.edits)?;
+-    swap_in(&path, edited.as_bytes())
++    swap_in(&path, |f| all(f, edited.as_bytes(), &path))
++}
++
++fn all(f: &mut std::fs::File, bytes: &[u8], path: &Path) -> Result<usize, RpcError> {
++    f.write_all(bytes).map(|()| bytes.len()).map_err(|e| io(path, e))
+ }
+ 
+ /// Relative paths start at `cwd`, as exec's programs do.
+@@ -62,12 +145,15 @@ fn regular(path: &Path) -> Result<(), RpcError> {
+ }
+ 
+ fn not_text(path: &Path) -> RpcError {
+-    RpcError::new("not_text", format!("{} is not UTF-8 text", path.display()), "for bytes: hc exec cat")
++    RpcError::new(
++        "not_text",
++        format!("{} is not UTF-8 text", path.display()),
++        "to save it as it is: hc file read <path> --out <file>",
++    )
+ }
+ 
+ /// A regular file's text, whole (edit).
+ fn text_of(path: &Path) -> Result<String, RpcError> {
+-    use std::io::Read;
+     regular(path)?;
+     let mut bytes = Vec::new();
+     std::fs::File::open(path)
+@@ -219,7 +305,11 @@ fn through_links(path: &Path) -> PathBuf {
+ 
+ /// Writes beside the file and renames it in: a reader sees old or new, never
+ /// half. Through a symlink to its target; an existing file keeps its mode.
+-fn swap_in(path: &Path, bytes: &[u8]) -> Result<FileResult, RpcError> {
++/// `fill` writes the content and says how many bytes it is.
++fn swap_in(
++    path: &Path,
++    fill: impl FnOnce(&mut std::fs::File) -> Result<usize, RpcError>,
++) -> Result<FileResult, RpcError> {
+     let path = through_links(path);
+     let dir = path.parent().ok_or_else(|| RpcError::invalid_params("a file, not a folder"))?;
+     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+@@ -235,14 +325,18 @@ fn swap_in(path: &Path, bytes: &[u8]) -> Result<FileResult, RpcError> {
+     }
+     let written = new
+         .open(&tmp)
+-        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
+-        .and_then(|()| mode.map_or(Ok(()), |m| std::fs::set_permissions(&tmp, m)))
+-        .and_then(|()| std::fs::rename(&tmp, &path));
+-    if let Err(e) = written {
++        .map_err(|e| io(&path, e))
++        .and_then(|mut f| fill(&mut f)) // closed here: Windows renames no open file
++        .and_then(|bytes| {
++            mode.map_or(Ok(()), |m| std::fs::set_permissions(&tmp, m))
++                .and_then(|()| std::fs::rename(&tmp, &path))
++                .map_err(|e| io(&path, e))?;
++            Ok(FileResult { path: path.display().to_string(), bytes })
++        });
++    if written.is_err() {
+         let _ = std::fs::remove_file(&tmp);
+-        return Err(io(&path, e));
+     }
+-    Ok(FileResult { path: path.display().to_string(), bytes: bytes.len() })
++    written
+ }
+ 
+ #[cfg(test)]
+@@ -301,13 +395,47 @@ mod tests {
+         assert_eq!((r.text.as_str(), r.lines), ("ok\n", 2), "lines read across blocks");
+     }
+ 
++    #[test]
++    fn a_file_that_changes_between_pieces_is_not_saved() {
++        let dir = std::env::temp_dir().join(format!("herdr-files-changed-{}", crate::platform::random_hex()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let (src, out) = (dir.join("src"), dir.join("out"));
++        std::fs::write(&out, "old").unwrap();
++        let whole = vec![b'a'; crate::put::MAX_PIECE + 1];
++        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
++        let put = |bytes: &[u8], at| {
++            std::fs::write(&src, bytes).unwrap();
++            std::fs::File::options().write(true).open(&src).unwrap().set_modified(at).unwrap();
++        };
++        let later = modified + std::time::Duration::from_secs(1);
++        let other = vec![b'b'; whole.len()];
++        for (what, bytes, at) in [
++            ("longer", [&whole[..], b"a"].concat(), modified),
++            ("written again", whole.clone(), later),
++            ("other bytes, the size and time it had", other, modified),
++        ] {
++            put(&whole, modified);
++            let at_src = || FileAt { path: src.to_string_lossy().into_owned(), on: None, cwd: None };
++            let saved = save(&out, "src", |offset| {
++                if offset > 0 {
++                    put(&bytes, at);
++                }
++                read_bytes(FileBytesParams { at: at_src(), offset }, false)
++            });
++            assert_eq!(saved.err().map(|e| e.kind), Some("changed".into()), "{what}");
++            assert_eq!(std::fs::read_to_string(&out).unwrap(), "old", "{what}: what was there stays");
++            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "{what}: no temp file left");
++        }
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     fn a_file_over_64_mb_is_read_in_parts() {
+         let path = std::env::temp_dir().join(format!("herdr-files-big-{}", std::process::id()));
+         let line = format!("{}\n", "x".repeat(1023));
+         std::fs::write(&path, line.repeat(66 * 1024) + "last\n").unwrap();
+         let at = FileAt { path: path.to_string_lossy().into_owned(), on: None, cwd: None };
+-        let r = read(FileReadParams { at, offset: Some(66 * 1024 + 1), limit: Some(1) }, false);
++        let r = read(FileReadParams { at, offset: Some(66 * 1024 + 1), limit: Some(1), out: None }, false);
+         let _ = std::fs::remove_file(&path);
+         let r = r.unwrap();
+         assert_eq!((r.text.as_str(), r.lines), ("last\n", 66 * 1024 + 1));
+diff --git a/crates/herdr-core/src/help.txt b/crates/herdr-core/src/help.txt
+index 183c377..72e90c0 100644
+--- a/crates/herdr-core/src/help.txt
++++ b/crates/herdr-core/src/help.txt
+@@ -33,7 +33,8 @@ No terminal
+                               (-i: feed it what is piped in)
+   file read|write|edit [--on m] <path>
+                               a file here or there: print it, write what is piped
+-                              in, or replace exact text (--old X --new Y)
++                              in, or replace exact text (--old X --new Y);
++                              read --out <file> saves any file here, not only text
+   doc get|set [--on m] <name> [json|-]
+                               a core's named JSON document: print it, or write it
+ 
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index e27c70b..a32416f 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -963,7 +963,7 @@ const SEND_LEVEL: &[&str] = &[
+     "terminal.put_chunk",
+     "terminal.put_finish",
+     "terminal.put_abort",
+-    // not file.read: it takes any path, so ~/.ssh and saved tokens would be a send away (write needs it)
++    // not file.read, file.read_bytes: it takes any path, so ~/.ssh and saved tokens would be a send away (write needs it)
+     "doc.get", // the core's named documents, never a path
+     "events.subscribe",
+     "machine.list",
+@@ -1041,7 +1041,7 @@ fn listed(p: &crate::config::PeerSettings, method: &str, params: &Value) -> bool
+                     !words.is_empty() && argv.starts_with(&words)
+                 })
+         }
+-        "file.read" => {
++        "file.read" | "file.read_bytes" => {
+             let Ok(at) = serde_json::from_value::<crate::api::FileAt>(params.clone()) else { return false };
+             if at.on.is_some() {
+                 return false;
+@@ -1300,7 +1300,14 @@ pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Va
+     let mut params = params.clone();
+     let to = if matches!(
+         method,
+-        "terminal.run" | "machine.exec" | "file.read" | "file.write" | "file.edit" | "doc.get" | "doc.set"
++        "terminal.run"
++            | "machine.exec"
++            | "file.read"
++            | "file.read_bytes"
++            | "file.write"
++            | "file.edit"
++            | "doc.get"
++            | "doc.set"
+     ) {
+         let Some(on) = params["on"].as_str().map(String::from) else { return Ok(None) };
+         params.as_object_mut().map(|p| p.remove("on"));
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 28b36c2..2f6e37b 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -633,9 +633,16 @@ async fn a_machine_allowed_send_may_not_write_and_writes_are_logged_for_the_owne
+     paths.create_dirs().unwrap();
+     std::fs::write(&paths.config, "[peers.desk]\nallow = \"send\"\n").unwrap();
+     let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
+-    for method in
+-        ["machine.exec", "file.write", "file.edit", "file.read", "terminal.keys", "terminal.run", "machine.add"]
+-    {
++    for method in [
++        "machine.exec",
++        "file.write",
++        "file.edit",
++        "file.read",
++        "file.read_bytes",
++        "terminal.keys",
++        "terminal.run",
++        "machine.add",
++    ] {
+         let e = allowed(&core, "desk", method, &Value::Null).unwrap_err();
+         assert_eq!(e.kind, "denied", "{method}");
+         assert!(e.message.contains("desk") && e.message.contains("peers.desk.allow"), "{}", e.message);
+@@ -712,12 +719,14 @@ async fn a_send_machine_runs_and_reads_only_what_its_lists_name() {
+     ] {
+         assert!(!ok("machine.exec", p), "{why}");
+     }
+-    assert!(ok("file.read", json!({"path": pages.join("a.md")})));
+-    assert!(!ok("file.read", json!({"path": root.join("secret")})), "outside the folder");
+-    assert!(!ok("file.read", json!({"path": format!("{}/../secret", pages.display())})), "out by ..");
+-    #[cfg(unix)]
+-    assert!(!ok("file.read", json!({"path": pages.join("link")})), "out by a link");
+-    assert!(!ok("file.read", json!({"path": pages.join("a.md"), "on": "svc"})), "on to another machine");
++    for read in ["file.read", "file.read_bytes"] {
++        assert!(ok(read, json!({"path": pages.join("a.md")})));
++        assert!(!ok(read, json!({"path": root.join("secret")})), "outside the folder");
++        assert!(!ok(read, json!({"path": format!("{}/../secret", pages.display())})), "out by ..");
++        #[cfg(unix)]
++        assert!(!ok(read, json!({"path": pages.join("link")})), "out by a link");
++        assert!(!ok(read, json!({"path": pages.join("a.md"), "on": "svc"})), "on to another machine");
++    }
+     assert!(!ok("file.write", json!({"path": pages.join("a.md"), "data": ""})), "a list never lets a write through");
+     assert!(!ok("terminal.run", json!({"argv": ["kit", "task"]})));
+ 
+diff --git a/crates/herdr-core/tests/files.rs b/crates/herdr-core/tests/files.rs
+index b3adda4..0410d7c 100644
+--- a/crates/herdr-core/tests/files.rs
++++ b/crates/herdr-core/tests/files.rs
+@@ -58,6 +58,44 @@ fn files_are_written_read_and_edited_here_and_on_a_machine() {
+     }
+ }
+ 
++#[test]
++fn any_file_is_saved_here_whole_from_here_and_from_a_machine() {
++    let rohan = Session::new();
++    let mut s = Session::new();
++    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
++    s.json(&["machine", "add", "rohan"]);
++    let small = b"PK\x03\x04a\0b\xff\r\n";
++    let big: Vec<u8> = (0..(2u32 << 20) + 3).map(|i| (i % 251) as u8).collect(); // three pieces
++    let here = s.root.display().to_string();
++    for (on, home) in [(&["--cwd", &here][..], &s), (&["--on", "rohan"][..], &rohan)] {
++        std::fs::write(home.root.join("a.zip"), small).unwrap();
++        std::fs::write(home.root.join("big.bin"), &big).unwrap();
++        for (name, bytes, sha256) in [
++            ("a.zip", &small[..], "64dbcc0a7791c59f33e0e7ae1a9a36f32df4d940a4bd251b4931bb1e263c4cd1"),
++            ("big.bin", &big, "9d5bd11e1a0db7e737b58c7b3c0eaabeab2d7adb4b328b455607f2c50ad029d2"),
++        ] {
++            let out = s.root.join("got").join(name);
++            let r = s.json(&[&["file", "read", name, "--out", out.to_str().unwrap()], on].concat());
++            assert_eq!(r, serde_json::json!({"path": out, "bytes": bytes.len(), "sha256": sha256}), "{on:?}");
++            assert!(std::fs::read(&out).unwrap() == bytes, "{on:?} {name}: byte for byte");
++        }
++        // as text it is refused, and told what to do instead
++        let (_, e) = s.err(&[&["--json", "file", "read", "a.zip"], on].concat());
++        assert_eq!(e["error"]["kind"], "not_text");
++        assert!(e["error"]["hint"].as_str().unwrap().contains("--out"), "{e}");
++        // nothing there: nothing made here, not even the folder
++        let out = s.root.join("none/x");
++        let (code, e) = s.err(&[&["--json", "file", "read", "nope", "--out", out.to_str().unwrap()], on].concat());
++        assert_eq!((code, e["error"]["kind"].as_str()), (3, Some("not_found")), "{e}");
++        assert!(!s.root.join("none").exists());
++    }
++    // a relative --out starts where hc runs; a file there is replaced, as `file write` does
++    std::fs::write(s.root.join("old"), "old").unwrap();
++    let read = ["file", "read", "--on", "rohan", "a.zip", "--out", "old"];
++    assert!(s.cmd().current_dir(&s.root).args(read).status().unwrap().success());
++    assert_eq!(std::fs::read(s.root.join("old")).unwrap(), small);
++}
++
+ #[test]
+ fn a_write_swaps_the_file_in_whole_and_keeps_what_it_was() {
+     let s = Session::new();
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 045ab5f..fd86e36 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -475,6 +475,9 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     assert_eq!(std::fs::read_to_string(&note).unwrap(), "readable\n");
+     // a file read takes any path (~/.ssh too), so it needs write
+     denied(&["file", "read", "--on", "rohan", &note]);
++    let got = s.root.join("got").display().to_string();
++    denied(&["file", "read", "--on", "rohan", &note, "--out", &got]);
++    assert!(!s.root.join("got").exists());
+     // screens, lists and sends go
+     assert!(s.json(&["ls"])["terminals"].to_string().contains(&format!("rohan/{t}")));
+     s.json(&["send", &format!("rohan/{t}"), "hello"]);
+@@ -505,6 +508,9 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     let page = pages.join("p.md").display().to_string();
+     assert_eq!(String::from_utf8_lossy(&s.hc(&["file", "read", "--on", "rohan", &page]).stdout), "page\n");
+     denied(&["file", "read", "--on", "rohan", &note]);
++    s.json(&["file", "read", "--on", "rohan", &page, "--out", &got]);
++    assert_eq!(std::fs::read_to_string(&got).unwrap(), "page\n");
++    denied(&["file", "read", "--on", "rohan", &note, "--out", &got]);
+ 
+     // allowed write (or no setting, for now): it runs, and each write is logged for the owner only, secrets masked
+     std::fs::write(&config, "[peers.desk]\nallow = \"write\"\n").unwrap();
+@@ -520,6 +526,7 @@ fn a_machine_allowed_only_send_reads_and_sends_but_runs_writes_and_types_nothing
+     let log = rohan.root.join("state/herdr-core/test/peer-writes.log");
+     let written = std::fs::read_to_string(&log).unwrap();
+     assert!(written.contains(r#"desk machine.exec "touch ran; echo token=*** > /dev/null""#), "{written}");
++    assert!(written.contains(&format!("desk file.read_bytes {page:?}")), "{written}");
+     assert!(written.contains("desk terminal.keys") && !written.contains("t0k"), "{written}");
+     use std::os::unix::fs::PermissionsExt;
+     assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+diff --git a/crates/herdr-core/tests/upgrade.rs b/crates/herdr-core/tests/upgrade.rs
+index b692d32..0b68ba3 100644
+--- a/crates/herdr-core/tests/upgrade.rs
++++ b/crates/herdr-core/tests/upgrade.rs
+@@ -186,6 +186,13 @@ fn an_update_keeps_terminals_and_machines_running() {
+             let (_, e) = s.err(&["--json", "put", t, small.to_str().unwrap()]);
+             assert_eq!(e["error"]["kind"], "needs_update", "what the older side lacks is named: {e}");
+         }
++        if !String::from_utf8(rohan.hc(&["file", "read", "--help"]).stdout).unwrap().contains("--out") {
++            let out = s.root.join("out");
++            let (_, e) = s.err(&["--json", "file", "read", "--on", "rohan", "/bin/sh", "--out", out.to_str().unwrap()]);
++            assert_eq!(e["error"]["kind"], "needs_update", "{e}");
++            assert_eq!(e["error"]["hint"], "hc machine update rohan", "{e}");
++            assert!(!out.exists());
++        }
+         // Then rohan updates too, under its running terminal.
+         install(&mut rohan, &new);
+         rohan.hc(&["server", "restart"]);
+diff --git a/docs/commands.md b/docs/commands.md
+index cd13b94..1c78fa6 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -43,7 +43,8 @@ No terminal
+                               (-i: feed it what is piped in)
+   file read|write|edit [--on m] <path>
+                               a file here or there: print it, write what is piped
+-                              in, or replace exact text (--old X --new Y)
++                              in, or replace exact text (--old X --new Y);
++                              read --out <file> saves any file here, not only text
+   doc get|set [--on m] <name> [json|-]
+                               a core's named JSON document: print it, or write it
+ 
+@@ -207,7 +208,7 @@ Read, write or edit a file here or on a machine: an agent's hands there
+ Usage: hc file [OPTIONS] <COMMAND>
+ 
+ Commands:
+-  read   Print a text file, or lines of it (--offset, --limit)
++  read   Print a text file, or lines of it (--offset, --limit); --out saves any file
+   write  Write what is piped in as the file, making missing folders
+   edit   Replace exact text found once (--old X --new Y, repeatable); all or none
+   help   Print this message or the help of the given subcommand(s)
+@@ -239,7 +240,7 @@ Options:
+ ## hc file read
+ 
+ ```text
+-Print a text file, or lines of it (--offset, --limit)
++Print a text file, or lines of it (--offset, --limit); --out saves any file
+ 
+ Usage: hc file read [OPTIONS] <PATH>
+ 
+@@ -252,6 +253,7 @@ Options:
+       --cwd <CWD>        Where a relative path starts (default: where hc runs; through the API, the core's; with --on, that machine's home)
+       --offset <OFFSET>  The first line to give, from 1
+       --limit <LIMIT>    At most this many lines (default: all, up to 8 MB)
++      --out <FILE>       Save the file here instead, any bytes, any size, checked by SHA-256 (from where hc runs; replaces a file there)
+   -h, --help             Print help
+ ```
+ 
+diff --git a/docs/machines.md b/docs/machines.md
+index ca74c68..39435bf 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -141,10 +141,15 @@ Use file for remote reads and exact edits:
+ 
+ ```sh
+ hc file read --on box /srv/app/src/main.rs --offset 1 --limit 100
++hc file read --on box /srv/app/build.zip --out build.zip
+ hc file edit --on box /srv/app/config.txt --old 'port=3000' --new 'port=4000'
+ hc file write --on box /srv/app/note.txt < note.txt
+ ```
+ 
++Read prints text. With `--out` it saves any file, of any size, on this machine: it comes in pieces of 1 MB,
++lands only once its SHA-256 matches the one over there, and replaces a file already there, as write does.
++A file that changes on the way fails with `changed` and leaves what was here untouched.
++A machine with an hc older than this one fails with `needs_update`.
+ Write replaces the whole file and creates parent folders.
+ Edit requires the old text exactly once. Add context if it is missing or repeated.
+ Repeat old/new pairs for several edits; all succeed or none do.
+@@ -167,7 +172,7 @@ allow = "send" # or "write"
+ 
+ - `send`: `hc send`, listing terminals and reading what they show, attaching to watch,
+   `hc doc get` and `hc put`.
+-- `write`: also `hc exec` and `hc run`, `hc file read`, `write` and `edit`, keys and typing into terminals,
++- `write`: also `hc exec` and `hc run`, `hc file read` (with `--out` too), `write` and `edit`, keys and typing into terminals,
+   and changes to terminals and machines. `hc file read` is here because it takes any path,
+   `~/.ssh` and saved tokens included.
+ 
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index b581fca..c24b8a9 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -313,6 +313,38 @@
+         ],
+         "type": "object"
+       },
++      "FileBytesResult": {
++        "properties": {
++          "data": {
++            "description": "The bytes from `offset`, base64, at most 1 MB raw.",
++            "type": "string"
++          },
++          "modified_ms": {
++            "format": "uint64",
++            "minimum": 0,
++            "type": "integer"
++          },
++          "sha256": {
++            "description": "With the last piece: the SHA-256 of the whole file, lowercase hex. Null: more follows.",
++            "type": [
++              "string",
++              "null"
++            ]
++          },
++          "size": {
++            "description": "The file's size and when it last changed (Unix ms): not the same in every piece means it changed on the way.",
++            "format": "uint64",
++            "minimum": 0,
++            "type": "integer"
++          }
++        },
++        "required": [
++          "data",
++          "size",
++          "modified_ms"
++        ],
++        "type": "object"
++      },
+       "FileReadResult": {
+         "properties": {
+           "first": {
+@@ -4654,6 +4686,115 @@
+         }
+       }
+     },
++    {
++      "description": "Read any file here or on a machine (`on`) in pieces: at most 1 MB from `offset`, base64. Ask again from the next byte until `sha256` comes: the whole file's, to check what you put together. Allowed and logged as file.read is.",
++      "errors": [
++        {
++          "code": -32602,
++          "data": {
++            "kind": "invalid_params"
++          },
++          "message": "invalid_params"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "not_found"
++          },
++          "message": "not_found"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "changed"
++          },
++          "message": "changed"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "io"
++          },
++          "message": "io"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "machine_unknown"
++          },
++          "message": "machine_unknown"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "unavailable"
++          },
++          "message": "unavailable"
++        },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "needs_update"
++          },
++          "message": "needs_update"
++        }
++      ],
++      "name": "file.read_bytes",
++      "paramStructure": "by-name",
++      "params": [
++        {
++          "description": "Where a relative path starts (default: where hc runs; through the API,\nthe core's; with --on, that machine's home).",
++          "name": "cwd",
++          "required": false,
++          "schema": {
++            "description": "Where a relative path starts (default: where hc runs; through the API,\nthe core's; with --on, that machine's home).",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
++        {
++          "description": "The first byte to give, from 0.",
++          "name": "offset",
++          "required": false,
++          "schema": {
++            "default": 0,
++            "description": "The first byte to give, from 0.",
++            "format": "uint64",
++            "minimum": 0,
++            "type": "integer"
++          }
++        },
++        {
++          "description": "On another machine (see `hc machine ls`).",
++          "name": "on",
++          "required": false,
++          "schema": {
++            "description": "On another machine (see `hc machine ls`).",
++            "type": [
++              "string",
++              "null"
++            ]
++          }
++        },
++        {
++          "description": "The file: absolute, or from `cwd`.",
++          "name": "path",
++          "required": true,
++          "schema": {
++            "description": "The file: absolute, or from `cwd`.",
++            "type": "string"
++          }
++        }
++      ],
++      "result": {
++        "name": "result",
++        "schema": {
++          "$ref": "#/components/schemas/FileBytesResult"
++        }
++      }
++    },
+     {
+       "description": "Write a file here or on a machine (`on`), making missing folders. Swapped in whole: a reader sees old or new, never half. An existing file keeps its mode; a symlink is followed.",
+       "errors": [

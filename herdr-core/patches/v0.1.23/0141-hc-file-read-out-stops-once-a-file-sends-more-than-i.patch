@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 01:39:00 +0800
+Subject: [PATCH 141/141] hc file read --out stops once a file sends more than
+ it said it has
+
+A machine that kept answering with more pieces and no SHA-256 would have
+filled the disk. The manual says what permissions a new file gets.
+
+Task: 693
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/SKILL.md |  1 +
+ crates/herdr-core/src/files.rs | 20 +++++++++++++++++++-
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 068e26a..642d89a 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -270,6 +270,7 @@ hc doc set --on vps notice.build '{"ok":true}'
+ `exec -i` feeds piped input to the command. `file read` prints text only; with
+ `--out FILE` it saves any file here (zip, image, exe; no base64 needed), checks its
+ SHA-256 and replaces a file already there; `changed` means it was being written: read it again.
++A new file gets your default permissions, not the source's: for a private one, `chmod 600` an empty file there first.
+ File writes replace the whole
+ file and create parent folders. Edits require the old text exactly once;
+ `edit_failed` means add enough context to make it unique. Repeat `--old` and
+diff --git a/crates/herdr-core/src/files.rs b/crates/herdr-core/src/files.rs
+index 040f70d..5574907 100644
+--- a/crates/herdr-core/src/files.rs
++++ b/crates/herdr-core/src/files.rs
+@@ -84,9 +84,12 @@ pub fn save(
+         let (mut hash, mut got) = (Sha256::new(), 0);
+         loop {
+             let bytes = crate::put::decode(&piece.data).ok_or_else(|| RpcError::internal("a piece is not base64"))?;
++            got += bytes.len() as u64;
++            if got > size {
++                return Err(changed(from)); // more than it said: never fill the disk
++            }
+             f.write_all(&bytes).map_err(|e| io(out, e))?;
+             hash.update(&bytes);
+-            got += bytes.len() as u64;
+             if let Some(whole) = piece.sha256 {
+                 sha256 = format!("{:x}", hash.finalize());
+                 return if sha256 == whole { Ok(got as usize) } else { Err(changed(from)) };
+@@ -429,6 +432,21 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    #[test]
++    fn more_bytes_than_a_file_said_it_has_are_not_kept() {
++        let dir = std::env::temp_dir().join(format!("herdr-files-endless-{}", crate::platform::random_hex()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let mut asked = 0;
++        let saved = save(&dir.join("out"), "src", |_| {
++            asked += 1;
++            assert!(asked < 10, "still read past its size");
++            Ok(FileBytesResult { data: crate::put::encode(b"abcd"), size: 6, modified_ms: 1, sha256: None })
++        });
++        assert_eq!(saved.err().map(|e| e.kind), Some("changed".into()));
++        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing left there");
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     fn a_file_over_64_mb_is_read_in_parts() {
+         let path = std::env::temp_dir().join(format!("herdr-files-big-{}", std::process::id()));

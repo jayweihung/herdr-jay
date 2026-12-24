@@ -8256,6 +8256,12 @@ test("kit mod 1.221 (#733): a cell with a role goes by the role's title everywhe
   assert.deepEqual(M.names.roleNames({ t1: "judge", t2: "9" }, () => null, [{ name: "judge", title: "審查" }]).shown, { t1: "審查", t2: "9" }, "no machine's roles read yet: a tab named as a role is that role");
   const two = M.names.roleNames({ t1: "judge", "box/t2": "9", t3: "9" }, (x) => (x === "box/t2" ? "judge" : null), [{ name: "judge", title: "審查" }]).shown;
   assert.deepEqual(two, { t1: "審查（t1）", "box/t2": "審查（box/t2）", t3: "9" }, "two cells of one role: each with its address");
+  // kit mod 1.222 (t18): 誰在做: a role with no cell by its title; one whose face says it isn't said again
+  const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const card = (x, data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#9", id: 9, tabs: [], agents: [], ...x }, { data: { stuck: "x", meets: [], thread: [], acts: [], ...data } }, {}, () => {}, now); return H.strings.join("\n"); };
+  assert.match(card({ agents: ["gone"] }), /前任\n誰在做/); assert.doesNotMatch(card({ agents: ["gone"] }), /gone/);
+  H.agents = H.agents.map((a) => ({ ...a, status: "done" }));
+  assert.match(card({ agents: ["judge"], tabs: ["t42"], last: { at: now - 120000 } }, { members: [{ name: "審查", short: "審查", tab: "t42", agent: "judge", took: false, todo: [], done: [] }] }), /^審查\n2 分鐘前\n誰在做/m, "its face says who: not again beside it");
   await w.close(cx); await nav.close(cx);
   H.terminals = kept; Object.assign(H, was); H.panes = []; H.answer = base; H.store["kit.agents.data.v1"] = null; H.store["kit.office.view"] = null;
 });

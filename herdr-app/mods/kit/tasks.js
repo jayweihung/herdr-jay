@@ -397,7 +397,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       const ms = d.members ?? membersOf(x, d.acts);
       if (ms.length) cur.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.flatMap((m) => [h_flex().id(`kit-task-member-${x.key}-${m.tab ?? m.name}`).min_h(24).gap(8).items_center().min_w(0)
         .when(Boolean(m.tab) && m.tab !== m.name, (el) => el.tooltip(m.tab))
-        .child(div().w(200).flex_none().truncate().text_color(t.foreground).child(m.name))
+        .child(div().w(200).flex_none().truncate().text_color(t.foreground).child(d.members ? m.name : nameOf(m.name, x.host ?? null)))
         .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(memberText(m)))
         .children([memberChip(t, S, x, m, d.claude, use)].filter(Boolean)), claudeBox(t, S, x, m, null, d.claude, use)].filter(Boolean)))));
     }
@@ -620,8 +620,10 @@ function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts
   const on = faces.filter((f) => f.on), terms = on.length ? terminals() ?? [] : [];
   const busy = on.length ? null : faces.find((f) => f.working), there = busy ? movingTask((taskRows(machinesData()?.rows) ?? []).filter((y) => y.key !== x.key), busy.a, ags, now) : null;
   const still = x.last?.at && now - x.last.at > 10 * 60000 ? `這張 ${agoText(x.last.at, now).replace(/前$/, "")}沒動` : null;
+  // who took it with no face for them (no cell, or an older kit's): by the role's title, not its code (kit mod 1.222, t18 on #733)
+  const took = [...new Set((x.agents ?? []).map((a) => memberOf(members, a)?.short ?? nameOf(a, x.host ?? null)))].filter((n) => !faces.some((f) => f.name === n));
   const words = on.length ? [`${on.map((f) => f.name).join("、")} 正在做`, x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ")
-    : busy ? null : [(x.agents ?? []).join("、"), still ?? (x.last?.at ? agoText(x.last.at, now) : null)].filter(Boolean).join(" · ");
+    : busy ? null : [took.join("、"), still ?? (x.last?.at ? agoText(x.last.at, now) : null)].filter(Boolean).join(" · ");
   const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.name}（${f.a}）` : `${f.name}（${f.a}）不在這台的清單上：點一下複製位址`)
     .on_click((_e, cx) => { if (!jumpTo(f.a, x, back)) cx.write_to_clipboard(f.a); });
   const doing = (f) => statusLine(terms, f.a) || said?.[f.tb] || said?.[f.a] || "";

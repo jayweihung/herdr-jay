@@ -7622,6 +7622,28 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     assert.match(o, /unknown machine "root"/); assert.doesNotMatch(o, /沒有接 home/, "home reached, root not: not blamed on home");
     H.clicks["kit-office-root-tasks"]({}, cx); o = render(w); assert.match(o, /#1 派給它、還沒做完的：1 驗派工/); assert.doesNotMatch(o, /● 裝好了/);
     const n = reads().length; w.part.rootShot.at = 0; w.part.rootTick(cx); await settle(); assert.equal(reads().length, n, "任務 shown: its screen isn't read");
+    // typing to it: a tab that runs root-open, offered only where that program is and says this computer may ask; that tab, once there, is shown
+    w.part.rootTasks = false; w.part.rootShot.at = 0; H.hcAnswer = () => ({ code: 0, stdout: JSON.stringify({ text }), stderr: "" }); w.part.rootTick(cx); await settle(); o = render(w); assert.match(o, /只看，不能在這裡打字/); assert.doesNotMatch(o, /到手機開通打字/, "no such program here: no button");
+    const base = H.answer, asked = [], PROG = "/Users/amy/.local/bin/root-open"; H.answer = (argv, on) => { if (argv[0] !== PROG) return base(argv, on); asked.push(argv.slice(1)); return { code: 0, stdout: JSON.stringify({ ok: true, cells: ["root/t3"] }), stderr: "" }; };
+    skew += 600001; w.part.rootTick(cx); await settle(); o = render(w);
+    assert.deepEqual(asked, [["--can", "--json"]]); assert.match(o, /到手機開通打字/);
+    H.runs = []; H.clicks["kit-office-root-open"]({}, cx); await settle();
+    const made = H.runs.find((x) => x[0] === "tab.new"); assert.deepEqual([made?.[1].argv, made?.[1].space], [[PROG, "root/t3"], "s1"]);
+    const terms = H.terminals, label = (x) => { H.terminals = [{ address: "t99", state: "live", labels: { "kit.root": "root/t3", ...x } }]; skew += 1000; };
+    label({ "kit.root.state": "open" }); o = render(w); assert.match(o, /打字的分頁：可以打字/); assert.doesNotMatch(o, /到手機開通打字/);
+    H.runs = []; H.clicks["kit-office-root-go"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t99" }]]);
+    { const c = H.store["kit.machines.v1"].rows[0].channels.find((x) => x.name === "herdr"), wasA = c.agents; c.agents = ["root/t3"];
+      render(nav); H.runs = []; H.clicks["kit-office-nav-in-herdr-root/t3"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t99" }]], "its row in the left column goes to that tab too"); c.agents = wasA; }
+    // its header: how it stands, 關 ends the program
+    const panesWas = H.panes, till = Date.now() + 3600000, at = new Date(till), hour = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    H.panes = [{ pane: "p99", terminal: "t99", tab: "tb1", cwd: "/Users/amy", status: null, program: { name: "kit" } }];
+    label({ "kit.root.state": "wait", "kit.root.pair": "4821" }); const hd = view(M, { role: "header", pane: "p99", terminal: "t99" }); await settle();
+    assert.match(render(hd), /root\/t3\n(.*\n)*到手機按一次指紋，號碼 4821\n(.*\n)*取消/);
+    label({ "kit.root.state": "open", "kit.root.until": String(Math.floor(till / 1000)) }); assert.match(render(hd), new RegExp(`可以打字，最長到 ${hour}\\n(.*\\n)*關`));
+    H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); assert.deepEqual(H.runs.at(-1), ["terminal.kill", { terminal: "t99", confirmed: true }]);
+    label({ "kit.root.state": "closed" }); assert.match(render(hd), /關了，現在打不進去/);
+    label({ "kit.root": "t3; x" }); assert.doesNotMatch(render(hd), /打不進去|到手機按/, "not a root cell's address: nothing");
+    await hd.close?.(cx); H.panes = panesWas; H.terminals = terms; H.answer = base;
     await w.close?.(cx); H.hcAnswer = null; act.agent = who; }
   H.store["kit.office.view"] = null;
   assert.match(out, /沒在頻道的格\n.\nt1\nboss\n.\nt3\nroot 以外$/, "named as under a channel: its role, else its tab's name; its address after it");

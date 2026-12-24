@@ -36,9 +36,11 @@ import { unsentTick } from "./repo.js";
 import { loadedTick } from "./loaded.js";
 import { relaunchTick, relaunchRetry, relaunchNow } from "./relaunch.js";
 import { tabTick } from "./place.js";
+import { rootState, rootWords } from "./rootopen.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, askFull, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
+import { statusMark } from "./components.js";
 import { whoOf, answerPending, WHO } from "./agents.js";
 import { openSay, asksTick, claudeTabs } from "./office.js";
 
@@ -715,6 +717,14 @@ export class Header {
       .when(asks.length > 1, (el) => el.child(div().flex_none().text_color(t.dim).child(`還有 ${asks.length - 1} 題`)));
   }
 
+  // #1124: the tab that types to root's cell: how it stands, and 關 (its program ended: home's side cuts the line)
+  rootBar(t, p, r) {
+    return h_flex().id(`kit-root-${p.pane}`).flex_1().min_w(0).gap(8).items_center()
+      .child(statusMark(t, r.state === "open" ? "done" : r.state === "wait" ? "wait" : "idle"))
+      .child(div().min_w(0).truncate().text_color(r.state === "open" ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
+      .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, r.state === "open" ? "關" : "取消", { tiny: true, kind: "outline", on: () => run("terminal.kill", { terminal: p.terminal, confirmed: true }) })));
+  }
+
   // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines
   waitLine(t, p, line) {
     return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).gap(6).items_center().tooltip(`${line.text}\n${shortDir(p.cwd)}`)
@@ -751,7 +761,8 @@ export class Header {
     const t = theme(), p = this.me(), more = headerMore(shared);
     if (!p) return div();
     if (p.terminal && p.program?.agent && p.focused) this.menuPick(p);   // (kit mod 1.131: the menu focuses its pane first; others don't look)
-    const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const root = p.terminal && !p.program?.agent && !p.terminal.includes("/") ? rootState(p.terminal) : null;   // #1124: a tab that types to root's cell
+    const name = root?.cell || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent), live = this.hovered;
     // the task it took and what it asks you: only with 任務和題目 on (kit mod 1.115: off, neither is looked up)
     const pt = more && p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call
@@ -792,7 +803,7 @@ export class Header {
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name))
-      .child(asking ? this.askBar(t, p, asks, said) : line ? this.waitLine(t, p, line) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
+      .child(asking ? this.askBar(t, p, asks, said) : root ? this.rootBar(t, p, root) : line ? this.waitLine(t, p, line) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
       .when(Boolean(back), (el) => el.child(h_flex().id(`kit-back-${pane}`).flex_none().h(22).px(6).items_center().rounded(6).bg(t.accent)
         .text_size(11).font_semibold().text_color(t.background).cursor_pointer().on_mouse_down("left", stop).tooltip("回到剛才開著的那張卡")
         .on_click((_e, cx) => { cx.stop_propagation(); backToCard(); cx.notify(); }).child(`‹ 回到 #${back.id}`)))

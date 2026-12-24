@@ -68,7 +68,7 @@ export function readPayload(p) {
 
 // The agent's logo as its tab's own icon in Herdr's lists (a newer Herdr: tab.new {icon}; an older one says it doesn't
 // know icon, and the tab opens without it): the one its file names, else the one its name picks, as in the Kit list
-async function agentIcon(agent) {
+export async function agentIcon(agent) {
   const a = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === agent);
   return botFile(a?.bot ?? pickBot(agent));
 }

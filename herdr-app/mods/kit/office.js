@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
-import { rootTab, rootTabAny, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
+import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
@@ -465,7 +465,7 @@ async function rootScreen(address) {
     return typeof text === "string" ? { lines: text.trimEnd().split("\n").map((l) => l.trimEnd().replace(/([─━═╌-])\1{39,}/g, (m) => m.slice(0, 40))) } : { err: "回來的不是畫面" };
   } catch (e) { return { err: rootErr(e?.message ?? e) }; }
 }
-const openRootTab = (a) => { const all = once("spaces", hostSpaces) ?? []; return openRoot(a, titleOf("server-root") ?? a, (all.find((x) => !x.machine && x.active) ?? all.find((x) => !x.machine))?.id); };
+const openRootTab = (a) => openRoot(a, titleOf("server-root") ?? a);
 // an agent's name for people (its file's title:), else the agent's own; null: none
 const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);
 const roleOf = (address, name = null) => {
@@ -785,6 +785,7 @@ export class OfficeNav {
       const tab = root && !rail && rootTabAny(a.address);   // a right click: that tab can be closed from here
       const go = (cx) => { const at = root ? rootTab(a.address) : a.as ? null : a.address;
         if (at && !(root && focused()?.terminal === at)) return focusCell(at);
+        if (root && rootTwo(a.address)) return void notify({ title: TWO, level: "error", timeout: 8000 });
         if (open && !at && canOpen(a.address)) return void cx.spawn(() => openRootTab(a.address));
         goView({ v: "role", a: a.address }); };
       const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : unread && !open ? tailOf(UNREAD) : open ? h_flex().flex_none().gap(6).items_center()
@@ -2340,14 +2341,14 @@ export class Office extends Agents {
   // under it, where the others have the box: a tab of its own to type in, let in from the phone (rootopen.js); a computer
   // that can't ask for that only looks
   rootFoot(t, S) {
-    const s = this.rootShot, a = s?.a, at = a && rootTab(a), can = a && canOpen(a), on = a && rootOn(a), unread = a && rootUnread(a), stale = s?.err && s.lines;
+    const s = this.rootShot, a = s?.a, at = a && rootTab(a), can = a && canOpen(a), on = a && rootOn(a), unread = a && rootUnread(a), stale = s?.err && s.lines, two = a && rootTwo(a);
     const words = stale ? `這次沒讀到，上面是剛才的畫面：${s.err}` : on ? `${on.from ? `${on.from} ` : ""}${rootWords({ state: "open", until: on.until })}${unread ? `（剛才的；現在${UNREAD}）` : ""}` : at ? `打字的分頁：${rootWords(rootState(at))}`
-      : can ? `${unread ? `${UNREAD}。` : "這裡只看。"}要打字就開一個分頁，手機按一次指紋` : "只看，不能在這裡打字。要交代它做事，在頻道說或開一張卡";
+      : two ? `${TWO}（左欄那列按右鍵）` : can ? `${unread ? `${UNREAD}。` : "這裡只看。"}要打字就開一個分頁，手機按一次指紋` : `${cantWhy() ? `${cantWhy()}，現在` : "只看，"}不能在這裡打字。要交代它做事，在頻道說或開一張卡`;
     const b = (id, label, go, off) => btn(t, S.small, `kit-office-root-${id}`, label, { small: true, kind: "outline", off, on: (cx) => { cx.spawn(async (cx) => go(cx)); } });
     return h_flex().id("kit-office-root-foot").flex_none().px(14).py(8).min_h(44).gap(12).items_center().border_t(1).border_color(t.border).text_size(S.small).text_color(t.muted)
       .child(statusMark(t, stale || unread ? "wait" : "done")).child(div().flex_1().min_w(0).truncate().child(words))
       .when(Boolean(at), (el) => el.child(b("go", "到那個分頁", () => focusCell(at))))
-      .when(Boolean(can && !at), (el) => el.child(b("open", on ? "開分頁打字" : "到手機開通打字", () => openRootTab(a))))
+      .when(Boolean(can && !at && !two), (el) => el.child(b("open", on ? "開分頁打字" : "到手機開通打字", () => openRootTab(a))))
       .when(Boolean(on), (el) => el.child(b("off", on.closing ? "停止中…" : "停止打字", (cx) => closeRoot(a, cx), on.closing)));
   }
   // a role (one agent): what it is doing (its kit note), what it asks you, its tasks and their acts

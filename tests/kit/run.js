@@ -7692,6 +7692,30 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       { list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; const can = H.answer; assert.match(await look(), /(?<!Mac Studio )可以打字\n停止/);
         H.answer = (argv, on) => (argv[0] === PROG ? { code: 127, stdout: "", stderr: "no such file" } : can(argv, on)); await look(600001);
         assert.match(await look(), /Mac Studio 可以打字\n停止/); H.answer = can; await look(600001); assert.doesNotMatch(await look(), /Mac Studio 可以打字/); }
+      // the Air (jay 12/24 「air也要可以輸入啊」): no such program there; the computer its typing-from names has it: asked in one fixed
+      // call, then the tab opens in that computer's space, that program and cell as two words
+      { const can = H.answer, sp = H.spaces, was = H.hcAnswer, files = H.files, there = [], FAR = "/Users/you/.local/bin/root-open", FROM = "/Users/amy/.config/herdr-root/typing-from"; list = []; await look(); let yes = true;
+        const again = async () => { there.length = 0; skew += 600001; w.part.rootTick(cx); await settle(); return render(w); };
+        H.answer = (argv, on) => (argv[0] === PROG ? { code: 127, stdout: "", stderr: "no such file" } : can(argv, on));
+        H.hcAnswer = (args) => { if (args[0] !== "exec" || args.at(-1).startsWith("open-") || args.includes("read")) return args.includes("read") ? { code: 0, stdout: JSON.stringify({ text }), stderr: "" } : was(args); there.push(args);
+          return yes ? { code: 0, stdout: JSON.stringify({ ok: true, cells: ["root/t3"] }), stderr: "" } : { code: 1, stdout: "", stderr: "not allowed" }; };
+        H.spaces = [...sp.filter((x) => !x.machine), { id: "s8", machine: "box", tabs: [] }, { id: "s9", machine: "studio", tabs: [] }];
+        const tab = (address, prog = FAR, cell = "root/t3", state = "open") => ({ address, state: "live", argv: ["/bin/zsh", "-lic", "x", "/bin/zsh", prog, cell], labels: { "kit.root": "root/t3", "kit.root.state": state } });
+        const click = async (...tabs) => { H.terminals = tabs; skew += 1000; render(nav); H.runs = []; H.notes = []; H.clicks[id]({}, cx); await settle(); return H.runs.filter((x) => x[0] === "pane.focus").map((x) => x[1].terminal); };
+        H.files = {}; assert.doesNotMatch(await again(), /開通打字/); assert.deepEqual(there, [], "no typing-from: no other computer asked"); assert.deepEqual(await click(tab("studio/t24")), [], "nor typed to");
+        for (const bad of ["studio root-open", "studio sh -c /x/root-open", "stu dio /x/root-open", "studio /x/root-open --y", ""]) { H.files = { [FROM]: bad }; H.terminals = []; await again(); assert.deepEqual(there, [], bad); }
+        H.files = { [FROM]: `studio ${FAR}\n` }; yes = false; assert.match(await again(), /叫不到 studio，現在不能在這裡打字/); assert.doesNotMatch(render(w), /開通打字/, "refused there: no button");
+        yes = true; assert.match(await again(), /到手機開通打字/); assert.deepEqual(there, [["exec", "--on", "studio", "--timeout", "10", "--", FAR, "--can", "--json"]]);
+        H.runs = []; skew += 6000; H.clicks["kit-office-root-open"]({}, cx); await settle(); assert.deepEqual(H.runs.filter((x) => x[0] === "tab.new").map((x) => [x[1].space, x[1].argv]), [["s9", [FAR, "root/t3"]]]);
+        const full = H.spaces; H.spaces = sp.filter((x) => !x.machine); H.runs = []; H.notes = []; skew += 6000; H.clicks["kit-office-root-open"]({}, cx); await settle(); assert.deepEqual(H.runs.filter((x) => x[0] === "tab.new"), [], "no space there: not opened here"); assert.match(JSON.stringify(H.notes), /studio 的 space/); H.spaces = full;
+        // its tab already there is shown; one that only looks like it (another computer, a longer path, another cell) never is
+        assert.deepEqual(await click(tab("studio/t24")), ["studio/t24"]); assert.match(render(w), /到那個分頁\n停止打字/);
+        for (const bad of [tab("box/t24"), tab("studio2/t24"), tab("studio/t24", `/tmp${FAR}`), tab("studio/t24", FAR, "root/t9"), tab("studio/t24", FAR, "x root/t3")]) { assert.deepEqual(await click(bad), [], JSON.stringify(bad)); assert.doesNotMatch(render(w), /到那個分頁/); }
+        // two: the one open while home says so, else neither
+        assert.deepEqual(await click(tab("studio/t24"), tab("studio/t25")), []); assert.match(JSON.stringify(H.notes), /有兩個打字的分頁/); assert.match(render(w), /有兩個打字的分頁/); assert.doesNotMatch(render(w), /到手機開通打字|到那個分頁/);
+        assert.deepEqual(await click(tab("studio/t24", FAR, "root/t3", "closed"), tab("studio/t25")), [], "home doesn't say it is open");
+        list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; await look(); assert.deepEqual(await click(tab("studio/t24", FAR, "root/t3", "closed"), tab("studio/t25")), ["studio/t25"]);
+        H.terminals = []; H.spaces = sp; H.files = files; H.answer = can; H.hcAnswer = was; await look(600001); }
       // a list asked for before 停止 doesn't bring it back
       list = [{ cell: "t3", from: "studio", state: "open" }]; await look(); let late; const now = H.hcAnswer; H.hcAnswer = (args) => (args.at(-1) === "open-list" ? new Promise((r) => { late = r; }) : now(args));
       skew += 30001; nav.part.rootLook(cx); await turns(); H.runs = []; H.clicks[`${id}-off`]({}, cx); await turns(); late(said({ ok: true, list })); await settle();

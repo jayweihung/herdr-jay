@@ -3,8 +3,8 @@
 // once the owner's phone has signed it, and cuts it when the time is up. That program says how it stands in its own
 // terminal's labels, which are only shown here:
 //   kit.root = root/t13   kit.root.state = wait | open | back (the line dropped, it is getting it back: still let in) | closed   kit.root.until = epoch seconds   kit.root.pair = 4 digits
-import { exec, hc, run, window, terminals as hostTerminals, notify } from "herdr";
-import { isWindows, once, clean, shared, setShared, isRootTab, isRootTabAny, rootProgram as program } from "./common.js";
+import { exec, hc, run, window, spaces, readTextFile, terminals as hostTerminals, notify } from "herdr";
+import { isWindows, once, clean, shared, setShared, isRootTab, isRootTabAny, homeDir, rootProgram as program } from "./common.js";
 import { openTab, agentIcon } from "./place.js";
 
 const CELL = /^root\/t[0-9a-z]+$/, CAN_EVERY = 600000;
@@ -20,8 +20,19 @@ export function rootState(terminal) {
   const state = said === "open" && until && until < Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
   return { cell, state, until, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
 }
-// this computer's tab for that root cell -> its terminal's address, or null
-export const rootTab = (cell) => terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell))?.address ?? null;
+// a tab to TYPE in: this computer's, or one on the computer named in ~/.config/herdr-root/typing-from (jay 12/24 「air也要可以輸入啊」):
+// one line, `<that machine> <the program's full path there>`, put there by hand; no such file: nothing more here. The machine, the
+// path and the cell all have to be those: any computer could show a tab that says it is root's, and what is typed for root would
+// go to it (security). Two of them: the one that is open while home says one is, else none (rootTwo says so)
+const tabsTo = (cell) => terminals().filter((x) => x.labels?.["kit.root"] === cell && isTab(x, cell, (x) => isRootTab(x)
+  || Boolean(can.from) && x.address?.startsWith(`${can.from.machine}/t`) && x.argv?.at(-2) === can.from.program));
+export function rootTab(cell) {
+  const all = tabsTo(cell), open = () => ((shared(ON)?.list ?? []).some((x) => x.cell === nameIn(cell)) ? all.filter((x) => ["open", "back"].includes(rootState(x.address)?.state)) : []);
+  const one = all.length > 1 ? open() : all;
+  return one.length === 1 ? one[0].address : null;
+}
+export const rootTwo = (cell) => !rootTab(cell) && tabsTo(cell).length > 1;
+export const TWO = "有兩個打字的分頁，先關掉一個";
 // the tab its row in the left column follows (lit, its status): this computer's, else another's
 export const rootTabAny = (cell) => rootTab(cell) ?? terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell, isRootTabAny))?.address ?? null;
 // ends the program, so its tab goes, on whichever computer it is; what home let in stays as it was
@@ -30,25 +41,36 @@ const two = (n) => String(n).padStart(2, "0");
 export const hourOf = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「停止打字」才停" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "停了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
 
-// whether this computer can ask for it at all (no such program, or a computer home doesn't know: no button). Asked every 10 minutes
-// while root's page or the left column is shown; every copy shares the answer
-const can = { ok: false, at: 0, busy: false, cells: [] };
+// whether it can be asked for at all: by this computer, else by the one in typing-from (home still lets in that one only, and the
+// phone signs). No such program, not reached, refused: no button. Asked every 10 minutes while root's page or the left column is
+// shown; every copy shares the answer. on: the machine its tab opens on, null: this one. why: what to say when the other can't be asked
+const can = { ok: false, at: 0, busy: false, cells: [], on: null, from: null, why: null };
+export const cantWhy = () => can.why;
 export const canOpen = (cell) => can.ok && can.cells.includes(cell);
 export function canTick(cx, now = Date.now()) {
   if (isWindows() || can.busy || now - can.at < CAN_EVERY) return;
   can.busy = true;
   cx.spawn(async (cx) => {
-    const was = can.ok; let data = null;
+    const was = JSON.stringify([can.ok, can.from, can.why]); let data = null, on = null, why = null;
     try { data = JSON.parse((await exec(program(), ["--can", "--json"], { timeout: 20000 })).stdout); } catch {}
-    Object.assign(can, { busy: false, at: Date.now(), ok: data?.ok === true, cells: Array.isArray(data?.cells) ? data.cells : [] });
-    if (can.ok !== was) cx.notify();
+    const [, machine, prog] = /^([\w.-]+) (\/[\w./-]+\/root-open)\s*$/.exec(String(await readTextFile(`${homeDir()}/.config/herdr-root/typing-from`).catch(() => null) ?? "")) ?? [];
+    can.from = machine ? { machine, program: prog } : null;
+    if (data?.ok !== true && machine) {
+      on = machine; data = null;
+      try { data = JSON.parse((await hc(["exec", "--on", machine, "--timeout", "10", "--", prog, "--can", "--json"])).stdout); } catch {}
+      if (data?.ok !== true) why = `叫不到 ${machine}`;
+    }
+    Object.assign(can, { busy: false, at: Date.now(), ok: data?.ok === true, cells: Array.isArray(data?.cells) ? data.cells : [], on, why });
+    if (JSON.stringify([can.ok, can.from, can.why]) !== was) cx.notify();
   });
 }
 let openedAt = 0;   // (a tab says it is one a moment after it opens: pressed twice, one tab)
-export async function openRoot(cell, name, space) {
-  if (!CELL.test(cell) || Date.now() - openedAt < 5000) return;
+export async function openRoot(cell, name) {
+  if (!CELL.test(cell) || !canOpen(cell) || Date.now() - openedAt < 5000) return;
+  const all = (spaces() ?? []).filter((s) => (s.machine ?? null) === can.on), space = (all.find((s) => s.active) ?? all[0])?.id;
+  if (can.on && !space) return notify({ title: "開不了分頁", body: `先在左邊開一個 ${can.on} 的 space，再按一次`, level: "error", timeout: 8000 });   // (without one it would open on this computer)
   openedAt = Date.now();
-  try { openTab({ name, ...(space ? { space } : {}), argv: [program(), cell] }, await agentIcon("server-root").catch(() => null)); }
+  try { openTab({ name, ...(space ? { space } : {}), argv: [can.on ? can.from.program : program(), cell] }, await agentIcon("server-root").catch(() => null)); }
   catch (e) { notify({ title: "開不了分頁", body: /no space/.test(String(e?.message ?? e)) ? "先在左邊開一個 space，再按一次" : String(e?.message ?? e), level: "error", timeout: 8000 }); }
 }
 

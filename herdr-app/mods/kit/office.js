@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
-import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
+import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, CAN_SOON, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
@@ -1374,7 +1374,8 @@ export class Office extends Agents {
         .when(!split.stacked || talkOn, (el) => el.child(v_flex().id("kit-office-talk-side").h_full().min_w(0)
           .when(split.stacked, (e2) => e2.flex_1()).when(!split.stacked, (e2) => e2.w(split.talk).flex_none().border_l(1).border_color(t.border))
           .child(scroll("kit-office-body", talk)).when(ch, bar).when(!ch && !split.stacked, (e2) => e2.child(this.composer(t, S, v))))))
-      .when(split.stacked, (el) => el.child(this.composer(t, S, v)));
+      .when(split.stacked, (el) => el.child(this.composer(t, S, v)))
+      .when(Boolean(this.rootSeen(v)), (el) => el.child(this.rootFoot(t, S)));   // root's: a card open beside it took 開通打字 away
   }
   // kit mod 1.120 (#295 §4, as Slack's): a channel's talk on the left (opened at the newest, the box under it), its tasks on
   // the right by where they stand; a task opens in their place under 「‹ 回到 #頻道」. Both sides keep their place: the talk
@@ -2311,8 +2312,9 @@ export class Office extends Agents {
   rootTick(cx) {
     const a = this.rootSeen(), now = Date.now();
     if (!a) { this.rootShot = null; return; }
-    if (this.rootShot?.a !== a) this.rootShot = { a, lines: null, err: null, at: 0, end: true };
-    canTick(cx, now);
+    const opened = this.rootShot?.a !== a;
+    if (opened) this.rootShot = { a, lines: null, err: null, at: 0, end: true };
+    canTick(cx, now, opened ? 0 : CAN_SOON);
     const s = this.rootShot, h = this.talkScroll;
     if (this.rootTasks || once("window", window)?.visible === false) return;
     if (s.drawn && h) {
@@ -2343,12 +2345,17 @@ export class Office extends Agents {
   rootFoot(t, S) {
     const s = this.rootShot, a = s?.a, at = a && rootTab(a), can = a && canOpen(a), on = a && rootOn(a), unread = a && rootUnread(a), stale = s?.err && s.lines, two = a && rootTwo(a);
     const words = stale ? `這次沒讀到，上面是剛才的畫面：${s.err}` : on ? `${on.from ? `${on.from} ` : ""}${rootWords({ state: "open", until: on.until })}${unread ? `（剛才的；現在${UNREAD}）` : ""}` : at ? `打字的分頁：${rootWords(rootState(at))}`
-      : two ? `${TWO}（左欄那列按右鍵）` : can ? `${unread ? `${UNREAD}。` : "這裡只看。"}要打字就開一個分頁，手機按一次指紋` : `${cantWhy() ? `${cantWhy()}，現在` : "只看，"}不能在這裡打字。要交代它做事，在頻道說或開一張卡`;
+      : two ? `${TWO}（左欄那列按右鍵）` : can ? `${unread ? `${UNREAD}。` : ""}要對它打字，點這裡，再到手機按一次指紋` : `${cantWhy() ? `${cantWhy()}，現在` : "只看，"}不能在這裡打字。要交代它做事，在頻道說或開一張卡`;
     const b = (id, label, go, off) => btn(t, S.small, `kit-office-root-${id}`, label, { small: true, kind: "outline", off, on: (cx) => { cx.spawn(async (cx) => go(cx)); } });
+    // it can be typed to, no tab yet: looks as the box the others have, there to be clicked (jay 12/24 「要跟其他人依樣畫面 也可以打字啊」)
+    if (can && !at && !two) return h_flex().id("kit-office-root-foot").flex_none().px(S.pad).py(8).child(h_flex().id("kit-office-root-type").w_full().h(44).px(12).gap(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.background)
+      .cursor_pointer().hover((st) => st.border_color(t.muted)).on_mouse_down("left", stop).on_click((_e, cx) => { cx.spawn(() => openRootTab(a)); })
+      .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(t.muted).child(words))
+      .child(btn(t, S.small, "kit-office-root-open", on ? "開分頁打字" : "到手機開通打字", { small: true, kind: "primary", on: (cx) => { cx.spawn(() => openRootTab(a)); } }))
+      .when(Boolean(on), (el) => el.child(b("off", on.closing ? "停止中…" : "停止打字", (cx) => closeRoot(a, cx), on.closing))));
     return h_flex().id("kit-office-root-foot").flex_none().px(14).py(8).min_h(44).gap(12).items_center().border_t(1).border_color(t.border).text_size(S.small).text_color(t.muted)
       .child(statusMark(t, stale || unread ? "wait" : "done")).child(div().flex_1().min_w(0).truncate().child(words))
       .when(Boolean(at), (el) => el.child(b("go", "到那個分頁", () => focusCell(at))))
-      .when(Boolean(can && !at && !two), (el) => el.child(b("open", on ? "開分頁打字" : "到手機開通打字", () => openRootTab(a))))
       .when(Boolean(on), (el) => el.child(b("off", on.closing ? "停止中…" : "停止打字", (cx) => closeRoot(a, cx), on.closing)));
   }
   // a role (one agent): what it is doing (its kit note), what it asks you, its tasks and their acts

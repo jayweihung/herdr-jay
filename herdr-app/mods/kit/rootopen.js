@@ -8,6 +8,7 @@ import { isWindows, once, clean, shared, setShared, isRootTab, isRootTabAny, hom
 import { openTab, agentIcon } from "./place.js";
 
 const CELL = /^root\/t[0-9a-z]+$/, CAN_EVERY = 600000;
+export const CAN_SOON = 30000;
 // a label alone is not it, any program here can set one: the terminal has to have been opened to run just that, for that cell
 const isTab = (x, cell, is = isRootTab) => (x.state ?? "live") === "live" && is(x) && x.argv.at(-1) === cell;
 const terminals = () => once("terminals", hostTerminals) ?? [];
@@ -43,12 +44,13 @@ export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，
 
 // whether it can be asked for at all: by this computer, else by the one in typing-from (home still lets in that one only, and the
 // phone signs). No such program, not reached, refused: no button. Asked every 10 minutes while root's page or the left column is
-// shown; every copy shares the answer. on: the machine its tab opens on, null: this one. why: what to say when the other can't be asked
+// shown; after a no, again when that page opens (soon 0) and every 30 s on it: a computer just set up kept
+// its old no, with no button, for 10 minutes. Every copy shares the answer. on: the machine its tab opens on, null: this one. why: what to say when the other can't be asked
 const can = { ok: false, at: 0, busy: false, cells: [], on: null, from: null, why: null };
 export const cantWhy = () => can.why;
 export const canOpen = (cell) => can.ok && can.cells.includes(cell);
-export function canTick(cx, now = Date.now()) {
-  if (isWindows() || can.busy || now - can.at < CAN_EVERY) return;
+export function canTick(cx, now = Date.now(), soon = CAN_EVERY) {
+  if (isWindows() || can.busy || now - can.at < (can.ok ? CAN_EVERY : soon)) return;
   can.busy = true;
   cx.spawn(async (cx) => {
     const was = JSON.stringify([can.ok, can.from, can.why]); let data = null, on = null, why = null;

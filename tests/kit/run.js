@@ -7627,7 +7627,11 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     const base = H.answer, asked = [], PROG = "/Users/amy/.local/bin/root-open"; H.answer = (argv, on) => { if (argv[0] !== PROG) return base(argv, on); asked.push(argv.slice(1)); return { code: 0, stdout: JSON.stringify({ ok: true, cells: ["root/t3"] }), stderr: "" }; };
     skew += 600001; w.part.rootTick(cx); await settle(); o = render(w);
     assert.deepEqual(asked, [["--can", "--json"]]); assert.match(o, /到手機開通打字/);
-    H.runs = []; H.clicks["kit-office-root-open"]({}, cx); await settle();
+    // a card open beside it: still there; the whole box is pressed, as the others' box
+    { const p = w.part, was = [p.taskOpen, p.taskOpenTask, p.width]; p.taskOpenTask = M.machines.taskRows(H.store["kit.machines.v1"].rows)[0]; p.taskOpen = p.taskOpenTask.key ?? `here#${p.taskOpenTask.id}`;
+      for (const n of [1400, 600]) { p.width = n; const v = render(w); assert.match(v, new RegExp(`#${p.taskOpenTask.id}`)); assert.match(v, /要對它打字，點這裡，再到手機按一次指紋\n到手機開通打字/, `a card open, ${n} wide`); }
+      [p.taskOpen, p.taskOpenTask, p.width] = was; render(w); }
+    H.runs = []; H.clicks["kit-office-root-type"]({}, cx); await settle();
     const made = H.runs.find((x) => x[0] === "tab.new"); assert.deepEqual([made?.[1].argv, made?.[1].space], [[PROG, "root/t3"], "s1"]);
     const ARGV = ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", PROG, "root/t3"], terms = H.terminals, label = (x) => { H.terminals = [{ address: "t99", state: "live", argv: [...ARGV], labels: { "kit.root": "root/t3", ...x } }]; skew += 1000; };
     label({ "kit.root.state": "open" }); o = render(w); assert.match(o, /可以打字，按「停止打字」才停\n到那個分頁\n停止打字/); assert.doesNotMatch(o, /到手機開通打字/);
@@ -7704,6 +7708,12 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
         const click = async (...tabs) => { H.terminals = tabs; skew += 1000; render(nav); H.runs = []; H.notes = []; H.clicks[id]({}, cx); await settle(); return H.runs.filter((x) => x[0] === "pane.focus").map((x) => x[1].terminal); };
         H.files = {}; assert.doesNotMatch(await again(), /開通打字/); assert.deepEqual(there, [], "no typing-from: no other computer asked"); assert.deepEqual(await click(tab("studio/t24")), [], "nor typed to");
         for (const bad of ["studio root-open", "studio sh -c /x/root-open", "stu dio /x/root-open", "studio /x/root-open --y", ""]) { H.files = { [FROM]: bad }; H.terminals = []; await again(); assert.deepEqual(there, [], bad); }
+        // after a no: asked again as the page opens and every 30 s on it, not 10 minutes later
+        H.files = {}; H.terminals = []; await again(); H.files = { [FROM]: `studio ${FAR}\n` };
+        skew += 1000; w.part.rootTick(cx); await settle(); assert.deepEqual(there, [], "on the page still: not within 30 s");
+        w.part.rootShot = null; w.part.rootTick(cx); await settle(); assert.equal(there.length, 1, "opened again: asked at once"); assert.match(render(w), /到手機開通打字/);
+        w.part.rootShot = null; skew += 30001; w.part.rootTick(cx); await settle(); assert.equal(there.length, 1, "a yes is kept 10 minutes");
+        H.files = {}; await again(); H.files = { [FROM]: `studio ${FAR}\n` }; skew += 30001; w.part.rootTick(cx); await settle(); assert.equal(there.length, 1, "30 s later on the page"); assert.match(render(w), /到手機開通打字/);
         H.files = { [FROM]: `studio ${FAR}\n` }; yes = false; assert.match(await again(), /叫不到 studio，現在不能在這裡打字/); assert.doesNotMatch(render(w), /開通打字/, "refused there: no button");
         yes = true; assert.match(await again(), /到手機開通打字/); assert.deepEqual(there, [["exec", "--on", "studio", "--timeout", "10", "--", FAR, "--can", "--json"]]);
         H.runs = []; skew += 6000; H.clicks["kit-office-root-open"]({}, cx); await settle(); assert.deepEqual(H.runs.filter((x) => x[0] === "tab.new").map((x) => [x[1].space, x[1].argv]), [["s9", [FAR, "root/t3"]]]);
@@ -7721,7 +7731,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       list = [{ cell: "t3", from: "studio", state: "open" }]; await look(); let late; const now = H.hcAnswer; H.hcAnswer = (args) => (args.at(-1) === "open-list" ? new Promise((r) => { late = r; }) : now(args));
       skew += 30001; nav.part.rootLook(cx); await turns(); H.runs = []; H.clicks[`${id}-off`]({}, cx); await turns(); late(said({ ok: true, list })); await settle();
       assert.doesNotMatch(render(nav), /可以打字/); assert.deepEqual(kills(), [], "no tab: nothing to end"); H.hcAnswer = now;
-      list = null; v = await look(); assert.match(v, /看不到有沒有開著(?!\n停止)/, "nothing seen open before: said, no 停止"); assert.match(render(w), /看不到有沒有開著。要打字就開一個分頁/); list = []; assert.doesNotMatch(await look(), /看不到|可以打字/); c.agents = wasA; }
+      list = null; v = await look(); assert.match(v, /看不到有沒有開著(?!\n停止)/, "nothing seen open before: said, no 停止"); assert.match(render(w), /看不到有沒有開著。要對它打字，點這裡/); list = []; assert.doesNotMatch(await look(), /看不到|可以打字/); c.agents = wasA; }
     label({ "kit.root.state": "back" }); assert.match(render(hd), /斷線了，正在自己接回來\n(.*\n)*停止打字/); H.hcAnswer = () => said({ ok: true }); H.calls = []; H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], [KILL]], "still let in: 停止打字 goes to home too");
     label({ "kit.root.state": "closed" }); assert.match(render(hd), /停了，現在打不進去\n(.*\n)*關掉分頁/);
     // stopped from elsewhere, its tab still here: it can be closed, home isn't asked (jay 12/24 「要怎麼關掉」)

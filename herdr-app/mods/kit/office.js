@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
 import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
-import { rootTab, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, rootUnread, UNREAD } from "./rootopen.js";
+import { rootTab, rootTabAny, rootState, rootWords, canOpen, canTick, openRoot, rootOn, rootBrief, onTick, closeRoot, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
@@ -903,8 +903,8 @@ export class OfficeNav {
       // #385: a root cell runs on root's own core (root/t13): Herdr here doesn't list it (home's own does: then it is a cell as any); shown
       // as any cell of its role; a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) {
-        // #1124: a tab here that types to it: lit while it is in front, and the status Herdr reads off it
-        const a = y.slice(6), tab = rootTab(a), seen = tab && (allAgents() ?? []).find((x) => x.address === tab);
+        // #1124: a tab that types to it, here or on another computer: lit while it is in front, and the status Herdr reads off it
+        const a = y.slice(6), tab = rootTabAny(a), seen = tab && (allAgents() ?? []).find((x) => x.address === tab);
         put(cell(`kit-office-nav-in-${ch}-${a}`, { address: a, as: "server-root", status: seen?.status ?? "idle", focused: Boolean(tab) && focused()?.terminal === tab }));
       }
       if (idle) put(idle());

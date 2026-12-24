@@ -4,17 +4,17 @@
 // terminal's labels, which are only shown here:
 //   kit.root = root/t13   kit.root.state = wait | open | back (the line dropped, it is getting it back: still let in) | closed   kit.root.until = epoch seconds   kit.root.pair = 4 digits
 import { exec, hc, run, window, terminals as hostTerminals, notify } from "herdr";
-import { isWindows, once, clean, shared, setShared, isRootTab, rootProgram as program } from "./common.js";
+import { isWindows, once, clean, shared, setShared, isRootTab, isRootTabAny, rootProgram as program } from "./common.js";
 import { openTab, agentIcon } from "./place.js";
 
 const CELL = /^root\/t[0-9a-z]+$/, CAN_EVERY = 600000;
 // a label alone is not it, any program here can set one: the terminal has to have been opened to run just that, for that cell
-const isTab = (x, cell) => (x.state ?? "live") === "live" && isRootTab(x) && x.argv.at(-1) === cell;
+const isTab = (x, cell, is = isRootTab) => (x.state ?? "live") === "live" && is(x) && x.argv.at(-1) === cell;
 const terminals = () => once("terminals", hostTerminals) ?? [];
-// how the tab in this terminal stands -> { cell, state, until, pair }, null: not one
+// how the tab in this terminal (another computer's too, as its header shows) stands -> { cell, state, until, pair }, null: not one
 export function rootState(terminal) {
   const x = terminals().find((x) => x.address === terminal), l = x?.labels, cell = l?.["kit.root"];
-  if (!x || !isTab(x, cell)) return null;
+  if (!x || !isTab(x, cell, isRootTabAny)) return null;
   const sec = Number(l["kit.root.until"]), until = Number.isFinite(sec) && sec > 0 ? sec * 1000 : null, pair = l["kit.root.pair"], said = l["kit.root.state"];
   // past its time it is closed, whatever a program that died there last said
   const state = said === "open" && until && until < Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
@@ -22,6 +22,8 @@ export function rootState(terminal) {
 }
 // this computer's tab for that root cell -> its terminal's address, or null
 export const rootTab = (cell) => terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell))?.address ?? null;
+// the tab its row in the left column follows (lit, its status): this computer's, else another's
+export const rootTabAny = (cell) => rootTab(cell) ?? terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell, isRootTabAny))?.address ?? null;
 const two = (n) => String(n).padStart(2, "0");
 export const hourOf = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「關」才關" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "關了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);

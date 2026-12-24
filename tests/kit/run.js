@@ -7656,6 +7656,14 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       const mine = M.common, hdr = M.header; H.store["reload/t98"] = { at: Date.now(), text: "/reload-plugins" };
       assert.deepEqual([mine.agents().some((x) => x.address === "t98"), mine.allAgents().some((x) => x.address === "t98")], [false, true]);
       H.calls = []; hdr.reloadTick(Date.now()); await settle(); assert.deepEqual(H.calls.filter((x) => ["send", "keys"].includes(x.argv[1])), [], "nothing typed to root");
+      // the same tab, open on another computer (the Air lists 「studio/t24」): that one's home folder is another
+      const far = "studio/t24", FAR = [...ARGV.slice(0, -2), "/Users/you/.local/bin/root-open", "root/t3"]; H.terminals = [{ ...H.terminals[0], address: far, argv: FAR }]; H.agents = [...(was[1] ?? []), { ...claude, address: far, status: "working" }];
+      H.panes = [{ ...H.panes[0], terminal: far }]; H.focused = { terminal: far, pane: "p98" }; H.store[`reload/${far}`] = { at: Date.now(), text: "/reload-plugins" }; skew += 1000;
+      const f = render(nav); assert.equal(H.clicks[`kit-office-nav-loose-${far}`], undefined); assert.doesNotMatch(f, /studio\/t24/, "not a second row there either");
+      const fh = view(M, { role: "header", pane: "p98", terminal: far }); await settle(); assert.match(render(fh), /root\/t3\n(.*\n)*可以打字，按「關」才關\n(.*\n)*關/); await fh.close?.(cx);
+      H.calls = []; hdr.reloadTick(Date.now()); await settle(); assert.deepEqual(H.calls.filter((x) => ["send", "keys"].includes(x.argv[1])), [], "nothing typed to root from there"); delete H.store[`reload/${far}`];
+      // a program of that name elsewhere is an agent as any
+      H.terminals = [{ ...H.terminals[0], address: "studio/t25", argv: [...FAR.slice(0, -2), "/tmp/root-open", "root/t3"] }]; H.agents = [{ ...claude, address: "studio/t25" }]; skew += 1000; assert.equal(mine.agents().length, 1);
       delete H.store["reload/t98"]; await hh.close?.(cx); [c.agents, H.agents, H.panes, H.focused, H.store["kit.office.view"], H.terminals] = was; skew += 1000; render(hd); }
     // 關: home drops it first, the tab goes only once home said so; one still waiting is only ended here
     const GATE = ["hc", "exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], said = (j) => ({ code: j.ok ? 0 : 1, stdout: JSON.stringify(j), stderr: "" }), gates = () => H.calls.filter((c) => c.argv[7] === GATE[7]).map((c) => c.argv);

@@ -100,13 +100,16 @@ export function theme() { return framed("theme", hostTheme); }
 // agents() here, not Herdr's. Known by what the terminal was opened to run, not by a label: a label comes a moment later
 // shortcut: Claude started by hand in that tab after 關 isn't listed either
 export const rootProgram = () => `${slash(homeDir())}/.local/bin/root-open`;   // where its setup puts it (Macs only; not on Herdr's PATH)
-export const isRootTab = (x) => !String(x?.address ?? "/").includes("/") && x.argv?.at(-2) === rootProgram() && /^root\/t[0-9a-z]+$/.test(x.argv.at(-1));
+const ROOT_CELL = /^root\/t[0-9a-z]+$/;
+export const isRootTab = (x) => !String(x?.address ?? "/").includes("/") && x.argv?.at(-2) === rootProgram() && ROOT_CELL.test(x.argv.at(-1));
+// another computer's (「studio/t24」 on the Air): that one's home folder isn't known here, so by where every setup puts it
+export const isRootTabAny = (x) => isRootTab(x) || (/^[^/]+\/t[0-9a-z]+$/.test(x?.address ?? "") && /\/\.local\/bin\/root-open$/.test(x.argv?.at(-2) ?? "") && ROOT_CELL.test(x.argv.at(-1)));
 const terminals = () => once("terminals", hostTerminals);
 // a terminal's address: is it one. What it was opened to run never changes: the list is asked only about one not seen before
 const ROOT_TABS = new Map();
 export function rootTyping(address) {
-  if (!address || address.includes("/")) return false;
-  if (!ROOT_TABS.has(address)) for (const x of terminals() ?? []) if (x?.address && !x.address.includes("/")) ROOT_TABS.set(x.address, isRootTab(x));
+  if (!address) return false;
+  if (!ROOT_TABS.has(address)) for (const x of terminals() ?? []) if (x?.address) ROOT_TABS.set(x.address, isRootTabAny(x));
   return ROOT_TABS.get(address) === true;
 }
 export const allAgents = () => once("agents", hostAgents);

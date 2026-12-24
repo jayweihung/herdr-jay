@@ -3,8 +3,8 @@
 // once the owner's phone has signed it, and cuts it when the time is up. That program says how it stands in its own
 // terminal's labels, which are only shown here:
 //   kit.root = root/t13   kit.root.state = wait | open | closed   kit.root.until = epoch seconds   kit.root.pair = 4 digits
-import { exec, terminals as hostTerminals, notify } from "herdr";
-import { homeDir, isWindows, once, slash } from "./common.js";
+import { exec, hc, run, window, terminals as hostTerminals, notify } from "herdr";
+import { homeDir, isWindows, once, slash, clean, shared, setShared } from "./common.js";
 import { openTab, agentIcon } from "./place.js";
 
 const CELL = /^root\/t[0-9a-z]+$/, CAN_EVERY = 600000;
@@ -26,10 +26,10 @@ export function rootState(terminal) {
 export const rootTab = (cell) => terminals().find((x) => x.labels?.["kit.root"] === cell && isTab(x, cell))?.address ?? null;
 const two = (n) => String(n).padStart(2, "0");
 export const hourOf = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-export const rootWords = (r) => (r.state === "open" ? `可以打字${r.until ? `，最長到 ${hourOf(r.until)}` : ""}` : r.state === "closed" ? "關了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
+export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「關」才關" : r.state === "closed" ? "關了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
 
 // whether this computer can ask for it at all (no such program, or a computer home doesn't know: no button). Asked every 10 minutes
-// while root's page is shown; every copy shares the answer
+// while root's page or the left column is shown; every copy shares the answer
 const can = { ok: false, at: 0, busy: false, cells: [] };
 export const canOpen = (cell) => can.ok && can.cells.includes(cell);
 export function canTick(cx, now = Date.now()) {
@@ -42,8 +42,61 @@ export function canTick(cx, now = Date.now()) {
     if (can.ok !== was) cx.notify();
   });
 }
+let openedAt = 0;   // (a tab says it is one a moment after it opens: pressed twice, one tab)
 export async function openRoot(cell, name, space) {
-  if (!CELL.test(cell)) return;
+  if (!CELL.test(cell) || Date.now() - openedAt < 5000) return;
+  openedAt = Date.now();
   try { openTab({ name, ...(space ? { space } : {}), argv: [program(), cell] }, await agentIcon("server-root").catch(() => null)); }
   catch (e) { notify({ title: "開不了分頁", body: /no space/.test(String(e?.message ?? e)) ? "先在左邊開一個 space，再按一次" : String(e?.message ?? e), level: "error", timeout: 8000 }); }
+}
+
+// Once let in it may stay so with no tab here (jay 12/24 「都可以一直開通」): whether it is, as home's record says, asked again
+// every 30 s while the left column is there, and 關: home drops the record, then the line. The two calls the phone makes, as
+// separate words, no shell; neither can let anyone in; one at a time, 10 s at most. Not read (home gone, refused, an older
+// one): never taken for closed (t9): said so where this computer may ask to type (rootUnread), and what was last seen open
+// keeps its 關. A home never read is asked again every 10 minutes.
+// { list, stale, closing }, written only when it changed: Herdr then draws every part that shows it
+const ON = "kit.root.on", GATE = ["exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], SEEN_EVERY = 30000;
+const ask = { at: 0, busy: false, read: false, round: 0 };
+const put = (v) => { const was = shared(ON), next = { ...was, ...v }; if (JSON.stringify(was ?? null) !== JSON.stringify(next)) setShared(ON, next); };
+async function gate(...args) {
+  const r = await hc([...GATE, ...args]); let j = null;
+  try { j = JSON.parse(r?.stdout); } catch {}
+  if (j?.ok !== true) throw new Error(clean(String(j?.why || r?.stderr || "home 沒說原因")).slice(0, 200));
+  return j;
+}
+const nameIn = (cell) => cell.split("/").pop();
+// may this root cell be typed to now -> { from, until, stale, closing }, null: no. A tab here that says so counts before home is asked
+export function rootOn(cell) {
+  const s = shared(ON), x = (s?.list ?? []).find((x) => x.cell === nameIn(cell)), at = rootTab(cell), mine = at && rootState(at);
+  if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: s.closing === true };
+  return mine?.state === "open" ? { from: null, until: mine.until, stale: false, closing: s?.closing === true } : null;
+}
+// home couldn't be read, on a computer that may ask to type there: not known whether it is open
+export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));
+export const UNREAD = "看不到有沒有開著";
+export function onTick(cx, now = Date.now()) {
+  if (ask.busy || now - ask.at < (ask.read ? SEEN_EVERY : CAN_EVERY) || once("window", window)?.visible === false) return;
+  Object.assign(ask, { busy: true, at: now });
+  const round = ask.round;
+  cx.spawn(async () => {
+    try {
+      const { list } = await gate("open-list");
+      ask.read = true;
+      if (round === ask.round) put({ stale: false, list: (Array.isArray(list) ? list : []).filter((x) => x?.state === "open" && /^t[0-9a-z]+$/.test(x.cell ?? ""))
+        .map((x) => ({ cell: x.cell, from: String(x.from ?? "").replace(/[^\w.-]/g, "").slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null })) });
+    } catch { put({ stale: true }); }
+    ask.busy = false;
+  });
+}
+export async function closeRoot(cell) {
+  if (!CELL.test(cell) || shared(ON)?.closing) return;
+  put({ closing: true });
+  try {
+    await gate("open-close", nameIn(cell));
+    ask.round++;   // (a list asked for before this still has it)
+    put({ list: (shared(ON)?.list ?? []).filter((x) => x.cell !== nameIn(cell)) });
+    const at = rootTab(cell); if (at) run("terminal.kill", { terminal: at, confirmed: true });
+  } catch (e) { notify({ title: "沒關成，還打得進去", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
+  put({ closing: false });
 }

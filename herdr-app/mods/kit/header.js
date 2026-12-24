@@ -36,7 +36,7 @@ import { unsentTick } from "./repo.js";
 import { loadedTick } from "./loaded.js";
 import { relaunchTick, relaunchRetry, relaunchNow } from "./relaunch.js";
 import { tabTick } from "./place.js";
-import { rootState, rootWords } from "./rootopen.js";
+import { rootState, rootWords, rootOn, closeRoot } from "./rootopen.js";
 import { machinesData, pendingRows, compactChipText } from "./machines.js";
 import { paneTask, openTask, askText, askFull, STATES, toOffice, JUMP, backToCard } from "./tasks.js";
 import { answerable, answerRow } from "./graph.js";
@@ -717,12 +717,13 @@ export class Header {
       .when(asks.length > 1, (el) => el.child(div().flex_none().text_color(t.dim).child(`還有 ${asks.length - 1} 題`)));
   }
 
-  // #1124: the tab that types to root's cell: how it stands, and 關 (its program ended: home's side cuts the line)
+  // #1124: the tab that types to root's cell: how it stands, and 關 (home drops it, then the tab goes); one still waiting for the phone is only ended
   rootBar(t, p, r) {
+    const open = r.state === "open", closing = open && rootOn(r.cell)?.closing === true;
     return h_flex().id(`kit-root-${p.pane}`).flex_1().min_w(0).gap(8).items_center()
       .child(statusMark(t, r.state === "open" ? "done" : r.state === "wait" ? "wait" : "idle"))
       .child(div().min_w(0).truncate().text_color(r.state === "open" ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
-      .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, r.state === "open" ? "關" : "取消", { tiny: true, kind: "outline", on: () => run("terminal.kill", { terminal: p.terminal, confirmed: true }) })));
+      .when(r.state !== "closed", (el) => el.child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "切斷中…" : open ? "關" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn(() => closeRoot(r.cell)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } })));
   }
 
   // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines

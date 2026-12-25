@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:17:51 +0800
+Subject: [PATCH 112/112] overlay.close: with nothing it can close, an error
+ that names what is open (a program's call); Esc stays quiet
+
+Task: 822
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/commands.md |  2 +-
+ src/commands.rs  |  2 +-
+ src/window.rs    | 21 +++++++++++++++++++--
+ 3 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/docs/commands.md b/docs/commands.md
+index aa0a9b50..fb3244bf 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -529,7 +529,7 @@ Toggle a mod as the overlay its mod.json describes; calling again closes it.
+ 
+ ## `overlay.close`
+ 
+-Close an overlay (default: the top dialog or popup).
++Close an overlay (default: the top dialog or popup; a window or toast by its id, see `herdr-app status`).
+ 
+ | Argument | Required |
+ |---|---|
+diff --git a/src/commands.rs b/src/commands.rs
+index d953724e..3ff062e8 100644
+--- a/src/commands.rs
++++ b/src/commands.rs
+@@ -91,7 +91,7 @@ pub const COMMANDS: &[Command] = &[
+     cmd("layout.select", &[req("stack"), req("child")], "Show one child of a stack."),
+     cmd("layout.reset", &[opt("name")], "Reset a shipped layout and its clicks (the old file is kept aside)."),
+     cmd("mod.open", &[req("name")], "Toggle a mod as the overlay its mod.json describes; calling again closes it."),
+-    cmd("overlay.close", &[opt("id")], "Close an overlay (default: the top dialog or popup)."),
++    cmd("overlay.close", &[opt("id")], "Close an overlay (default: the top dialog or popup; a window or toast by its id, see `herdr-app status`)."),
+     // The app.
+     cmd("app.help", &[], "Toggle the keys dialog."),
+     cmd("app.welcome", &[], "Show the welcome again."),
+diff --git a/src/window.rs b/src/window.rs
+index ad49d1ae..bda70d8d 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -4081,8 +4081,17 @@ impl AppWindow {
+             }
+             "overlay.close" => {
+                 let id = Self::owned(a, "id").or_else(|| self.overlays.iter().rev().find(|o| o.kind.modal_keys()).map(|o| o.id.clone()));
+-                if let Some(id) = id {
+-                    self.close_overlay(&id, window, cx);
++                match id {
++                    Some(id) if id == "core-update-error" || self.overlays.iter().any(|o| o.id == id) => self.close_overlay(&id, window, cx),
++                    // Esc with nothing left to close is not an error to show the person.
++                    _ if person => {}
++                    // A window (the welcome) or a toast closes by its id only: say so, never ok with it still there.
++                    id => {
++                        let open = self.overlays.iter().map(|o| o.id.as_str()).collect::<Vec<_>>().join(", ");
++                        let what = id.map_or("no dialog or popup is open".to_owned(), |id| format!("no overlay {id:?}"));
++                        let rest = if open.is_empty() { "nothing else is open".to_owned() } else { format!("pass the id of one that is: {open}") };
++                        return self.fail(format!("{what}; {rest}"));
++                    }
+                 }
+                 return;
+             }
+@@ -9946,6 +9955,14 @@ export default class SystemToast extends View {
+         let ids = status["overlay_ids"].as_array().unwrap();
+         assert!(ids.contains(&json!("b")) && ids.contains(&json!("c")) && !ids.contains(&json!("a")), "status says what overlay.close takes: {status}");
+         assert_eq!(ids.len(), status["overlays"].as_array().unwrap().len(), "one id for each overlay");
++        // Nothing it closes: an error that names what is open, not ok with it still there.
++        view.update_in(cx, |this, window, cx| {
++            let reply = this.run_as("overlay.close", json!({}), false, window, cx);
++            assert!(reply["error"].as_str().is_some_and(|e| e.contains("no dialog or popup") && e.contains("pass the id")), "{reply}");
++            let reply = this.run_as("overlay.close", json!({ "id": "gone" }), false, window, cx);
++            assert!(reply["error"].as_str().is_some_and(|e| e.contains("gone")), "{reply}");
++            assert!(this.run_as("overlay.close", json!({}), true, window, cx).get("error").is_none(), "Esc with nothing to close stays quiet");
++        });
+         assert!(!view.update(cx, |this, _| this.copies.contains_key("overlay:a")), "and its mod went with it");
+         // An error outlasts the plain ones that come after it; the newest always shows.
+         view.update_in(cx, |this, window, cx| {

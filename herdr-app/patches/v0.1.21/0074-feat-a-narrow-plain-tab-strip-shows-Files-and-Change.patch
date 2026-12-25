@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 10:33:54 +0800
-Subject: [PATCH 074/111] feat: a narrow plain tab strip shows Files and
+Subject: [PATCH 074/112] feat: a narrow plain tab strip shows Files and
  Changes as icons, so about four tabs still fit; it folds under 400 px of tab
  room and opens again from 420
 

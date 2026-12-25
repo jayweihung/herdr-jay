@@ -82,7 +82,7 @@ export function readStatus(j) {
     self: repo(j.self),
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
-    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks), office: officeOf(j.office), channels: channelsOf(j.channels),
+    pending: pendingOf(j.pending), tasks: tasksOf(j.tasks, 200), office: officeOf(j.office), channels: channelsOf(j.channels),
     relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j), cells: cellsOf(j.cells),
   };
 }
@@ -135,11 +135,12 @@ export function relaunchOf(list) {
   return list.slice(0, 100).filter((x) => x && typeof x === "object" && str(x.address, 128)).map((x) => ({ address: x.address, tool: str(x.tool, 64), what: str(x.what, 200), ...(x.by === "patrol" ? { by: "patrol" } : {}) }));
 }
 // kit status's channels (kit api 1.38, as kit channel list --json): [{ name, repos, agents }]; older or bad: null
+const openOf = (n) => (n && typeof n === "object" ? Object.entries(n).reduce((s, [k, x]) => s + (k !== "done" && Number.isInteger(x) && x > 0 ? x : 0), 0) : 0);
 export function channelsOf(list) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.slice(0, 100).map((x) => str(x, 128)).filter(Boolean) : []);
   return list.slice(0, 100).filter((c) => c && typeof c === "object" && str(c.name, 64)).map((c) => ({ name: c.name, repos: names(c.repos), agents: names(c.agents), configured: c.configured === true, lead: str(c.lead, 128),
-    leadTab: str(c.lead_tab, 128), parent: str(c.parent, 64), order: names(c.order) }));   // kit api 1.46: the lead's tab, as kit matched it; #575: parent, a sub-channel's; #599 (kit api 1.71): its members' order
+    leadTab: str(c.lead_tab, 128), parent: str(c.parent, 64), order: names(c.order), open: openOf(c.tasks) }));   // open: its tasks not done, more than status lists (kit mod 1.259); kit api 1.46: the lead's tab, as kit matched it; #575: parent, a sub-channel's; #599 (kit api 1.71): its members' order
 }
 // kit channel show <ch> --json (kit api 1.44): its messages (an array, or { messages }) -> [{ id, from, at (ms), text,
 // replyTo, answered }], each checked, oldest first; anything else: null

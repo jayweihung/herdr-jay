@@ -352,6 +352,9 @@ export function chanMembers(D, ch) {
   who.configured = Boolean(set);
   return who;
 }
+// kit mod 1.259 (#693): how many tasks not done there are (chs: in these channels; null: all). kit status lists only some of
+// them (its newest 30 and the ones that are yours), its channels count every one
+export const openIn = (D, chs = null) => Math.max(D.tasks.filter((x) => !chs || chs.has(chOf(x))).length, (D.chans ?? []).reduce((n, c) => n + (!chs || chs.has(c.name) ? c.open ?? 0 : 0), 0));
 // [[channel, tasks]], by name, 還沒分 last
 export function channelsOf(tasks) {
   return groupTasks(tasks).sort(([a], [b]) => (a === NONE) - (b === NONE) || a.localeCompare(b));
@@ -1443,7 +1446,7 @@ export class Office extends Agents {
     const head = h_flex().id("kit-office-chan-side-head").flex_none().min_h(42).px(14).py(6).gap(8).items_center().flex_wrap().border_b(1).border_color(t.border)
       .when(narrow, (el) => el.child(backLink(t, S, "kit-office-chan-talk-back", `回到 #${v.ch}`, (cx) => { this.chanTasks = null; cx.notify(); })))
       .when(!narrow, (el) => el.child(headTitle(t, S, "任務"))).child(div().flex_1())
-      .when(D.related != null, (el) => el.child(segChips(t, S, "kit-office-rel-chips", this.relChips(t, S, D, { mine: all.filter((x) => x.forYou !== "none").length, all: all.length }))));
+      .when(D.related != null, (el) => el.child(segChips(t, S, "kit-office-rel-chips", this.relChips(t, S, D, { mine: all.filter((x) => x.forYou !== "none").length, all: openIn(D, new Set([v.ch])) }))));
     const body = v_flex().id("kit-office-chan-tasks").flex_1().min_h(0).overflow_y_scrollbar().pb(16)
       .when(Boolean(this.sideScroll), (el) => el.track_scroll(this.sideScroll));
     if (this.notReady(t, S, D, body)) return v_flex().size_full().child(head).child(body);
@@ -1455,6 +1458,7 @@ export class Office extends Agents {
       body.child(band(t, S, `kit-office-chan-group-${k}`, label, { n: g.length, color: k === "stuck" ? t.ansi1 : k === "you" ? t.accent : null }));
       for (const r of g) body.child(this.taskRow(t, S, D, r.x, r.w, true));
     }
+    this.moreLine(t, S, D, new Set([v.ch]), list.length, body);
     if (done.n) {
       const open = this.doneOpen === v.ch;
       body.child(h_flex().id("kit-office-chan-done").flex_none().px(14).py(8).gap(6).items_center().cursor_pointer().tooltip("7 天內做完的")
@@ -1531,7 +1535,7 @@ export class Office extends Agents {
       const rel = this.relChips(t, S, D).map((c) => (v.f === "every" ? { ...c, on: false, click: (cx) => { c.click(cx); pick({ f: null })(); } } : c)), chs = channelsOf(D.cards);
       const chan = { label: v.ch == null ? "頻道" : v.ch === NONE ? NONE : `#${v.ch}`, on: v.ch != null, dot: v.ch == null || v.ch === NONE ? null : chanColor(t, v.ch) };
       const list2 = () => [{ id: "kit-office-chip-all", label: "全部頻道", on: v.ch == null, click: (cx) => { this.chanOpen = false; pick({}, null)(cx); } },
-        ...chs.map(([ch, l]) => ({ id: `kit-office-chip-${ch}`, label: ch === NONE ? NONE : `#${ch}`, n: l.length, on: v.ch === ch, dot: ch === NONE ? null : chanColor(t, ch),
+        ...chs.map(([ch, l]) => ({ id: `kit-office-chip-${ch}`, label: ch === NONE ? NONE : `#${ch}`, n: D.cards === D.tasks ? openIn(D, new Set([ch])) : l.length, on: v.ch === ch, dot: ch === NONE ? null : chanColor(t, ch),
           click: (cx) => { this.chanOpen = false; pick({}, v.ch === ch ? null : ch)(cx); } }))];
       if (!back) chips = [rel.length > 0 && segChips(t, S, "kit-office-rel-seg", rel, this.width ? this.width - 22 : 0),
         chs.length > 0 && canMenu() && menuChip(t, S, "kit-office-chan-pick", { ...chan, open: Boolean(this.chanOpen), items: list2(), maxH: Math.max(120, Math.min(420, (this.height || 480) - 60)),
@@ -1558,7 +1562,7 @@ export class Office extends Agents {
       // kit mod 1.110 (#264): 成員 N opens its members under the head (1.120: the tasks are the right column)
       right.children(headChips(t, S, [{ id: "kit-office-members-btn", label: `成員 ${chanMembers(D, v.ch).size}`, on: Boolean(this.membersOpen), click: (cx) => { this.membersOpen = !this.membersOpen; cx.notify(); } }]));
       if (chat && this.width > 0 && this.width < CHAN_NARROW && !this.taskOpen && this.chanTasks !== v.ch)
-        right.children(headChips(t, S, [{ id: "kit-office-ch-tasks", label: `任務 ${list.length} ›`, click: (cx) => { this.chanTasks = v.ch; cx.notify(); } }]));
+        right.children(headChips(t, S, [{ id: "kit-office-ch-tasks", label: `任務 ${D.cards === D.tasks ? openIn(D, new Set([v.ch])) : list.length} ›`, click: (cx) => { this.chanTasks = v.ch; cx.notify(); } }]));
     } else {
       const seen = this.rootSeen(v);
       head((seen ? titleOf("server-root") : null) ?? D.names[v.a] ?? v.a ?? "角色");
@@ -1586,7 +1590,7 @@ export class Office extends Agents {
   }
   // kit mod 1.107 (#259), 1.119 (#295: the first pills of every task list): 跟你有關 N｜全部 M; null: kit says nothing
   // n: the counts (a channel's own); else every task's
-  relChips(t, S, D, n = { mine: D.related, all: D.tasks.length }) {
+  relChips(t, S, D, n = { mine: D.related, all: openIn(D) }) {
     if (D.related == null) return [];
     const all = showAll(), pick = (to) => (cx) => { setShowAll(to); cx?.notify?.(); };
     return [{ id: "kit-office-rel-mine", label: "跟你有關", n: n.mine, on: !all, click: pick(false) }, { id: "kit-office-rel-all", label: "全部", n: n.all, on: all, click: pick(true) }];
@@ -2025,7 +2029,7 @@ export class Office extends Agents {
     if (show("q")) { this.fyiBox(t, S, D, box); this.relaunchBox(t, S, D, box); }
     if (!groups.length && !signs && !(show("q") && D.fyi.length)) {
       const c = D.mine?.counts, sN = c ? c.stuck.n : D.stuck.length, red = c?.red.n ?? 0;
-      const sum = [`${D.cards.length} 個任務`, sN ? `${sN} 個卡住` : null, c ? (red ? `CI 紅 ${red}` : "CI 全綠") : null].filter(Boolean).join(" · ");
+      const sum = [`${D.cards === D.tasks ? openIn(D) : D.cards.length} 個任務`, sN ? `${sN} 個卡住` : null, c ? (red ? `CI 紅 ${red}` : "CI 全綠") : null].filter(Boolean).join(" · ");
       box.child(emptyState(t, S, "kit-office-empty", f == null ? "沒有要你做的了 ✓" : "這類沒有", { id: "kit-office-empty-tasks", text: `${sum} ›`, click: () => goView({ v: "tasks" }) }));
     }
     if (show("q")) this.doneBox(t, S, D, box);
@@ -2090,8 +2094,15 @@ export class Office extends Agents {
     const q = this.find.value().trim().toLowerCase().replace(/^#(?=\d)/, "");
     const hit = (x) => !q || String(x.id) === q || [x.title, x.channel, whoText(x, D), ...x.agents, ...x.tabs.map((tb) => D.tabNames[tabAddr(x, tb)])].some((s) => String(s ?? "").toLowerCase().includes(q));
     // #575: a parent picked: its sub-channels' cards too, from the same list (what you could see already, nothing more)
-    const up = subParents(D.chans);
-    return this.groupsBox(t, S, D, D.cards.filter((x) => (v.ch == null || chOf(x) === v.ch || up.get(chOf(x)) === v.ch) && (v.f !== "stuck" || groupOf(x, D.stuckKeys) === "stuck") && hit(x)), box);
+    const up = subParents(D.chans), inCh = v.ch == null ? null : new Set([v.ch, ...[...up].filter(([, p]) => p === v.ch).map(([c]) => c)]), l = D.cards.filter((x) => !inCh || inCh.has(chOf(x)));
+    this.groupsBox(t, S, D, l.filter((x) => (v.f !== "stuck" || groupOf(x, D.stuckKeys) === "stuck") && hit(x)), box);
+    if (v.f == null) this.moreLine(t, S, D, inCh, l.length, box);
+    return box;
+  }
+  // kit mod 1.259 (#693): under 全部: how many older tasks kit didn't list (nor does the box above find them)
+  moreLine(t, S, D, chs, shown, box) {
+    const left = D.cards === D.tasks ? openIn(D, chs) - shown : 0;
+    if (left > 0) box.child(div().id("kit-office-more").px(14).py(8).text_size(S.small).text_color(t.muted).child(`還有 ${left} 個比較舊的任務沒列出來`));
   }
   // kit mod 1.177 (#656) 任務 › 定期: every recurring rule on a card not done, by channel: the card (a click opens it), then
   // 「<kit's words> 叫醒 <cell> · 下次 <time>」 (停了：why) and its words, then the card's members (group work: who else is on it)

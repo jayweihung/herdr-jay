@@ -1927,7 +1927,7 @@ test("kit api 1.31: the office (kit status), 卡住的 from kit office patrol (a
   assert.deepEqual(officeOf({ boss: "boss", tab: null }), { boss: "boss", tab: null }); assert.equal(officeOf(undefined), null);
   { const { channelsOf } = M.machines;
     assert.deepEqual(channelsOf([{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d", 3], configured: true }, { repos: [] }]),
-      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true, lead: null, leadTab: null, parent: null, order: [] }], "kit status channels: kept, bad entries and names dropped");
+      [{ name: "qt-app", repos: ["qt-app"], agents: ["t1d6", "home/t1d"], configured: true, lead: null, leadTab: null, parent: null, order: [], open: 0 }], "kit status channels: kept, bad entries and names dropped");
     assert.equal(channelsOf([{ name: "qt-app", lead: "t1d6" }])[0].lead, "t1d6", "kit api 1.44: its lead");
     assert.equal(channelsOf(undefined), null); }
   assert.deepEqual(stuckOf([{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }, { id: "x" }, null]), [{ id: 5, why: "idle", since: now - 90 * MIN, text: "修 CI" }]);
@@ -6637,6 +6637,11 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
   H.store["kit.office.view"] = { channel: { v: "channel", ch: "herdr" } };
   const wc = view(M, { role: "office", page: "channel" }); await settle(); out = render(wc);
   assert.match(out, /^# herdr\n跟你有關\n3\n全部\n4\n/); assert.match(out, /要你答的/); assert.doesNotMatch(out, /內部修東西/);
+  // kit mod 1.259 (#693): a channel's 全部 is its own count, and how many of them kit did not list
+  const chOpen = [{ name: "herdr", agents: [], configured: true, tasks: { new: 1, doing: 36, done: 408 } }, { name: "nook", agents: [], tasks: { review: 3, done: 9 } }];
+  const withCh = store(parsed); withCh.rows[0].channels = M.machines.channelsOf(chOpen); H.store["kit.machines.v1"] = withCh; M.office.setShowAll(true); out = render(wc);
+  assert.match(out, /全部\n37\n/); assert.match(out, /還有 33 個比較舊的任務沒列出來/);
+  H.store["kit.machines.v1"] = store(parsed); M.office.setShowAll(false); render(wc);
   render(wk); H.clicks["kit-task-here#1"]({}, cx); await settle(); render(wk);
   assert.ok(!H.ids.includes("kit-task-rel-here#1"), "kit mod 1.119: the open card has no relation line either");
   // --by-owner: kit api 1.65 on this computer; the box at the bottom and 開成任務's kit task new
@@ -6654,6 +6659,12 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
   await settle(); H.ids = []; render(wk); assert.ok(H.ids.includes("kit-office-rel-seg-plate"));
   H.clicks["kit-office-chip-every"]({}, cx); await settle(); H.ids = []; render(wk); assert.ok(H.ids.includes("kit-office-rel-seg") && !H.ids.includes("kit-office-rel-seg-plate"), "定期: 跟你有關｜全部 not lit");
   H.clicks["kit-office-rel-mine"]({}, cx); await settle(); H.ids = []; assert.match(render(wk), /要你答的/, "跟你有關: back to the cards"); assert.ok(H.ids.includes("kit-office-rel-seg-plate"));
+  // kit mod 1.259 (#693): 全部 counts every task not done, from the channels' counts (kit status lists only some of them); under
+  // 全部 how many it did not list, under 跟你有關 nothing. kit's own list is not cut at 30 again
+  H.store["kit.machines.v1"] = withCh; out = render(wk); assert.match(out, /^任務\n跟你有關\n3\n全部\n40\n/); assert.doesNotMatch(out, /沒列出來/);
+  H.clicks["kit-office-rel-all"]({}, cx); out = render(wk); assert.match(out, /還有 36 個比較舊的任務沒列出來/);
+  M.office.setShowAll(false); render(wk);
+  assert.equal(M.machines.readStatus({ kit: "1", api: "1.76", tasks: Array.from({ length: 52 }, (_, i) => card({ id: i + 1 })) }).tasks.length, 52);
   // an older kit (no for_you): every card, no toggle, no relation line
   H.store["kit.machines.v1"] = store(M.machines.tasksOf(mine.map(({ for_you, for_you_why, ...x }) => x)), "1.64");
   out = render(wk);

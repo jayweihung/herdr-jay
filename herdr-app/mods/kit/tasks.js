@@ -601,7 +601,7 @@ function flowEl(t, S, x, flow, now, members = null) {
 // a card's tab as Herdr's agents() names it: "t2" on the card's machine, or "home/t2" as kit wrote it
 const cellAddr = (x, tab) => (tab.includes("/") || !x.host ? tab : `${x.host}/${tab}`);
 // a cell's own status line (what Herdr says it is doing), on one line; none: ""
-const statusLine = (terms, addr) => { const r = terms.find((y) => y?.address === addr), rep = r?.report ?? (r?.status && typeof r.status === "object" ? r.status : null);
+export const statusLine = (terms, addr) => { const r = terms.find((y) => y?.address === addr), rep = r?.report ?? (r?.status && typeof r.status === "object" ? r.status : null);
   return String(rep?.msg ?? "").replace(/\s+/g, " ").trim(); };
 // kit mod 1.104 (#250): Herdr's word on a card's cell now, for moveOf -> (cell) => { on, msg } or null (not in its list)
 const cellNow = (x, ags, terms) => (c) => { const a = cellAddr(x, c), g = ags.find((y) => y.address === a);

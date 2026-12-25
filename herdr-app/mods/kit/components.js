@@ -7,7 +7,8 @@
 // and the theme's surfaces.
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { stop, mono, spin, sizes, chip, skeleton, btn, markEl, copyOnRight, textBlock } from "./common.js";
+import * as base from "gpui-base";
+import { stop, mono, spin, sizes, chip, skeleton, btn, markEl, copyOnRight, textBlock, tint } from "./common.js";
 import { agoText } from "./machines.js";
 
 // ---------- colors ----------
@@ -16,7 +17,9 @@ export const toneColor = (t, tone) => ({ you: t.accent, bad: t.ansi1, stuck: t.a
 // name without a leading #, h*31 + code point, mod 6; six cool hues apart from the state colors, light and dark
 export const CHAN_HUES = { light: ["#3a64a6", "#6f4aab", "#23807d", "#a63e73", "#4453b8", "#2876a8"], dark: ["#4c7cc4", "#8a63c8", "#2f9e9b", "#c4558f", "#5b6bd6", "#3894c9"] };
 export const chanHue = (name) => [...String(name ?? "").replace(/^#/, "")].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 0) % 6;
-export const chanColor = (t, name) => CHAN_HUES[t.is_dark === false || t.appearance === "light" ? "light" : "dark"][chanHue(name)];
+// light or dark, by the page's own background (kit mod 1.248: theme() says no is_dark, so a light Herdr got the dark hues)
+const isLight = (t) => { const m = /^#(..)(..)(..)/.exec(String(t.background ?? "")), [r, g, b] = m ? m.slice(1).map((x) => parseInt(x, 16)) : [0, 0, 0]; return r * 0.3 + g * 0.6 + b * 0.1 > 140; };
+export const chanColor = (t, name) => CHAN_HUES[isLight(t) ? "light" : "dark"][chanHue(name)];
 export const chanDot = (t, id, name) => div().id(id).size(8).flex_none().rounded(4).bg(chanColor(t, name));
 // a state's mark: you an accent dot, bad a red dot, stuck a red 「!」 (still), doing a yellow spinner, wait a grey ring,
 // done a green dot; idle (nobody started) a grey dot. Only the spinner moves: a loop on the ring drew the whole page again
@@ -37,7 +40,7 @@ export const headNote = (t, S, text) => div().flex_none().text_size(S.meta).text
 export function pageHead(t, S, id, { title = null, chips = null, right = null, note = null, primary = null } = {}) {
   return h_flex().id(id).flex_none().min_h(42).pl(14).pr(8).py(6).gap(8).items_center().flex_wrap().border_b(1).border_color(t.border)
     .child(title ?? div()).child(div().flex_1())
-    .when(Boolean(chips), (el) => el.child(chips))
+    .children([chips].flat().filter(Boolean))
     .when(Boolean(right), (el) => el.child(right))
     .when(Boolean(note), (el) => el.child(note))
     .when(Boolean(primary), (el) => el.child(primary));
@@ -46,14 +49,76 @@ export function pageHead(t, S, id, { title = null, chips = null, right = null, n
 export function filterChips(t, S, id, list) {
   return h_flex().id(id).flex_none().flex_wrap().gap(6).items_center().children(list.filter(Boolean).map((c) => chip(t, S, c.id, c.label, c)));
 }
-// #731: one choice of a few (全部｜題目｜回你, 跟你有關｜全部): segments in one hairline box, the picked one a surface
-// step; the same { id, label, n, on, click } as filterChips
+// the same, in a page's head beside segChips and menuChip: words on the page, a plate under the pointer and the picked one;
+// a list, so that each goes to the next line on its own in a narrow page (pageHead's chips)
+export const headChips = (t, S, list) => list.filter(Boolean).map((c) => ghost(t, S, c.id, c, (cx) => c.click(cx)));
+const ghost = (t, S, id, { label, n = null, on = false, dot = null }, click = null) => h_flex().id(id).flex_none().h(30).px(10).gap(6).items_center().rounded(8).cursor_pointer()
+  .text_size(S.small).font_medium().text_color(on ? t.foreground : t.muted).when(on, (el) => el.bg(t.selected)).hover((st) => st.bg(on ? t.selected : t.hover).text_color(t.foreground))
+  .when(Boolean(click), (el) => el.on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
+  .when(Boolean(dot), (el) => el.child(div().size(8).flex_none().rounded(4).bg(dot)))
+  .child(label).when(n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().text_color(t.dim).child(String(n))));
+// ---------- gpui-kit's own parts (kit mod 1.248, #1188 站長: 「看 herdr 有沒有善用到，我感覺我的很普普」) ----------
+// what floats (a menu, a card over a face) is a raised surface with a shadow; what changes place slides there, moved by
+// Herdr itself (no timer of ours). A Herdr without them (before 0.1.19): the same thing still, as before
+const part = (name) => (typeof base[name]?.new === "function" ? base[name] : null);
+export const canMenu = () => Boolean(part("Popover"));
+const slide = (el, props, ms = 200) => (typeof el.transition === "function" ? props.reduce((e, p) => e.transition(p, { duration: ms, easing: "ease-out" }), el) : el);
+const lift = (el, how = "shadow_sm") => (typeof el[how] === "function" ? el[how]() : el);
+const floating = (t, el) => lift(el.rounded(10).border_1().border_color(t.border).bg(t.popover), "shadow_lg");
+// about how wide words are drawn: a Chinese character is as wide as its size, a letter or digit 0.6 of it (the segments'
+// widths are ours, so the picked one's plate knows where to slide without asking Herdr after each layout)
+const wordsW = (s, z) => [...String(s ?? "")].reduce((w, c) => w + (c.codePointAt(0) > 0x2e7f ? z : z * 0.62), 0);
+// #731: one choice of a few (全部｜題目｜回你, 跟你有關｜全部): segments in one quiet track, the picked one a raised plate that
+// slides to the next pick; the same { id, label, n, on, click } as filterChips
 export function segChips(t, S, id, list) {
-  return h_flex().id(id).flex_none().h(28).p(2).gap(2).items_center().rounded(8).border_1().border_color(t.border)
-    .children(list.filter(Boolean).map((c) => h_flex().id(c.id).flex_none().h(22).px(10).gap(6).items_center().rounded(6).cursor_pointer()
-      .text_size(S.small).font_semibold().bg(c.on ? t.selected : t.background).text_color(c.on ? t.foreground : t.muted)
-      .hover((st) => st.bg(c.on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => c.click(cx))
-      .child(c.label).when(c.n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().child(String(c.n))))));
+  const l = list.filter(Boolean), on = l.findIndex((c) => c.on);
+  const ws = l.map((c) => Math.ceil(wordsW(c.label, S.small) + (c.n != null ? 6 + wordsW(c.n, S.meta) : 0)) + 24);
+  const at = ws.slice(0, Math.max(0, on)).reduce((a, w) => a + w, 3);
+  return h_flex().id(id).relative().flex_none().h(30).p(3).items_center().rounded(8).bg(t.raised)
+    .when(on >= 0, (el) => el.child(slide(lift(div().id(`${id}-plate`).absolute().top(3).left(at).w(ws[on]).h(24).rounded(6).bg(isLight(t) ? t.popover : t.selected)), ["left", "width"])))
+    .children(l.map((c, i) => h_flex().id(c.id).flex_none().w(ws[i]).h(24).gap(6).items_center().justify_center().rounded(6).cursor_pointer()
+      .text_size(S.small).font_medium().text_color(c.on ? t.foreground : t.muted)
+      .hover((st) => st.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => c.click(cx))
+      .child(c.label).when(c.n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().text_color(c.on ? t.muted : t.dim).child(String(c.n))))));
+}
+// a pill that opens a menu under it (頻道 ▾): items as filterChips' ({ id, label, n, on, dot, click }); a press outside or
+// Esc closes it (Herdr's Popover); ↑↓ and Enter with keys (a focus handle), at: the item they are on. change(open, cx);
+// maxH: as tall as the page leaves it, the rest scrolls. No Popover in this Herdr: canMenu() is false, use filterChips
+export function menuChip(t, S, id, { label, on = false, dot = null, open = false, items = [], change, keys = null, at = -1, move = null, maxH = 360 }) {
+  const l = items.filter(Boolean);
+  const key = (e, cx) => {
+    const i = e.key === "down" ? Math.min(l.length - 1, at + 1) : e.key === "up" ? Math.max(0, at - 1) : null;
+    if (i != null) { cx.stop_propagation(); move?.(i, cx); } else if (e.key === "enter" && l[at]) { cx.stop_propagation(); l[at].click(cx); }
+  };
+  const menu = () => floating(t, v_flex().id(`${id}-menu`).w(216).max_h(maxH).p(4).overflow_y_scroll())
+    .when(Boolean(keys), (el) => el.track_focus(keys).on_key_down(key))
+    .children(l.map((c, i) => h_flex().id(c.id).flex_none().h(30).px(8).gap(8).items_center().rounded(6).cursor_pointer().text_size(S.small)
+      .text_color(t.foreground).when(c.on, (el) => el.font_semibold()).when(i === at, (el) => el.bg(t.hover)).hover((st) => st.bg(t.hover))
+      .on_mouse_down("left", stop).on_click((_e, cx) => c.click(cx))
+      .child(h_flex().w(8).flex_none().justify_center().child(c.dot ? div().size(8).rounded(4).bg(c.dot) : div()))
+      .child(div().flex_1().min_w(0).truncate().child(c.label))
+      .child(div().w(12).flex_none().text_color(t.accent).child(c.on ? "✓" : ""))
+      .when(c.n != null, (el) => el.child(div().min_w(20).flex_none().flex().justify_end().font_family(mono()).text_size(S.meta).font_normal().text_color(t.dim).child(String(c.n))))));
+  const face = ghost(t, S, id, { label, on: on || open, dot }).child(div().text_size(S.meta).text_color(t.dim).child("▾"));
+  const pop = part("Popover").new(`${id}-pop`).trigger(face).open(open).on_open_change((o, cx) => change(o, cx));
+  return (keys ? pop.track_focus(keys) : pop).when(open, (el) => el.content(div().pt(4).child(menu())));
+}
+// a face that says who it is when the pointer rests on it: card() is the floating card's inside, made only for the face
+// the pointer is on (want: it is this one; over: tell the page it came), so a list of faces costs what it did. A click goes
+// where the row's name goes: nothing here is reached by the pointer resting alone
+export function faceCard(t, id, face, { want = false, over, card, go = null }) {
+  const HC = part("HoverCard"), el = div().id(`${id}-face`).flex_none()
+    .when(Boolean(go), (e) => e.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => go(cx))).child(face);
+  if (!HC || typeof el.on_hover !== "function") return el;
+  return HC.new(id).open_delay(350).close_delay(200).anchor("top_left").trigger(el.on_hover((h, cx) => { if (h) over(cx); }))
+    .content(want ? div().pt(6).child(floating(t, v_flex().id(`${id}-card`).w(288).p(12).gap(8)).child(card())) : div());
+}
+// done of all: a thin bar that slides on, then n/m in one column (tabular); red: stuck at a step
+export function progress(t, S, id, done, all, { red = null, w = 64 } = {}) {
+  return h_flex().id(id).flex_none().gap(8).items_center()
+    .child(div().w(w).h(4).flex_none().rounded(2).overflow_hidden().bg(t.selected)
+      .child(slide(div().id(`${id}-bar`).h_full().rounded(2).bg(red ? t.ansi1 : done >= all ? t.done : t.muted).w(all ? Math.round((done / all) * w) : 0), ["width"], 280)))
+    .child(div().min_w(36).flex_none().flex().justify_end().font_family(mono()).text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${done}/${all}`));
 }
 // 「‹ <the page before>」 at the top left; a click goes back there (where it was scrolled: the page keeps its place)
 export const backLink = (t, S, id, label, click, tip = null) => h_flex().id(id).flex_none().min_w(0).max_w(480).cursor_pointer().text_size(S.body).font_semibold()
@@ -77,9 +142,8 @@ export const failState = (t, S, id, why, again, againId = `${id}-again`) => v_fl
 export function stepDots(t, S, id, steps, red = null) {
   const done = steps.filter((s) => s.tone === "done").length;
   // kit mod 1.203 (#876): past 12 steps the dots ran across the row (49 of 50); a thin bar, done of all, and the count
-  if (steps.length > 12) return h_flex().id(id).flex_none().gap(8).items_center()
-    .child(div().id(`${id}-bar`).w(96).h(4).flex_none().rounded(2).bg(t.border).child(div().h_full().rounded(2).bg(red ? t.ansi1 : t.muted).w(`${Math.round((done / steps.length) * 100)}%`)))
-    .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${red ? `第 ${red} 步卡住 · ` : ""}${done}/${steps.length} 做完`));
+  if (steps.length > 12) return h_flex().flex_none().gap(8).items_center().child(progress(t, S, id, done, steps.length, { red, w: 96 }))
+    .when(Boolean(red), (el) => el.child(div().flex_none().text_size(S.meta).text_color(t.ansi1).child(`第 ${red} 步卡住`)));
   return h_flex().id(id).flex_none().gap(3).items_center()
     .children(steps.map((s) => {
       if (s.k === red) return div().size(10).flex_none().rounded(5).bg(t.ansi1).border_2().border_color(t.border);
@@ -91,14 +155,15 @@ export function stepDots(t, S, id, steps, red = null) {
 }
 // where a card stands (machines.js whereOf: { tone, text, since, due }) as one line: its mark and its words (卡住 red, the
 // rest muted); 在等 with an ETA: a thin bar under it, waited so far of the time it should take
-export function whereLine(t, S, id, w, now = Date.now()) {
+// bare: its words only (a row whose mark says it already)
+export function whereLine(t, S, id, w, now = Date.now(), bare = false) {
   if (!w) return null;
-  const line = h_flex().id(id).min_w(0).gap(6).items_center().child(statusMark(t, w.tone))
-    .child(div().min_w(0).truncate().text_size(S.small).text_color(w.tone === "stuck" ? t.ansi1 : w.tone === "you" ? t.foreground : t.muted).child(w.text));
+  const line = h_flex().id(id).min_w(0).gap(6).items_center().when(!bare, (el) => el.child(statusMark(t, w.tone)))
+    .child(div().min_w(0).truncate().text_size(S.small).text_color(w.tone === "stuck" ? t.ansi1 : w.tone === "you" && !bare ? t.foreground : t.muted).child(w.text));
   if (w.tone !== "wait" || !(w.since && w.due > w.since)) return line;
   const pct = Math.max(0, Math.min(100, Math.round(((now - w.since) / (w.due - w.since)) * 100)));
   return v_flex().min_w(0).gap(3).child(line)
-    .child(div().id(`${id}-eta`).ml(14).h(2).max_w(160).rounded(1).bg(t.border).child(div().h_full().rounded(1).bg(t.muted).w(`${pct}%`)));
+    .child(div().id(`${id}-eta`).ml(bare ? 0 : 14).h(2).max_w(160).rounded(1).bg(t.border).child(div().h_full().rounded(1).bg(t.muted).w(`${pct}%`)));
 }
 
 // ---------- 一列 (kit mod 1.203, #876, jay 12/22 「上面跟下面的排列根本不一致」「你可以整體看嗎」「任務也是 整體看」) ----------
@@ -107,7 +172,8 @@ export function whereLine(t, S, id, w, now = Date.now()) {
 // then lead (#N ● #頻道 · 誰, leadLine, the time on its right), the main words, a dim line, and what it needs under them.
 // click: the row opens it; press: a mouse down (a question: the keyboard goes there, its buttons keep their click)
 export function itemRow(t, S, id, { mark = null, face = null, lead = null, main = null, sub = null, body = [], on = false, click = null, press = null, fresh = false }) {
-  return h_flex().id(id).flex_none().items_start().gap(12).pl(12).pr(16).py(12).border_b(1).border_color(t.border)
+  // kit mod 1.248 (#1188): no line between rows; each a rounded one, lit under the pointer, its words where they were
+  return h_flex().id(id).flex_none().items_start().gap(12).mx(6).my(1).pl(6).pr(10).py(10).rounded(8)
     .when(fresh, (el) => el.relative().child(div().absolute().left(0).top(12).bottom(12).w(3).rounded(2).bg(t.accent)))   // #731 剛來的
     .when(on, (el) => el.bg(t.selected))
     .when(Boolean(click), (el) => el.cursor_pointer().hover((st) => st.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
@@ -120,16 +186,25 @@ export function itemRow(t, S, id, { mark = null, face = null, lead = null, main 
       .when(Boolean(sub), (el) => el.child(typeof sub === "string" ? div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(sub) : sub))
       .children(body.filter(Boolean)));
 }
-// a task in a list: its state's dot, who has it, #N ● #頻道 · 誰 · 多久前, its title, then its steps and where it stands
-// in plain words (whereLine); who: { text, live (at it now), tip, go (a click goes to that cell) }
-export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], red = null, where = null, who = null, face = null, on = false, click = null, dim = false }) {
-  const when = at ? (now - at < 2 * 60000 ? "剛剛" : agoText(at, now)) : null;
+// a task in a list: its state's dot, who has it, #N ● #頻道 · 誰 · 多久前, then its title with where it stands in plain
+// words (whereLine) and how far (progress) at the line's end, in columns; narrow, or a question's card name (sub): that on
+// a line of its own under it. who: { text, live (at it now), tip, go (a click goes to that cell) }
+export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], red = null, where = null, who = null, face = null, on = false, click = null, dim = false, narrow = false }) {
+  const when = at ? (now - at < 2 * 60000 ? "剛剛" : agoText(at, now)) : null, done = steps.filter((s) => s.tone === "done").length;
+  const far = () => (steps.length ? progress(t, S, `${id}-steps`, done, steps.length, { red }) : div().w(108).flex_none());
+  const alone = where?.tone === "you" && where.text === "等你" && !red;   // its group's name says it already
+  const under = Boolean(where) && !alone && (narrow || where.tone === "you"), side = Boolean(where) && !alone && !under;
+  const says = () => h_flex().min_w(0).gap(8).items_center().when(Boolean(red), (el) => el.child(div().flex_none().text_size(S.small).text_color(t.ansi1).child(`第 ${red} 步卡住`)))
+    .child(div().min_w(0).child(whereLine(t, S, `${id}-where`, where, now, true)));
   return itemRow(t, S, id, { mark: statusMark(t, where?.tone ?? "idle"), face, on, click,
     lead: leadLine(t, S, `${id}-lead`, { task: num, ch, who: who?.text ?? null, whoLive: who?.live, whoTip: who?.tip, whoGo: who?.go, whoId: who?.id, right: when }),
-    main: div().min_w(0).truncate().text_size(S.name).font_medium().text_color(dim ? t.dim : t.foreground).child(title || "（沒有標題）"),
-    sub: steps.length > 0 || where ? h_flex().min_w(0).gap(8).items_center()
-      .when(steps.length > 0, (el) => el.child(stepDots(t, S, `${id}-steps`, steps, red)))
-      .when(Boolean(where), (el) => el.child(div().flex_1().min_w(0).child(whereLine(t, S, `${id}-where`, where, now)))) : null });
+    main: h_flex().min_w(0).gap(16).items_center()
+      .child(div().flex_1().min_w(0).truncate().text_size(S.name).font_medium().text_color(dim ? t.dim : t.foreground).child(title || "（沒有標題）"))
+      .when(side, (el) => el.child(div().max_w(300).min_w(0).child(says())))
+      .when(!narrow, (el) => el.child(far())),
+    sub: under || (narrow && steps.length) ? h_flex().min_w(0).gap(8).items_center()
+      .when(narrow && steps.length > 0, (el) => el.child(far()))
+      .when(under, (el) => el.child(div().flex_1().min_w(0).child(says()))) : null });
 }
 
 // ---------- 題目 ----------

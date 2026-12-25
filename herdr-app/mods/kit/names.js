@@ -95,10 +95,12 @@ let WHO = { names: {}, agents: {} };
 // kit mod 1.221 (#733; the phone since #839, jay 12/20: names don't change by themselves): a cell with a role goes by the
 // role's title everywhere, as in the left column (its tab's name read nook-backend here, Nook 後端 there; a tab nobody named
 // read as its conversation's title, a new one every time). names (Herdr's) stay what a kit name is matched by.
+// #1184: a role this computer's list (kit agents, read) doesn't have: a new one, its sources here not updated yet
+export const strange = (role, defs) => Boolean(role && defs && !defs.some((d) => d?.name === role));
 // roleAt(address, Herdr's name) -> its role or null (not read yet: a tab named as a role is that role, as askerFace has it); defs: kit agents -> { shown: address -> name, titles: role -> title }
 export function roleNames(names, roleAt, defs) {
   const titles = Object.fromEntries((defs ?? []).filter((d) => d?.name && d.title).map((d) => [d.name, d.title]));
-  const shown = Object.entries(names).map(([a, n]) => { const r = roleAt(a, n) ?? n; return [a, titles[r] ?? r]; }), count = new Map();
+  const shown = Object.entries(names).map(([a, n]) => { const r = roleAt(a, n) ?? n; return [a, titles[r] ?? (strange(r, defs) ? n : r)]; }), count = new Map();
   for (const [, n] of shown) count.set(n, (count.get(n) ?? 0) + 1);
   return { titles, shown: Object.fromEntries(shown.map(([a, n]) => [a, count.get(n) > 1 ? `${n}（${a}）` : n])) };   // two cells of one role: told apart by address, as the left column's grey one
 }

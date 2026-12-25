@@ -17,7 +17,7 @@ import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
-import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt } from "./names.js";
+import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { noticeStrip, noticeTick, noticeKey } from "./notice.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
@@ -739,8 +739,8 @@ export class OfficeNav {
     // indent and no 辦公室 title (they were cut to 「辦公」 and pushed the faces out); a dot on the icon where you're wanted
     const rail = this.width > 0 && this.width < RAIL;
     // sub: a second line under the name (#1124: root's 可以打字 and 停止, so its address has the first line's end as every cell's)
-    const row = (id, label, face, on, go, n = 0, hot = false, tail = null, sub = null) => { keyRows.push({ id, go, at: nKids }); if (on) this.kbdOn = id;
-      if (rail) return h_flex().id(id).mx(4).h(S.row).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(String(label))
+    const row = (id, label, face, on, go, n = 0, hot = false, tail = null, sub = null, tip = null) => { keyRows.push({ id, go, at: nKids }); if (on) this.kbdOn = id;
+      if (rail) return h_flex().id(id).mx(4).h(S.row).flex_none().items_center().justify_center().rounded(6).cursor_pointer().tooltip(tip ? `${label}\n${tip}` : String(label))
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .when(kb === id, (el) => el.border_1().border_color(t.accent))
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); })
@@ -749,7 +749,7 @@ export class OfficeNav {
       .child(div().flex_1().min_w(0).truncate().text_size(S.body).text_color(on || hot ? t.foreground : t.muted).when(hot, (el) => el.font_bold()).child(label))
       .when(Boolean(tail), (el) => el.child(tail))
       .when(hot, (el) => el.child(dotEl(t.accent, 8)));   // #171: no numbers on the left (首頁's tiles have them), a dot where you're wanted
-      const box = (sub ? v_flex() : h_flex()).id(id).mx(8).px(8).flex_none().rounded(6).cursor_pointer()
+      const box = (sub ? v_flex() : h_flex()).id(id).mx(8).px(8).flex_none().rounded(6).cursor_pointer().when(Boolean(tip), (el) => el.tooltip(tip))
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
         .when(kb === id, (el) => el.px(7).border_1().border_color(t.accent))
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; this.keys?.focus?.(); this.kbdFrom = id; this.kbd = null; go(cx); });
@@ -784,8 +784,8 @@ export class OfficeNav {
     const cell = (id, a, tail = null) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
       const role = a.as ?? roleOf(a.address, D.tabNames[a.address]);
-      const def = (shared(AGENTS_DATA)?.agents ?? []).find((x) => x?.name === role), bot = def && (def.bot ?? pickBot(def.name));
-      const name = def?.title || role || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
+      const defs = shared(AGENTS_DATA)?.agents, def = (defs ?? []).find((x) => x?.name === role), lost = strange(role, defs), bot = def && (def.bot ?? pickBot(def.name));
+      const name = def?.title || (lost ? null : role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
@@ -807,7 +807,7 @@ export class OfficeNav {
         .child(div().flex_1().min_w(0).truncate().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(brief))
         .when(Boolean(open), (x) => x.child(div().id(`${id}-held`).flex_none().on_mouse_down("left", stop).on_click(stop)   // 停止中… is off, so takes no press: not the row's, which would open a tab
           .child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })))) : null;
-      const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)), says)
+      const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)), says, lost ? `這台的角色檔還沒更新：沒有「${role}」，不知道它的名字和頻道` : null)
         .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !(cl || tab) || this.claudeOpen !== a.address ? el : v_flex().w_full().flex_none().child(el)
         .when(Boolean(tab), (x) => x.child(this.rootMenu(t, S, a.address, open))).when(Boolean(cl), (x) => x.child(this.claudeMenu(t, S, a.address, cl)));

@@ -32,7 +32,7 @@ import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } fr
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
 import { LONG_WAIT } from "./graph.js";
 import { accountCells, whenText, ago } from "./context.js";
-import { whoName } from "./names.js";
+import { whoName, roleAt, strange } from "./names.js";
 import { forgetLog, notesByAddr } from "./events.js";
 import { SAID, BG, saidTick, saidNow, asks } from "./said.js";
 import { loadMachines, machinesDue, machinesData, pendingRows, pendingDue, refreshPending } from "./machines.js";
@@ -62,9 +62,14 @@ const rereadAgents = async () => {
   const d = await loadAgents().catch((e) => ({ error: `讀不到：${e?.message ?? e}`, at: Date.now() })), old = readShared(AGENTS_DATA);
   return d.agents || !old?.agents ? d : { ...old, at: Date.now() - ROLES_AGE + 60000 };
 };
+// #1184 (jay 12/25: teacher-music under 沒在頻道的格): or a cell runs a role the list doesn't have: at once, then not again
+// for that role for 10 minutes (its file isn't on this computer yet)
+const ASKED = new Map();   // role -> when the list was read again for it
 const rolesDue = () => {
   if (!apiState(null)?.ok || loadingNow(AGENTS_LOAD)) return false;
-  const d = readShared(AGENTS_DATA);
+  const d = readShared(AGENTS_DATA), now = Date.now();
+  const lacks = [...new Set((agents() ?? []).map((a) => roleAt(a.address)))].filter((r) => strange(r, d?.agents) && now - (ASKED.get(r) ?? 0) > 600000);
+  if (lacks.length) { for (const r of lacks) ASKED.set(r, now); return true; }
   return Date.now() - (d?.at ?? 0) > (d?.agents ? ROLES_AGE : 60000);
 };
 // its logo: the one its file names, else the one its name picks

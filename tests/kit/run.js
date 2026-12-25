@@ -8254,6 +8254,40 @@ test("kit mod 1.160 (#570 行動 115, jay: researcher under #classroom and #libr
   await nav.close?.(cx); localStorage.removeItem("kit.office.sub.kids"); M.common.setShared("kit.agents.data.v1", null);
 });
 
+test("kit mod 1.246 (#1184): a cell whose role this computer's list lacks: the list read again at once, not again for 10 minutes; still lacking, the tab's name, not the code, and the reason on hover; once there, its title under its channel", async (M) => {
+  fresh(); H.props = {};
+  const role = (name, title, channels) => ({ name, title, channels, path: `/k/${name}.md` });
+  const old = { kit: "0.3.0", tools: ["claude"], available: {}, agents: [role("ci", "測試", ["herdr"])] };
+  fakeKit({ agents: old });
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", title: "", text: "", busy: false, started: Date.now(), at: Date.now() } };
+  M.common.setShared("kit.agents.data.v1", { ...old, at: Date.now() }); H.store["kit.agents.load"] = null;
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.76", hasStatus: true, pending: [], office: null, tasks: [],
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["t99"], repos: [], configured: true, tasks: {}, lead: null }]) }] };
+  H.agents = [{ address: "srv/t4", tab: "b4", title: "exam plan", status: "working" }]; H.terminals = [{ address: "srv/t4", cwd: "/p", labels: { "kit.role": "new-role" } }];
+  H.panes = [{ id: "p4", terminal: "srv/t4", tab: "b4" }]; H.spaces = [{ id: "srv/s1", name: "主機", machine: "srv", tabs: [{ id: "b4", name: "音樂老師", named: true }] }];
+  M.common.TABS.set("srv", [{ tab: "t4", agent: "new-role", live: true }]);
+  view(M, { role: "agents-toggle" }); await settle();
+  const n0 = kitCalls("agents").length;
+  await tick(); await settle();
+  assert.equal(kitCalls("agents").length, n0 + 1, "read again at once, the list a moment old");
+  for (let i = 0; i < 3; i++) { await tick(); await settle(); }
+  assert.equal(kitCalls("agents").length, n0 + 1, "still not there: not on every tick");
+  const nav = view(M, { role: "office-nav" }); await settle();
+  let out = render(nav);
+  assert.match(out, /沒在頻道的格/); assert.match(out, /音樂老師/); assert.doesNotMatch(out, /new-role/, "never the code");
+  assert.match(H.tips["kit-office-nav-loose-srv/t4"] ?? "", /這台的角色檔還沒更新：沒有「new-role」/);
+  const { roleNames } = M.names ?? {}, one = (defs) => roleNames({ "srv/t4": "音樂老師" }, () => "new-role", defs).shown["srv/t4"];
+  assert.deepEqual([one(old.agents), one(null), one([{ name: "new-role" }])], ["音樂老師", "new-role", "new-role"], "the other pages' names as well; the list not read yet, or no title: the role");
+  // ten minutes on, its file is here: asked again, then its title under its channel, no reason
+  fakeKit({ agents: { ...old, agents: [...old.agents, role("new-role", "老師", ["herdr"])] } });
+  const real = Date.now; Date.now = () => real() + 601000;
+  try { await tick(); await settle(); } finally { Date.now = real; }
+  assert.equal(kitCalls("agents").length, n0 + 2, "again after ten minutes");
+  out = render(nav);
+  assert.ok(H.clicks["kit-office-nav-in-herdr-srv/t4"], "under its channel"); assert.match(out, /srv\/t4\n老師\n/);
+  assert.doesNotMatch(out, /沒在頻道的格/); assert.equal(H.tips["kit-office-nav-in-herdr-srv/t4"], undefined);
+  M.common.TABS.delete("srv");
+});
 test("kit mod 1.216 (#1036): the left column as the phone's list: a cell named by its role's title, kit's member list then by address; a role this computer can't read from the cell's kit.role label, none 沒開 while one is unknown", async (M) => {
   M.common.ROLES_READ.clear(); M.common.TABS.clear(); fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
   // win: kit tab list refused there (it may only be watched and sent words)

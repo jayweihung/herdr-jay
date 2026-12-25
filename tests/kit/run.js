@@ -153,7 +153,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), loaded: await at("loaded.js"), components: await at("components.js") };
+    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), loaded: await at("loaded.js"), components: await at("components.js"), notice: await at("notice.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -8387,6 +8387,41 @@ test("kit mod 1.144 (#481): a role cell kit opened that runs with no pane gets a
   assert.deepEqual(await M.office.keepRoleCells(), [], "parked again by you: stays parked");
   assert.deepEqual(H.runs, []);
   M.common.TABS.delete("home"); localStorage.removeItem("kit.keptRoleCells");
+});
+test("kit mod 1.243 (#962): 全體通知 under every page's head while it holds, 先停 first, kit's own words for who; 解除 ends it; not read: the last one stays, until its time", async (M) => {
+  fresh(); fakeKit({ api: "1.76" });
+  const N = M.notice, now = Date.now(), base = H.answer, ran = [], day = new Date(now); day.setHours(12, 0, 0, 0);
+  let list = [{ id: 1, text: "新功能：全體通知", from: "boss 發的，t6", until: now + 3600000, stop: false, except: [], seen: ["t1", "t2"], not_seen: ["t3"] },
+    { id: 2, text: "先讓路給 #961", from: "從桌面發的，沒有簽章", until: now + 7200000, stop: true, except: [961, 945], seen: ["t1", "t2", "t3"], not_seen: [] }], fail = null;
+  H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+    if (a[0] !== "office" || a[1] !== "all") return base(argv, on);
+    ran.push(a); if (fail) return { code: 1, stdout: "", stderr: fail };
+    if (a[2] === "--end") list = list.filter((x) => String(x.id) !== a[3]);
+    return { code: 0, stdout: JSON.stringify({ now: list }), stderr: "" }; };
+  try {
+    assert.equal(N.untilText(day.getTime() + 3600000, day.getTime()), "到 13:00");
+    assert.match(N.untilText(day.getTime() + 86400000, day.getTime()), /^到 \d+\/\d+ 12:00$/, "another day: its date");
+    assert.deepEqual(N.noticesOf({ now: [{ id: "1", text: "x", until: 1 }, { id: 3, text: " ", until: 1 }, null] }), [], "nothing odd is drawn");
+    await N.readNotices();
+    for (const page of ["home", "tasks"]) { const w = view(M, { role: "office", page }); await settle(); const out = render(w);
+      assert.match(out, /其他先停：先讓路給 #961\n從桌面發的，沒有簽章 · 到 [\d/ :]+ · 除了 #961、#945 · 3 格都看到了\n解除\n新功能：全體通知\nboss 發的，t6 · 到 [\d/ :]+ · 2 格看到了，1 格還沒\n解除/, page);
+      if (page === "tasks") { await w.close(cx); continue; }
+      fail = "kit: 那台沒回"; H.clicks["kit-office-notice-end-2"]({}, cx); assert.match(render(w), /解除中…/); await settle(); await tick();
+      assert.match(render(w), /先讓路給 #961[^]*\n解除\n/, "it failed: still there, to press again"); fail = null;
+      H.clicks["kit-office-notice-end-2"]({}, cx); await settle(); await tick();
+      assert.doesNotMatch(render(w), /先讓路/); assert.deepEqual(ran.filter((a) => a[2] === "--end").at(-1), ["office", "all", "--end", "2", "--json"]);
+      fail = "kit: 沒有還有效的全體通知 #1"; H.clicks["kit-office-notice-end-1"]({}, cx); await settle(); await tick();
+      assert.doesNotMatch(render(w), /新功能/, "ended elsewhere meanwhile: gone, nothing in red"); fail = null;
+      list = [{ id: 1, text: "新功能：全體通知", from: "boss 發的，t6", until: now + 3600000, seen: ["t1", "t2"], not_seen: ["t3"] }, { id: 2, text: "先讓路給 #961", from: "從桌面發的，沒有簽章", until: now + 7200000, stop: true, except: [961, 945], seen: ["t1", "t2", "t3"], not_seen: [] }];
+      await N.readNotices(); await w.close(cx); }
+    // a page already open draws what was read since, and what another page's 解除 took away: within its 2 s tick, once
+    { const w = view(M, { role: "office", page: "home" }); await settle(); render(w);
+      const beat = timers.filter((f) => f.ms === 2000).at(-1); let drawn = 0; const c2 = { ...cx, notify() { drawn++; } };
+      beat.call(w, c2); drawn = 0; beat.call(w, c2); assert.equal(drawn, 0, "the same notices: not drawn again");
+      list = [{ ...list[0], id: 5 }, ...list]; await new Promise((r) => setTimeout(r, 2)); await N.readNotices(); beat.call(w, c2); assert.equal(drawn, 1, "a new one"); beat.call(w, c2); assert.equal(drawn, 1);
+      list = list.slice(1); await new Promise((r) => setTimeout(r, 2)); await N.readNotices(); await w.close(cx); }
+    fail = "kit: x"; await N.readNotices(); assert.equal(N.noticesNow(now).length, 2, "not read: the last one stays"); assert.equal(N.noticesNow(now + 3700000).length, 1, "past its time: gone, read or not");
+  } finally { H.answer = base; H.store[N.ALL] = null; }
 });
 test("kit mod 1.242 (#733): a tab named by its role's own name gets the role's title, as the left column has it; a name you gave, a tab of two cells, a role without a title: left alone", (M) => {
   fresh();

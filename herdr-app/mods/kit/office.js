@@ -19,6 +19,7 @@ import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt } from "./names.js";
 import { notesByAddr } from "./events.js";
+import { noticeStrip, noticeTick, noticeKey } from "./notice.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
 import { Agents, whoOf as askerOf, undoAnswer, CARDS_READ, WHO } from "./agents.js";
 // kit mod 1.115: Herdr's lists read once per draw (common.js held; main.js draws every part inside it)
@@ -1075,6 +1076,7 @@ export class Office extends Agents {
       if (once("window", window)?.visible === false) return;
       if (++this.named % 5 === 1) nameOfficePanes();   // a new page's pane: within 10 s
       this.wantedCard(cx);
+      if (!this.off) { noticeTick(cx); const k = noticeKey(); if (k !== this.noticed) { this.noticed = k; cx.notify(); } }
       const minute = Math.floor(Date.now() / 60000), was = this.liveKey;
       if (this.kind === "tasks" && this.briefOpen) this.liveNow();   // 動態 in 主管早報 (kit mod 1.119: on 任務)
       if (this.liveKey !== was || minute !== this.minute) { this.minute = minute; cx.notify(); }
@@ -1543,7 +1545,9 @@ export class Office extends Agents {
     const noteEl = note && (v.v === "home" || v.v === "tasks") ? headNote(t, S, note) : null;
     const bar = pageHead(t, S, "kit-office-head", { title, chips: back ? null : chips, right, note: noteEl, primary: primary?.() ?? null });
     const since = D.stale?.length ? Math.min(...D.stale.map((x) => x.since ?? Infinity)) : null;
+    const notices = noticeStrip(t, S, D.now);   // #962
     return v_flex().flex_none().child(bar)
+      .when(Boolean(notices), (el) => el.child(notices))
       .when(Boolean(under), (el) => el.child(div().id("kit-office-under-head").flex_none().px(14).py(8).border_b(1).border_color(t.border).child(under)))
       .when(Boolean(D.stale?.length), (el) => el.child(h_flex().id("kit-office-stale").flex_none().px(14).py(6).gap(8).items_center().border_b(1).border_color(t.border)
         .text_size(S.small).text_color(t.muted).child(statusMark(t, "wait"))

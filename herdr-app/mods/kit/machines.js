@@ -325,7 +325,9 @@ export function waitOf(w) {
   const end = (x) => (x && typeof x === "object" && !Array.isArray(x) && ms(x.at) ? { at: x.at, result: str(x.result, 40) ?? "", note: str(x.note, 300) } : null);
   return { kind, key, since: ms(w.since), eta: ms(w.eta), met: end(w.met), progress: end(w.progress) };
 }
-const WAIT_KINDS = { ci: "CI", pr: "PR", review: "審查", ask: "你回答", time: "時間", on: "事件" };
+const WAIT_KINDS = { ci: "CI", pr: "PR", review: "審查", ask: "你回答", time: "時間", on: "事件", scratch: "試跑", deploy: "上線" };
+// kit mod 1.254 (#253): a wait on another act (act:945#20): its card and number in words, never kit's own key
+const actKey = (key) => { const x = /^(\d*)#(\d+)$/.exec(key); return x ? `${x[1] ? ` #${x[1]} ` : ""}行動 ${x[2]} ` : "別項"; };
 // when a wait is overdue (as kit's wdue): its eta; once CI says running or queued (kit 467f872, #188: a queue isn't late),
 // the eta window again from then, if later; no eta: null
 export function waitDue(w) {
@@ -343,11 +345,11 @@ function timeKey(k, now) {
   return d.toDateString() === n.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
 }
 export function waitText(w, now = Date.now()) {
-  const label = WAIT_KINDS[w.kind] ?? w.kind, key = w.kind === "time" ? timeKey(w.key, now) : /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
+  const label = WAIT_KINDS[w.kind] ?? "別的事", key = !WAIT_KINDS[w.kind] ? "" : w.kind === "time" ? timeKey(w.key, now) : /^[0-9a-f]{12,}$/i.test(w.key) ? w.key.slice(0, 7) : w.key;
   // an ask: the question's own words (jay #171: 等你回答 1796724420-70870 was its id), 一題 when it's gone from the list
   const ask = w.kind === "ask" ? (() => { try { return pendingRows(machinesData()?.rows).find((p) => p.id === w.key)?.what ?? null; } catch { return null; } })() : null;
   // kit mod 1.119 (#295): an event's key (on:subagent-…, on:kit-1117) is kit's own name for it, never shown
-  const parts = [w.kind === "ask" ? `等你回答${ask ? `：${ask.length > 40 ? `${ask.slice(0, 39)}…` : ask}` : "一題"}` : w.kind === "on" ? "等事件" : `等${/^[A-Za-z]/.test(label) ? " " : ""}${label} ${key}`];
+  const parts = [w.kind === "ask" ? `等你回答${ask ? `：${ask.length > 40 ? `${ask.slice(0, 39)}…` : ask}` : "一題"}` : w.kind === "on" ? "等事件" : w.kind === "act" ? `等${actKey(w.key)}做完` : `等${/^[A-Za-z]/.test(label) ? " " : ""}${label}${key ? ` ${key}` : ""}`];
   if (w.met) return { text: [...parts, `到了：${w.met.result}${w.met.note ? `（${w.met.note}）` : ""}`].join(" · "), over: false, met: true };
   if (w.progress) parts.push(`${w.progress.note ?? w.progress.result}（${agoText(w.progress.at, now)}）`);
   const due = waitDue(w), over = due != null && now >= due;
@@ -404,7 +406,7 @@ export function actLine(a, now = Date.now()) {
 // drawing only reads them -> [{ k, tone, since, queued, what, ask }] in k order. tone: done | you (the act kit's stuck
 // sentence names, when stuck_you) | bad (its wait came back failed) | ci (its CI runs or queues; since: from when) | doing |
 // idle | wait (what: what it waits on, "" when kit doesn't say: an older kit); ask: you's question id (its wait's key)
-const WAIT_SHORT = { ci: "等 CI", pr: "等 PR", review: "等審查", ask: "等回覆", on: "等事件" };
+const WAIT_SHORT = { ci: "等 CI", pr: "等 PR", review: "等審查", ask: "等回覆", on: "等事件", scratch: "等試跑", deploy: "等上線" };
 export function actStepsOf(acts, stuck = null, stuckYou = false, now = Date.now()) {
   acts = acts ?? [];
   const named = stuckYou ? Number(/^行動 #(\d+)/.exec(stuck ?? "")?.[1]) || null : null;
@@ -414,7 +416,7 @@ export function actStepsOf(acts, stuck = null, stuckYou = false, now = Date.now(
     const tone = a.done ? "done" : a.k === you ? "you" : w?.met && /^(fail|failed|error)$/.test(w.met.result) ? "bad" : run ? "ci"
       : quietOf(n, now) ? "stale" : n?.state === "doing" ? (a.move && a.move.k !== "moving" ? "wait" : "doing") : n?.state === "idle" ? "idle" : "wait";
     // kit mod 1.104 (#250): live: its cell really at it now (the node turns); taken but not moving: grey 已接 / 忙別的
-    const what = tone !== "wait" ? "" : a.move ? (a.move.k === "else" ? "忙別的" : "已接") : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? `等 ${w.kind}`) : n ? "在等" : "";
+    const what = tone !== "wait" ? "" : a.move ? (a.move.k === "else" ? "忙別的" : "已接") : after ? `等 ${after[1].replace(/,/g, "、")}` : w ? (w.kind === "time" ? `等 ${timeKey(w.key, now)}` : WAIT_SHORT[w.kind] ?? (w.kind === "act" ? `等${actKey(w.key).trimEnd()}` : "等別的事")) : n ? "在等" : "";
     return { k: a.k, tone, live: tone === "doing" && a.move?.k === "moving", move: tone === "wait" && a.move ? a.move.k : null, quiet: tone === "stale" ? quietOf(n, now) : 0, since: run ? w.since ?? w.progress.at : null, queued: run && w.progress.result === "queued", what, ask: tone === "you" && w?.kind === "ask" ? w.key : null };
   });
 }

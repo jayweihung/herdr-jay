@@ -1704,7 +1704,11 @@ test("任務卡 (kit api 1.40): an act's wait (kit task act --wait): what it wai
   delete H.store["kit.machines.v1"];
   assert.equal(waitText(waitOf({ kind: "on", key: "home-core-upgrade", since }), now).text, "等事件", "kit mod 1.119: an event's own key is never shown");
   assert.equal(waitText(waitOf({ kind: "review", key: "abc1234", since, eta: now + MIN }), now).text, "等審查 abc1234", "before its eta: no warning");
-  assert.equal(waitText(waitOf({ kind: "zap", key: "x", since }), now).text, "等 zap x", "a newer kind: its own name");
+  // kit mod 1.254 (#253): a wait on another act: its card and number, never kit's own key; kinds not known here: 等別的事
+  const act = (key, kind = "act") => waitText(waitOf({ kind, key, since }), now).text, step = (key, kind = "act") => M.machines.actStepsOf([{ k: 9, text: "x", wait: waitOf({ kind, key, since }) }])[0].what;
+  assert.deepEqual([act("945#20"), act("#3"), act("3"), act("abc1234", "scratch"), act("xyz", "newkind")], ["等 #945 行動 20 做完", "等行動 3 做完", "等別項做完", "等試跑 abc1234", "等別的事"], "a wait in words");
+  assert.deepEqual([step("945#20"), step("#3"), step("abc1234", "deploy"), step("xyz", "newkind")], ["等 #945 行動 20", "等行動 3", "等上線", "等別的事"], "a step's few words too");
+  assert.equal(waitText(waitOf({ kind: "zap", key: "x", since }), now).text, "等別的事", "a newer kind: not kit's own name (#253)");
   // on the card: under the act's text, the warning color when overdue
   H.strings = [];
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });

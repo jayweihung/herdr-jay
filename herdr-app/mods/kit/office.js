@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { isPreview, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
+import { isPreview, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
 import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, CAN_SOON, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf, statusLine } from "./tasks.js";
@@ -173,7 +173,7 @@ export function askerFace(t, S, who, D, role0 = null) {
 // only a dot's colour) and how long ago, mono
 export const rowRight = (t, S, kind, at, now, tone = null, more = null) => h_flex().flex_none().gap(8).items_center().font_normal()
   .when(Boolean(kind), (el) => el.child(div().flex_none().text_size(S.meta).text_color(tone ?? t.muted).child(kind)))
-  .when(Boolean(at), (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.dim).child(agoText(at, now))))
+  .when(Boolean(at), (el) => el.child(div().flex_none().text_size(S.meta).text_color(t.dim).child(agoText(at, now))))
   .when(Boolean(more), (el) => el.child(more()));
 export const askKind = (p) => (p.sign ? "要簽章" : p.steps?.length || p.say || p.in || !(p.choices?.length) ? "要你做" : "選一個");
 // the task list's groups (畫面 2-2), in this order (kit mod 1.102): 等你 (kit's stuck_you, or a question), 卡住 (the
@@ -1555,9 +1555,9 @@ export class Office extends Agents {
         .child(avatar(t, S.face, { program: D.ags.find((g) => g.address === lead)?.program, name: D.names[lead] ?? lead }))
         .child(div().text_size(S.small).text_color(t.muted).child(`負責 ${D.names[lead] ?? nameOf(lead)}`)));
       // kit mod 1.110 (#264): 成員 N opens its members under the head (1.120: the tasks are the right column)
-      right.child(chip(t, S, "kit-office-members-btn", `成員 ${chanMembers(D, v.ch).size}`, { on: Boolean(this.membersOpen), click: (cx) => { this.membersOpen = !this.membersOpen; cx.notify(); } }));
+      right.children(headChips(t, S, [{ id: "kit-office-members-btn", label: `成員 ${chanMembers(D, v.ch).size}`, on: Boolean(this.membersOpen), click: (cx) => { this.membersOpen = !this.membersOpen; cx.notify(); } }]));
       if (chat && this.width > 0 && this.width < CHAN_NARROW && !this.taskOpen && this.chanTasks !== v.ch)
-        right.child(chip(t, S, "kit-office-ch-tasks", `任務 ${list.length} ›`, { click: (cx) => { this.chanTasks = v.ch; cx.notify(); } }));
+        right.children(headChips(t, S, [{ id: "kit-office-ch-tasks", label: `任務 ${list.length} ›`, click: (cx) => { this.chanTasks = v.ch; cx.notify(); } }]));
     } else {
       const seen = this.rootSeen(v);
       head((seen ? titleOf("server-root") : null) ?? D.names[v.a] ?? v.a ?? "角色");
@@ -1572,7 +1572,7 @@ export class Office extends Agents {
       side().child(btn(t, S.small, "kit-office-go-home", "等你", { small: true, kind: "outline", on: () => goView({ v: "home" }) }))
         .child(btn(t, S.small, "kit-office-go-tasks", "任務", { small: true, kind: "outline", on: () => goView({ v: "tasks", ch: null }) }));
     // 剛剛更新 gives way first in a head too narrow for one line (it says nothing is wrong); older than that, it stays
-    const noteEl = note && !(note === "剛剛更新" && this.width > 0 && this.width < 1080 && v.v === "tasks") && (v.v === "home" || v.v === "tasks") ? headNote(t, S, note) : null;
+    const noteEl = note && !(note === "剛剛更新" && this.width > 0 && this.width < (v.v === "tasks" ? 1080 : 480)) && (v.v === "home" || v.v === "tasks") ? headNote(t, S, note) : null;
     const bar = pageHead(t, S, "kit-office-head", { title, chips: back ? null : chips, right, note: noteEl, primary: primary?.() ?? null });
     const since = D.stale?.length ? Math.min(...D.stale.map((x) => x.since ?? Infinity)) : null;
     const notices = noticeStrip(t, S, D.now, this.width);   // #962
@@ -1604,8 +1604,8 @@ export class Office extends Agents {
         .child(markEl(t, "bad")).child(div().flex_1().min_w(0).truncate().child(fail.why))
         .child(btn(t, S.small, "kit-office-send-retry", "重試", { small: true, kind: "outline", on: (cx) => this.compose(cx) }))))
       .child(h_flex().id("kit-office-composer").w_full().h(44).px(12).gap(8).items_center().rounded(8).border_1().border_color(fail ? t.ansi1 : t.border).bg(t.background)
-        .when(two, (el) => el.child(h_flex().flex_none().gap(4).items_center()
-          .child(chip(t, S, "kit-office-say-chan", "對頻道", { on: !card, click: pick(null) })).child(chip(t, S, "kit-office-say-card", `對 #${this.taskOpenTask?.id}`, { on: card, click: pick("card") }))))
+        .when(two, (el) => el.child(segChips(t, S, "kit-office-say-seg", [{ id: "kit-office-say-chan", label: "對頻道", on: !card, click: pick(null) },
+          { id: "kit-office-say-card", label: `對 #${this.taskOpenTask?.id}`, on: card, click: pick("card") }])))
         .when(Boolean(tag), (el) => el.child(div().flex_none().text_size(S.small).font_semibold().text_color(t.muted).child(tag)))
         .child(Input.new(this.say).flex_1().text_size(S.body).text_color(t.foreground))
         .child(btn(t, S.small, "kit-office-send-line", this.sending && !card ? "送出中…" : card ? "說" : "送出", { small: true, kind: "primary", off: Boolean(this.sending) && !card, on: (cx) => this.compose(cx) })));
@@ -1698,7 +1698,7 @@ export class Office extends Agents {
     }
     box.child(band(t, S, "kit-office-sign", "要你簽", { n: l.length, color: t.accent }));
     // kit mod 1.126: where to press, once for all of them (each said it: two questions filled the page)
-    if (!canSignHere()) box.child(div().pl(72).pr(16).py(8).border_b(1).border_color(t.border).child(this.signPath(t, S, "all")));   // 1.203: starts where the rows' words do
+    if (!canSignHere()) box.child(div().pl(72).pr(16).pb(8).child(this.signPath(t, S, "all")));   // 1.203: starts where the rows' words do
     for (const p of list) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch")); }
   }
   // #564: one row for a cell that asked 3 or more: who, N 題, the newest; a click opens them (newest first) under it
@@ -2125,8 +2125,8 @@ export class Office extends Agents {
   briefLine(t, S, D) {
     const sN = D.mine?.counts ? D.mine.counts.stuck.n : D.stuck.length;
     const first = this.report?.text?.split("\n").find((l) => l.trim()) ?? (sN ? `巡邏發現 ${sN} 個卡住` : D.office ? "沒找到卡住的" : "這台還沒有主管巡邏");
-    const box = v_flex().id("kit-office-brief-box").flex_none().border_b(1).border_color(t.border)
-      .child(h_flex().id("kit-office-brief-line").px(14).py(8).gap(8).items_center().cursor_pointer().hover((st) => st.bg(t.hover))
+    const box = v_flex().id("kit-office-brief-box").flex_none()
+      .child(h_flex().id("kit-office-brief-line").mx(6).my(1).px(8).py(8).gap(8).items_center().rounded(8).cursor_pointer().hover((st) => st.bg(t.hover))
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.briefOpen = !this.briefOpen; cx.notify(); })
         .child(div().flex_none().text_size(S.small).font_semibold().text_color(t.muted).child("主管早報"))
         .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.foreground).child(first))

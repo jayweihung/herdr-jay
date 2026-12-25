@@ -52,7 +52,7 @@ const el = new Proxy(function () {}, {
       if (String(k) === "tooltip") H.tips[H.lastId] = args[0];   // an element's tooltip, by its id (kit mod 1.120)
       if (String(k) === "text_color" && H.lastId && H.textColors) H.textColors[H.lastId] ??= args[0];   // an element's first text color, by its id (H.textColors = {} to record)
       if (String(k) === "on_key_down") (H.keyDowns ??= {})[H.lastId] = args[0];   // to type on an element by its id
-      if ((String(k) === "border_color" || String(k) === "bg") && H.lastId) (H.colors[H.lastId] ??= {})[String(k)] ??= args[0];   // an element's own colors, by its id (children without one come later)
+      if (["border_color", "bg", "text_color"].includes(String(k)) && H.lastId) (H.colors[H.lastId] ??= {})[String(k)] ??= args[0];   // an element's own colors, by its id (children without one come later)
       if (String(k) === "w" && H.lastId && H.widths) H.widths[H.lastId] ??= args[0];   // an element's own width, by its id (H.widths = {} to record)
       if (String(k) === "on_size_change" || String(k) === "on_scroll_wheel") ((H.handlers ??= {})[String(k)] ??= {})[H.lastId] = args[0];   // kit mod 1.131: Herdr's layout and wheel, by the element's id
       if (String(k) === "on_drag") H.drags.push([H.lastId, ...args]);   // a newer Herdr: what the element carries when dragged
@@ -1776,16 +1776,16 @@ test("任務卡 (kit mod 1.97, #240 jay's design): 輪到你 band only when stuc
   const answered = [];
   let out = card({}, { stuck: "行動 #3 等你回答（t16q，1 分鐘）", stuckYou: true, steps }, { asks: [other, ask], onAnswer: (p, c) => answered.push([p.id, c]) });
   assert.match(out, /^等你：驗收：字大小\n通過\n要改/, "the band first: the stuck act's question and its buttons");
-  assert.equal(H.colors["kit-task-you-h#9"].bg, undefined, "kit mod 1.112: a to-do line in its color, not a solid orange block");
+  assert.ok(!H.colors["kit-task-you-h#9"]?.bg, "kit mod 1.112: a to-do line in its color, not a solid orange block");
   H.clicks["kit-graph-answer-accept-1-0"]({}, cx); assert.deepEqual(answered, [["accept-1", "通過"]]);
   assert.equal(out.match(/驗收：字大小/g).length, 1, "not again under 等你"); assert.match(out, /另一題/, "the other question stays under 等你");
   assert.match(out, /✓ 1 個做完 ›\n#2\n等 CI\n跑 12 分\n!\n#3\n驗收\n等你\n#4\n改\n在做\n#5\n上線\n等 #3、#4\n✕\n#6\n補\n沒過\n#7\n舊\n/, "a node per act, in k order (kit mod 1.99: the flow chart; the done one in front)");
   H.store["kit.answered"] = { "home|accept-1": { at: now, text: "通過" } };
   out = card({}, { stuck: "行動 #3 等你回答（t16q，1 分鐘）", stuckYou: true, steps }, { asks: [other], onAnswer: () => {} });
-  assert.ok(!H.colors["kit-task-you-h#9"], "kit mod 1.100: its question just answered here: the band goes before the card is read again"); assert.doesNotMatch(out, /輪到你/);
+  assert.doesNotMatch(out, /^等你：/m, "kit mod 1.100: its question just answered here: the band goes before the card is read again"); assert.doesNotMatch(out, /輪到你/);
   H.store["kit.answered"] = {};
   out = card({}, { stuck: "行動 #2 等 CI abc1234（t2，3 分鐘）", stuckYou: false });
-  assert.ok(!H.colors["kit-task-you-h#9"], "not on you: no band"); assert.doesNotMatch(out, /輪到你/); assert.match(out, /在等：CI 跑完/, "kit mod 1.119: 在等 in plain words, not kit's sentence");
+  assert.doesNotMatch(out, /^等你：/m, "not on you: no band"); assert.doesNotMatch(out, /輪到你/); assert.match(out, /在等：CI 跑完/, "kit mod 1.119: 在等 in plain words, not kit's sentence");
   H.agents = undefined;
   assert.match(card({}, {}), /t2\ndev · 2 分鐘前\n誰在做/, "status unknown: no 正在做, the agents and when");
   H.agents = [{ address: "home/t2", status: "idle" }];
@@ -3092,12 +3092,13 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   assert.match(out, /✓ 2 個做完 ›\n#3\n等 CI\n跑 5 分\n#5\n改\n在做\n!\n#4\n驗收\n等你\n✕\n#6\n補\n沒過\n#7\n上線\n/, "the done ones one node, then the columns left to right");
   assert.equal((out.match(/^→$/gm) ?? []).length, 4, "an arrow between columns");
   assert.ok(!H.ids.includes("kit-task-node-h#9-1"), "done acts folded into the ✓ node");
-  const c = (k) => H.colors[`kit-task-node-h#9-${k}`];
-  assert.equal(c(3).border_color, "#working", "CI running: yellow"); assert.equal(c(5).border_color, "#working", "doing: yellow");
-  assert.equal(c(4).bg, "#accent", "on you: solid orange (kit mod 1.117: the accent, 等你's one color)"); assert.equal(c(6).border_color, "#ansi1", "CI failed: red"); assert.equal(c(7).border_color, "#border", "waiting: grey");
+  const c = (k) => H.colors[`kit-task-node-h#9-${k}-st`].text_color, box = (k) => H.colors[`kit-task-node-h#9-${k}`];
+  assert.equal(c(3), "#working", "CI running: yellow"); assert.equal(c(5), "#working", "doing: yellow");
+  assert.equal(c(4), "#accent", "on you: the accent, 等你's one color"); assert.equal(c(6), "#ansi1", "CI failed: red");
+  assert.deepEqual([3, 4, 5, 6, 7].map((k) => box(k).border_color), [undefined, "#accent", undefined, undefined, undefined], "kit mod 1.250 (#1188): a line round the one on you alone");
   H.clicks["kit-task-flow-done-h#9"]({}, cx); out = card();
   assert.match(out, /✓ 2 個做完 ‹\n✓\n#1\n第一步做完了的那件事情很…\n做完\n✓\n#2/, "a click: the done ones as nodes");
-  assert.equal(c(1).border_color, "#done", "done: green");
+  assert.equal(c(1), "#muted", "done: grey, its ✓ green");
   assert.doesNotMatch(out, /證明：/); H.clicks["kit-task-node-h#9-1"]({}, cx); out = card();
   assert.match(out, /#1 第一步做完了的那件事情很長很長\n證明：abc1234 CI 綠/, "a node clicked: its row below with its proof");
   H.clicks["kit-task-flow-done-h#9"]({}, cx); H.clicks["kit-task-node-h#9-1"]({}, cx);
@@ -3137,7 +3138,7 @@ test("正在做，然後呢 (kit mod 1.101, #250): a working cell says what it d
   let out = card();
   assert.match(out, /^接著：#2 t2 改字大小\n/, "接著 first");
   assert.match(out, /t2 正在做 · 2 分鐘前\nt2：跑 tests\/kit\/run\.js/, "what it does now: Herdr's status line");
-  assert.equal(H.colors["kit-task-node-h#9-2"].border_color, "#dim", "quiet for 4 hours: grey, not yellow"); assert.match(out, /#2\nt2\n改字大小\n4 小時沒動靜/);
+  assert.equal(H.colors["kit-task-node-h#9-2-st"].text_color, "#dim", "quiet for 4 hours: grey, not yellow"); assert.match(out, /#2\nt2\n改字大小\n4 小時沒動靜/);
   H.terminals = [];
   assert.match(card(), /t2：在改 sizes\(\)，等一下推 ci/, "no status line: its last word on this card");
   // 2. a click on its face or its line shows its terminal; the card stays open (kit.office.open untouched) and where it was kept
@@ -3205,12 +3206,12 @@ test("在做 only while its cell is at it (kit mod 1.104, #250, the phone's 0.0.
   assert.ok(["t1", "home/t2", "t5"].every((c) => H.ids.includes(`kit-task-who-home#250-${c}`)), "a face for the one that took it and for each act's cell");
   assert.match(out, /home\/t2 正在做/, "the one at its act now: the yellow ring");
   assert.doesNotMatch(out, /t5 正在做/, "kit mod 1.119 (#295 誰在做): t5 works, but its act here is idle: not 正在做 on this card");
-  assert.equal(H.colors["kit-task-node-home#250-2"].border_color, "#working");
+  assert.equal(H.colors["kit-task-node-home#250-2-st"].text_color, "#working");
   assert.match(out, /home\/t2 · 在做 · 3 分鐘前回報/);
   H.runs = []; H.clicks["kit-task-who-home#250-t5"]({}, cx);
   assert.deepEqual(H.runs, [["pane.focus", { terminal: "home/t5" }]], "a click on an act's cell: its terminal");
   H.agents[1].status = "idle"; d = await M.tasks.showTask(x); out = card();   // read again (every 5 s): its cell stopped
-  assert.equal(d.acts[1].move.k, "quiet"); assert.equal(H.colors["kit-task-node-home#250-2"].border_color, "#border", "grey, not yellow");
+  assert.equal(d.acts[1].move.k, "quiet"); assert.equal(H.colors["kit-task-node-home#250-2-st"].text_color, "#muted", "grey, not yellow");
   assert.match(out, /home\/t2 已接，上次 3 分鐘前回報/); assert.match(out, /#2\nhome\/t2\n改字大小\n已接/); assert.doesNotMatch(out, /home\/t2 · 在做/);
   H.agents[1].status = "working"; raw.acts[1].now.last.at = now - 30 * MIN; H.terminals = [{ address: "home/t2", report: { msg: "  改 #171\n第 3 步 " } }];
   d = await M.tasks.showTask(x); out = card();
@@ -7044,7 +7045,7 @@ test("kit mod 1.248 (#1188): 頻道 is a menu (Herdr's Popover: opens, up/down a
   } finally { delete S0.Popover; delete S0.HoverCard; }
 });
 // ---------- kit mod 1.112 (#265): the CI panel's look ----------
-test("kit mod 1.112 (#265): sections are grey bands (chrome, a line under); card lists are job rows (a mark, #id title and its tag, grey n/m · who · when; no table head); buttons two kinds at one height; 首頁's counts are pills; a card is three blocks", async (M) => {
+test("kit mod 1.112 (#265): sections are plain heads (1.250); card lists are job rows (a mark, #id title and its tag, grey n/m · who · when; no table head); buttons two kinds at one height; 首頁's counts are pills; a card is three blocks", async (M) => {
   fresh(); fakeKit({ api: "1.46" });
   H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const now = Date.now(), base = H.answer;
@@ -7071,14 +7072,14 @@ test("kit mod 1.112 (#265): sections are grey bands (chrome, a line under); card
   assert.doesNotMatch(out, /\n#\n任務\n狀態\n/, "no table head"); assert.ok(!H.ids.some((id) => /group-.*-head/.test(id)));
   assert.match(out, /在做\n1\n(?:[^\n]\n)?#7\n#herdr\n·\nt2\n剛剛\n升 kit\n1\/2\n等你 · 改字大小\n/, "the band (its count), then the row: #N #頻道 · 誰, its question the title (kit mod 1.124), its dots and where (1.203)");
   assert.match(out, /新的沒人接\n1\n#8\n#herdr\n剛剛\n沒人接的\n/, "not taken: no who");
-  assert.deepEqual([H.colors["kit-office-group-doing"].bg, H.colors["kit-office-group-doing"].border_color, H.colors["kit-task-here#7"]?.border_color], ["#chrome", "#border", undefined], "kit mod 1.248 (#1188): no line between rows");
+  assert.ok(![H.colors["kit-office-group-doing"], H.colors["kit-task-here#7"]].some((c) => c?.bg === "#chrome" || c?.border_color), "kit mod 1.250 (#1188): no band behind a group's name, no line under it or between rows");
   H.clicks["kit-office-brief-line"]({}, cx); look(w);
-  assert.deepEqual([H.colors["kit-office-brief-巡邏發現"].bg, H.colors["kit-office-brief-巡邏發現"].border_color], ["#chrome", "#border"], "主管早報's parts: grey bands");
+  assert.ok(!H.colors["kit-office-brief-巡邏發現"]?.border_color, "主管早報's parts: the same heads");
   H.clicks["kit-office-brief-line"]({}, cx);
   // a card: 現在 / 行動 1/2 blocks with a title bar each (the chrome band), the progress 6 tall; 輪到你 not a solid block
   look(w); H.clicks["kit-task-here#7"]({}, cx); await settle(); out = look(w);
   assert.ok(H.ids.includes("kit-task-now-here#7") && H.ids.includes("kit-task-acts-here#7"), "現在 and 行動 blocks");
-  assert.equal(H.colors["kit-task-now-here#7-hd"].bg, "#chrome"); assert.match(out, /現在\n/); assert.match(out, /行動 1\/2\n/);
+  assert.ok(["kit-task-now-here#7", "kit-task-now-here#7-hd"].every((i) => !H.colors[i]?.bg && !H.colors[i]?.border_color), "kit mod 1.250: a plain title, no box, no band"); assert.match(out, /現在\n/); assert.match(out, /行動 1\/2\n/);
   assert.match(out, /目標\n字 15/, "目標 in 現在");
   // every button 辦公室 draws is one of two kinds at one height (solid for the one to press, else bordered)
   const src = ["office.js", "components.js"].map((f) => readFileSync(join(MOD, f), "utf8")).join("\n"), calls = src.match(/\bbtn\(t, [^\n]*/g);

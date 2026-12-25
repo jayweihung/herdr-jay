@@ -201,22 +201,22 @@ export const sizes = (z = fs()) => ({ meta: z - 1, small: z, name: z + 1, body: 
 // ---------- kit mod 1.112 (#265 站長: the office looked plain next to the CI panel): that panel's look ----------
 // Layers are a grey band and real lines, not the text color at a few %: Herdr's theme names (border, chrome, selected,
 // hover, raised), so light and dark themes both read. S: sizes()
-// a section's head: a chrome band across, a line under it; its name and count, what it is about (muted) after them;
-// toggle: ▸ / ▾ in front and the band folds it
-// kit mod 1.203 (#876): px 12 (its words start where a row's dot does), py 8
+// a section's head: its name and count, what it is about (muted) after them; toggle: ▸ / ▾ in front, a click folds it
+// kit mod 1.250 (#1188): room over it and brighter words set it off, no band and no line (the rows lost theirs in 1.248)
+// its words start where a row's dot does (#876)
 export function band(t, S, id, label, { n = null, note = null, color = null, open = true, toggle = null } = {}) {
-  return h_flex().id(id).flex_none().px(12).py(8).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-    .text_size(S.small).font_semibold().text_color(color ?? t.muted)
-    .when(Boolean(toggle), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click(toggle).child(div().w(10).flex_none().child(open ? "▾" : "▸")))
+  return h_flex().id(id).flex_none().mx(6).px(8).pt(16).pb(6).gap(8).items_center()
+    .text_size(S.body).font_semibold().text_color(color ?? t.foreground)
+    .when(Boolean(toggle), (el) => el.pt(6).mt(10).rounded(8).cursor_pointer().hover((st) => st.bg(t.hover)).on_mouse_down("left", stop).on_click(toggle).child(div().w(10).flex_none().child(open ? "▾" : "▸")))
     .child(div().flex_none().child(label))
-    .when(n != null, (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).child(String(n))))
+    .when(n != null, (el) => el.child(div().flex_none().font_family(mono()).text_size(S.meta).font_normal().text_color(color ?? t.muted).child(String(n))))
     .child(note == null ? div().flex_1() : typeof note === "function" ? h_flex().flex_1().min_w(0).font_normal().child(note()) : typeof note === "string" ? div().flex_1().min_w(0).truncate().font_normal().text_color(t.muted).child(note) : h_flex().flex_1().min_w(0).justify_end().font_normal().child(note));
 }
 // a list row: a 14 wide column for its mark (✓ ○ ● a spinner), its name, grey words on the right (n/m · who · when);
 // sub: a second line under the name; on: the open one (selected); click: the row opens it
 export function listRow(t, S, id, { mark = null, name, right = null, sub = null, on = false, click = null }) {
   const grey = (x) => (typeof x === "string" ? div().flex_none().text_size(S.meta).text_color(t.muted).child(x) : x);
-  return v_flex().id(id).flex_none().px(14).py(5).gap(2).border_b(1).border_color(t.border)
+  return v_flex().id(id).flex_none().mx(6).px(8).py(5).gap(2).rounded(8)
     .when(on, (el) => el.bg(t.selected))
     .when(Boolean(click), (el) => el.cursor_pointer().hover((st) => st.bg(on ? t.selected : t.hover)).on_mouse_down("left", stop).on_click((_e, cx) => click(cx)))
     .child(h_flex().min_w(0).gap(8).items_center()
@@ -240,20 +240,15 @@ export function segTabs(t, S, id, tabs) {
       .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((st) => st.bg(t.hover))
       .on_mouse_down("left", stop).on_click((_e, cx) => click(cx)).child(label)));
 }
-// a block: rounded, a thin line round it, a title bar (a 10px color square, the title, a grey note, something on the
-// right) over its body
-export function frame(t, S, id, { title, color = null, note = null, right = null }, body) {
-  return v_flex().id(id).flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
-    .child(h_flex().id(`${id}-hd`).px(14).py(10).gap(8).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(div().size(10).flex_none().rounded(2).bg(color ?? t.border))
-      .child(div().flex_none().text_size(S.name).font_semibold().child(title))
-      .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(note ?? ""))
-      .when(right != null, (el) => el.child(right)))
+// a block: its title (as band's) over its body; the room over it sets it off, no box round it (kit mod 1.250, #1188)
+export function frame(t, S, id, title, body) {
+  return v_flex().id(id).flex_none()
+    .child(div().id(`${id}-hd`).px(8).pt(10).pb(6).text_size(S.body).font_semibold().text_color(t.foreground).child(title))
     .child(body);
 }
-// done of all as a bar: a 6 tall track in the line color, filled in its color
-export const bar = (t, done, all, color = t.done) => div().flex_1().h(6).rounded(3).overflow_hidden().bg(t.border)
-  .child(div().h_full().rounded(3).bg(color).w(`${all ? Math.round((done / all) * 100) : 0}%`));
+// done of all as a bar: a 4 tall track (as a row's, components.js progress), filled in its color
+export const bar = (t, done, all, color = t.done) => div().flex_1().h(4).rounded(2).overflow_hidden().bg(t.selected)
+  .child(div().h_full().rounded(2).bg(color).w(`${all ? Math.round((done / all) * 100) : 0}%`));
 // a theme color at that opacity (qt-app's look: lines, fills and the lit row are its text color at 6–16%, never a new
 // color; 6% is the faintest a Windows screen still shows); a color that isn't #rrggbb[aa] (a name) is given back as it is
 export function tint(c, a) {
@@ -314,7 +309,7 @@ export const waiting = (t, z, text, color = t.muted) => h_flex().gap(6).items_ce
 // its shape (rows: a mark, a title, grey words on the right), a block a small spinner. since: when it started loading
 export const LATE = 1000;
 export const late = (since, now = Date.now()) => since == null || now - since >= LATE;
-export const skeleton = (t, n = 6) => v_flex().id("kit-skeleton").children(Array.from({ length: n }, (_v, i) => h_flex().h(36).px(14).gap(10).items_center().border_b(1).border_color(t.border)
+export const skeleton = (t, n = 6) => v_flex().id("kit-skeleton").children(Array.from({ length: n }, (_v, i) => h_flex().h(36).px(14).gap(10).items_center()
   .child(div().size(10).flex_none().rounded(5).bg(t.raised)).child(div().h(10).w(`${[55, 40, 65, 48, 60, 35][i % 6]}%`).rounded(5).bg(t.raised)).child(div().flex_1()).child(div().h(8).w(60).flex_none().rounded(4).bg(t.raised))));
 // kit mod 1.114 (ui-feel: one set of state marks everywhere, as GitHub's checks): run turns (a still dot while the window
 // is behind), ok a green ✓, bad a red ✕, idle a grey dot

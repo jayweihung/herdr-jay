@@ -241,7 +241,7 @@ export function leadLine(t, S, id, { task = null, ch = null, who = null, go = nu
         .when(Boolean(whoGo), (e2) => e2.cursor_pointer().hover((st) => st.underline()).tooltip(whoTip ?? "").on_mouse_down("left", stop).on_click((_e, cx) => whoGo(cx)))
         .child(who)))
     .child(div().flex_1())
-    .when(right != null, (el) => el.child(typeof right === "function" ? right() : typeof right === "string" ? div().flex_none().font_family(mono()).font_normal().text_size(S.meta).text_color(t.dim).child(right) : right));
+    .when(right != null, (el) => el.child(typeof right === "function" ? right() : typeof right === "string" ? div().flex_none().font_normal().text_size(S.meta).text_color(t.dim).child(right) : right));
 }
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·
 // 誰問 · 4 天前」; what it needs (steps, a page, 按了之後); the answers in a row (the recommended one solid, the rest

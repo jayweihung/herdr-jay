@@ -790,7 +790,7 @@ export const changesOn = (machine) => CHANGES.get(machine ?? "") ?? 0;   // goes
 // A preview window (Herdr run on another app home to look at a change before it goes live) has a file kit-preview in its
 // home that says "preview": there every kit action is refused, reads still go. A preview once popped up in front of the
 // owner, who pressed an answer in it taking it for his own window (12/7).
-const isPreview = () => readTextFile(`${String(appHome()).replace(/[\\/]+$/, "")}/kit-preview`).then((x) => String(x ?? "").trim() === "preview", () => false);
+export const isPreview = () => readTextFile(`${String(appHome()).replace(/[\\/]+$/, "")}/kit-preview`).then((x) => String(x ?? "").trim() === "preview", () => false);
 const PREVIEW_NO = { code: 1, out: "", err: "這是預覽視窗：kit 的動作不會做（只讀資料）" };
 // ---------- the cards on another machine (#961) ----------
 // office.conf tasks=<M> on this computer (kit status's tasks_on; tasks_as: what M calls this computer): kit here sends the

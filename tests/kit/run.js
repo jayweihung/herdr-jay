@@ -8388,6 +8388,16 @@ test("kit mod 1.144 (#481): a role cell kit opened that runs with no pane gets a
   assert.deepEqual(H.runs, []);
   M.common.TABS.delete("home"); localStorage.removeItem("kit.keptRoleCells");
 });
+test("kit mod 1.242 (#733): a tab named by its role's own name gets the role's title, as the left column has it; a name you gave, a tab of two cells, a role without a title: left alone", (M) => {
+  fresh();
+  M.common.TABS.set("home", [{ tab: "t1", agent: "eda", live: true }, { tab: "t2", agent: "eda", live: true }, { tab: "t3", agent: "plain", live: true }, { tab: "t4", agent: "judge", live: true }]);
+  H.store["kit.agents.data.v1"] = { agents: [{ name: "eda", title: "晶片範例說明員" }, { name: "judge", title: "審查" }, { name: "plain" }] };
+  H.panes = [["t1", "a"], ["t2", "b"], ["t3", "c"], ["t4", "d"], ["t1", "e"], ["t4", "e"]].map(([t, tab], i) => ({ pane: `p${i}`, terminal: `home/${t}`, tab }));
+  H.spaces = [{ id: "s", name: "s", tabs: [["a", "eda"], ["b", "我的晶片"], ["c", "plain"], ["d", "eda"], ["e", "eda"]].map(([id, name]) => ({ id, name })) }];
+  M.office.nameTabs();
+  assert.deepEqual(H.runs.filter(([n]) => n === "tab.rename"), [["tab.rename", { id: "a", name: "晶片範例說明員" }]]);
+  M.common.TABS.delete("home");
+});
 test("kit mod 1.200 (#766): a role cell just opened in a tab here, its Claude not yet an agent to Herdr, is not taken for a background one: no terminal.keep, no notice", async (M) => {
   fresh(); localStorage.removeItem("kit.keptRoleCells");
   H.agents = [];

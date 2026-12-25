@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
+import { isPreview, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, chip, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
 import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, CAN_SOON, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf } from "./tasks.js";
@@ -511,6 +511,18 @@ async function readRoles() {
   return read || JSON.stringify([...LABELED]) !== was;
 }
 
+// #733: a tab named by its role's own name (eda: hc and the rules open them so) while the left column says its title: the tab
+// bar and Herdr's 「eda finished」 said another name for the same cell. It gets the title, as one the Agents panel opens has
+// (#581). Only a tab of one cell, named exactly as that cell's role: a name you gave it stays
+export function nameTabs() {
+  const cells = new Map();   // tab -> its terminals
+  for (const p of panes() ?? []) if (p.tab && p.terminal) cells.set(p.tab, [...(cells.get(p.tab) ?? []), p.terminal]);
+  for (const s of spaces() ?? []) for (const tb of s.tabs ?? []) {
+    const at = cells.get(tb.id), title = at?.length === 1 && tb.name && roleOf(at[0]) === tb.name ? titleOf(tb.name) : null;
+    if (title && title !== tb.name) try { run("tab.rename", { id: tb.id, name: title }); } catch { /* the tab went away */ }
+  }
+}
+
 // #481: a role cell kit opened (kit tab list: agent, live) that runs with no pane in this window (started in the
 // background, hc run --bg; its tab closed on another computer) is not in the left column at all, so its channel lost it
 // and nobody knew who home/t21 was. It gets a tab of its own in its machine's space (Herdr's terminal.keep), its role's
@@ -669,7 +681,7 @@ export class OfficeNav {
     if (e.key === "escape" && this.kbd != null) { this.kbdFrom = this.kbd; this.kbd = null; return done(); }
   }
   rootLook(cx) { onTick(cx); canTick(cx); }   // #1124: may root's cell be typed to, and from here
-  roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
+  roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if (!(await isPreview())) nameTabs(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
   // #601: a Claude cell's account (自動: the office's current one; a slot not stored can't be picked) and model, each a
   // row of segments; a click runs kit tab claude on its machine (kit restarts it once idle, the same conversation)
   claudeMenu(t, S, addr, c) {

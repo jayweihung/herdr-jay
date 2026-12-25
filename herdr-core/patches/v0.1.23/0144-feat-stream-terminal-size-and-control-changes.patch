@@ -1,0 +1,1926 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ogulcan Celik <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 15:07:04 +0000
+Subject: [PATCH 144/146] feat: stream terminal size and control changes
+
+(cherry picked from commit 469c7c30663f08b63f82c1929af21112eeddea74)
+
+Task: 253
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/ghostty-vt/src/lib.rs             |  88 +++++++-
+ crates/ghostty-vt/src/tests.rs           |  43 ++++
+ crates/herdr-core/src/api.rs             |   5 +-
+ crates/herdr-core/src/api/types.rs       |   6 +
+ crates/herdr-core/src/relay.rs           |  64 +++---
+ crates/herdr-core/src/remote.rs          |  49 +++--
+ crates/herdr-core/src/remote/tests.rs    |  58 ++++-
+ crates/herdr-core/src/remote/viewers.rs  |  83 ++++---
+ crates/herdr-core/src/runtime/tests.rs   |   3 +
+ crates/herdr-core/src/server.rs          |   4 +-
+ crates/herdr-core/src/stitch.rs          |   9 +-
+ crates/herdr-core/src/viewers.rs         | 268 ++++++++++++++++-------
+ crates/herdr-core/src/viewers/tests.rs   |   1 +
+ crates/herdr-core/src/wire.rs            |  83 ++++---
+ crates/herdr-core/tests/common/framed.rs |   7 +-
+ crates/herdr-core/tests/m2.rs            | 112 +++++++++-
+ crates/herdr-core/tests/resize_compat.rs |  37 +++-
+ schema/README.md                         |  37 +++-
+ schema/hc.openrpc.json                   |  17 +-
+ 19 files changed, 761 insertions(+), 213 deletions(-)
+
+diff --git a/crates/ghostty-vt/src/lib.rs b/crates/ghostty-vt/src/lib.rs
+index 388de6c..e93b303 100644
+--- a/crates/ghostty-vt/src/lib.rs
++++ b/crates/ghostty-vt/src/lib.rs
+@@ -208,6 +208,8 @@ mod ffi {
+         pub fn ghostty_color_scheme_report_encode(scheme: i32, buf: *mut u8, cap: usize, len: *mut usize) -> i32;
+         pub fn ghostty_terminal_resize(t: Terminal, cols: u16, rows: u16, cw: u32, ch: u32) -> i32;
+         pub fn ghostty_terminal_grid_ref(t: Terminal, point: Point, out: *mut GridRef) -> i32;
++        pub fn ghostty_grid_ref_row(grid: *const GridRef, row: *mut u64) -> i32;
++        pub fn ghostty_row_get(row: u64, data: i32, out: *mut c_void) -> i32;
+         pub fn ghostty_formatter_terminal_new(
+             alloc: *const c_void,
+             out: *mut Formatter,
+@@ -602,6 +604,10 @@ impl Terminal {
+         unsafe { ffi::ghostty_terminal_resize(self.raw, cols.max(1), rows.max(1), cw, ch) };
+     }
+ 
++    pub fn cell_size(&self) -> (u32, u32) {
++        self.hooks.cell
++    }
++
+     pub fn size(&self) -> (u16, u16) {
+         let (mut cols, mut rows) = (0u16, 0u16);
+         unsafe {
+@@ -644,6 +650,18 @@ impl Terminal {
+         (unsafe { ffi::ghostty_terminal_grid_ref(self.raw, point, &mut out) } == ffi::SUCCESS).then_some(out)
+     }
+ 
++    fn continues_wrap(&self, tag: i32, y: u32) -> bool {
++        const ROW_WRAP_CONTINUATION: i32 = 2;
++        let Some(grid) = self.grid_ref(tag, 0, y) else { return false };
++        let mut row = 0;
++        let mut wrapped = false;
++        unsafe {
++            ffi::ghostty_grid_ref_row(&grid, &mut row) == ffi::SUCCESS
++                && ffi::ghostty_row_get(row, ROW_WRAP_CONTINUATION, (&raw mut wrapped).cast()) == ffi::SUCCESS
++                && wrapped
++        }
++    }
++
+     fn history_rows(&self) -> u32 {
+         let mut bar = ffi::Scrollbar::default();
+         unsafe { ffi::ghostty_terminal_get(self.raw, ffi::DATA_SCROLLBAR, (&raw mut bar).cast()) };
+@@ -669,7 +687,7 @@ impl Terminal {
+             size: size_of::<ffi::FormatterOptions>(),
+             emit,
+             unwrap: joined,
+-            trim: joined,
++            trim: emit == ffi::FORMAT_PLAIN && joined,
+             extra: ffi::TerminalExtra {
+                 size: size_of::<ffi::TerminalExtra>(),
+                 // The full palette would paint over the viewer's own theme.
+@@ -705,6 +723,11 @@ impl Terminal {
+     /// scrollback lines (main screen only), then the screen with its modes,
+     /// cursor and title.
+     pub fn paint(&self, history: usize) -> Vec<u8> {
++        self.paint_with_reflow(history, false)
++    }
++
++    /// Preserve soft wraps for a viewer that paints at the source grid.
++    pub fn paint_with_reflow(&self, history: usize, reflow: bool) -> Vec<u8> {
+         let (cols, rows) = self.size();
+         let last = (cols.saturating_sub(1), rows.saturating_sub(1) as u32);
+         // A soft reset leaves mouse, focus, paste, sync and key modes alone: turn
+@@ -714,6 +737,9 @@ impl Terminal {
+ \x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?2004l\x1b[?1l\x1b[?66l\x1b[?2031l\x1b[?2048l\x1b[=0;1u\
+ \x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[H\x1b[2J"
+             .to_vec();
++        if reflow {
++            out.extend(b"\x1b[?7h");
++        }
+         // The formatter only exposes the active screen. Leave alternate mode
+         // on a snapshot so the viewer also gets its hidden primary screen,
+         // without changing the live terminal or consuming its partial VT input.
+@@ -722,28 +748,68 @@ impl Terminal {
+             && let Some(mut primary) = Self::restore(&snapshot, usize::MAX)
+         {
+             primary.write(b"\x18\x1b[?1049l");
+-            out = primary.paint(history);
++            out = primary.paint_with_reflow(history, reflow);
+         }
+         let available = self.history_rows();
+-        if history > 0 && available > 0 && !self.alt_screen() {
+-            let from = available.saturating_sub(history as u32);
+-            if let Some(sel) = self.select(ffi::POINT_HISTORY, (0, from), (last.0, available - 1)) {
+-                out.extend(self.format(ffi::FORMAT_VT, Some(&sel), false));
+-                // Push those lines up into the viewer's scrollback before painting the screen.
+-                out.extend(b"\x1b[0m\r\n".iter().chain(&b"\n".repeat(rows as usize)));
+-                out.extend(b"\x1b[H\x1b[2J");
++        if available > 0 && !self.alt_screen() {
++            let history = u32::try_from(history).unwrap_or(u32::MAX);
++            let mut from = available.saturating_sub(history);
++            let mut wraps_into_screen = reflow && self.continues_wrap(ffi::POINT_ACTIVE, 0);
++            if wraps_into_screen {
++                // Preserve the line entering the visible screen within the history
++                // budget or three extra screens. A longer wrap gets a hard break.
++                let floor = available.saturating_sub(history.max(3 * u32::from(rows)));
++                let mut wrap_start = available - 1;
++                while wrap_start > floor && self.continues_wrap(ffi::POINT_HISTORY, wrap_start) {
++                    wrap_start -= 1;
++                }
++                wraps_into_screen = !self.continues_wrap(ffi::POINT_HISTORY, wrap_start);
++                if wraps_into_screen {
++                    from = from.min(wrap_start);
++                }
++            }
++            if from < available {
++                let end = if wraps_into_screen {
++                    self.grid_ref(ffi::POINT_ACTIVE, 0, 0)
++                } else {
++                    self.grid_ref(ffi::POINT_HISTORY, last.0, available - 1)
++                };
++                if let Some((start, end)) = self.grid_ref(ffi::POINT_HISTORY, 0, from).zip(end) {
++                    let sel = ffi::Selection { size: size_of::<ffi::Selection>(), start, end, rectangle: false };
++                    out.extend(self.format_with(ffi::FORMAT_VT, Some(&sel), false, reflow));
++                    out.extend(b"\x1b[0m\r");
++                    if wraps_into_screen {
++                        // The first active cell created the soft wrap across the
++                        // boundary. Leave its row at the top for the screen paint.
++                        out.extend_from_slice(&b"\n".repeat(rows.saturating_sub(1) as usize));
++                        out.extend(b"\x1b[H");
++                    } else {
++                        out.extend_from_slice(&b"\n".repeat(rows as usize + 1));
++                        out.extend(b"\x1b[H\x1b[2J");
++                    }
++                }
+             }
+         }
+         if self.alt_screen() {
+             // The primary screen's pen, margins and charsets must not leak into this one.
+             out.extend(b"\x1b[?1049h\x1b[!p");
++            if reflow {
++                out.extend(b"\x1b[?7h");
++            }
+         }
+         if let Some(sel) = self.select(ffi::POINT_ACTIVE, (0, 0), last) {
+-            let screen = self.format(ffi::FORMAT_VT, Some(&sel), true);
++            let screen = self.format_with(ffi::FORMAT_VT, Some(&sel), true, reflow);
+             // Alternate-screen aliases can disagree with the active screen. Replay
+             // only the screen chosen above, not the formatter's independent mode bits.
+             // Synchronized output belongs to the old viewer and would freeze a new one.
+-            out.extend(strip(&screen, &[b"\x1b[?2026h", b"\x1b[?47h", b"\x1b[?1047h", b"\x1b[?1049h"]));
++            let mut ignored: &[&[u8]] = &[b"\x1b[?2026h", b"\x1b[?47h", b"\x1b[?1047h", b"\x1b[?1049h", b"\x1b[?7l"];
++            if !reflow {
++                ignored = &ignored[..ignored.len() - 1];
++            }
++            out.extend(strip(&screen, ignored));
++        }
++        if reflow && !self.dec_mode(7) {
++            out.extend(b"\x1b[?7l");
+         }
+         let title = self.title();
+         if !title.is_empty() {
+diff --git a/crates/ghostty-vt/src/tests.rs b/crates/ghostty-vt/src/tests.rs
+index b9448e7..278f8ce 100644
+--- a/crates/ghostty-vt/src/tests.rs
++++ b/crates/ghostty-vt/src/tests.rs
+@@ -300,3 +300,46 @@ fn a_replay_of_a_full_screen_program_keeps_what_it_hid_then_its_last_frame() {
+         "{text:?}"
+     );
+ }
++
++#[test]
++fn paint_preserves_soft_wrap_for_the_next_resize() {
++    for (rows, history, bytes) in [
++        (5, 2000, "ABCDEFGH"),
++        (5, 2000, "ABCDEFGH\x1b[?7l"),
++        (3, 2000, "ABCDEFGHIJKLMNOPQ"),
++        (3, 0, "ABCDEFGHIJKLMNOPQ"),
++        (3, 0, "ABCD界EFGHIJKLMNO"),
++        // At five columns this has nine history rows, exactly the walk-back cap.
++        (3, 0, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456"),
++    ] {
++        let mut source = Terminal::new(5, rows, 1 << 20);
++        source.write(bytes.as_bytes());
++        let mut viewer = Terminal::new(5, rows, 1 << 20);
++        viewer.write(&source.paint_with_reflow(history, true));
++        source.resize(10, rows);
++        viewer.resize(10, rows);
++        for screen in [&mut source, &mut viewer] {
++            screen.write(b"Z");
++        }
++        assert_eq!(viewer.plain_text(), source.plain_text(), "{bytes:?} with {history} history");
++        assert_eq!(viewer.dec_mode(7), source.dec_mode(7));
++    }
++}
++
++#[test]
++fn the_reflow_paint_bounds_history_for_a_long_wrap() {
++    let mut source = Terminal::new(5, 3, 1 << 20);
++    source.write(&[b'x'; 200]);
++    let mut viewer = Terminal::new(5, 3, 1 << 20);
++    viewer.write(&source.paint_with_reflow(0, true));
++    assert_eq!(viewer.plain_text(), "xxxxxxxxxxxxxxx");
++}
++
++#[test]
++fn legacy_paint_keeps_wrapped_rows_on_a_wider_viewer() {
++    let mut source = Terminal::new(5, 3, 1 << 20);
++    source.write(b"ABCDEFGH");
++    let mut viewer = Terminal::new(10, 3, 1 << 20);
++    viewer.write(&source.paint(0));
++    assert_eq!(viewer.plain_text(), "ABCDE\nFGH");
++}
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index e02c57d..850e72e 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -22,6 +22,7 @@ pub const FEATURES: &[&str] = &[
+     "shell",
+     "resize_notifications",
+     "automatic_input",
++    "size_control",
+     "restart_environment",
+     "put_chunks",
+ ];
+@@ -584,6 +585,7 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
+     let req = crate::viewers::AttachRequest {
+         observe: p.observe,
+         resize_notifications: p.resize_notifications,
++        size_control: p.size_control,
+         history: p.history,
+         size: (p.cols, p.rows),
+         display: p.display,
+@@ -593,7 +595,8 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
+     Ok(AttachResult {
+         channel,
+         terminal: Public(record(core, id)?),
+-        resize_notifications: p.observe && p.resize_notifications,
++        resize_notifications: p.observe && p.resize_notifications && !p.size_control,
++        size_control: p.size_control,
+         automatic_input: true,
+     })
+ }
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 283d57a..b8b7c67 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -456,6 +456,10 @@ pub struct AttachParams {
+     #[arg(skip)]
+     #[serde(default)]
+     pub resize_notifications: bool,
++    /// Understands ordered SIZE_CONTROL before paint and for live updates.
++    #[arg(skip)]
++    #[serde(default)]
++    pub size_control: bool,
+     /// Scrollback lines to show first (main screen only).
+     #[arg(long, default_value_t = 0)]
+     #[serde(default)]
+@@ -490,6 +494,8 @@ pub struct AttachResult {
+     pub resize_notifications: bool,
+     /// The entire attach path accepts AUTOMATIC_INPUT (kind 6). Absent means use DATA.
+     pub automatic_input: bool,
++    /// The entire attach path supports ordered SIZE_CONTROL (kind 7).
++    pub size_control: bool,
+ }
+ 
+ #[derive(clap::Args, Serialize, Deserialize, JsonSchema, Default)]
+diff --git a/crates/herdr-core/src/relay.rs b/crates/herdr-core/src/relay.rs
+index b34b8d9..d408934 100644
+--- a/crates/herdr-core/src/relay.rs
++++ b/crates/herdr-core/src/relay.rs
+@@ -55,8 +55,7 @@ enum Seq {
+ }
+ 
+ impl Relay {
+-    /// In-band resize belongs to the viewer, which knows the pixel geometry.
+-    /// Ghostty also emits it when 2048 is enabled and when its screen resizes.
++    /// Before a viewer attaches, leave mode 2048 reports to the viewer.
+     pub fn take_responses(screen: &mut Screen) -> Vec<u8> {
+         without_resize_reports(&screen.take_responses())
+     }
+@@ -65,13 +64,19 @@ impl Relay {
+     /// With no viewer to answer (`answering`
+     /// false), everything goes. Returns the wait that began, which the caller
+     /// ends with `expire` after `image_answer_wait()`.
+-    pub fn take_replies(&mut self, screen: &mut Screen, answering: bool) -> (Vec<u8>, Option<u64>) {
++    pub fn take_replies(
++        &mut self,
++        screen: &mut Screen,
++        answering: bool,
++        report_geometry: bool,
++    ) -> (Vec<u8>, Option<u64>) {
+         let replies = screen.take_responses();
++        let filter = |bytes: &[u8]| if report_geometry { bytes.to_vec() } else { without_resize_reports(bytes) };
+         if !answering {
+             self.queries.clear();
+             self.wait_started = false;
+             let mut now = self.end_wait();
+-            now.extend(without_resize_reports(&replies));
++            now.extend(filter(&replies));
+             return (now, None);
+         }
+         let split = match self.behind_from.take() {
+@@ -79,8 +84,8 @@ impl Relay {
+             None if self.waiting => 0,
+             None => replies.len(),
+         };
+-        let mut now = without_resize_reports(&replies[..split]);
+-        let after = without_resize_reports(&replies[split..]);
++        let mut now = filter(&replies[..split]);
++        let after = filter(&replies[split..]);
+         let mut i = 0;
+         while i < after.len() {
+             if let Some(n) = da1_len(&after[i..]) {
+@@ -193,7 +198,12 @@ impl Relay {
+ 
+     /// A viewer missed a sequence too large to replay. Consume just its tail,
+     /// capturing a repaint at ground even if this read also starts another image.
+-    pub fn feed_to_ground(&mut self, screen: &mut Screen, input: &[u8]) -> (Vec<u8>, Option<(usize, Vec<u8>)>) {
++    pub fn feed_to_ground(
++        &mut self,
++        screen: &mut Screen,
++        input: &[u8],
++        formats: [bool; 2],
++    ) -> (Vec<u8>, Option<(usize, crate::viewers::RecoveryPaints)>) {
+         let mut bytes = std::mem::take(&mut self.held);
+         bytes.extend_from_slice(input);
+         let Some(n) = screen.write_until_ground(&bytes) else {
+@@ -203,10 +213,10 @@ impl Relay {
+         if let Some(keep) = self.apc.take() {
+             screen.drop_responses_after(keep);
+         }
+-        let paint = screen.paint(0);
++        let paints = std::array::from_fn(|i| formats[i].then(|| screen.paint_with_reflow(0, i == 1)));
+         let mut out = bytes[..n].to_vec();
+         out.extend(self.feed(screen, &bytes[n..]));
+-        (out, Some((n, paint)))
++        (out, Some((n, paints)))
+     }
+ 
+     /// What a new viewer needs besides `paint`: the pictures on the screen.
+@@ -255,7 +265,7 @@ pub(crate) fn da1_len(bytes: &[u8]) -> Option<usize> {
+     (rest.get(n) == Some(&b'c')).then_some(3 + n + 1)
+ }
+ 
+-fn without_resize_reports(replies: &[u8]) -> Vec<u8> {
++pub(crate) fn without_resize_reports(replies: &[u8]) -> Vec<u8> {
+     let mut out = Vec::with_capacity(replies.len());
+     let mut i = 0;
+     while i < replies.len() {
+@@ -357,10 +367,14 @@ mod tests {
+         let mut screen = Screen::new(80, 24, 1 << 20);
+         let mut relay = Relay::default();
+         relay.feed(&mut screen, probe);
+-        assert_eq!(relay.take_replies(&mut screen, false), (b"\x1b[1;1R\x1b[?62;22c".to_vec(), None), "no viewer");
++        assert_eq!(
++            relay.take_replies(&mut screen, false, false),
++            (b"\x1b[1;1R\x1b[?62;22c".to_vec(), None),
++            "no viewer"
++        );
+         // A viewer: the reply before the image goes, DA1 waits for its answer.
+         relay.feed(&mut screen, probe);
+-        let (now, wait) = relay.take_replies(&mut screen, true);
++        let (now, wait) = relay.take_replies(&mut screen, true, false);
+         assert_eq!(now, b"\x1b[1;1R");
+         let mut answers = Answers::default();
+         relay.expect_answers(std::iter::once(&mut answers));
+@@ -368,7 +382,7 @@ mod tests {
+         assert!(relay.expire(wait.expect("a wait began")).is_empty(), "nothing left once answered");
+         // No answer in time: DA1 goes when the wait ends.
+         relay.feed(&mut screen, probe);
+-        let (now, wait) = relay.take_replies(&mut screen, true);
++        let (now, wait) = relay.take_replies(&mut screen, true, false);
+         assert_eq!(now, b"\x1b[1;1R");
+         assert_eq!(relay.expire(wait.expect("a wait began")), b"\x1b[?62;22c");
+     }
+@@ -388,13 +402,13 @@ mod tests {
+                 let passed = relay.feed(&mut screen, &prefix);
+                 assert!(screen.continuation().is_none());
+                 let tail = if split_st { b"\\\x1b_Gm=1;AAAA".as_slice() } else { b"AA\x1b\\\x1b_Gm=1;AAAA" };
+-                let (out, recovered) = relay.feed_to_ground(&mut screen, tail);
+-                let (at, paint) = recovered.expect("ground inside the read, not at its end");
++                let (out, recovered) = relay.feed_to_ground(&mut screen, tail, [true, false]);
++                let (at, paints) = recovered.expect("ground inside the read, not at its end");
+                 assert_eq!([passed, out.clone()].concat(), [prefix, tail.to_vec()].concat());
+                 let mut viewer = Screen::new(80, 24, 1 << 20);
+                 viewer.write(b"\x1b_Gm=1;partial");
+                 viewer.write(b"\x18");
+-                viewer.write(&paint);
++                viewer.write(paints[0].as_deref().unwrap());
+                 viewer.write(&out[at..]);
+                 viewer.write(&relay.feed(&mut screen, b"AAAA\x1b\\\r\nafter"));
+                 let text = viewer.plain_text();
+@@ -414,7 +428,7 @@ mod tests {
+         let probe = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c\x1b[6n\x1b[5n";
+         relay.feed(&mut screen, probe);
+         relay.expect_answers([&mut viewer, &mut second].into_iter());
+-        let (now, wait) = relay.take_replies(&mut screen, true);
++        let (now, wait) = relay.take_replies(&mut screen, true, false);
+         assert_eq!(now, b"\x1b[1;1R\x1b[0n", "prompt queries must not wait");
+         for part in [
+             b"\x1b[200~\x1b_Gi=31;OK\x1b\\\x1b[201~".as_slice(),
+@@ -435,7 +449,7 @@ mod tests {
+         // when the program reuses its image ID for the next query.
+         relay.feed(&mut screen, probe);
+         relay.expect_answers([&mut viewer, &mut second].into_iter());
+-        let (_, wait) = relay.take_replies(&mut screen, true);
++        let (_, wait) = relay.take_replies(&mut screen, true, false);
+         assert!(relay.answered(&second.feed(b"\x1b_Gi=31;OK\x1b\\")).is_empty());
+         assert_eq!(relay.answered(&viewer.feed(b"\x1b_Gi=31;OK\x1b\\")), b"\x1b[?62;22c");
+         assert!(relay.expire(wait.unwrap()).is_empty());
+@@ -443,11 +457,11 @@ mod tests {
+         // An expired query's late answer cannot release a newer ID's DA1.
+         relay.feed(&mut screen, probe);
+         relay.expect_answers(std::iter::once(&mut viewer));
+-        let (_, wait) = relay.take_replies(&mut screen, true);
++        let (_, wait) = relay.take_replies(&mut screen, true, false);
+         assert_eq!(relay.expire(wait.unwrap()), b"\x1b[?62;22c");
+         relay.feed(&mut screen, b"\x1b_Gi=32,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
+         relay.expect_answers(std::iter::once(&mut viewer));
+-        let (_, wait) = relay.take_replies(&mut screen, true);
++        let (_, wait) = relay.take_replies(&mut screen, true, false);
+         assert!(relay.answered(&viewer.feed(b"\x1b_Gi=31;OK\x1b\\")).is_empty());
+         assert_eq!(relay.answered(&viewer.feed(b"\x1b_Gi=32;OK\x1b\\")), b"\x1b[?62;22c");
+         assert!(relay.expire(wait.unwrap()).is_empty());
+@@ -458,7 +472,7 @@ mod tests {
+         let mut screen = Screen::new(80, 24, 1 << 20);
+         let mut relay = Relay::default();
+         relay.feed(&mut screen, b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c\x1b[6n\x1b[5n");
+-        assert_eq!(relay.take_replies(&mut screen, false), (b"\x1b[?62;22c\x1b[1;1R\x1b[0n".to_vec(), None));
++        assert_eq!(relay.take_replies(&mut screen, false, false), (b"\x1b[?62;22c\x1b[1;1R\x1b[0n".to_vec(), None));
+     }
+ 
+     #[test]
+@@ -468,7 +482,7 @@ mod tests {
+         let mut viewer = Answers::default();
+         relay.feed(&mut screen, b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Gi=32,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=q,i=33,e=T,U=1\x1b\\\x1b[c");
+         relay.expect_answers(std::iter::once(&mut viewer));
+-        let (_, wait) = relay.take_replies(&mut screen, true);
++        let (_, wait) = relay.take_replies(&mut screen, true, false);
+         assert!(relay.answered(&viewer.feed(b"\x1b_Gi=31;OK\x1b\\")).is_empty());
+         assert_eq!(relay.answered(&viewer.feed(b"\x1b_Gi=32;ENOENT:no image\x1b\\")), b"\x1b[?62;22c");
+         assert!(relay.expire(wait.unwrap()).is_empty());
+@@ -481,10 +495,10 @@ mod tests {
+         let mut first = Answers::default();
+         let mut second = Answers::default();
+         relay.feed(&mut screen, b"\x1b_Ga=t,t=d,f=24,i=31,s=1,v=1;AAAA\x1b\\");
+-        relay.take_replies(&mut screen, false);
++        relay.take_replies(&mut screen, false, false);
+         relay.feed(&mut screen, b"\x1b_Ga=f,i=31,t=d,f=24,s=1,v=1,z=200;/wAA\x1b\\\x1b[c");
+         relay.expect_answers([&mut first, &mut second].into_iter());
+-        let (now, wait) = relay.take_replies(&mut screen, true);
++        let (now, wait) = relay.take_replies(&mut screen, true, false);
+         assert!(now.is_empty() && wait.is_some());
+         let reply = b"\x1b_Gi=31,r=2;OK\x1b\\";
+         let (forwarded, answered) = first.input(reply, true);
+@@ -502,7 +516,7 @@ mod tests {
+             relay.feed(&mut screen, command);
+             relay.feed(&mut screen, b"\x1b[c");
+             relay.expect_answers(std::iter::once(&mut viewer));
+-            let (now, wait) = relay.take_replies(&mut screen, true);
++            let (now, wait) = relay.take_replies(&mut screen, true, false);
+             assert!(now.is_empty(), "{command:?}: DA1 must wait");
+             assert!(wait.is_some(), "{command:?}: placement starts a wait");
+             assert_eq!(relay.answered(&viewer.feed(b"\x1b_Gi=31;ENOENT: image not found\x1b\\")), b"\x1b[?62;22c");
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index a32416f..fb45b58 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -23,12 +23,14 @@ type Sink = (Arc<Conn>, u32);
+ 
+ struct Stream {
+     sink: Sink,
+-    /// The last grid forwarded to a resize-following observer.
++    /// The last grid forwarded to a size-following viewer.
+     remote_cols: Option<u16>,
++    size_control: bool,
+ }
+ 
+-/// A pending reply, its stream sink and whether resize support is required.
+-type Waiting = (oneshot::Sender<Value>, Option<(Sink, bool)>);
++/// A pending reply, its stream sink and any size feature required on resume.
++type StreamSink = (Sink, Option<&'static str>);
++type Waiting = (oneshot::Sender<Value>, Option<StreamSink>);
+ 
+ mod put;
+ mod run;
+@@ -36,7 +38,7 @@ mod viewers;
+ use run::forward_once;
+ #[cfg(test)]
+ use viewers::automatic_input;
+-use viewers::{RESIZE_LOST, negotiate_resize, reattach};
++use viewers::{RESIZE_LOST, SIZE_CONTROL_LOST, negotiate_size, reattach};
+ pub use viewers::{Relayed, attach, conn_gone, relay_in};
+ 
+ #[cfg(test)]
+@@ -91,15 +93,19 @@ impl Line {
+     /// A reply to one of our calls: to whoever waits for it.
+     fn take_reply(&self, mut reply: Value) {
+         let Some((waiter, sink)) = reply["id"].as_u64().and_then(|id| lock(&self.pending).remove(&id)) else { return };
+-        if let (Some((sink, require_resize)), Some(there)) = (sink, reply["result"]["channel"].as_u64()) {
+-            if require_resize && reply["result"]["resize_notifications"] != true {
++        if let (Some((sink, required)), Some(there)) = (sink, reply["result"]["channel"].as_u64()) {
++            let supported =
++                |feature: &str| self.features.iter().any(|f| f == feature) && reply["result"][feature] == true;
++            if let Some(feature) = required.filter(|feature| !supported(feature)) {
++                let reason = if feature == "size_control" { SIZE_CONTROL_LOST } else { RESIZE_LOST };
+                 let _ = self.frames.send(wire::encode(there as u32, wire::CLOSE, b""));
+                 reply = crate::rpc::response(
+                     reply["id"].clone(),
+-                    Err(RpcError::new("unavailable", RESIZE_LOST, "attach again")),
++                    Err(RpcError::new("unavailable", reason, "attach again")),
+                 );
+             } else {
+-                lock(&self.streams).insert(there as u32, Stream { sink, remote_cols: None });
++                lock(&self.streams)
++                    .insert(there as u32, Stream { sink, remote_cols: None, size_control: supported("size_control") });
+             }
+         }
+         let _ = waiter.send(reply);
+@@ -127,7 +133,7 @@ impl Line {
+         machine: &str,
+         method: &str,
+         params: Value,
+-        sink: Option<(Sink, bool)>,
++        sink: Option<StreamSink>,
+         deadline: Duration,
+     ) -> Result<Value, RpcError> {
+         let id = self.next.fetch_add(1, Ordering::Relaxed);
+@@ -443,15 +449,22 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
+                     });
+                 }
+             }
+-            (there, wire::RESIZE) if payload.len() == 4 => {
+-                if let Some(Stream { sink: (conn, here), remote_cols }) = lock(&line.streams).get_mut(&there) {
+-                    *remote_cols = Some(u16::from_le_bytes([payload[0], payload[1]]));
+-                    conn.with(|out| out.ordered_resize(*here, &payload));
++            (there, wire::RESIZE | wire::SIZE_CONTROL)
++                if (kind == wire::RESIZE && payload.len() == 4)
++                    || (kind == wire::SIZE_CONTROL && payload.len() == 5) =>
++            {
++                if let Some(stream) = lock(&line.streams).get_mut(&there)
++                    && (kind == wire::SIZE_CONTROL) == stream.size_control
++                {
++                    stream.remote_cols = Some(u16::from_le_bytes([payload[0], payload[1]]));
++                    let (conn, here) = &stream.sink;
++                    conn.with(|out| out.size_marker(*here, kind, &payload));
+                 }
+             }
+             (there, wire::CLOSE) => {
++                let mut st = core.lock();
+                 if let Some(Stream { sink: (conn, here), .. }) = lock(&line.streams).remove(&there) {
+-                    core.lock().relayed.remove(&(conn_key(&conn), here));
++                    st.relayed.remove(&(conn_key(&conn), here));
+                     conn.with(|out| out.finish(here, &payload));
+                 }
+             }
+@@ -473,14 +486,16 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
+     // Viewers here hear that the line is gone and stay open; the programs keep
+     // running there, and the viewers get them back with the line.
+     let streams = std::mem::take(&mut *lock(&line.streams));
+-    for Stream { sink: (conn, here), remote_cols } in streams.into_values() {
++    for Stream { sink: (conn, here), remote_cols, .. } in streams.into_values() {
+         let cols = remote_cols
+             .map(u64::from)
+             .or_else(|| {
+                 core.lock()
+                     .relayed
+                     .get(&(conn_key(&conn), here))
+-                    .filter(|viewer| viewer.params["resize_notifications"] != true)
++                    .filter(|viewer| {
++                        viewer.params["resize_notifications"] != true && viewer.params["size_control"] != true
++                    })
+                     .and_then(|viewer| viewer.params["cols"].as_u64())
+             })
+             .unwrap_or(1);
+@@ -865,7 +880,7 @@ pub fn from_peer(core: &Core, conn: Option<&Arc<Conn>>, method: &str, mut params
+         if let Some((c, line)) = st.peer_lines.get(&joined.id)
+             && Arc::ptr_eq(c, conn)
+         {
+-            negotiate_resize(line, &mut params);
++            negotiate_size(line, &mut params);
+         }
+         st.peers.get(&joined.id).map_or_else(|| joined.id.clone(), |p| p.name.clone())
+     };
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index 2f6e37b..a89d353 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -184,6 +184,53 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
+     }
+ }
+ 
++#[tokio::test]
++async fn detaching_a_relay_drops_output_waiting_for_credit() {
++    let root = crate::test_tmp().join(format!("hc-relay-detach-{}", crate::platform::random_hex()));
++    let paths = Paths {
++        socket: root.join("core.sock"),
++        holder_socket: root.join("holder.sock"),
++        state: root.clone(),
++        config: root.join("config.toml"),
++    };
++    paths.create_dirs().unwrap();
++    let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
++    let conn = Arc::new(Conn::default());
++    conn.with(|out| {
++        out.open(7);
++        out.set_relayed(7, true);
++        assert!(out.data(7, &vec![b'x'; wire::WINDOW + 1]));
++        while out.next_frame().is_some() {}
++        assert_eq!(out.queued(7), 1);
++    });
++    let (frames, mut rx) = mpsc::unbounded_channel();
++    let line = Line::new(frames, &json!({}));
++    lock(&line.streams).insert(17, Stream { sink: (conn.clone(), 7), remote_cols: None, size_control: false });
++    core.lock().relayed.insert(
++        (conn_key(&conn), 7),
++        Relayed {
++            line: line.clone(),
++            there: 17,
++            conn: conn.clone(),
++            machine: "away".into(),
++            terminal: "t1".into(),
++            params: json!({}),
++            active_at: std::time::Instant::now(),
++            size_pending: false,
++            automatic_input: false,
++        },
++    );
++
++    assert!(relay_in(&core, &conn, 7, wire::CLOSE, b""));
++    assert_eq!(rx.try_recv().unwrap(), wire::encode(17, wire::CLOSE, b""));
++    assert_eq!(conn.outbox().next_frame().unwrap(), wire::encode(7, wire::CLOSE, b""));
++    assert!(conn.outbox().next_frame().is_none());
++    assert!(!lock(&line.streams).contains_key(&17));
++    assert!(!core.lock().relayed.contains_key(&(conn_key(&conn), 7)));
++    drop(core);
++    std::fs::remove_dir_all(root).unwrap();
++}
++
+ #[tokio::test]
+ async fn reattach_applies_missed_sizes_without_replaying_delivered_activity() {
+     let root = crate::test_tmp().join(format!("hc-reattach-{}", crate::platform::random_hex()));
+@@ -259,10 +306,11 @@ async fn reattach_applies_missed_sizes_without_replaying_delivered_activity() {
+ 
+ #[tokio::test]
+ async fn reconnect_rejects_downgrade_before_mapping_fallback_data() {
+-    for stalled in [false, true] {
++    for (feature, stalled) in ["resize_notifications", "size_control"].into_iter().flat_map(|f| [(f, false), (f, true)])
++    {
+         // The immediate relay is capable, but its deeper path has downgraded.
+         let (frames, mut rx) = mpsc::unbounded_channel();
+-        let line = Line::new(frames, &json!({"features": ["resize_notifications"]}));
++        let line = Line::new(frames, &json!({"features": [feature]}));
+         let conn = Arc::new(Conn::default());
+         conn.with(|out| {
+             out.open(7);
+@@ -278,15 +326,15 @@ async fn reconnect_rejects_downgrade_before_mapping_fallback_data() {
+                 .call_into(
+                     "relay",
+                     "terminal.attach",
+-                    json!({"observe": true, "resumed": true, "resize_notifications": true}),
+-                    Some(((sink, 7), true)),
++                    json!({"observe": true, "resumed": true, (feature): true}),
++                    Some(((sink, 7), Some(feature))),
+                     Duration::from_secs(1),
+                 )
+                 .await
+         });
+         let request = rx.recv().await.unwrap();
+         let request: Value = serde_json::from_slice(&request[wire::HEADER..]).unwrap();
+-        line.take_reply(json!({"id": request["id"], "result": {"channel": 9, "resize_notifications": false}}));
++        line.take_reply(json!({"id": request["id"], "result": {"channel": 9, (feature): false}}));
+         // Model buffered DATA consumed before the awakened caller can run.
+         if let Some(Stream { sink: (sink, here), .. }) = lock(&line.streams).get(&9) {
+             sink.with(|out| {
+diff --git a/crates/herdr-core/src/remote/viewers.rs b/crates/herdr-core/src/remote/viewers.rs
+index 4a7d4d6..aa0c5fc 100644
+--- a/crates/herdr-core/src/remote/viewers.rs
++++ b/crates/herdr-core/src/remote/viewers.rs
+@@ -20,6 +20,7 @@ pub struct Relayed {
+ 
+ /// Why an opted-in stream was refused: a hop on the way lost resize support.
+ pub(super) const RESIZE_LOST: &str = "resize notifications lost";
++pub(super) const SIZE_CONTROL_LOST: &str = "size control lost";
+ 
+ /// Viewers left waiting by a dropped line to `m` get their terminal back.
+ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
+@@ -28,21 +29,24 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
+         .relayed
+         .iter()
+         .filter(|(_, r)| r.machine == m.id && !Arc::ptr_eq(&r.line, &line))
+-        .map(|(k, r)| (*k, r.active_at))
++        .map(|(k, r)| (*k, r.active_at, r.params["size_control"] == true))
+         .collect();
+-    // Resumed viewers tie there; the last attached wins unless another viewer stayed active.
+-    waiting.sort_by_key(|(_, active_at)| *active_at);
+-    for (key @ (_, here), was_active_at) in waiting {
++    // Negotiated passive attaches preserve the existing leader on a tie.
++    // Legacy peers pick the last resumed viewer instead.
++    waiting.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| if a.2 { b.1.cmp(&a.1) } else { a.1.cmp(&b.1) }));
++    for (key @ (_, here), was_active_at, _) in waiting {
+         let Some(r) = core.lock().relayed.get(&key).cloned() else { continue };
+         // The screen is painted again; the viewer already has its history.
+         let mut params = r.params.clone();
+         params["history"] = 0.into();
+         params["resumed"] = true.into();
+-        negotiate_resize(&line, &mut params);
++        negotiate_size(&line, &mut params);
+         let deadline = deadline_for(&core, "terminal.attach", &params);
+-        let sink = ((r.conn.clone(), here), r.params["resize_notifications"] == true);
++        let required = ["size_control", "resize_notifications"].into_iter().find(|key| r.params[*key] == true);
++        let sink = ((r.conn.clone(), here), required);
+         let reply = line.call_into(&m.name, "terminal.attach", params, Some(sink), deadline).await;
+         let lost_resize = matches!(&reply, Err(e) if e.message == RESIZE_LOST);
++        let lost_size_control = matches!(&reply, Err(e) if e.message == SIZE_CONTROL_LOST);
+         let mut st = core.lock();
+         // Gone meanwhile (the viewer detached): nothing to resume.
+         let Some(current) = st.relayed.get(&key).filter(|v| Arc::ptr_eq(&v.line, &r.line)) else {
+@@ -76,27 +80,30 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
+                 current.line = line.clone();
+                 current.there = there;
+                 current.terminal = terminal;
+-                current.size_pending =
++                let changed_size =
+                     current.params["cols"] != r.params["cols"] || current.params["rows"] != r.params["rows"];
+-                // A resize also claims size control. Replay only missed activity,
+-                // and leave a newer viewer on the same terminal in control.
++                let size_control = current.params["size_control"] == true;
++                current.size_pending = !size_control && changed_size;
++                if current.params["display"] != r.params["display"] || size_control && changed_size {
++                    let mut facts = current.params["display"].clone();
++                    if size_control && changed_size {
++                        facts["size"] = json!({"cols": current.params["cols"], "rows": current.params["rows"]});
++                    }
++                    let _ = line.frames.send(wire::encode(there, wire::FACTS, facts.to_string().as_bytes()));
++                }
++                // Only missed human activity can claim a negotiated stream.
+                 if !newer && (missed || current.size_pending) {
+                     resend_size(current);
+                     current.size_pending = false;
+                 }
+-                if current.params["display"] != r.params["display"] {
+-                    let _ = line.frames.send(wire::encode(
+-                        there,
+-                        wire::FACTS,
+-                        current.params["display"].to_string().as_bytes(),
+-                    ));
+-                }
+             }
+             None => {
+                 st.relayed.remove(&key);
+                 // A downgraded path must not deliver paints sized for the old
+                 // contract; any other failure still hands over what arrived.
+-                if lost_resize {
++                if lost_size_control {
++                    r.conn.with(|out| out.close(here, br#"{"reason":"size_control_lost"}"#));
++                } else if lost_resize {
+                     r.conn.with(|out| out.close(here, b""));
+                 } else {
+                     r.conn.with(|out| out.finish(here, b""));
+@@ -124,9 +131,11 @@ pub(super) fn automatic_input(line: &Line, reply: &Value) -> bool {
+     line.features.iter().any(|f| f == "automatic_input") && reply["automatic_input"] == true
+ }
+ 
+-pub(super) fn negotiate_resize(line: &Line, params: &mut Value) {
+-    if params["resize_notifications"] == true && !line.features.iter().any(|f| f == "resize_notifications") {
+-        params["resize_notifications"] = false.into();
++pub(super) fn negotiate_size(line: &Line, params: &mut Value) {
++    for feature in ["size_control", "resize_notifications"] {
++        if params[feature] == true && !line.features.iter().any(|f| f == feature) {
++            params[feature] = false.into();
++        }
+     }
+ }
+ 
+@@ -134,13 +143,11 @@ pub(super) fn negotiate_resize(line: &Line, params: &mut Value) {
+ /// relayed to a new channel on this connection, both ways.
+ pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Value) -> Result<Value, RpcError> {
+     let line = line(core, m).await?;
+-    negotiate_resize(&line, &mut params);
++    negotiate_size(&line, &mut params);
+     let here = conn.new_channel();
+     conn.with(|out| out.open_paused(here));
+     let deadline = deadline_for(core, "terminal.attach", &params);
+-    match line
+-        .call_into(&m.name, "terminal.attach", params.clone(), Some(((conn.clone(), here), false)), deadline)
+-        .await
++    match line.call_into(&m.name, "terminal.attach", params.clone(), Some(((conn.clone(), here), None)), deadline).await
+     {
+         Ok(mut r) => {
+             let there = r["channel"].as_u64().unwrap_or_default() as u32;
+@@ -149,6 +156,9 @@ pub async fn attach(core: &Core, conn: &Arc<Conn>, m: &Machine, mut params: Valu
+                 && r["resize_notifications"] == true;
+             r["resize_notifications"] = enabled.into();
+             params["resize_notifications"] = enabled.into();
++            let size_control = params["size_control"] == true && r["size_control"] == true;
++            r["size_control"] = size_control.into();
++            params["size_control"] = size_control.into();
+             let automatic_input = automatic_input(&line, &r);
+             r["automatic_input"] = automatic_input.into();
+             let viewer = Relayed {
+@@ -185,7 +195,15 @@ pub fn relay_in(core: &Core, conn: &Arc<Conn>, here: u32, kind: u8, payload: &[u
+         return false;
+     }
+     let mut st = core.lock();
+-    let Some(r) = st.relayed.get_mut(&(conn_key(conn), here)) else { return false };
++    let key = (conn_key(conn), here);
++    if kind == wire::CLOSE {
++        let Some(r) = st.relayed.remove(&key) else { return false };
++        lock(&r.line.streams).remove(&r.there);
++        let _ = r.line.frames.send(wire::encode(r.there, wire::CLOSE, b""));
++        conn.with(|out| out.close(here, b""));
++        return true;
++    }
++    let Some(r) = st.relayed.get_mut(&key) else { return false };
+     let resize = kind == wire::RESIZE && payload.len() == 4;
+     if r.params["observe"] != true
+         && (kind == wire::DATA || resize || (kind == wire::FOCUS && payload.first() == Some(&1)))
+@@ -202,9 +220,20 @@ pub fn relay_in(core: &Core, conn: &Arc<Conn>, here: u32, kind: u8, payload: &[u
+         r.params["rows"] = u16::from_le_bytes([payload[2], payload[3]]).into();
+         r.size_pending = false;
+     } else if kind == wire::FACTS
+-        && let Ok(display) = serde_json::from_slice::<Value>(payload)
++        && let Ok(mut facts) = serde_json::from_slice::<serde_json::Map<String, Value>>(payload)
+     {
+-        r.params["display"] = display;
++        if r.params["size_control"] == true
++            && let Some(size) =
++                facts.remove("size").and_then(|size| serde_json::from_value::<crate::holder_proto::Size>(size).ok())
++            && size.cols > 0
++            && size.rows > 0
++        {
++            r.params["cols"] = size.cols.into();
++            r.params["rows"] = size.rows.into();
++        }
++        for (name, value) in facts.into_iter().filter(|(name, value)| name != "size" && !value.is_null()) {
++            r.params["display"][name] = value;
++        }
+     }
+     // Read here: our stream to the viewer may send more, and so may the one there to us.
+     if kind == wire::CREDIT && payload.len() == 4 {
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index fe3ed63..acf548d 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -47,6 +47,7 @@ async fn image_streams_share_one_timer_task_and_keep_the_latest_deadline() {
+             AttachRequest {
+                 observe: false,
+                 resize_notifications: false,
++                size_control: false,
+                 history: 0,
+                 size: (80, 24),
+                 display: Display::default(),
+@@ -168,6 +169,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
+             AttachRequest {
+                 observe: false,
+                 resize_notifications: false,
++                size_control: false,
+                 history: 0,
+                 size: (80, 24),
+                 display: Display::default(),
+@@ -275,6 +277,7 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
+             AttachRequest {
+                 observe: false,
+                 resize_notifications: false,
++                size_control: false,
+                 history: 0,
+                 size: (80, 24),
+                 display: Display::default(),
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 91fdf49..9d9d7be 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -443,8 +443,8 @@ async fn read_frames(core: &Arc<Core>, conn: &Arc<Conn>, read: &mut Reader, pid:
+             }
+             (ch, wire::FOCUS) => core.viewer_focus(conn, ch, payload.first() == Some(&1)),
+             (ch, wire::FACTS) => {
+-                if let Ok(display) = serde_json::from_slice(&payload) {
+-                    core.viewer_facts(conn, ch, display);
++                if let Ok(facts) = serde_json::from_slice(&payload) {
++                    core.viewer_facts(conn, ch, facts);
+                 }
+             }
+             (ch, wire::CLOSE) => {
+diff --git a/crates/herdr-core/src/stitch.rs b/crates/herdr-core/src/stitch.rs
+index 5fc195a..022ab66 100644
+--- a/crates/herdr-core/src/stitch.rs
++++ b/crates/herdr-core/src/stitch.rs
+@@ -207,12 +207,17 @@ impl Core {
+             link.input(id, &held);
+         }
+         if st.screens.contains_key(&id) {
+-            let paint = crate::viewers::first_paint(&st, id, 0, false);
++            let paints = crate::viewers::recovery_paints(&st, id, st.viewers.get(&id).into_iter().flatten());
+             let recovering = st.screens[&id].continuation().is_none();
++            let t = &st.reg.terminals[&id];
++            let (cols, rows) = (t.cols, t.rows);
+             for v in st.viewers.get_mut(&id).into_iter().flatten() {
+                 v.recovering = recovering;
++                let paint = paints[v.paint_slot()].as_deref().unwrap();
+                 v.conn.with(|out| {
+-                    out.data(v.channel, &paint);
++                    if !out.data(v.channel, paint) {
++                        v.recover_paint(out, cols, rows, paint);
++                    }
+                 });
+             }
+         }
+diff --git a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+index 2173133..0eade46 100644
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -5,7 +5,7 @@ use crate::holder_proto as proto;
+ use crate::relay::image_answer_wait;
+ use crate::rpc::RpcError;
+ use crate::runtime::{Core, State};
+-use crate::wire::Conn;
++use crate::wire::{self, Conn};
+ use ghostty_vt::Rgb;
+ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+@@ -34,6 +34,8 @@ pub struct Viewer {
+     pub channel: u32,
+     pub observe: bool,
+     resize_notifications: bool,
++    size_control: bool,
++    leads: bool,
+     repaint_pending: bool,
+     size: (u16, u16),
+     /// None: not active since it came back after a dropped line.
+@@ -44,6 +46,34 @@ pub struct Viewer {
+     answers: crate::relay::Answers,
+ }
+ 
++#[derive(Deserialize)]
++pub(crate) struct Facts {
++    #[serde(flatten)]
++    display: Display,
++    pub size: Option<proto::Size>,
++}
++
++pub(crate) type RecoveryPaints = [Option<Vec<u8>>; 2];
++
++impl Viewer {
++    pub(crate) fn paint_slot(&self) -> usize {
++        usize::from(self.size_control)
++    }
++
++    fn size_notice(&self, cols: u16, rows: u16) -> [u8; 5] {
++        let [c0, c1] = cols.to_le_bytes();
++        let [r0, r1] = rows.to_le_bytes();
++        [c0, c1, r0, r1, u8::from(self.leads)]
++    }
++
++    pub(crate) fn recover_paint(&self, out: &mut wire::Outbox, cols: u16, rows: u16, paint: &[u8]) {
++        if self.size_control {
++            out.repaint(self.channel, wire::SIZE_CONTROL, &self.size_notice(cols, rows));
++        }
++        out.data(self.channel, paint);
++    }
++}
++
+ impl Display {
+     /// Answer the program's color and cell-size queries with these facts.
+     pub(crate) fn apply(&self, screen: &mut ghostty_vt::Terminal) {
+@@ -60,6 +90,7 @@ fn rgb(hex: &Option<String>) -> Option<Rgb> {
+ pub struct AttachRequest {
+     pub observe: bool,
+     pub resize_notifications: bool,
++    pub size_control: bool,
+     pub history: usize,
+     pub size: (u16, u16),
+     pub display: Display,
+@@ -86,7 +117,9 @@ impl Core {
+             conn: conn.clone(),
+             channel,
+             observe: req.observe,
+-            resize_notifications: req.observe && req.resize_notifications,
++            resize_notifications: req.observe && req.resize_notifications && !req.size_control,
++            size_control: req.size_control,
++            leads: false,
+             repaint_pending: false,
+             size: req.size,
+             active_at: (!req.resumed).then(Instant::now),
+@@ -97,14 +130,18 @@ impl Core {
+         if !req.observe {
+             self.apply_size(&mut st, id);
+         }
+-        let paint = first_paint(&st, id, req.history, true);
+-        st.viewers.get_mut(&id).unwrap().last_mut().unwrap().repaint_pending = false;
++        let paint = first_paint(&st, id, req.history, true, req.size_control);
++        let t = &st.reg.terminals[&id];
++        let (cols, rows) = (t.cols, t.rows);
++        let v = st.viewers.get_mut(&id).unwrap().last_mut().unwrap();
++        v.repaint_pending = false;
+         conn.with(|out| {
+             out.open_paused(channel);
+-            if req.observe && req.resize_notifications {
+-                let t = &st.reg.terminals[&id];
+-                let size = [t.cols.to_le_bytes(), t.rows.to_le_bytes()].concat();
+-                out.resize(channel, &size);
++            if v.size_control {
++                out.size_marker(channel, wire::SIZE_CONTROL, &v.size_notice(cols, rows));
++            } else if v.resize_notifications {
++                let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
++                out.repaint(channel, wire::RESIZE, &size);
+             }
+             out.data(channel, &paint);
+         });
+@@ -160,15 +197,22 @@ impl Core {
+         let holder = holders.iter().find(|l| Some(&l.instance) == instance.as_ref());
+         let Some(screen) = screens.get_mut(&id) else { return };
+         let relay = relays.entry(id).or_default();
+-        let recovering = viewers.get(&id).into_iter().flatten().any(|v| v.recovering);
+-        let (out, recovered) =
+-            if recovering { relay.feed_to_ground(screen, bytes) } else { (relay.feed(screen, bytes), None) };
++        let mut recovery_formats = [false; 2];
++        for viewer in viewers.get(&id).into_iter().flatten().filter(|v| v.recovering) {
++            recovery_formats[viewer.paint_slot()] = true;
++        }
++        let (out, recovered) = if recovery_formats.contains(&true) {
++            relay.feed_to_ground(screen, bytes, recovery_formats)
++        } else {
++            (relay.feed(screen, bytes), None)
++        };
+         let win32_input = relay.win32_input.take();
+         if let Some(watchers) = output_watch.get_mut(&id).filter(|_| !scrolling) {
+             watchers.retain(|w| w.send(out.clone()).is_ok());
+         }
+         relay.expect_answers(viewers.get_mut(&id).into_iter().flatten().filter(|v| !v.observe).map(|v| &mut v.answers));
+-        let (replies, wait) = relay.take_replies(screen, answering(viewers.get(&id)));
++        let viewers_here = viewers.get(&id);
++        let (replies, wait) = relay.take_replies(screen, answering(viewers_here), owns_size_reports(viewers_here));
+         let replies = ordered_replies(gates.entry(id).or_default(), &replies);
+         if let Some(link) = holder {
+             link.input(id, &replies);
+@@ -187,10 +231,14 @@ impl Core {
+             t.win32_input = on;
+             self.save(st);
+         }
+-        let recovered = recovered.map(|(at, paint)| {
+-            let mut paint = paint_state(st, id, paint);
+-            paint.extend_from_slice(&out[at..]);
+-            paint
++        let recovered = recovered.map_or([None, None], |(at, paints)| {
++            paints.map(|paint| {
++                paint.map(|paint| {
++                    let mut paint = paint_state(st, id, paint);
++                    paint.extend_from_slice(&out[at..]);
++                    paint
++                })
++            })
+         });
+         let mut behind = Vec::new();
+         for (index, v) in st.viewers.get_mut(&id).into_iter().flatten().enumerate().filter(|_| !scrolling) {
+@@ -198,7 +246,7 @@ impl Core {
+                 continue;
+             }
+             let bytes = if v.recovering {
+-                let Some(paint) = &recovered else { continue };
++                let Some(paint) = &recovered[v.paint_slot()] else { continue };
+                 v.recovering = false;
+                 paint
+             } else {
+@@ -211,14 +259,15 @@ impl Core {
+             });
+         }
+         if !behind.is_empty() {
+-            let paint = first_paint(st, id, 0, false);
++            let paints = recovery_paints(st, id, behind.iter().map(|&index| &st.viewers[&id][index]));
+             let recovering = st.screens[&id].continuation().is_none();
++            let t = &st.reg.terminals[&id];
+             let viewers = st.viewers.get_mut(&id).expect("viewers with queued output");
+             for index in behind {
+                 let v = &mut viewers[index];
+                 v.recovering = recovering;
+                 v.conn.with(|ob| {
+-                    ob.data(v.channel, &paint);
++                    v.recover_paint(ob, t.cols, t.rows, paints[v.paint_slot()].as_deref().unwrap());
+                 });
+             }
+         }
+@@ -314,51 +363,67 @@ impl Core {
+ 
+     pub fn viewer_input(&self, conn: &Arc<Conn>, channel: u32, bytes: &[u8], automatic: bool) {
+         let mut st = self.lock();
+-        let id = if automatic {
+-            Self::viewer(&mut st, conn, channel).filter(|(_, v)| !v.observe).map(|(id, _)| id)
++        let Some((id, viewer)) = Self::viewer(&mut st, conn, channel) else { return };
++        if viewer.observe || bytes.is_empty() {
++            return;
++        }
++        let negotiated = viewer.size_control;
++        let (bytes, answered) = if automatic {
++            let filtered;
++            let bytes = if negotiated || owns_size_reports(st.viewers.get(&id)) {
++                filtered = crate::relay::without_resize_reports(bytes);
++                &filtered[..]
++            } else {
++                bytes
++            };
++            if bytes.is_empty() {
++                return;
++            }
++            Self::viewer(&mut st, conn, channel).unwrap().1.answers.input(bytes, true)
+         } else {
+-            self.touch(&mut st, conn, channel, |_| {})
++            viewer.active_at = Some(Instant::now());
++            let input = viewer.answers.input(bytes, false);
++            self.apply_size(&mut st, id);
++            input
+         };
+-        if let Some(id) = id {
+-            let (bytes, answered) = Self::viewer(&mut st, conn, channel).unwrap().1.answers.input(bytes, automatic);
+-            let mut now = Vec::new();
+-            let mut from = 0;
+-            let viewer = Some((conn, channel));
+-            // Insert at the complete answer, before any trailing unfinished APC.
+-            // Queue both through the gate so expiry cannot overtake them.
+-            for (end, query) in answered {
+-                now.extend(st.gates.entry(id).or_default().viewer_from(&bytes[from..end], !automatic, viewer));
+-                let waited = st.relays.get_mut(&id).map(|r| r.answered(&[(end, query)])).unwrap_or_default();
+-                now.extend(st.gates.entry(id).or_default().viewer(&waited, false));
+-                from = end;
+-            }
+-            now.extend(st.gates.entry(id).or_default().viewer_from(&bytes[from..], !automatic, viewer));
+-            if let Some(link) = st.link(id) {
+-                link.input(id, &now);
+-            }
++        let mut now = Vec::new();
++        let mut from = 0;
++        let viewer = Some((conn, channel));
++        // Insert at the complete answer, before any trailing unfinished APC.
++        // Queue both through the gate so expiry cannot overtake them.
++        for (end, query) in answered {
++            now.extend(st.gates.entry(id).or_default().viewer_from(&bytes[from..end], !automatic, viewer));
++            let waited = st.relays.get_mut(&id).map(|r| r.answered(&[(end, query)])).unwrap_or_default();
++            now.extend(st.gates.entry(id).or_default().viewer(&waited, false));
++            from = end;
++        }
++        now.extend(st.gates.entry(id).or_default().viewer_from(&bytes[from..], !automatic, viewer));
++        if let Some(link) = st.link(id) {
++            link.input(id, &now);
+         }
+     }
+ 
+     pub fn viewer_resize(&self, conn: &Arc<Conn>, channel: u32, cols: u16, rows: u16) {
+-        let mut st = self.lock();
+-        self.touch(&mut st, conn, channel, |v| v.size = (cols, rows));
++        if cols > 0 && rows > 0 {
++            self.touch(&mut self.lock(), conn, channel, |v| v.size = (cols, rows));
++        }
+     }
+ 
+-    pub fn viewer_facts(&self, conn: &Arc<Conn>, channel: u32, display: Display) {
++    pub(crate) fn viewer_facts(&self, conn: &Arc<Conn>, channel: u32, facts: Facts) {
+         let mut st = self.lock();
+         let Some((id, v)) = Self::viewer(&mut st, conn, channel) else { return };
++        let Facts { display, size } = facts;
+         v.display.fg = display.fg.or(v.display.fg.take());
+         v.display.bg = display.bg.or(v.display.bg.take());
+         v.display.cursor = display.cursor.or(v.display.cursor.take());
+         v.display.cell = display.cell.or(v.display.cell);
+-        let display = st.viewers[&id]
+-            .iter()
+-            .filter(|v| !v.observe)
+-            .max_by_key(|v| v.active_at)
+-            .filter(|v| Arc::ptr_eq(&v.conn, conn) && v.channel == channel)
+-            .map(|v| v.display.clone());
+-        if let Some(display) = display {
+-            self.apply_display(&mut st, id, Some(&display));
++        if v.size_control
++            && let Some(size) = size.filter(|s| s.cols > 0 && s.rows > 0)
++        {
++            v.size = (size.cols, size.rows);
++        }
++        if v.leads {
++            self.apply_size(&mut st, id);
+         }
+     }
+ 
+@@ -403,31 +468,56 @@ impl Core {
+     /// The most recently active typing viewer sets size and display facts;
+     /// with none, the terminal runs headless.
+     fn apply_size(&self, st: &mut State, id: u32) {
+-        let leader = st.viewers.get(&id).and_then(|vs| vs.iter().filter(|v| !v.observe).max_by_key(|v| v.active_at));
+-        let (cols, rows) = leader.map_or_else(|| self.headless(), |v| v.size);
+-        let display = leader.map(|v| v.display.clone());
+-        if !st.screens.contains_key(&id) {
+-            return;
+-        }
+-        self.apply_display(st, id, display.as_ref());
+-        let rec = st.reg.terminals.get_mut(&id).expect("live terminal");
+-        if (rec.cols, rec.rows) == (cols, rows) || cols == 0 || rows == 0 {
+-            return;
+-        }
+-        st.screens.get_mut(&id).expect("live screen").resize(cols, rows);
+-        rec.cols = cols;
+-        rec.rows = rows;
+-        if let Some(link) = st.link(id) {
+-            link.send(&proto::json_frame(proto::RESIZE, id, &proto::Size { cols, rows }));
++        let Some(screen) = st.screens.get_mut(&id) else { return };
++        let viewers = st.viewers.get_mut(&id);
++        let leader = viewers.as_ref().and_then(|vs| {
++            let preserve_lead = vs.iter().any(|v| v.size_control);
++            vs.iter()
++                .enumerate()
++                .filter(|(_, v)| !v.observe)
++                .max_by_key(|(_, v)| (v.active_at, preserve_lead && v.active_at.is_none() && v.leads))
++                .map(|(i, _)| i)
++        });
++        let (cols, rows) = leader.zip(viewers.as_ref()).map_or_else(|| self.headless(), |(i, vs)| vs[i].size);
++        // Invalid requested dimensions must not change the actual grid.
++        let (cols, rows) = if cols > 0 && rows > 0 { (cols, rows) } else { screen.size() };
++        let resized = screen.size() != (cols, rows);
++        let old_cell = screen.cell_size();
++        if let Some((vs, i)) = viewers.as_ref().zip(leader) {
++            vs[i].display.apply(screen);
++        }
++        let cell_changed = old_cell != screen.cell_size();
++        if resized {
++            screen.resize(cols, rows);
++        }
++        let mut report_geometry = false;
++        for (i, v) in viewers.into_iter().flatten().enumerate() {
++            let leads = leader == Some(i);
++            let changed = v.leads != leads;
++            v.leads = leads;
++            if v.size_control {
++                report_geometry |= leads && (resized || changed || cell_changed);
++                if resized || changed {
++                    v.conn.with(|out| out.size_marker(v.channel, wire::SIZE_CONTROL, &v.size_notice(cols, rows)));
++                }
++            } else if v.resize_notifications && resized {
++                let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
++                v.repaint_pending = true;
++                v.conn.repaints.store(true, Ordering::SeqCst);
++                v.conn.with(|out| out.repaint(v.channel, wire::RESIZE, &size));
++            }
+         }
+-        let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
+-        for v in st.viewers.get_mut(&id).into_iter().flatten().filter(|v| v.resize_notifications) {
+-            v.repaint_pending = true;
+-            v.conn.repaints.store(true, Ordering::SeqCst);
+-            v.conn.with(|out| out.resize(v.channel, &size));
++        if resized {
++            let rec = st.reg.terminals.get_mut(&id).expect("live terminal");
++            rec.cols = cols;
++            rec.rows = rows;
++            if let Some(link) = st.link(id) {
++                link.send(&proto::json_frame(proto::RESIZE, id, &proto::Size { cols, rows }));
++            }
++            self.save_soon();
++            self.emit(st, "size", id, serde_json::json!({"cols": cols, "rows": rows}));
+         }
+-        self.save_soon();
+-        self.emit(st, "size", id, serde_json::json!({"cols": cols, "rows": rows}));
++        self.answer_display_change(st, id, report_geometry);
+     }
+ 
+     /// Serialize only the latest grid, when a viewer has credit to receive it.
+@@ -454,7 +544,7 @@ impl Core {
+         if !st.viewers.get(&id).into_iter().flatten().any(ready) {
+             return;
+         }
+-        let paint = first_paint(st, id, 0, false);
++        let paint = first_paint(st, id, 0, false, false);
+         let recovering = st.screens[&id].continuation().is_none();
+         for v in st.viewers.get_mut(&id).into_iter().flatten().filter(|v| ready(v)) {
+             v.conn.with(|out| {
+@@ -465,16 +555,20 @@ impl Core {
+         }
+     }
+ 
+-    fn apply_display(&self, st: &mut State, id: u32, display: Option<&Display>) {
++    fn answer_display_change(&self, st: &mut State, id: u32, report_geometry: bool) {
+         let answering = answering(st.viewers.get(&id));
+         let State { screens, relays, .. } = st;
+         let Some(screen) = screens.get_mut(&id) else { return };
+-        if let Some(d) = display {
+-            d.apply(screen);
+-        }
+         // Display changes can notify an idle program, even without a resize or output.
+         // In order behind a viewer's image answer; only output begins a wait.
+-        let (replies, _) = relays.entry(id).or_default().take_replies(screen, answering);
++        let (mut replies, _) = relays.entry(id).or_default().take_replies(screen, answering, false);
++        if report_geometry && screen.dec_mode(2048) {
++            let (cols, rows) = screen.size();
++            let (width, height) = screen.cell_size();
++            let width = width.saturating_mul(cols.into());
++            let height = height.saturating_mul(rows.into());
++            replies.extend(format!("\x1b[48;{rows};{cols};{height};{width}t").as_bytes());
++        }
+         let replies = ordered_replies(st.gates.entry(id).or_default(), &replies);
+         if let Some(link) = st.link(id) {
+             link.input(id, &replies);
+@@ -499,21 +593,33 @@ fn ordered_replies(gate: &mut crate::input::Gate, replies: &[u8]) -> Vec<u8> {
+     now
+ }
+ 
++fn owns_size_reports(viewers: Option<&Vec<Viewer>>) -> bool {
++    viewers.is_some_and(|vs| vs.iter().any(|v| v.leads && v.size_control))
++}
++
+ /// Whether a viewer could answer an image: observers' replies never reach the program.
+ fn answering(viewers: Option<&Vec<Viewer>>) -> bool {
+     viewers.is_some_and(|vs| vs.iter().any(|v| !v.observe))
+ }
+ 
++pub(crate) fn recovery_paints<'a>(st: &State, id: u32, viewers: impl Iterator<Item = &'a Viewer>) -> RecoveryPaints {
++    let mut paints = [None, None];
++    for viewer in viewers {
++        paints[viewer.paint_slot()].get_or_insert_with(|| first_paint(st, id, 0, false, viewer.size_control));
++    }
++    paints
++}
++
+ /// The screen, then the latest 7501 report of every record and whether the
+ /// program wants win32 key events (both pass through to viewers, so a new one
+ /// must see them too; a viewer repainted after falling behind gets the mode
+ /// either way). `pictures`: with those the screen shows, for a viewer that never
+ /// had them; later repaints go without, a slow viewer gets many of those.
+-pub(crate) fn first_paint(st: &State, id: u32, history: usize, pictures: bool) -> Vec<u8> {
++pub(crate) fn first_paint(st: &State, id: u32, history: usize, pictures: bool, size_control: bool) -> Vec<u8> {
+     #[cfg(test)]
+     tests::PAINTS.with(|n| n.set(n.get() + 1));
+     let screen = &st.screens[&id];
+-    let mut paint = paint_state(st, id, screen.paint(history));
++    let mut paint = paint_state(st, id, screen.paint_with_reflow(history, size_control));
+     // After the screen: a terminal keeps its pictures apart for the alternate one.
+     if let Some(relay) = st.relays.get(&id).filter(|_| pictures) {
+         paint.extend(relay.pictures(&paint, (crate::wire::MAX_PENDING / 2).saturating_sub(paint.len())));
+diff --git a/crates/herdr-core/src/viewers/tests.rs b/crates/herdr-core/src/viewers/tests.rs
+index d43ce6a..6a4d56d 100644
+--- a/crates/herdr-core/src/viewers/tests.rs
++++ b/crates/herdr-core/src/viewers/tests.rs
+@@ -33,6 +33,7 @@ fn resize_drags_serialize_nothing_without_observers_and_only_latest_when_stalled
+     let request = |observe, resize_notifications| AttachRequest {
+         observe,
+         resize_notifications,
++        size_control: false,
+         history: 0,
+         size: (80, 24),
+         display: Display::default(),
+diff --git a/crates/herdr-core/src/wire.rs b/crates/herdr-core/src/wire.rs
+index 02e857d..ca4bf1f 100644
+--- a/crates/herdr-core/src/wire.rs
++++ b/crates/herdr-core/src/wire.rs
+@@ -21,6 +21,8 @@ pub const FOCUS: u8 = 4;
+ pub const FACTS: u8 = 5;
+ /// Viewer → core: terminal-generated replies, not human activity.
+ pub const AUTOMATIC_INPUT: u8 = 6;
++/// Core → viewer: u16 LE cols, u16 LE rows, flags (bit 0: this viewer leads).
++pub const SIZE_CONTROL: u8 = 7;
+ 
+ /// Credit a stream starts with before the viewer acknowledges anything.
+ pub const WINDOW: usize = 256 * 1024;
+@@ -158,7 +160,7 @@ impl Conn {
+ 
+ struct Stream {
+     pending: VecDeque<u8>,
+-    resizes: VecDeque<(usize, Vec<u8>)>,
++    markers: VecDeque<(usize, u8, Vec<u8>)>,
+     paused: bool,
+     credit: usize,
+     /// The program ended: CLOSE (with this reason) once `pending` is out.
+@@ -198,7 +200,7 @@ impl Outbox {
+             channel,
+             Stream {
+                 pending: VecDeque::new(),
+-                resizes: VecDeque::new(),
++                markers: VecDeque::new(),
+                 paused: false,
+                 credit: WINDOW,
+                 ending: None,
+@@ -235,18 +237,19 @@ impl Outbox {
+ 
+     /// Supersede pending output with a new grid and an authoritative repaint.
+     /// A partly delivered escape sequence is cancelled by the repaint's CAN.
+-    pub fn resize(&mut self, channel: u32, size: &[u8]) {
++    pub fn repaint(&mut self, channel: u32, kind: u8, size: &[u8]) {
+         if let Some(s) = self.streams.get_mut(&channel) {
+             s.pending.clear();
+-            s.resizes.clear();
+-            s.resizes.push_back((0, size.to_vec()));
++            s.markers.clear();
++            s.markers.push_back((0, kind, size.to_vec()));
+         }
+     }
+ 
+-    /// Relay boundaries keep bytes already charged to the upstream credit window.
+-    pub fn ordered_resize(&mut self, channel: u32, size: &[u8]) {
++    /// Keep the marker at its DATA boundary, including on relayed streams
++    /// whose bytes are already charged against upstream credit.
++    pub fn size_marker(&mut self, channel: u32, kind: u8, size: &[u8]) {
+         if let Some(s) = self.streams.get_mut(&channel) {
+-            s.resizes.push_back((s.pending.len(), size.to_vec()));
++            s.markers.push_back((s.pending.len(), kind, size.to_vec()));
+         }
+     }
+ 
+@@ -274,10 +277,10 @@ impl Outbox {
+         let Some(s) = self.streams.get_mut(&channel) else { return true };
+         if s.pending.len() + bytes.len() > MAX_PENDING {
+             s.pending.clear();
+-            let latest = s.resizes.pop_back();
+-            s.resizes.clear();
+-            if let Some((_, size)) = latest {
+-                s.resizes.push_back((0, size));
++            let latest = s.markers.pop_back();
++            s.markers.clear();
++            if let Some((_, kind, size)) = latest {
++                s.markers.push_back((0, kind, size));
+             }
+             return false;
+         }
+@@ -314,28 +317,35 @@ impl Outbox {
+             self.control_bytes -= frame.len();
+             return Some(frame);
+         }
+-        if let Some((&channel, _)) =
+-            self.streams.iter().find(|(_, s)| !s.paused && s.ending.is_some() && s.pending.is_empty())
+-        {
++        if let Some((&channel, _)) = self.streams.iter().find(|(_, s)| {
++            !s.paused
++                && s.ending.is_some()
++                && s.pending.is_empty()
++                && s.markers.front().is_none_or(|(_, kind, _)| *kind != SIZE_CONTROL)
++        }) {
+             let reason = self.streams.remove(&channel).and_then(|s| s.ending).unwrap_or_default();
+             return Some(encode(channel, CLOSE, &reason));
+         }
+         let ready: Vec<u32> = self
+             .streams
+             .iter()
+-            .filter(|(_, s)| !s.paused && s.credit > 0 && !s.pending.is_empty())
++            .filter(|(_, s)| {
++                !s.paused
++                    && ((s.credit > 0 && !s.pending.is_empty())
++                        || s.markers.front().is_some_and(|(at, kind, _)| *at == 0 && *kind == SIZE_CONTROL))
++            })
+             .map(|(ch, _)| *ch)
+             .collect();
+         let channel = *ready.iter().find(|ch| **ch > self.turn).or(ready.first())?;
+         self.turn = channel;
+         let s = self.streams.get_mut(&channel).expect("ready stream");
+-        if s.resizes.front().is_some_and(|(at, _)| *at == 0) {
+-            let (_, size) = s.resizes.pop_front().unwrap();
+-            return Some(encode(channel, RESIZE, &size));
++        if s.markers.front().is_some_and(|(at, _, _)| *at == 0) {
++            let (_, kind, size) = s.markers.pop_front().unwrap();
++            return Some(encode(channel, kind, &size));
+         }
+-        let boundary = s.resizes.front().map_or(usize::MAX, |(at, _)| *at);
++        let boundary = s.markers.front().map_or(usize::MAX, |(at, _, _)| *at);
+         let n = s.pending.len().min(s.credit).min(CHUNK).min(boundary);
+-        for (at, _) in &mut s.resizes {
++        for (at, _, _) in &mut s.markers {
+             *at -= n;
+         }
+         s.credit -= n;
+@@ -354,9 +364,9 @@ mod tests {
+         out.open(1);
+         out.data(1, &vec![b'a'; WINDOW + 10]);
+         while out.next_frame().is_some() {}
+-        out.resize(1, &[80, 0, 24, 0]);
++        out.repaint(1, RESIZE, &[80, 0, 24, 0]);
+         out.data(1, b"paint A");
+-        out.resize(1, &[90, 0, 30, 0]);
++        out.repaint(1, RESIZE, &[90, 0, 30, 0]);
+         out.data(1, &vec![b'b'; CHUNK * 2]);
+         assert!(out.next_frame().is_none(), "no size transition ahead of stalled DATA");
+         out.credit(1, CHUNK);
+@@ -364,7 +374,7 @@ mod tests {
+         assert_eq!(size[4], RESIZE);
+         assert_eq!(&size[HEADER..], &[90, 0, 30, 0]);
+         assert_eq!(out.next_frame().unwrap()[4], DATA);
+-        out.resize(1, &[100, 0, 40, 0]);
++        out.repaint(1, RESIZE, &[100, 0, 40, 0]);
+         assert!(!out.data(1, &vec![0; MAX_PENDING + 1]));
+         out.data(1, b"\x18latest");
+         assert!(out.next_frame().is_none());
+@@ -376,13 +386,34 @@ mod tests {
+         assert!(out.next_frame().is_none());
+     }
+ 
++    #[test]
++    fn size_control_keeps_transitions_between_data_and_sends_on_silence() {
++        let mut out = Outbox::default();
++        out.open(1);
++        out.data(1, b"old");
++        out.size_marker(1, SIZE_CONTROL, &[80, 0, 24, 0, 1]);
++        out.data(1, b"new");
++        out.size_marker(1, SIZE_CONTROL, &[80, 0, 24, 0, 0]);
++        out.finish(1, b"");
++        for (kind, payload) in [
++            (DATA, &b"old"[..]),
++            (SIZE_CONTROL, &[80, 0, 24, 0, 1][..]),
++            (DATA, &b"new"[..]),
++            (SIZE_CONTROL, &[80, 0, 24, 0, 0][..]),
++            (CLOSE, &[][..]),
++        ] {
++            let frame = out.next_frame().unwrap();
++            assert_eq!((frame[4], &frame[HEADER..]), (kind, payload));
++        }
++    }
++
+     #[test]
+     fn a_relay_keeps_charged_bytes_before_their_resize_boundary() {
+         let mut out = Outbox::default();
+         out.open(1);
+         out.data(1, &vec![b'a'; WINDOW + 10]);
+         while out.next_frame().is_some() {}
+-        out.ordered_resize(1, &[90, 0, 30, 0]);
++        out.size_marker(1, RESIZE, &[90, 0, 30, 0]);
+         out.data(1, b"paint");
+         assert_eq!(out.queued(1), 15, "upstream bytes must not lose their eventual CREDIT");
+         assert!(out.next_frame().is_none());
+@@ -397,7 +428,7 @@ mod tests {
+     fn attach_stream_waits_for_its_reply_before_announcing_the_grid() {
+         let mut out = Outbox::default();
+         out.open_paused(1);
+-        out.resize(1, &[80, 0, 24, 0]);
++        out.repaint(1, RESIZE, &[80, 0, 24, 0]);
+         out.data(1, b"paint");
+         assert!(out.next_frame().is_none());
+         out.control(encode(0, DATA, b"attach reply"));
+diff --git a/crates/herdr-core/tests/common/framed.rs b/crates/herdr-core/tests/common/framed.rs
+index 3e5b0c3..edccf34 100644
+--- a/crates/herdr-core/tests/common/framed.rs
++++ b/crates/herdr-core/tests/common/framed.rs
+@@ -74,6 +74,7 @@ pub struct Viewer {
+     pub received: usize,
+     pub raw: Vec<u8>,
+     pub closed: Option<Value>,
++    pub leads: Option<bool>,
+     /// Send credit back as bytes arrive (a well-behaved viewer).
+     pub credit: bool,
+ }
+@@ -86,7 +87,7 @@ impl Viewer {
+         let reply = conn.call("terminal.attach", params);
+         let channel = reply["result"]["channel"].as_u64().unwrap_or_else(|| panic!("{reply}")) as u32;
+         let screen = ghostty_vt::Terminal::new(cols, rows, 1 << 20);
+-        Viewer { conn, channel, screen, received: 0, raw: Vec::new(), closed: None, credit: true }
++        Viewer { conn, channel, screen, received: 0, raw: Vec::new(), closed: None, leads: None, credit: true }
+     }
+ 
+     fn take(&mut self, (channel, kind, payload): Frame) {
+@@ -104,6 +105,10 @@ impl Viewer {
+                     self.conn.send(self.channel, wire::CREDIT, &(payload.len() as u32).to_le_bytes());
+                 }
+             }
++            wire::SIZE_CONTROL if let [c0, c1, r0, r1, flags] = payload.as_slice() => {
++                self.screen.resize(u16::from_le_bytes([*c0, *c1]), u16::from_le_bytes([*r0, *r1]));
++                self.leads = Some(flags & 1 != 0);
++            }
+             wire::CLOSE => self.closed = Some(serde_json::from_slice(&payload).unwrap_or(Value::Null)),
+             _ => {}
+         }
+diff --git a/crates/herdr-core/tests/m2.rs b/crates/herdr-core/tests/m2.rs
+index 1978cd3..79760ff 100644
+--- a/crates/herdr-core/tests/m2.rs
++++ b/crates/herdr-core/tests/m2.rs
+@@ -179,6 +179,113 @@ fn size_follows_the_last_active_typing_viewer() {
+     drop(observer);
+ }
+ 
++#[test]
++fn passive_fit_and_same_size_handoff_on_a_silent_terminal() {
++    let s = Session::new();
++    let t = run(&s, &["sh", "-c", "stty -echo; printf ready; exec sleep 100"]);
++    let negotiated = json!({"size_control": true, "resumed": true});
++    let mut a = Viewer::attach(&s, &t, 100, 30, negotiated.clone());
++    a.shows("ready");
++    assert_eq!(a.leads, Some(true), "first notice precedes paint");
++    let mut b = Viewer::attach(&s, &t, 45, 15, negotiated);
++    b.shows("ready");
++    assert_eq!((b.leads, b.screen.size()), (Some(false), (100, 30)));
++
++    b.conn.send(b.channel, wire::FACTS, br#"{"size":{"cols":90,"rows":20}}"#);
++    b.conn.call("terminal.get", json!({"terminal": t}));
++    assert_eq!(size(&s, &t), (100, 30), "a background layout must not take control");
++
++    let paint_bytes = a.received;
++    a.conn.send(a.channel, wire::FACTS, br#"{"size":{"cols":90,"rows":20}}"#);
++    a.until("silent resize", |v| v.screen.size() == (90, 20));
++    b.until("follower resized", |v| v.screen.size() == (90, 20));
++    b.conn.send(b.channel, wire::FOCUS, &[1]);
++    b.until("b leads at the same size", |v| v.leads == Some(true));
++    a.until("a follows at the same size", |v| v.leads == Some(false));
++    assert_eq!(a.screen.size(), (90, 20));
++
++    a.conn.send(a.channel, wire::FACTS, br#"{"size":{"cols":105,"rows":28}}"#);
++    assert_eq!(a.conn.call("terminal.get", json!({"terminal": t}))["result"]["cols"], 90);
++    a.typed(b"x");
++    a.until("typing claimed the preferred grid", |v| v.leads == Some(true) && v.screen.size() == (105, 28));
++    assert_eq!(a.received, paint_bytes, "ordinary resizes and handoffs did not repaint");
++}
++
++#[test]
++fn size_control_and_passive_preferences_cross_two_relays() {
++    let end = Session::new();
++    let mut middle = Session::new();
++    middle.env.push(fake_ssh(&middle, &[("end", &end)]));
++    middle.json(&["machine", "add", "end"]);
++    let mut front = Session::new();
++    front.env.push(fake_ssh(&front, &[("middle", &middle)]));
++    front.json(&["machine", "add", "middle"]);
++    let t = run(&end, &["sh", "-c", "printf ready; exec sleep 100"]);
++    let mut local = Viewer::attach(&end, &t, 80, 24, json!({"size_control":true}));
++    let address = format!("middle/end/{t}");
++    let mut remote = Viewer::attach(&front, &address, 50, 15, json!({"size_control":true, "resumed":true}));
++    remote.shows("ready");
++    assert_eq!((remote.leads, remote.screen.size()), (Some(false), (80, 24)));
++
++    remote.conn.send(remote.channel, wire::FACTS, br#"{"size":{"cols":90,"rows":20}}"#);
++    assert_eq!(remote.conn.call("terminal.get", json!({"terminal":address}))["result"]["cols"], 80);
++    remote.conn.send(remote.channel, wire::FOCUS, &[1]);
++    remote.until("relayed claim", |v| v.leads == Some(true) && v.screen.size() == (90, 20));
++    local.until("local viewer follows", |v| v.leads == Some(false) && v.screen.size() == (90, 20));
++    local.conn.send(local.channel, wire::FOCUS, &[1]);
++    remote.until("relayed follower", |v| v.leads == Some(false) && v.screen.size() == (80, 24));
++
++    middle.json(&["server", "restart"]);
++    // The remote stream stays open and receives a notice before its new paint.
++    remote.raw.clear();
++    remote.until("recovery paint", |v| v.raw.windows(5).any(|w| w == b"ready"));
++    assert_eq!((remote.leads, remote.screen.size()), (Some(false), (80, 24)));
++    remote.conn.send(remote.channel, wire::FOCUS, &[1]);
++    remote.until("same preference after resume", |v| v.leads == Some(true) && v.screen.size() == (90, 20));
++}
++
++#[test]
++fn negotiated_mode_2048_reports_the_leaders_geometry() {
++    let s = Session::new();
++    let received = s.root.join("geometry");
++    let t = run(
++        &s,
++        &[
++            "sh",
++            "-c",
++            &script(&s, &format!("w go; stty raw -echo; printf '\\033[?2048hready'; cat > {}", received.display())),
++        ],
++    );
++    let attach = |cell| {
++        Viewer::attach(
++            &s,
++            &t,
++            80,
++            24,
++            json!({
++                "size_control": true, "resumed": true, "display": {"cell": cell}
++            }),
++        )
++    };
++    let mut a = attach([9, 18]);
++    let mut b = attach([7, 14]);
++    go(&s);
++    a.shows("ready");
++    let replies = || std::fs::read(&received).unwrap_or_default();
++    wait_until("initial geometry", || replies() == b"\x1b[48;24;80;432;720t");
++    b.conn.send(b.channel, wire::AUTOMATIC_INPUT, b"\x1b[48;24;80;336;560t");
++    b.conn.send(b.channel, wire::FOCUS, &[1]);
++    wait_until("same-grid handoff updates geometry", || replies() == b"\x1b[48;24;80;432;720t\x1b[48;24;80;336;560t");
++    b.conn.send(b.channel, wire::FACTS, br#"{"size":{"cols":90,"rows":20}}"#);
++    wait_until("new grid reports once", || {
++        replies() == b"\x1b[48;24;80;432;720t\x1b[48;24;80;336;560t\x1b[48;20;90;280;630t"
++    });
++    b.until("new grid", |v| v.leads == Some(true) && v.screen.size() == (90, 20));
++    b.conn.send(b.channel, wire::FACTS, br#"{"cell":[8,16]}"#);
++    wait_until("cell-only geometry report", || replies().ends_with(b"\x1b[48;20;90;320;720t"));
++    assert!(b.conn.read(Duration::from_millis(100)).is_none(), "the viewer's grid and leadership stayed the same");
++}
++
+ #[test]
+ fn an_observer_keeps_the_size_a_terminal_started_with() {
+     let s = Session::new();
+@@ -277,9 +384,9 @@ fn a_stalled_viewer_blocks_nobody_and_catches_up_with_a_repaint() {
+     let s = Session::new();
+     let flood = after_go(&s, "head -c 8000000 /dev/zero | tr '\\0' x; echo; echo DONE; sleep 100");
+     let t = run(&s, &["sh", "-c", &flood]);
+-    let mut stalled = Viewer::attach(&s, &t, 80, 24, json!({}));
++    let mut stalled = Viewer::attach(&s, &t, 80, 24, json!({"size_control": true}));
+     stalled.credit = false;
+-    let mut live = Viewer::attach(&s, &t, 80, 24, json!({"observe": true}));
++    let mut live = Viewer::attach(&s, &t, 88, 24, json!({}));
+     go(&s);
+     live.shows("DONE");
+ 
+@@ -295,6 +402,7 @@ fn a_stalled_viewer_blocks_nobody_and_catches_up_with_a_repaint() {
+     stalled.credit = true;
+     stalled.conn.send(stalled.channel, wire::CREDIT, &(64u32 << 20).to_le_bytes());
+     stalled.shows("DONE");
++    assert_eq!((stalled.leads, stalled.screen.size()), (Some(false), (88, 24)));
+     assert!(stalled.received < 6 << 20, "replayed the whole backlog: {} bytes", stalled.received);
+ }
+ 
+diff --git a/crates/herdr-core/tests/resize_compat.rs b/crates/herdr-core/tests/resize_compat.rs
+index 70b76a5..7d69790 100644
+--- a/crates/herdr-core/tests/resize_compat.rs
++++ b/crates/herdr-core/tests/resize_compat.rs
+@@ -11,6 +11,16 @@ use std::time::{Duration, Instant};
+ #[test]
+ #[ignore = "set HC_OLD_CORE to the released 0.1.16 herdr-core binary"]
+ fn capable_stream_closes_if_the_remote_is_downgraded_on_reconnect() {
++    downgrades("resize_notifications", None);
++}
++
++#[test]
++#[ignore = "set HC_OLD_CORE to a released core without size_control"]
++fn size_control_stream_closes_and_can_renegotiate_after_downgrade() {
++    downgrades("size_control", Some("size_control_lost"));
++}
++
++fn downgrades(feature: &str, close_reason: Option<&str>) {
+     let mut far = Session::new();
+     let t = run(&far, &["sleep", "100"]);
+     let mut near = Session::new();
+@@ -22,10 +32,10 @@ fn capable_stream_closes_if_the_remote_is_downgraded_on_reconnect() {
+         "terminal.attach",
+         json!({
+             "terminal": format!("far/{t}"), "cols": 80, "rows": 24,
+-            "observe": true, "resize_notifications": true
++            "observe": true, (feature): true
+         }),
+     );
+-    assert_eq!(reply["result"]["resize_notifications"], true);
++    assert_eq!(reply["result"][feature], true);
+     let channel = reply["result"]["channel"].as_u64().unwrap() as u32;
+     while conn.read(Duration::from_millis(100)).is_some() {}
+     std::fs::write(near.root.join("down"), "").unwrap();
+@@ -35,35 +45,43 @@ fn capable_stream_closes_if_the_remote_is_downgraded_on_reconnect() {
+     // Drain the line-loss notice before reconnecting: no stream data is valid after this point.
+     while conn.read(Duration::from_millis(100)).is_some() {}
+     let hello = far.connect().call(1, "hello", json!({}));
+-    assert!(!hello["result"]["features"].as_array().unwrap().contains(&json!("resize_notifications")));
++    assert!(!hello["result"]["features"].as_array().unwrap().contains(&json!(feature)));
+     let _ = fake_ssh(&near, &[("far", &far)]);
+     std::fs::remove_file(near.root.join("down")).unwrap();
+     let until = Instant::now() + Duration::from_secs(5);
+     loop {
+-        if let Some((ch, kind, _)) = conn.read(Duration::from_millis(100))
++        if let Some((ch, kind, payload)) = conn.read(Duration::from_millis(100))
+             && ch == channel
+         {
+             assert_ne!(kind, wire::DATA, "downgraded path must not deliver fallback paint before CLOSE");
+             if kind == wire::CLOSE {
++                if let Some(reason) = close_reason {
++                    let close: serde_json::Value = serde_json::from_slice(&payload).unwrap();
++                    assert_eq!(close["reason"], reason);
++                }
+                 break;
+             }
+         }
+         assert!(Instant::now() < until, "downgraded path must close its opted-in stream");
+     }
+     let mut leader = Viewer::attach(&far, &t, 80, 24, json!({}));
+-    fallback(&near, &format!("far/{t}"), &mut leader);
++    fallback_feature(&near, &format!("far/{t}"), &mut leader, feature);
+ }
+ 
+ fn fallback(s: &Session, terminal: &str, leader: &mut Viewer) {
++    fallback_feature(s, terminal, leader, "resize_notifications");
++}
++
++fn fallback_feature(s: &Session, terminal: &str, leader: &mut Viewer, feature: &str) {
+     let mut conn = Framed::open(s);
+     let reply = conn.call(
+         "terminal.attach",
+         json!({
+             "terminal": terminal, "cols": 40, "rows": 10,
+-            "observe": true, "resize_notifications": true
++            "observe": true, (feature): true
+         }),
+     );
+-    assert_eq!(reply["result"]["resize_notifications"], false, "{reply}");
++    assert_eq!(reply["result"][feature], false, "{reply}");
+     let channel = reply["result"]["channel"].as_u64().unwrap() as u32;
+     // Drain the first paint before changing an otherwise idle terminal's grid.
+     while conn.read(Duration::from_millis(100)).is_some() {}
+@@ -73,7 +91,10 @@ fn fallback(s: &Session, terminal: &str, leader: &mut Viewer) {
+     let until = Instant::now() + Duration::from_millis(300);
+     while Instant::now() < until {
+         if let Some((ch, kind, _)) = conn.read(Duration::from_millis(50)) {
+-            assert!(!(ch == channel && matches!(kind, wire::DATA | wire::RESIZE)), "fallback must not inject paints");
++            assert!(
++                !(ch == channel && matches!(kind, wire::DATA | wire::RESIZE | wire::SIZE_CONTROL)),
++                "fallback must not inject paints"
++            );
+         }
+     }
+ }
+diff --git a/schema/README.md b/schema/README.md
+index a9344b6..cc5032f 100644
+--- a/schema/README.md
++++ b/schema/README.md
+@@ -58,6 +58,7 @@ most 16 MiB.
+ | 4 | FOCUS | viewer → core: 1 gained focus, 0 lost it |
+ | 5 | FACTS | viewer → core: JSON display facts (`Display` in the schema) |
+ | 6 | AUTOMATIC_INPUT | viewer → core: terminal-generated reply bytes, not human activity |
++| 7 | SIZE_CONTROL | core → viewer: u16 LE cols, u16 LE rows, u8 flags (bit 0 means this viewer leads) |
+ 
+ Channel 0 carries JSON-RPC both ways. Calls on it run side by side.
+ 
+@@ -73,8 +74,7 @@ The viewer sends keys as DATA on the same channel, and RESIZE,
+ FOCUS and FACTS as it changes. The last active viewer sets the size
+ (active: it attached, typed, resized or gained focus); `observe` viewers never type or resize.
+ Automatic query answers (including mode 2048 reports, kitty graphics and XTGETTCAP
+-replies) use AUTOMATIC_INPUT, not DATA. Their bytes reach the program unchanged,
+-including duplicates from multiple viewers, but do not take size/display ownership
++replies) use AUTOMATIC_INPUT, not DATA. These replies do not take size/display ownership
+ or reset the human quiet period. They follow the same input serialization as DATA.
+ Tag replies at their source, never by inspecting their bytes; arbitrary splits are valid.
+ Cores advertise `automatic_input` in `hello.features`; `terminal.attach` confirms
+@@ -82,7 +82,35 @@ Cores advertise `automatic_input` in `hello.features`; `terminal.attach` confirm
+ sending kind 6; absent/false means send DATA (legacy activity behavior). Old cores
+ ignore unknown local frame kinds, so sending kind 6 without negotiation loses input.
+ Relays preserve the tag and close a previously capable stream if support is lost
+-on reconnect; attach again to negotiate the fallback. Untagged DATA is unchanged.
++on reconnect; attach again to negotiate the fallback.
++
++### Ordered size control
++
++A viewer can request `size_control: true` on `terminal.attach` when
++`hello.features` includes `size_control`. Require `size_control: true` in the attach
++reply before using this contract. Each relay checks both directions of hello
++and the downstream attach reply. If a relayed channel loses support while
++reconnecting, it closes with `{"reason":"size_control_lost"}`. Attach again
++to negotiate the available behavior.
++
++Apply SIZE_CONTROL at its position in the byte stream, before the following
++DATA. The first notice gives the actual grid and control state before the
++attach paint. Each applied resize sends a notice even when the program has no
++output. A same-size handoff sends a notice to the previous and new leaders.
++Ordinary resizes have no replacement paint. On reconnect or lost output, the
++core sends the latest notice followed by a recovery paint. Negotiated paints
++preserve soft wraps so the viewer and core can reflow the same grid. Notices
++use no DATA credit.
++
++A viewer can include `"size":{"cols":80,"rows":24}` alongside the display fields
++of FACTS. This updates its preferred grid without claiming control. The core
++applies the preference while that viewer leads. RESIZE, entering focus, and
++human DATA claim control. Attach with `resumed: true` to join passively.
++For mode 2048, the core sends geometry using the negotiated leader's display
++facts. Negotiated viewers suppress their locally generated mode 2048 replies.
++
++### Legacy observer resize notifications
++
+ Observers may opt in with `resize_notifications: true` on `terminal.attach`:
+ the client must apply incoming RESIZE before consuming subsequent DATA.
+ The reply confirms `resize_notifications: true` only when every core on the path
+@@ -107,7 +135,8 @@ CREDIT for the bytes it has written out. A viewer that falls more than
+ 4 MiB behind gets a fresh repaint instead of the backlog. A stalled stream
+ never blocks channel 0 or other streams.
+ 
+-A viewer detaches by sending CLOSE; the core answers with an empty CLOSE.
++A viewer detaches by sending CLOSE. The core discards queued output and
++answers with an empty CLOSE, including on relayed streams.
+ When the program ends, the core sends CLOSE with
+ `{"reason":"exited","exit_code":0,"signal":null}` (`reason` as in the
+ terminal record: exited, killed, server_stop, ...).
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index c24b8a9..53d8edb 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -24,6 +24,10 @@
+             "description": "True only when the entire path sends RESIZE before replacement paints.\nFalse or absent means the observer must track size changes separately.",
+             "type": "boolean"
+           },
++          "size_control": {
++            "description": "The entire attach path supports ordered SIZE_CONTROL (kind 7).",
++            "type": "boolean"
++          },
+           "terminal": {
+             "$ref": "#/components/schemas/Terminal"
+           }
+@@ -32,7 +36,8 @@
+           "channel",
+           "terminal",
+           "resize_notifications",
+-          "automatic_input"
++          "automatic_input",
++          "size_control"
+         ],
+         "type": "object"
+       },
+@@ -3406,6 +3411,16 @@
+             "type": "integer"
+           }
+         },
++        {
++          "description": "Understands ordered SIZE_CONTROL before paint and for live updates.",
++          "name": "size_control",
++          "required": false,
++          "schema": {
++            "default": false,
++            "description": "Understands ordered SIZE_CONTROL before paint and for live updates.",
++            "type": "boolean"
++          }
++        },
+         {
+           "description": "The terminal: `t7`, a name, or `machine/t7`.",
+           "name": "terminal",

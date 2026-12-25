@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ogulcan Celik <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 15:03:43 +0000
+Subject: [PATCH 146/146] fix(attach): negotiate size control so mode 2048
+ resizes reach programs
+
+(cherry picked from commit fae26f209609bd3207b9eae587444d8d175f91eb)
+
+Task: 253
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/attach.rs | 14 ++++++++++----
+ crates/herdr-core/tests/m2.rs   | 21 +++++++++++++++++++++
+ 2 files changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/src/attach.rs b/crates/herdr-core/src/attach.rs
+index d638d08..a722b88 100644
+--- a/crates/herdr-core/src/attach.rs
++++ b/crates/herdr-core/src/attach.rs
+@@ -210,11 +210,14 @@ pub fn run(paths: &Paths, terminal: &str, observe: bool, history: usize) -> Resu
+ 
+     let (cols, rows) = window_size();
+     let caller = crate::client::terminal_id();
+-    let params = json!({"terminal": terminal, "observe": observe, "history": history, "cols": cols, "rows": rows, "display": facts, "caller": caller});
++    let params = json!({
++        "terminal": terminal, "observe": observe, "history": history, "caller": caller,
++        "cols": cols, "rows": rows, "display": facts, "size_control": !observe
++    });
+     let req = json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.attach", "params": params});
+     send(0, wire::DATA, req.to_string().as_bytes());
+     let mut early_frames = Vec::new();
+-    let channel = loop {
++    let (channel, size_control) = loop {
+         let (ch, kind, payload) =
+             read_frame(&mut reader).ok_or_else(|| lost(std::io::ErrorKind::UnexpectedEof.into()))?;
+         if ch == 0 && kind == wire::DATA {
+@@ -222,7 +225,8 @@ pub fn run(paths: &Paths, terminal: &str, observe: bool, history: usize) -> Resu
+             if let Some(err) = reply.get("error") {
+                 return Err(RpcError::from_json(err));
+             }
+-            break reply["result"]["channel"].as_u64().unwrap_or(0) as u32;
++            let result = &reply["result"];
++            break (result["channel"].as_u64().unwrap_or(0) as u32, result["size_control"] == true);
+         }
+         early_frames.push((ch, kind, payload));
+     };
+@@ -285,7 +289,9 @@ pub fn run(paths: &Paths, terminal: &str, observe: bool, history: usize) -> Resu
+         // Replies are ours even when late: a Windows console answers DA1 at
+         // once but passes the rest on to the real terminal.
+         let (rest, finished) = take_replies(&input, &mut facts);
+-        input = rest;
++        // DATA counts as typing. Only forward the outer terminal's mode 2048
++        // replies when the core didn't agree to report geometry itself.
++        input = if size_control && rest.contains(&0x1b) { crate::relay::without_resize_reports(&rest) } else { rest };
+         if asking.is_some_and(|since| finished || since.elapsed() > Duration::from_millis(500)) {
+             asking = None;
+         }
+diff --git a/crates/herdr-core/tests/m2.rs b/crates/herdr-core/tests/m2.rs
+index 9992849..ae9fcad 100644
+--- a/crates/herdr-core/tests/m2.rs
++++ b/crates/herdr-core/tests/m2.rs
+@@ -772,6 +772,27 @@ fn the_picker_takes_text_and_enter_in_one_read() {
+     assert!(s.json(&["read", &picker])["text"].as_str().unwrap().contains("name: beta"));
+ }
+ 
++#[test]
++fn hc_attach_reports_mode_2048_once_even_if_the_outer_terminal_replies() {
++    let s = Session::new();
++    let got = s.root.join("got");
++    let probe = format!("stty raw -echo; printf '\\033[?2048hready'; cat > {}", got.display());
++    let inner = run(&s, &["sh", "-c", &probe]);
++    wait_until("subscribed", || text(&s, &inner).contains("ready"));
++    let attach = after_go(&s, &format!("exec {} attach {inner}", s.bin.display()));
++    let outer = run(&s, &["sh", "-c", &attach]);
++    let mut v = Viewer::attach(&s, &outer, 90, 25, json!({}));
++    go(&s);
++    v.shows("ready");
++    let received = || std::fs::read(&got).unwrap_or_default();
++    wait_until("core reported the new grid", || received().ends_with(b"t"));
++    let report = received();
++    assert!(report.starts_with(b"\x1b[48;25;90;"));
++    v.typed(b"\x1b[48;25;90;450;810tx");
++    wait_until("typed", || received().ends_with(b"x"));
++    assert_eq!(received(), [report.as_slice(), b"x"].concat());
++}
++
+ #[test]
+ fn hc_attach_relays_both_ways_and_detaches_on_ctrl_backslash() {
+     let s = Session::new();

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 21:16:51 +0800
-Subject: [PATCH 104/143] fix: a message to an agent started again in its
+Subject: [PATCH 104/146] fix: a message to an agent started again in its
  terminal waits until that agent takes input: typed into a starting Claude,
  its Enter was lost and it stayed unsent in the box
 

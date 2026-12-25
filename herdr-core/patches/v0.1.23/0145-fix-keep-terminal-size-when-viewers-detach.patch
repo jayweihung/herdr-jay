@@ -1,0 +1,849 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ogulcan Celik <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 21:48:33 +0000
+Subject: [PATCH 145/146] fix: keep terminal size when viewers detach
+
+(cherry picked from commit 659a754703124dea701df9d4a2b9b3852006723f)
+
+Two viewers of different widths no longer draw each other's lines folded
+and on top of each other.
+
+Task: 253
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api/run.rs           |   1 +
+ crates/herdr-core/src/api/types.rs         |   4 +-
+ crates/herdr-core/src/config.rs            |   2 +-
+ crates/herdr-core/src/relay.rs             |  11 +-
+ crates/herdr-core/src/remote/viewers.rs    |  22 +--
+ crates/herdr-core/src/runtime.rs           |   4 -
+ crates/herdr-core/src/terminals.rs         |  24 ++++
+ crates/herdr-core/src/viewers.rs           | 112 ++++++++-------
+ crates/herdr-core/tests/m2.rs              | 150 ++++++++++++++++++++-
+ crates/herdr-core/tests/remote.rs          |  20 +--
+ crates/herdr-core/tests/viewer_activity.rs |  24 ++++
+ schema/README.md                           |  21 ++-
+ schema/hc.openrpc.json                     |   8 +-
+ 13 files changed, 314 insertions(+), 89 deletions(-)
+
+diff --git a/crates/herdr-core/src/api/run.rs b/crates/herdr-core/src/api/run.rs
+index 11cde91..5ffed5b 100644
+--- a/crates/herdr-core/src/api/run.rs
++++ b/crates/herdr-core/src/api/run.rs
+@@ -160,6 +160,7 @@ pub(super) async fn start(
+             cwd: cwd.clone(),
+             cols,
+             rows,
++            sized: p.size.is_some(),
+             identity: identity.clone(),
+         };
+         let id = st.reg.create(new, now_ms())?;
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index b8b7c67..b24593d 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -255,7 +255,7 @@ pub struct RunParams {
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub line: Option<String>,
+     /// Initial size before the program starts. Omitted: the configured
+-    /// headless size (default 200 columns by 120 rows). Later viewers resize normally.
++    /// headless size (default 200 columns by 120 rows). Viewer claims set later sizes.
+     #[arg(skip)]
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub size: Option<InitialSize>,
+@@ -473,7 +473,7 @@ pub struct AttachParams {
+     #[arg(skip)]
+     #[serde(default)]
+     pub display: crate::viewers::Display,
+-    /// Back after a dropped line: sets the size only once active again.
++    /// Join passively. With no leader, take control only if the grid matches or has never been set.
+     #[arg(skip)]
+     #[serde(default)]
+     pub resumed: bool,
+diff --git a/crates/herdr-core/src/config.rs b/crates/herdr-core/src/config.rs
+index 1775c12..2869006 100644
+--- a/crates/herdr-core/src/config.rs
++++ b/crates/herdr-core/src/config.rs
+@@ -23,7 +23,7 @@ pub struct Config {
+     /// Seconds an unfinished draft holds sends and notes after the last key (default 60); 0 disables it.
+     #[serde(default, deserialize_with = "seconds")]
+     pub draft_wait: Option<Duration>,
+-    /// Size of a terminal nobody is typing in, `COLSxROWS` (default 200x120).
++    /// Initial size for terminals started without a size, `COLSxROWS` (default 200x120).
+     pub headless: Option<String>,
+     /// Scrollback kept per live terminal, in MB (default 5).
+     pub history_mb: Option<f64>,
+diff --git a/crates/herdr-core/src/relay.rs b/crates/herdr-core/src/relay.rs
+index d408934..bc5b260 100644
+--- a/crates/herdr-core/src/relay.rs
++++ b/crates/herdr-core/src/relay.rs
+@@ -33,6 +33,8 @@ pub struct Relay {
+     /// The program's latest win32-input-mode request (DEC 9001, ConPTY's ask
+     /// for key events), until taken. The screen doesn't keep it.
+     pub win32_input: Option<bool>,
++    /// Mode 2048 was enabled with no viewer to report the grid.
++    pub(crate) geometry_owed: bool,
+     /// An image the screen answered went to viewers, and none has answered yet.
+     waiting: bool,
+     /// Where, in the screen's pending replies, those after that image begin.
+@@ -71,12 +73,19 @@ impl Relay {
+         report_geometry: bool,
+     ) -> (Vec<u8>, Option<u64>) {
+         let replies = screen.take_responses();
++        if self.geometry_owed
++            && (!screen.dec_mode(2048) || (report_geometry && without_resize_reports(&replies).len() != replies.len()))
++        {
++            self.geometry_owed = false;
++        }
+         let filter = |bytes: &[u8]| if report_geometry { bytes.to_vec() } else { without_resize_reports(bytes) };
+         if !answering {
+             self.queries.clear();
+             self.wait_started = false;
+             let mut now = self.end_wait();
+-            now.extend(filter(&replies));
++            let filtered = filter(&replies);
++            self.geometry_owed |= filtered.len() != replies.len() && screen.dec_mode(2048);
++            now.extend(filtered);
+             return (now, None);
+         }
+         let split = match self.behind_from.take() {
+diff --git a/crates/herdr-core/src/remote/viewers.rs b/crates/herdr-core/src/remote/viewers.rs
+index aa0c5fc..22a305f 100644
+--- a/crates/herdr-core/src/remote/viewers.rs
++++ b/crates/herdr-core/src/remote/viewers.rs
+@@ -31,8 +31,8 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
+         .filter(|(_, r)| r.machine == m.id && !Arc::ptr_eq(&r.line, &line))
+         .map(|(k, r)| (*k, r.active_at, r.params["size_control"] == true))
+         .collect();
+-    // Negotiated passive attaches preserve the existing leader on a tie.
+-    // Legacy peers pick the last resumed viewer instead.
++    // Resume the most recent negotiated viewer first so it can reclaim a matching vacant grid.
++    // Keep the opposite ordering for legacy peers that used the last resumed viewer.
+     waiting.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| if a.2 { b.1.cmp(&a.1) } else { a.1.cmp(&b.1) }));
+     for (key @ (_, here), was_active_at, _) in waiting {
+         let Some(r) = core.lock().relayed.get(&key).cloned() else { continue };
+@@ -204,20 +204,26 @@ pub fn relay_in(core: &Core, conn: &Arc<Conn>, here: u32, kind: u8, payload: &[u
+         return true;
+     }
+     let Some(r) = st.relayed.get_mut(&key) else { return false };
+-    let resize = kind == wire::RESIZE && payload.len() == 4;
++    let resize = match (kind, payload) {
++        (wire::RESIZE, &[c0, c1, r0, r1]) => Some((u16::from_le_bytes([c0, c1]), u16::from_le_bytes([r0, r1]))),
++        _ => None,
++    }
++    .filter(|&(cols, rows)| cols > 0 && rows > 0);
+     if r.params["observe"] != true
+-        && (kind == wire::DATA || resize || (kind == wire::FOCUS && payload.first() == Some(&1)))
++        && (kind == wire::DATA && !payload.is_empty()
++            || resize.is_some()
++            || (kind == wire::FOCUS && payload.first() == Some(&1)))
+     {
+         r.active_at = Instant::now();
+-        if r.size_pending && !resize {
++        if r.size_pending && resize.is_none() {
+             resend_size(r);
+             r.size_pending = false;
+         }
+     }
+     // What a reattach after a dropped line brings back.
+-    if resize {
+-        r.params["cols"] = u16::from_le_bytes([payload[0], payload[1]]).into();
+-        r.params["rows"] = u16::from_le_bytes([payload[2], payload[3]]).into();
++    if let Some((cols, rows)) = resize {
++        r.params["cols"] = cols.into();
++        r.params["rows"] = rows.into();
+         r.size_pending = false;
+     } else if kind == wire::FACTS
+         && let Ok(mut facts) = serde_json::from_slice::<serde_json::Map<String, Value>>(payload)
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index 095c7b1..d3c0cf5 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -225,10 +225,6 @@ impl Core {
+         crate::config::load(&self.paths.config).unwrap_or_default()
+     }
+ 
+-    pub fn headless(&self) -> (u16, u16) {
+-        self.settings().headless().unwrap_or((200, 120))
+-    }
+-
+     pub fn history_bytes(&self) -> usize {
+         self.settings().history_bytes()
+     }
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 7553e5b..fd273c1 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -50,6 +50,9 @@ pub struct Terminal {
+     pub screen: String,
+     pub cols: u16,
+     pub rows: u16,
++    /// A launch size or viewer has set the grid at least once.
++    #[serde(default = "default_true")]
++    pub(crate) sized: bool,
+     /// Which terminal the program believes it runs in (TERM_PROGRAM and
+     /// version), fixed at start; XTVERSION answers with it.
+     #[serde(default)]
+@@ -332,6 +335,7 @@ pub struct NewTerminal {
+     pub cwd: String,
+     pub cols: u16,
+     pub rows: u16,
++    pub sized: bool,
+     pub identity: String,
+ }
+ 
+@@ -383,6 +387,7 @@ impl Registry {
+                 screen: "exact".into(),
+                 cols: new.cols,
+                 rows: new.rows,
++                sized: new.sized,
+                 identity: new.identity,
+                 status: None,
+                 status_ms: None,
+@@ -536,6 +541,7 @@ fn resume_or_old<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate:
+ }
+ 
+ const PRIVATE: &[&str] = &[
++    "sized",
+     "first_task_turn",
+     "news",
+     "seen",
+@@ -614,6 +620,10 @@ fn retain_ms() -> u64 {
+     std::env::var("HC_RETAIN_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(RETAIN_MS)
+ }
+ 
++fn default_true() -> bool {
++    true
++}
++
+ fn is_zero(n: &u64) -> bool {
+     *n == 0
+ }
+@@ -629,6 +639,20 @@ fn check_label_key(key: &str) -> Result<(), RpcError> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn sizing_survives_registry_reload_and_defaults_to_sticky_for_old_records() {
++        let mut reg = Registry::default();
++        let id = reg.create(new(None), 0).unwrap();
++        let mut saved = serde_json::to_value(&reg.terminals[&id]).unwrap();
++        assert_eq!(saved["sized"], false);
++        let restored: Terminal = serde_json::from_value(saved.clone()).unwrap();
++        assert!(!restored.sized);
++        saved.as_object_mut().unwrap().remove("sized");
++        let upgraded: Terminal = serde_json::from_value(saved).unwrap();
++        assert!(upgraded.sized);
++        assert!(serde_json::to_value(Public(upgraded)).unwrap().get("sized").is_none());
++    }
++
+     fn new(name: Option<&str>) -> NewTerminal {
+         NewTerminal { name: name.map(Into::into), argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }
+     }
+diff --git a/crates/herdr-core/src/viewers.rs b/crates/herdr-core/src/viewers.rs
+index 0eade46..16e222c 100644
+--- a/crates/herdr-core/src/viewers.rs
++++ b/crates/herdr-core/src/viewers.rs
+@@ -38,8 +38,6 @@ pub struct Viewer {
+     leads: bool,
+     repaint_pending: bool,
+     size: (u16, u16),
+-    /// None: not active since it came back after a dropped line.
+-    active_at: Option<Instant>,
+     display: Display,
+     /// An unfinished sequence exceeded continuation tracking; skip its tail.
+     pub(crate) recovering: bool,
+@@ -113,7 +111,14 @@ impl Core {
+         }
+         let channel = conn.new_channel();
+         let recovering = st.screens[&id].continuation().is_none();
+-        st.viewers.entry(id).or_default().push(Viewer {
++        let claim = !req.observe
++            && (!req.resumed
++                || (!st.viewers.get(&id).is_some_and(|vs| vs.iter().any(|v| v.leads))
++                    && ((!st.reg.terminals[&id].sized && req.size.0 > 0 && req.size.1 > 0)
++                        || req.size == st.screens[&id].size())));
++        let viewers = st.viewers.entry(id).or_default();
++        let index = viewers.len();
++        viewers.push(Viewer {
+             conn: conn.clone(),
+             channel,
+             observe: req.observe,
+@@ -122,13 +127,12 @@ impl Core {
+             leads: false,
+             repaint_pending: false,
+             size: req.size,
+-            active_at: (!req.resumed).then(Instant::now),
+             display: req.display,
+             recovering,
+             answers: Default::default(),
+         });
+-        if !req.observe {
+-            self.apply_size(&mut st, id);
++        if claim {
++            self.apply_size(&mut st, id, index);
+         }
+         let paint = first_paint(&st, id, req.history, true, req.size_control);
+         let t = &st.reg.terminals[&id];
+@@ -343,27 +347,29 @@ impl Core {
+         }
+     }
+ 
+-    fn viewer<'a>(st: &'a mut State, conn: &Arc<Conn>, channel: u32) -> Option<(u32, &'a mut Viewer)> {
+-        st.viewers.iter_mut().find_map(|(id, vs)| {
+-            vs.iter_mut().find(|v| Arc::ptr_eq(&v.conn, conn) && v.channel == channel).map(|v| (*id, v))
++    fn viewer<'a>(st: &'a mut State, conn: &Arc<Conn>, channel: u32) -> Option<(u32, usize, &'a mut Viewer)> {
++        st.viewers.iter_mut().find_map(|(&id, vs)| {
++            vs.iter_mut()
++                .enumerate()
++                .find(|(_, v)| Arc::ptr_eq(&v.conn, conn) && v.channel == channel)
++                .map(|(index, v)| (id, index, v))
+         })
+     }
+ 
+     /// Typing, resizing or focusing makes a viewer the one whose size and colors count.
+     fn touch(&self, st: &mut State, conn: &Arc<Conn>, channel: u32, f: impl FnOnce(&mut Viewer)) -> Option<u32> {
+-        let (id, v) = Self::viewer(st, conn, channel)?;
+-        f(v);
++        let (id, index, v) = Self::viewer(st, conn, channel)?;
+         if v.observe {
+             return None;
+         }
+-        v.active_at = Some(Instant::now());
+-        self.apply_size(st, id);
++        f(v);
++        self.apply_size(st, id, index);
+         Some(id)
+     }
+ 
+     pub fn viewer_input(&self, conn: &Arc<Conn>, channel: u32, bytes: &[u8], automatic: bool) {
+         let mut st = self.lock();
+-        let Some((id, viewer)) = Self::viewer(&mut st, conn, channel) else { return };
++        let Some((id, index, viewer)) = Self::viewer(&mut st, conn, channel) else { return };
+         if viewer.observe || bytes.is_empty() {
+             return;
+         }
+@@ -379,11 +385,10 @@ impl Core {
+             if bytes.is_empty() {
+                 return;
+             }
+-            Self::viewer(&mut st, conn, channel).unwrap().1.answers.input(bytes, true)
++            st.viewers.get_mut(&id).unwrap()[index].answers.input(bytes, true)
+         } else {
+-            viewer.active_at = Some(Instant::now());
+             let input = viewer.answers.input(bytes, false);
+-            self.apply_size(&mut st, id);
++            self.apply_size(&mut st, id, index);
+             input
+         };
+         let mut now = Vec::new();
+@@ -411,7 +416,7 @@ impl Core {
+ 
+     pub(crate) fn viewer_facts(&self, conn: &Arc<Conn>, channel: u32, facts: Facts) {
+         let mut st = self.lock();
+-        let Some((id, v)) = Self::viewer(&mut st, conn, channel) else { return };
++        let Some((id, index, v)) = Self::viewer(&mut st, conn, channel) else { return };
+         let Facts { display, size } = facts;
+         v.display.fg = display.fg.or(v.display.fg.take());
+         v.display.bg = display.bg.or(v.display.bg.take());
+@@ -423,7 +428,7 @@ impl Core {
+             v.size = (size.cols, size.rows);
+         }
+         if v.leads {
+-            self.apply_size(&mut st, id);
++            self.apply_size(&mut st, id, index);
+         }
+     }
+ 
+@@ -433,7 +438,7 @@ impl Core {
+         let id = if focused {
+             self.touch(&mut st, conn, channel, |_| {})
+         } else {
+-            Self::viewer(&mut st, conn, channel).filter(|(_, v)| !v.observe).map(|(id, _)| id)
++            Self::viewer(&mut st, conn, channel).filter(|(_, _, v)| !v.observe).map(|(id, _, _)| id)
+         };
+         if let Some(id) = id
+             && st.screens.get(&id).is_some_and(|s| s.dec_mode(1004))
+@@ -449,54 +454,48 @@ impl Core {
+         self.unsubscribe(&mut st, conn, channel);
+         let mut touched = Vec::new();
+         for (id, vs) in st.viewers.iter_mut() {
+-            let mut typing_left = false;
++            let mut answering_left = false;
+             vs.retain(|v| {
+                 let leaves = Arc::ptr_eq(&v.conn, conn) && channel.is_none_or(|c| c == v.channel);
+-                typing_left |= leaves && !v.observe;
++                answering_left |= leaves && !v.observe;
+                 !leaves
+             });
+-            if typing_left {
++            if answering_left {
+                 touched.push(*id);
+             }
+         }
+         st.viewers.retain(|_, vs| !vs.is_empty());
+         for id in touched {
+-            self.apply_size(&mut st, id);
++            self.answer_display_change(&mut st, id, false);
+         }
+     }
+ 
+-    /// The most recently active typing viewer sets size and display facts;
+-    /// with none, the terminal runs headless.
+-    fn apply_size(&self, st: &mut State, id: u32) {
++    /// Apply the claiming viewer's grid and display facts.
++    fn apply_size(&self, st: &mut State, id: u32, leader: usize) {
+         let Some(screen) = st.screens.get_mut(&id) else { return };
+-        let viewers = st.viewers.get_mut(&id);
+-        let leader = viewers.as_ref().and_then(|vs| {
+-            let preserve_lead = vs.iter().any(|v| v.size_control);
+-            vs.iter()
+-                .enumerate()
+-                .filter(|(_, v)| !v.observe)
+-                .max_by_key(|(_, v)| (v.active_at, preserve_lead && v.active_at.is_none() && v.leads))
+-                .map(|(i, _)| i)
+-        });
+-        let (cols, rows) = leader.zip(viewers.as_ref()).map_or_else(|| self.headless(), |(i, vs)| vs[i].size);
++        let viewers = st.viewers.get_mut(&id).expect("claiming viewer is attached");
++        let (cols, rows) = viewers[leader].size;
+         // Invalid requested dimensions must not change the actual grid.
+-        let (cols, rows) = if cols > 0 && rows > 0 { (cols, rows) } else { screen.size() };
++        let valid_size = cols > 0 && rows > 0;
++        let (cols, rows) = if valid_size { (cols, rows) } else { screen.size() };
+         let resized = screen.size() != (cols, rows);
+         let old_cell = screen.cell_size();
+-        if let Some((vs, i)) = viewers.as_ref().zip(leader) {
+-            vs[i].display.apply(screen);
+-        }
++        viewers[leader].display.apply(screen);
+         let cell_changed = old_cell != screen.cell_size();
+         if resized {
+             screen.resize(cols, rows);
+         }
+-        let mut report_geometry = false;
+-        for (i, v) in viewers.into_iter().flatten().enumerate() {
+-            let leads = leader == Some(i);
++        let relay = st.relays.entry(id).or_default();
++        let negotiated = viewers[leader].size_control;
++        let report_geometry = negotiated && (resized || cell_changed || relay.geometry_owed);
++        if !negotiated {
++            relay.geometry_owed = false;
++        }
++        for (i, v) in viewers.iter_mut().enumerate() {
++            let leads = leader == i;
+             let changed = v.leads != leads;
+             v.leads = leads;
+             if v.size_control {
+-                report_geometry |= leads && (resized || changed || cell_changed);
+                 if resized || changed {
+                     v.conn.with(|out| out.size_marker(v.channel, wire::SIZE_CONTROL, &v.size_notice(cols, rows)));
+                 }
+@@ -507,16 +506,25 @@ impl Core {
+                 v.conn.with(|out| out.repaint(v.channel, wire::RESIZE, &size));
+             }
+         }
++        let rec = st.reg.terminals.get_mut(&id).expect("live terminal");
++        let first_size = valid_size && !rec.sized;
++        if valid_size {
++            rec.sized = true;
++        }
+         if resized {
+-            let rec = st.reg.terminals.get_mut(&id).expect("live terminal");
+             rec.cols = cols;
+             rec.rows = rows;
+             if let Some(link) = st.link(id) {
+                 link.send(&proto::json_frame(proto::RESIZE, id, &proto::Size { cols, rows }));
+             }
+-            self.save_soon();
++            if !first_size {
++                self.save_soon();
++            }
+             self.emit(st, "size", id, serde_json::json!({"cols": cols, "rows": rows}));
+         }
++        if first_size {
++            self.save(st);
++        }
+         self.answer_display_change(st, id, report_geometry);
+     }
+ 
+@@ -561,8 +569,10 @@ impl Core {
+         let Some(screen) = screens.get_mut(&id) else { return };
+         // Display changes can notify an idle program, even without a resize or output.
+         // In order behind a viewer's image answer; only output begins a wait.
+-        let (mut replies, _) = relays.entry(id).or_default().take_replies(screen, answering, false);
++        let relay = relays.entry(id).or_default();
++        let (mut replies, _) = relay.take_replies(screen, answering, false);
+         if report_geometry && screen.dec_mode(2048) {
++            relay.geometry_owed = false;
+             let (cols, rows) = screen.size();
+             let (width, height) = screen.cell_size();
+             let width = width.saturating_mul(cols.into());
+@@ -594,7 +604,11 @@ fn ordered_replies(gate: &mut crate::input::Gate, replies: &[u8]) -> Vec<u8> {
+ }
+ 
+ fn owns_size_reports(viewers: Option<&Vec<Viewer>>) -> bool {
+-    viewers.is_some_and(|vs| vs.iter().any(|v| v.leads && v.size_control))
++    // A follower's local grid can differ from the applied grid.
++    viewers.is_some_and(|vs| match vs.iter().find(|v| v.leads) {
++        Some(leader) => leader.size_control,
++        None => vs.iter().any(|v| !v.observe),
++    })
+ }
+ 
+ /// Whether a viewer could answer an image: observers' replies never reach the program.
+diff --git a/crates/herdr-core/tests/m2.rs b/crates/herdr-core/tests/m2.rs
+index 79760ff..9992849 100644
+--- a/crates/herdr-core/tests/m2.rs
++++ b/crates/herdr-core/tests/m2.rs
+@@ -155,7 +155,7 @@ fn in_band_resize_reports_belong_to_the_viewer_not_the_core() {
+ }
+ 
+ #[test]
+-fn size_follows_the_last_active_typing_viewer() {
++fn size_stays_at_the_last_active_viewers_grid() {
+     let s = Session::new();
+     let t = run(&s, &["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);
+     assert_eq!(size(&s, &t), (200, 120));
+@@ -173,9 +173,12 @@ fn size_follows_the_last_active_typing_viewer() {
+     b.conn.send(b.channel, wire::RESIZE, &[90, 0, 20, 0]);
+     wait_until("b resized", || size(&s, &t) == (90, 20));
+ 
+-    drop(a);
+-    drop(b);
+-    wait_until("headless again", || size(&s, &t) == (200, 120));
++    a.conn.send(a.channel, wire::CLOSE, b"");
++    a.until("the follower detached", |v| v.closed.is_some());
++    assert_eq!(size(&s, &t), (90, 20));
++    b.conn.send(b.channel, wire::CLOSE, b"");
++    b.until("the leader detached", |v| v.closed.is_some());
++    assert_eq!(size(&s, &t), (90, 20));
+     drop(observer);
+ }
+ 
+@@ -286,6 +289,137 @@ fn negotiated_mode_2048_reports_the_leaders_geometry() {
+     assert!(b.conn.read(Duration::from_millis(100)).is_none(), "the viewer's grid and leadership stayed the same");
+ }
+ 
++#[test]
++fn mode_2048_stays_quiet_on_same_geometry_handoffs() {
++    let s = Session::new();
++    let received = s.root.join("geometry");
++    let probe = script(
++        &s,
++        &format!(
++            r"stty raw -echo; printf ready; (w go; printf '\033[?2048hsubscribed') & cat > {}",
++            received.display()
++        ),
++    );
++    let t = run(&s, &["sh", "-c", &probe]);
++    let negotiating = |resumed| json!({"size_control": true, "resumed": resumed, "display": {"cell": [8, 16]}});
++    let mut leader = Viewer::attach(&s, &t, 52, 38, negotiating(false));
++    leader.shows("ready");
++    let mut desktop = Viewer::attach(&s, &t, 140, 45, negotiating(true));
++    desktop.shows("ready");
++    assert_eq!(desktop.leads, Some(false));
++    desktop.conn.send(desktop.channel, wire::FACTS, br#"{"cell":[9,18]}"#);
++    desktop.conn.call("terminal.get", json!({"terminal": t}));
++
++    leader.conn.send(leader.channel, wire::CLOSE, b"");
++    leader.until("leader closed", |v| v.closed.is_some());
++    go(&s);
++    desktop.shows("subscribed");
++    assert_eq!((desktop.leads, desktop.screen.size()), (Some(false), (52, 38)));
++    let geometry = b"\x1b[48;38;52;608;416t";
++    wait_until("initial mode 2048 report while ownership is vacant", || {
++        std::fs::read(&received).is_ok_and(|bytes| bytes == geometry)
++    });
++
++    let mut phone = Viewer::attach(&s, &t, 52, 38, negotiating(true));
++    phone.shows("subscribed");
++    assert_eq!((phone.leads, phone.screen.size()), (Some(true), (52, 38)));
++    let mut replacement = Viewer::attach(&s, &t, 52, 38, negotiating(false));
++    phone.until("same-size active handoff", |v| v.leads == Some(false));
++
++    desktop.conn.send(desktop.channel, wire::FOCUS, &[1]);
++    desktop.until("desktop claims its grid", |v| v.leads == Some(true) && v.screen.size() == (140, 45));
++    replacement.until("replacement follows the new grid", |v| v.leads == Some(false) && v.screen.size() == (140, 45));
++    replacement.conn.send(replacement.channel, wire::AUTOMATIC_INPUT, b"done");
++    wait_until("program received input", || std::fs::read(&received).is_ok_and(|bytes| bytes.ends_with(b"done")));
++    assert_eq!(std::fs::read(&received).unwrap(), b"\x1b[48;38;52;608;416t\x1b[48;45;140;810;1260tdone");
++}
++
++#[test]
++fn mode_2048_reports_once_after_enabling_with_no_viewers() {
++    let s = Session::new();
++    let received = s.root.join("geometry");
++    let probe = script(
++        &s,
++        &format!(
++            r"stty raw -echo; printf ready; (w go; printf '\033[?2048hsubscribed') & cat > {}",
++            received.display()
++        ),
++    );
++    let t = run(&s, &["sh", "-c", &probe]);
++    let phone = |resumed| {
++        Viewer::attach(&s, &t, 52, 38, json!({"size_control": true, "resumed": resumed, "display": {"cell": [8,16]}}))
++    };
++    let close = |viewer: &mut Viewer| {
++        viewer.conn.send(viewer.channel, wire::CLOSE, b"");
++        viewer.until("viewer detached", |v| v.closed.is_some());
++    };
++    let mut initial = phone(false);
++    initial.shows("ready");
++    close(&mut initial);
++    go(&s);
++    wait_until("program subscribed while nobody was attached", || text(&s, &t).contains("subscribed"));
++    assert!(std::fs::read(&received).unwrap_or_default().is_empty());
++
++    let mut first = phone(true);
++    first.shows("subscribed");
++    assert_eq!(first.leads, Some(true));
++    first.conn.send(first.channel, wire::AUTOMATIC_INPUT, b"first");
++    let replies = || std::fs::read(&received).unwrap_or_default();
++    wait_until("first viewer's input", || replies().ends_with(b"first"));
++    assert_eq!(replies(), b"\x1b[48;38;52;608;416tfirst");
++    close(&mut first);
++
++    let mut second = phone(true);
++    second.shows("subscribed");
++    assert_eq!(second.leads, Some(true));
++    second.conn.send(second.channel, wire::AUTOMATIC_INPUT, b"second");
++    wait_until("second viewer's input", || replies().ends_with(b"second"));
++    assert_eq!(replies(), b"\x1b[48;38;52;608;416tfirstsecond");
++}
++
++#[test]
++fn invalid_attach_sizes_do_not_lock_the_initial_grid() {
++    let s = Session::new();
++    for resumed in [true, false] {
++        let t = run(&s, &["sh", "-c", "printf ready; exec sleep 100"]);
++        let mut invalid = Viewer::attach(&s, &t, 0, 0, json!({"size_control": true, "resumed": resumed}));
++        invalid.shows("ready");
++        assert_eq!((invalid.leads, invalid.screen.size()), (Some(!resumed), (200, 120)));
++        invalid.conn.send(invalid.channel, wire::CLOSE, b"");
++        invalid.until("invalid viewer detached", |v| v.closed.is_some());
++
++        let mut desktop = Viewer::attach(&s, &t, 140, 45, json!({"size_control": true, "resumed": true}));
++        desktop.shows("ready");
++        assert_eq!((desktop.leads, desktop.screen.size()), (Some(true), (140, 45)));
++    }
++}
++
++#[test]
++fn a_passive_viewer_preserves_explicit_and_previously_claimed_grids_after_restart() {
++    let s = Session::new();
++    s.json(&["server", "start"]);
++    let explicit = s.connect().call(
++        1,
++        "terminal.run",
++        json!({
++            "argv": ["sh", "-c", "printf ready; exec sleep 100"], "size": {"cols": 200, "rows": 120}
++        }),
++    );
++    let explicit = explicit["result"]["address"].as_str().unwrap();
++    let claimed = run(&s, &["sh", "-c", "printf ready; exec sleep 100"]);
++    let virgin = run(&s, &["sh", "-c", "printf ready; exec sleep 100"]);
++    let mut initial = Viewer::attach(&s, &claimed, 200, 120, json!({"size_control": true}));
++    initial.shows("ready");
++    assert_eq!(initial.leads, Some(true));
++
++    s.json(&["server", "restart"]);
++    for (t, leads) in [(explicit, false), (&claimed, false), (&virgin, true)] {
++        let mut viewer = Viewer::attach(&s, t, 140, 45, json!({"size_control": true, "resumed": true}));
++        viewer.shows("ready");
++        assert_eq!((viewer.leads, viewer.screen.size()), (Some(leads), if leads { (140, 45) } else { (200, 120) }));
++    }
++}
++
+ #[test]
+ fn an_observer_keeps_the_size_a_terminal_started_with() {
+     let s = Session::new();
+@@ -339,8 +473,10 @@ fn observers_receive_the_terminal_grid_and_a_repaint_when_it_changes() {
+     check(60, 20);
+     active.conn.send(active.channel, wire::RESIZE, &[100, 0, 30, 0]);
+     check(100, 30);
+-    drop(active);
+-    check(200, 120);
++    active.conn.send(active.channel, wire::CLOSE, b"");
++    active.until("the last typing viewer detached", |v| v.closed.is_some());
++    assert_eq!(size(&s, &t), (100, 30));
++    assert!(observer.conn.read(Duration::from_millis(100)).is_none());
+     assert!(
+         initial.iter().any(|(_, kind, p)| *kind == wire::RESIZE && p == &[200, 0, 120, 0]),
+         "first paint must also announce the actual grid"
+@@ -655,5 +791,5 @@ fn hc_attach_relays_both_ways_and_detaches_on_ctrl_backslash() {
+     assert!(s.json(&["read", &outer])["text"].as_str().unwrap().contains("detached"));
+     let rec: Value = s.json(&["get", &inner]);
+     assert_eq!(rec["state"], "live");
+-    wait_until("headless after detach", || size(&s, &inner) == (200, 120));
++    assert_eq!(size(&s, &inner), (90, 25));
+ }
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index fd86e36..a86935d 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -4,6 +4,7 @@ mod common;
+ 
+ use common::framed::Viewer;
+ use common::*;
++use herdr_core::wire;
+ use serde_json::{Value, json};
+ 
+ /// A local core with `rohan` added (reconnects within 200 ms in tests).
+@@ -1262,17 +1263,17 @@ fn attaching_to_a_terminal_on_another_machine() {
+     let (rohan, s) = with_rohan();
+     let t = run(&s, &["--on", "rohan", "sh", "-c", "echo ready; read l; echo got-$l; read l"]);
+     let size = |s: &Session, t: &str| (get(s, t)["cols"].as_u64(), get(s, t)["rows"].as_u64());
+-    let headless = size(&rohan, "t1");
+ 
+     let mut v = Viewer::attach(&s, &t, 100, 30, json!({}));
+     v.shows("ready");
+     assert_eq!(size(&rohan, "t1"), (Some(100), Some(30)), "the viewer's size reaches the program there");
+     v.typed(b"hi\r");
+     v.shows("got-hi");
+-    drop(v);
+-    wait_until("rohan's viewer gone", || size(&rohan, "t1") == headless);
+-
+-    let mut v = Viewer::attach(&s, &t, 80, 24, json!({}));
++    v.conn.send(v.channel, wire::CLOSE, b"");
++    v.until("the relay closed", |v| v.closed.is_some());
++    let mut v = Viewer::attach(&s, &t, 80, 24, json!({"size_control": true, "resumed": true}));
++    v.shows("got-hi");
++    assert_eq!((v.leads, v.screen.size()), (Some(false), (100, 30)));
+     v.typed(b"bye\r");
+     v.until("the end", |v| v.closed.is_some());
+ }
+@@ -1423,7 +1424,7 @@ fn a_viewer_back_after_a_dropped_line_does_not_take_the_size() {
+     std::fs::write(s.root.join("down"), "").unwrap();
+     rohan.hc(&["server", "restart"]);
+     wait_until("rohan unreachable", || s.json(&["machine", "ls"])["machines"][0]["state"] == "unreachable");
+-    let here = Viewer::attach(&rohan, "t1", 80, 24, json!({}));
++    let mut here = Viewer::attach(&rohan, "t1", 80, 24, json!({}));
+     assert_eq!(size("t1"), (80, 24));
+     std::fs::remove_file(s.root.join("down")).unwrap();
+     wait_until("rohan back", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
+@@ -1431,8 +1432,11 @@ fn a_viewer_back_after_a_dropped_line_does_not_take_the_size() {
+     away.shows("MARK-back"); // reattached there
+     assert_eq!(size("t1"), (80, 24), "coming back is not activity");
+ 
+-    drop(here);
+-    wait_until("the one left leads, at its latest size", || size("t1") == (120, 40));
++    here.conn.send(here.channel, wire::CLOSE, b"");
++    here.until("the far-end viewer detached", |v| v.closed.is_some());
++    assert_eq!(size("t1"), (80, 24), "leaving keeps the last grid");
++    away.conn.send(away.channel, wire::FOCUS, &[1]);
++    wait_until("focus claims the preferred grid", || size("t1") == (120, 40));
+ }
+ 
+ #[test]
+diff --git a/crates/herdr-core/tests/viewer_activity.rs b/crates/herdr-core/tests/viewer_activity.rs
+index 0ea9a9b..abd27e2 100644
+--- a/crates/herdr-core/tests/viewer_activity.rs
++++ b/crates/herdr-core/tests/viewer_activity.rs
+@@ -160,6 +160,30 @@ fn two_viewers_reply_once_per_image_query_even_when_one_is_late_or_detaches() {
+     assert_eq!(input(&log), expected);
+ }
+ 
++#[test]
++fn detaching_the_last_answering_viewer_releases_waiting_image_replies() {
++    let mut s = Session::new();
++    s.env.push(("HC_IMAGE_ANSWER_MS".into(), "60000".into()));
++    let log = s.root.join("input");
++    let t = image_probe(&s, &log, 2);
++    let mut observer = Viewer::attach(&s, &t, 40, 15, json!({"observe": true}));
++    for (round, close) in [true, false].into_iter().enumerate() {
++        let mut viewer = Viewer::attach(&s, &t, 80, 24, json!({}));
++        viewer.shows("ready");
++        touch(&s, &format!("probe{round}"));
++        viewer.until("query", |v| v.raw.windows(6).any(|w| w == b"AAAA\x1b\\"));
++        assert_eq!(input(&log), DA1.repeat(round));
++        if close {
++            viewer.conn.send(viewer.channel, wire::CLOSE, b"");
++            viewer.until("closed", |v| v.closed.is_some());
++        }
++        drop(viewer);
++        wait_until("DA1 released on detach", || input(&log) == DA1.repeat(round + 1));
++        assert_eq!(get(&s, &t)["cols"], 80);
++    }
++    observer.shows("ready");
++}
++
+ #[test]
+ fn a_viewer_that_shows_no_images_delays_replies_only_briefly() {
+     let s = Session::new();
+diff --git a/schema/README.md b/schema/README.md
+index cc5032f..b2d4092 100644
+--- a/schema/README.md
++++ b/schema/README.md
+@@ -71,8 +71,10 @@ as Windows' ConPTY does when it starts), then the program's raw output,
+ minus terminal queries the core already answered. The core never encodes
+ keys: a viewer that honors 9001 sends key events in that format itself.
+ The viewer sends keys as DATA on the same channel, and RESIZE,
+-FOCUS and FACTS as it changes. The last active viewer sets the size
+-(active: it attached, typed, resized or gained focus); `observe` viewers never type or resize.
++FOCUS and FACTS as it changes. An active attach, typing, a resize or gaining
++focus claims control of the grid and display facts. Detaching leaves the
++applied grid and display facts in place. If the leader leaves, control stays
++vacant until another viewer claims it. Observers never type or resize.
+ Automatic query answers (including mode 2048 reports, kitty graphics and XTGETTCAP
+ replies) use AUTOMATIC_INPUT, not DATA. These replies do not take size/display ownership
+ or reset the human quiet period. They follow the same input serialization as DATA.
+@@ -105,9 +107,18 @@ use no DATA credit.
+ A viewer can include `"size":{"cols":80,"rows":24}` alongside the display fields
+ of FACTS. This updates its preferred grid without claiming control. The core
+ applies the preference while that viewer leads. RESIZE, entering focus, and
+-human DATA claim control. Attach with `resumed: true` to join passively.
+-For mode 2048, the core sends geometry using the negotiated leader's display
+-facts. Negotiated viewers suppress their locally generated mode 2048 replies.
++human DATA claim control. Attach with `resumed: true` to join passively. A
++passive viewer takes control only if there is no leader and the terminal
++either has no explicit or previously claimed size or already matches the
++viewer's grid.
++
++With a negotiated leader, the core sends mode 2048 geometry on subscription
++and when the grid or cell pixels change. With vacant control and at least
++one non-observer follower, the core answers a new subscription with the
++current geometry. If nobody can answer when the program subscribes, the
++core defers its report until a negotiated viewer takes control, even at
++the same geometry. Negotiated viewers suppress their locally generated
++mode 2048 replies. A legacy leader sends its own reports.
+ 
+ ### Legacy observer resize notifications
+ 
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 53d8edb..994f4fd 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -2712,7 +2712,7 @@
+           }
+         },
+         {
+-          "description": "Initial size before the program starts. Omitted: the configured\nheadless size (default 200 columns by 120 rows). Later viewers resize normally.",
++          "description": "Initial size before the program starts. Omitted: the configured\nheadless size (default 200 columns by 120 rows). Viewer claims set later sizes.",
+           "name": "size",
+           "required": false,
+           "schema": {
+@@ -2724,7 +2724,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "Initial size before the program starts. Omitted: the configured\nheadless size (default 200 columns by 120 rows). Later viewers resize normally."
++            "description": "Initial size before the program starts. Omitted: the configured\nheadless size (default 200 columns by 120 rows). Viewer claims set later sizes."
+           }
+         },
+         {
+@@ -3392,12 +3392,12 @@
+           }
+         },
+         {
+-          "description": "Back after a dropped line: sets the size only once active again.",
++          "description": "Join passively. With no leader, take control only if the grid matches or has never been set.",
+           "name": "resumed",
+           "required": false,
+           "schema": {
+             "default": false,
+-            "description": "Back after a dropped line: sets the size only once active again.",
++            "description": "Join passively. With no leader, take control only if the grid matches or has never been set.",
+             "type": "boolean"
+           }
+         },

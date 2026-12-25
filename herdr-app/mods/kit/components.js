@@ -8,7 +8,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import * as base from "gpui-base";
-import { stop, mono, spin, sizes, chip, skeleton, btn, markEl, copyOnRight, textBlock, tint } from "./common.js";
+import { stop, mono, spin, sizes, chip, skeleton, btn, markEl, copyOnRight, textBlock } from "./common.js";
 import { agoText } from "./machines.js";
 
 // ---------- colors ----------

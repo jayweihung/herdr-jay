@@ -101,7 +101,13 @@ export function rootOn(cell) {
   return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
 }
 // its row's few words: a computer that can't type there itself says which one can (Air 12/24: 「可以打字」 there, and its page only looks)
-export const rootBrief = (cell, on) => (on.from && !canOpen(cell) && !rootTab(cell) ? `${on.from} 可以打字` : "可以打字");
+// its tab's line dropped while home still lets it in (12/25: root's core started again, the tab stopped, the row went on saying 可以打字)
+export function rootBrief(cell, on) {
+  const at = rootTab(cell) ?? (canOpen(cell) ? null : rootTabAny(cell)), state = at && rootState(at)?.state;
+  if (state === "closed") return "停了，按 Enter 再開";
+  if (state === "back") return "斷線了，正在自己接回來";
+  return on.from && !canOpen(cell) && !rootTab(cell) ? `${on.from} 可以打字` : "可以打字";
+}
 // home couldn't be read, on a computer that may ask to type there: not known whether it is open
 export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));
 export const UNREAD = "看不到有沒有開著";

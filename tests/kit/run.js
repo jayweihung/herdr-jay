@@ -7702,6 +7702,11 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       const v = render(nav); assert.equal(H.clicks["kit-office-nav-loose-t98"], undefined); assert.doesNotMatch(v, /t98/, "not a second row"); assert.match(v, /可以打字\n停止/);
       // jay 12/24 「這個要秀地址啊」: its address at its line's end as any cell's, 可以打字 and 停止 on the line under
       assert.match(v, /可以打字\n停止\nroot\/t3\n/);
+      // its tab stopped while home still lets it in (12/25: root's core started again): the row says so, not 可以打字; 停止 stays
+      { const l = H.terminals[0].labels, on = H.store["kit.root.on"]; H.store["kit.root.on"] = { stale: false, list: [{ cell: "t3", from: "studio", until: null }] };
+        H.terminals = [{ ...H.terminals[0], labels: { ...l, "kit.root.state": "closed" } }]; skew += 1000; let r = render(nav); assert.match(r, /停了，按 Enter 再開\n停止/); assert.doesNotMatch(r, /可以打字/);
+        H.terminals = [{ ...H.terminals[0], labels: { ...l, "kit.root.state": "back" } }]; skew += 1000; r = render(nav); assert.match(r, /斷線了，正在自己接回來\n停止/);
+        H.terminals = [{ ...H.terminals[0], labels: l }]; H.store["kit.root.on"] = on; skew += 1000; assert.match(render(nav), /可以打字\n停止/); }
       // a right click on its row (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): 關掉分頁 ends that tab only, home isn't asked; no tab, no menu
       { const id = "kit-office-nav-in-herdr-root/t3", close = "kit-office-root-close-root/t3"; delete H.clicks[close]; render(nav); assert.equal(H.clicks[close], undefined, "not before a right click");
         H.rights[id]({}, cx); assert.match(render(nav), /關掉分頁\n還是可以打字，點這列再開/); H.calls = []; H.runs = []; H.clicks[close]({}, cx); await settle();

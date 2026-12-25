@@ -46,6 +46,7 @@ const el = new Proxy(function () {}, {
       if (String(k) === "child" && typeof args[0] === "string") H.strings.push(args[0]);
       if (String(k) === "on_mouse_down" && typeof args[1] !== "function") throw new Error("on_mouse_down(button, handler) expects a handler");
       if (String(k) === "id") { H.lastId = args[0]; H.ids?.push(args[0]); }
+      if (String(k) === "min_h") H.shrinks?.push(H.lastId);
       if (String(k) === "on_click") H.clicks[H.lastId] = args[0];   // to press a button by its id
       if (String(k) === "on_mouse_down" && args[0] === "right") (H.rights ??= {})[H.lastId] = args[1];   // a right click, by the element's id
       if (String(k) === "tooltip") H.tips[H.lastId] = args[0];   // an element's tooltip, by its id (kit mod 1.120)
@@ -6993,6 +6994,8 @@ test("kit mod 1.111 (#253): 決定 says a conclusion once; 帶我走 names its c
   // kit mod 1.244: each question's box has its own id, by which Herdr keeps where it was scrolled to: the next one opens at its top
   const box = () => { H.ids = []; render(g); const v = H.ids.filter((x) => String(x).startsWith("kit-guide-body")); H.ids = null; return v.join(); }, first = box();
   H.clicks["kit-guide-skip"]({}, cx); assert.notEqual(box(), first); H.clicks["kit-guide-prev"]({}, cx); assert.equal(box(), first);
+  // kit mod 1.245: in a low window the question gives way (Herdr shrinks a dialog's root with min_h(0)), not the row under it
+  H.shrinks = []; render(g); assert.ok(H.shrinks.includes("kit-guide") && H.shrinks.some((x) => String(x).startsWith("kit-guide-body-"))); H.shrinks = null;
   H.clicks["kit-guide-prev"]({}, cx); let o = render(g); assert.match(o, /第 3 題／共 3 題\n看清單\n#7\n#herdr\n題q1\n上線 web/, "before the first: the last");
   H.clicks["kit-guide-prev"]({}, cx); assert.match(render(g), /題q3/);
   H.clicks["kit-guide-skip"]({}, cx); assert.match(render(g), /題q1/);

@@ -298,12 +298,12 @@ export function levelsOf(acts) {
   return cols.filter(Boolean);
 }
 // the flow chart's nodes (cardView), worked out with the steps, not while drawing: the done acts and the rest each as
-// levelsOf's columns of { ...step, label (first 12 characters), text, agent, after (the ones in its own set), proof }
+// levelsOf's columns of { ...step, label (first 24 characters: the node cuts what it has no room for), text, agent, after (the ones in its own set), proof }
 export function flowOf(acts, steps) {
   const st = new Map((steps ?? []).map((s) => [s.k, s]));
   const cols = (list) => { const by = new Map(list.map((a) => [a.k, a]));
     return levelsOf(list).map((ks) => ks.map((k) => { const a = by.get(k), cs = [...a.text];
-      return { ...(st.get(k) ?? { k, tone: a.done ? "done" : "wait", what: "" }), label: cs.length > 12 ? `${cs.slice(0, 12).join("")}…` : a.text,
+      return { ...(st.get(k) ?? { k, tone: a.done ? "done" : "wait", what: "" }), label: cs.length > 24 ? `${cs.slice(0, 24).join("")}…` : a.text,
         text: a.text, agent: a.agent, after: a.after.filter((n) => by.has(n)), proof: a.proof }; })); };
   return { done: cols((acts ?? []).filter((a) => a.done)), todo: cols((acts ?? []).filter((a) => !a.done)) };
 }

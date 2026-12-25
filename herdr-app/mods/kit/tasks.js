@@ -568,7 +568,8 @@ const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, 
 // plate, only its mark and state line in color; the one on you alone has a line round it). Hover: the whole
 // text; a click lights its row below (its proof there)
 const picked = new Map();   // card key -> the act whose node was clicked (this screen only)
-const FLOW_W = 160, ARROW_W = 24;
+// kit mod 1.253: 「✓ N 個做完」 only as wide as its words, by the first row: in 頻道's column it took a node's width and cut the open ones off
+const FLOW_W = 176, DONE_W = 104, ARROW_W = 24;
 function flowEl(t, S, x, flow, now, members = null) {
   const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.flat().length;
   const node = (s) => {
@@ -588,13 +589,14 @@ function flowEl(t, S, x, flow, now, members = null) {
       .child(div().truncate().text_size(S.small).text_color(s.tone === "done" ? t.muted : t.foreground).child(s.label))
       .when(Boolean(text), (el) => el.child(div().id(`kit-task-node-${x.key}-${s.k}-st`).truncate().text_size(S.meta).text_color(["wait", "idle", "done"].includes(s.tone) ? t.muted : c).child(text)));
   };
-  const lead = nDone ? [[v_flex().id(`kit-task-flow-done-${x.key}`).w(FLOW_W).h(NH).flex_none().px(10).justify_center().rounded(8).cursor_pointer().hover((st) => st.bg(t.hover))
+  const lead = nDone ? [[v_flex().id(`kit-task-flow-done-${x.key}`).w(DONE_W).h(NH).flex_none().px(4).justify_center().rounded(8).cursor_pointer().hover((st) => st.bg(t.hover))
     .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
     .child(div().text_size(S.small).text_color(t.muted).child(`✓ ${nDone} 個做完 ${open ? "‹" : "›"}`))]] : [];
   const cols = [...lead, ...(open ? flow.done : []).map((c) => c.map(node)), ...flow.todo.map((c) => c.map(node))];
-  const tall = Math.max(1, ...cols.map((c) => c.length)), row = h_flex().w(cols.length * FLOW_W + (cols.length - 1) * ARROW_W).items_center();
-  cols.forEach((c, i) => row.when(i > 0, (el) => el.child(div().w(ARROW_W).flex_none().flex().justify_center().text_color(t.dim).child("→")))
-    .child(v_flex().w(FLOW_W).flex_none().gap(6).children(c)));
+  const tall = Math.max(1, ...cols.map((c) => c.length)), wOf = (i) => (i < lead.length ? DONE_W : FLOW_W),
+    row = h_flex().w(cols.reduce((a, _c, i) => a + wOf(i) + (i ? ARROW_W : 0), 0)).items_start();
+  cols.forEach((c, i) => row.when(i > 0, (el) => el.child(div().w(ARROW_W).h(NH).flex_none().flex().items_center().justify_center().text_color(t.dim).child("→")))
+    .child(v_flex().w(wOf(i)).flex_none().gap(6).children(c)));
   return div().id(`kit-task-flow-${x.key}`).w_full().h(tall * (NH + 6) + 8).overflow_x_scrollbar().child(row);
 }
 // a card's tab as Herdr's agents() names it: "t2" on the card's machine, or "home/t2" as kit wrote it

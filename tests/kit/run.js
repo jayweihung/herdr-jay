@@ -3083,7 +3083,7 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   const steps = actStepsOf(acts, "行動 #4 等你回答", true, now), flow = flowOf(acts, steps);
   assert.deepEqual(flow.done.map((c) => c.map((s) => s.k)), [[1, 2]]);
   assert.deepEqual(flow.todo.map((c) => c.map((s) => s.k)), [[3, 5], [4], [6], [7]], "by after, the done ones left out");
-  assert.equal(flow.done[0][0].label, "第一步做完了的那件事情很…"); assert.deepEqual(flow.todo[0][0].after, [], "after a done act: nothing to wait on in the chart");
+  assert.equal(flow.done[0][0].label, "第一步做完了的那件事情很長很長"); assert.deepEqual(flow.todo[0][0].after, [], "after a done act: nothing to wait on in the chart");
   assert.deepEqual(flow.todo[3][0].after, [4, 6]);
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = () => { H.strings = []; H.clicks = {}; H.colors = {}; H.ids = [];
@@ -3097,7 +3097,7 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   assert.equal(c(4), "#accent", "on you: the accent, 等你's one color"); assert.equal(c(6), "#ansi1", "CI failed: red");
   assert.deepEqual([3, 4, 5, 6, 7].map((k) => box(k).border_color), [undefined, "#accent", undefined, undefined, undefined], "kit mod 1.250 (#1188): a line round the one on you alone");
   H.clicks["kit-task-flow-done-h#9"]({}, cx); out = card();
-  assert.match(out, /✓ 2 個做完 ‹\n✓\n#1\n第一步做完了的那件事情很…\n做完\n✓\n#2/, "a click: the done ones as nodes");
+  assert.match(out, /✓ 2 個做完 ‹\n✓\n#1\n第一步做完了的那件事情很長很長\n做完\n✓\n#2/, "a click: the done ones as nodes");
   assert.equal(c(1), "#muted", "done: grey, its ✓ green");
   assert.doesNotMatch(out, /證明：/); H.clicks["kit-task-node-h#9-1"]({}, cx); out = card();
   assert.match(out, /#1 第一步做完了的那件事情很長很長\n證明：abc1234 CI 綠/, "a node clicked: its row below with its proof");

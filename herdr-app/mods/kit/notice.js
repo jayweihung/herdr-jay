@@ -63,7 +63,8 @@ export function noticeStrip(t, S, now = Date.now(), width = 0) {
   const narrow = width > 0 && width < S.body * 24;
   // kit mod 1.244: a narrow page at 150% has 解除 under the words, and long words scroll by themselves: it never goes off the window
   // (overflow_y_scrollbar here would not scroll: its inner layer takes the same max_h)
-  return v_flex().id("kit-office-notices").flex_none().max_h(S.body * 24).overflow_y_scroll().children(list.map((x) => {
+  // kit mod 1.245: min_h(0), not flex_none: in a low window it gets the height left there and the last 解除 scrolls into reach
+  return v_flex().id("kit-office-notices").min_h(0).max_h(S.body * 24).overflow_y_scroll().children(list.map((x) => {
     const e = ending.get(x.id), tone = x.stop ? t.accent : t.muted;
     return h_flex().id(`kit-office-notice-${x.id}`).flex_none().px(14).py(8).gap(12).items_center().bg(t.hover).border_b(1).border_color(t.border)
       .child(div().size(S.icon).flex_none().child(svg("mods/kit/icons/megaphone.svg").size(16).text_color(tone)))

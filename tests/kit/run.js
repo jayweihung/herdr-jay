@@ -8427,7 +8427,8 @@ test("kit mod 1.243 (#962): 全體通知 under every page's head while it holds,
     // a page already open draws what was read since, and what another page's 解除 took away: within its 2 s tick, once
     // kit mod 1.244: a page this narrow (a 700 px window at 150%) has 解除 under the words; a wider one beside them, as before
     { const w = view(M, { role: "office", page: "home" }); await settle(); render(w); const drew = (width) => { H.handlers.on_size_change["kit-office-root"]({ width, height: 400 }, cx); H.ids = []; render(w); const v = H.ids; H.ids = null; return v.filter((x) => /^kit-office-notice-(tall|wide)-/.test(x)); };
-      assert.deepEqual(drew(180), ["kit-office-notice-tall-2", "kit-office-notice-tall-1"]); assert.deepEqual(drew(900), ["kit-office-notice-wide-2", "kit-office-notice-wide-1"]); await w.close(cx); }
+      assert.deepEqual(drew(180), ["kit-office-notice-tall-2", "kit-office-notice-tall-1"]); assert.deepEqual(drew(900), ["kit-office-notice-wide-2", "kit-office-notice-wide-1"]);
+      H.shrinks = []; render(w); const low = H.shrinks; H.shrinks = null; assert.ok(low.includes("kit-office-top") && low.includes("kit-office-notices"), "1.245: a low window shrinks the strip"); await w.close(cx); }
     { const w = view(M, { role: "office", page: "home" }); await settle(); render(w);
       const beat = timers.filter((f) => f.ms === 2000).at(-1); let drawn = 0; const c2 = { ...cx, notify() { drawn++; } };
       beat.call(w, c2); drawn = 0; beat.call(w, c2); assert.equal(drawn, 0, "the same notices: not drawn again");

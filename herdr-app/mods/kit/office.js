@@ -1546,7 +1546,7 @@ export class Office extends Agents {
     const bar = pageHead(t, S, "kit-office-head", { title, chips: back ? null : chips, right, note: noteEl, primary: primary?.() ?? null });
     const since = D.stale?.length ? Math.min(...D.stale.map((x) => x.since ?? Infinity)) : null;
     const notices = noticeStrip(t, S, D.now, this.width);   // #962
-    return v_flex().flex_none().child(bar)
+    return v_flex().id("kit-office-top").when(!notices, (el) => el.flex_none()).when(Boolean(notices), (el) => el.min_h(0)).child(bar)   // 1.245: a low window shrinks the strip
       .when(Boolean(notices), (el) => el.child(notices))
       .when(Boolean(under), (el) => el.child(div().id("kit-office-under-head").flex_none().px(14).py(8).border_b(1).border_color(t.border).child(under)))
       .when(Boolean(D.stale?.length), (el) => el.child(h_flex().id("kit-office-stale").flex_none().px(14).py(6).gap(8).items_center().border_b(1).border_color(t.border)

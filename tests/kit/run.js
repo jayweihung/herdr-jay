@@ -6990,6 +6990,9 @@ test("kit mod 1.111 (#253): 決定 says a conclusion once; 帶我走 names its c
   H.layout = { id: "root", children: [NAV_BLOCK, { id: "b", content: { tab: 0 } }] }; H.spaces = [{ id: "s1", active: true, tabs: [] }];
   const g = view(M, { role: "guide", overlay: "o1" }); await settle();
   assert.match(render(g), /第 1 題／共 3 題\n看清單\n(?:[^\n]*\n)?題q2/);   // 1.202: its dim line above it
+  // kit mod 1.244: each question's box has its own id, by which Herdr keeps where it was scrolled to: the next one opens at its top
+  const box = () => { H.ids = []; render(g); const v = H.ids.filter((x) => String(x).startsWith("kit-guide-body")); H.ids = null; return v.join(); }, first = box();
+  H.clicks["kit-guide-skip"]({}, cx); assert.notEqual(box(), first); H.clicks["kit-guide-prev"]({}, cx); assert.equal(box(), first);
   H.clicks["kit-guide-prev"]({}, cx); let o = render(g); assert.match(o, /第 3 題／共 3 題\n看清單\n#7\n#herdr\n題q1\n上線 web/, "before the first: the last");
   H.clicks["kit-guide-prev"]({}, cx); assert.match(render(g), /題q3/);
   H.clicks["kit-guide-skip"]({}, cx); assert.match(render(g), /題q1/);
@@ -8388,6 +8391,10 @@ test("kit mod 1.144 (#481): a role cell kit opened that runs with no pane gets a
   assert.deepEqual(H.runs, []);
   M.common.TABS.delete("home"); localStorage.removeItem("kit.keptRoleCells");
 });
+test("kit mod 1.244 (#962): a box with a max_h scrolls with overflow_y_scroll (under overflow_y_scrollbar it never did: 帶我走's 通過 was cut off)", async () => {
+  for (const f of readdirSync(MOD).filter((x) => x.endsWith(".js"))) for (const l of readFileSync(join(MOD, f), "utf8").split("\n"))
+    assert.doesNotMatch(l, /max_h\(.*\)\.overflow_y_scrollbar/, f);
+});
 test("kit mod 1.243 (#962): 全體通知 under every page's head while it holds, 先停 first, kit's own words for who; 解除 ends it; not read: the last one stays, until its time", async (M) => {
   fresh(); fakeKit({ api: "1.76" });
   const N = M.notice, now = Date.now(), base = H.answer, ran = [], day = new Date(now); day.setHours(12, 0, 0, 0);
@@ -8415,11 +8422,19 @@ test("kit mod 1.243 (#962): 全體通知 under every page's head while it holds,
       list = [{ id: 1, text: "新功能：全體通知", from: "boss 發的，t6", until: now + 3600000, seen: ["t1", "t2"], not_seen: ["t3"] }, { id: 2, text: "先讓路給 #961", from: "從桌面發的，沒有簽章", until: now + 7200000, stop: true, except: [961, 945], seen: ["t1", "t2", "t3"], not_seen: [] }];
       await N.readNotices(); await w.close(cx); }
     // a page already open draws what was read since, and what another page's 解除 took away: within its 2 s tick, once
+    // kit mod 1.244: a page this narrow (a 700 px window at 150%) has 解除 under the words; a wider one beside them, as before
+    { const w = view(M, { role: "office", page: "home" }); await settle(); render(w); const drew = (width) => { H.handlers.on_size_change["kit-office-root"]({ width, height: 400 }, cx); H.ids = []; render(w); const v = H.ids; H.ids = null; return v.filter((x) => /^kit-office-notice-(tall|wide)-/.test(x)); };
+      assert.deepEqual(drew(180), ["kit-office-notice-tall-2", "kit-office-notice-tall-1"]); assert.deepEqual(drew(900), ["kit-office-notice-wide-2", "kit-office-notice-wide-1"]); await w.close(cx); }
     { const w = view(M, { role: "office", page: "home" }); await settle(); render(w);
       const beat = timers.filter((f) => f.ms === 2000).at(-1); let drawn = 0; const c2 = { ...cx, notify() { drawn++; } };
       beat.call(w, c2); drawn = 0; beat.call(w, c2); assert.equal(drawn, 0, "the same notices: not drawn again");
       list = [{ ...list[0], id: 5 }, ...list]; await new Promise((r) => setTimeout(r, 2)); await N.readNotices(); beat.call(w, c2); assert.equal(drawn, 1, "a new one"); beat.call(w, c2); assert.equal(drawn, 1);
-      list = list.slice(1); await new Promise((r) => setTimeout(r, 2)); await N.readNotices(); await w.close(cx); }
+      // a read under way when 解除 is pressed answers after it, with that one still in it: it stays gone
+      { const was = JSON.stringify({ now: list }), quick = H.answer; let late; const held = new Promise((r) => { late = r; });
+        H.answer = (argv, on) => (argv.join(" ").endsWith("office all --json") ? held.then(() => ({ code: 0, stdout: was, stderr: "" })) : quick(argv, on));
+        const slow = N.readNotices(); H.answer = quick; render(w); H.clicks["kit-office-notice-end-5"]({}, cx); await settle(); await tick(); late(); await slow;
+        assert.ok(!N.noticesNow(now).some((x) => x.id === 5), "a read asked before 解除 doesn't bring it back"); }
+      await new Promise((r) => setTimeout(r, 2)); await N.readNotices(); await w.close(cx); }
     fail = "kit: x"; await N.readNotices(); assert.equal(N.noticesNow(now).length, 2, "not read: the last one stays"); assert.equal(N.noticesNow(now + 3700000).length, 1, "past its time: gone, read or not");
   } finally { H.answer = base; H.store[N.ALL] = null; }
 });

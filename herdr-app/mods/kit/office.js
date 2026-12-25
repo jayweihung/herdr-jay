@@ -1545,7 +1545,7 @@ export class Office extends Agents {
     const noteEl = note && (v.v === "home" || v.v === "tasks") ? headNote(t, S, note) : null;
     const bar = pageHead(t, S, "kit-office-head", { title, chips: back ? null : chips, right, note: noteEl, primary: primary?.() ?? null });
     const since = D.stale?.length ? Math.min(...D.stale.map((x) => x.since ?? Infinity)) : null;
-    const notices = noticeStrip(t, S, D.now);   // #962
+    const notices = noticeStrip(t, S, D.now, this.width);   // #962
     return v_flex().flex_none().child(bar)
       .when(Boolean(notices), (el) => el.child(notices))
       .when(Boolean(under), (el) => el.child(div().id("kit-office-under-head").flex_none().px(14).py(8).border_b(1).border_color(t.border).child(under)))
@@ -2648,12 +2648,16 @@ export class Guide extends Office {
     const leadEl = task || lch || lwho ? () => leadLine(t, S, "kit-guide-lead", { task: task?.id ?? null, ch: lch, who: lwho, go: task ? () => this.toCard(task) : null }) : null;
     const meta = [task ? task.title || "（沒有標題）" : null, from].filter(Boolean).join(" · ");
     const head = questionHead(t, S, { id: `kit-guide-q-${key}`, text: askWords(p), leadEl, meta: meta || null, big: true, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who);
-    root.child(v_flex().id("kit-guide-body").max_h(440).overflow_y_scrollbar()
-      .child(questionCard(t, S, `kit-guide-card-${key}`, { head, body, buttons, big: true, blocking: Boolean(p.blocking) })));
+    // kit mod 1.244: only the question scrolls (overflow_y_scrollbar under a max_h did not, and its pictures pushed 通過／要改 out of
+    // reach); what you press stays under it. As tall on the window at any zoom: a dialog stops at 85 % of it, 820 px is enough.
+    // Its id has the question: Herdr keeps a scroll place by id, and the next one would open where the last was scrolled to
+    root.child(v_flex().id(`kit-guide-body-${key}`).max_h(Math.min(440, Math.round(530 / (Number(settings()?.zoom) || 1)))).overflow_y_scroll()
+      .child(questionCard(t, S, `kit-guide-card-${key}`, { head, body, big: true, blocking: Boolean(p.blocking) })));
     if (["回答", "收回"].includes(msg?.label) && msg.ok === false && !this.onItem(msg)) root.child(this.message(t, z, msg));
-    return root.when(s.left > 1, (el) => el.child(h_flex().gap(8).justify_end()
-      .child(btn(t, S.small, "kit-guide-prev", "上一題", { small: true, kind: "outline", on: (cx) => this.skip(cx, -1) }))
-      .child(btn(t, S.small, "kit-guide-skip", "跳過，下一題", { small: true, kind: "outline", on: (cx) => this.skip(cx) }))))
+    return root.when(Boolean(buttons) || s.left > 1, (el) => el.child(h_flex().id("kit-guide-foot").flex_none().gap(8).items_center()
+      .child(h_flex().flex_1().min_w(0).when(Boolean(buttons), (e2) => e2.child(buttons)))
+      .when(s.left > 1, (e2) => e2.child(btn(t, S.small, "kit-guide-prev", "上一題", { small: true, kind: "outline", on: (cx) => this.skip(cx, -1) }))
+        .child(btn(t, S.small, "kit-guide-skip", "跳過，下一題", { small: true, kind: "outline", on: (cx) => this.skip(cx) })))))
       .when(sn, (el) => el.child(this.snack(t, S)));
   }
 }

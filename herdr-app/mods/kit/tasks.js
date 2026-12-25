@@ -801,7 +801,9 @@ export function openPage(kind) {
   kind = kindOf(kind);
   setShared(PAGE, kind);
   if (tidyTabs(kind, true)) return;
-  const space = (spaces() ?? []).find((s) => !s.machine)?.id;
+  const all = spaces(), space = (all ?? []).find((s) => !s.machine)?.id;
+  // kit mod 1.256 (#253): Herdr just installed has no space: one is made first (run in order; the tab goes to the one shown)
+  if (all && !all.length) run("space.new", {});
   run("tab.new", { name: PAGES[kind], ...(space ? { space } : {}), mod: "kit", props: { role: "office", page: kind } });
   if (kind === "home") run("tab.move", { index: 1 });   // the new tab is the selected one: moved first
 }

@@ -2356,6 +2356,10 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   H.runs = []; render(nav); H.clicks["kit-office-nav-tasks"]({}, cx);
   assert.equal(H.store["kit.office.view"].tasks.v, "tasks"); assert.ok(H.store["kit.office.view"].tasks.at > 0, "kit mod 1.111: each press a new one (the list again)");
   assert.deepEqual(H.runs, [["tab.new", { name: "任務", space: "s1", mod: "kit", props: { role: "office", page: "tasks" } }]]);
+  // Herdr just installed, no space yet (kit mod 1.256): one is made first, the page opens in it
+  const was = H.spaces, wasPanes = H.panes; H.spaces = []; H.panes = []; H.runs = []; H.clicks["kit-office-nav-tasks"]({}, cx);
+  assert.deepEqual(H.runs, [["space.new", {}], ["tab.new", { name: "任務", mod: "kit", props: { role: "office", page: "tasks" } }]]);
+  H.spaces = was; H.panes = wasPanes;
   H.panes = [...H.panes, { pane: "pk", mod: "kit", tab: "tk", terminal: null }]; H.spaces[0].tabs.push({ id: "tk", name: "卡片" });   // kit mod 1.71–1.117's 卡片 tab
   // Herdr's bar over that pane shows its name, the mod's until renamed: an office page's pane is named 辦公室, once (kit mod 1.47)
   H.panes.at(-1).name = "kit"; H.runs = []; M.tasks.nameOfficePanes(); M.tasks.nameOfficePanes();

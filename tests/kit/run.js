@@ -7405,6 +7405,12 @@ test("kit mod 1.119 (#295 §2 在等 / 卡住): whereOf says a reasonable wait a
   assert.equal(waitText(waitOf({ kind: "on", key: "kit-1117" }), now).text, "等事件", "an act's own line neither");
   w = whereOf(card([done1, ci(now + 15 * MIN), { k: 3, text: "上線", after: [2], now: { state: "waiting", wait: "after:#2" } }], { stuck: "行動 #3 等 #2（t2）" }), { now });
   assert.equal(w.text, "在等：#2 等 CI 做完", "after another act: that act's words");
+  // #253: waiting on another act says which; kit's own notice never stands for what it waits on
+  const evNote = { kind: "notice", text: "事件：ask t9 answered（回覆在卡上）— 沒有行動在等" };
+  const other = (key) => ({ k: 9, text: "放鑰匙", wait: { kind: "act", key }, now: { state: "waiting" } });
+  assert.equal(whereOf(card([done1, other("945#20")], { last: evNote }), { now }).text, "在等：#945 行動 20 做完");
+  assert.equal(whereOf(card([done1, other("#20")], { last: evNote }), { now }).text, "在等：行動 20 做完");
+  assert.equal(whereOf(card([done1, ev], { last: evNote }), { now }).text, `在等：${ev.text}`, "an event: the act's own words, not the notice");
   assert.equal(whereOf(card([{ k: 1, text: "開會", wait: { kind: "time", key: "12:52" }, now: { state: "waiting" } }]), { now }).text, "在等：12:52");
   assert.equal(whereOf(card([{ k: 1, text: "寫測試", now: { state: "idle" } }]), { now }).text, "接著：#1 寫測試", "nobody started it: 接著, grey");
   const live = card([{ k: 1, text: "改字", now: { state: "doing" } }]); live.steps[0].live = true;

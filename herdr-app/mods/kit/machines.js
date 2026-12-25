@@ -467,9 +467,10 @@ export function waitWords(a, acts, last = null, now = Date.now()) {
   if (before) return `#${before.k} ${cutW(before.text, 24)} 做完`;
   const w = a?.wait && !a.wait.met ? a.wait : null;
   if (w?.kind === "time") return timeKey(w.key, now);
-  const plain = w ? { ci: "CI 跑完", pr: "PR 合併", review: "審查", ask: "你回答" }[w.kind] : null;
+  const plain = w ? { ci: "CI 跑完", pr: "PR 合併", review: "審查", ask: "你回答", scratch: "試跑", deploy: "上線", act: `${actKey(w.key).trim()}做完`.replace(/(\d)做完$/, "$1 做完") }[w.kind] : null;
   if (plain) return plain;
-  const said = last?.text && !/^[a-z]+:\S+$/.test(String(last.text).trim()) ? last.text : null;
+  // kit's own notice (事件：… 沒有行動在等) is no word of what the act waits for (#253)
+  const said = last?.text && last.kind !== "notice" && !/^[a-z]+:\S+$/.test(String(last.text).trim()) ? last.text : null;
   return cutW(said ?? a?.text ?? "", 40);
 }
 export function whereOf(x, { acts = x?.acts ?? [], steps = x?.steps ?? [], flag = null, ask = null, last = x?.last ?? null, now = Date.now() } = {}) {

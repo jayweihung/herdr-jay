@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:45:24 +0800
+Subject: [PATCH 143/143] A burst of hc exec waits its turn instead of the 17th
+ failing
+
+57 cells answered one question at the same time; each answer is an exec
+here, and those past 16 were refused and lost.
+
+Task: 1150
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                    |  1 +
+ crates/herdr-core/src/exec.rs   | 30 ++++++++++++++++++++----------
+ crates/herdr-core/tests/exec.rs | 19 +++++++++++++++++++
+ 3 files changed, 40 insertions(+), 10 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0ca61e8..5a9c9ff 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **A burst of `hc exec` waits its turn.** At most 16 run at once on a machine; the next ones now wait up to 10 seconds for a place instead of failing at once with `16 execs are running already`.
+ - **Any file can be fetched from another machine, not only text.** `hc file read --on <machine> <path> --out <file>` saves a zip, a picture or a program here, of any size, once its SHA-256 matches. The same machines may read the same files as before. The machine needs this version too.
+ - **The core says which settings file it reads and what each machine may do.** `hc server status --json` gains `config` (the path) and `peers` (`default`, and `named` per machine: `write` or `send`), so a list put in the wrong file shows.
+ - **A full-screen program can be scrolled a notch at a time.** `hc keys <t> wheelup wheelup` (RPC `terminal.keys`) sends mouse-wheel notches at once and together, the way the program asked for them, so a phone can scroll with the finger instead of a page at a time.
+diff --git a/crates/herdr-core/src/exec.rs b/crates/herdr-core/src/exec.rs
+index dab5425..20a1da9 100644
+--- a/crates/herdr-core/src/exec.rs
++++ b/crates/herdr-core/src/exec.rs
+@@ -20,6 +20,10 @@ pub const MAX_STDIN: usize = 8 << 20;
+ pub const DEFAULT_TIMEOUT: f64 = 60.0;
+ const MAX_TIMEOUT: f64 = 600.0;
+ const MAX_RUNNING: usize = 16;
++/// How long an exec may wait for a place: a burst of short ones all run
++/// instead of the 17th failing. Well under the 30 s `machine_timeout` a
++/// calling machine adds to the exec's own time.
++const WAIT: Duration = Duration::from_secs(10);
+ /// How long output may still come after everything was ended (a process that
+ /// escaped the sweep may hold a pipe).
+ const DRAIN: Duration = Duration::from_secs(2);
+@@ -37,16 +41,23 @@ impl Slot {
+         Slot
+     }
+ 
+-    fn take() -> Result<Slot, RpcError> {
+-        if RUNNING.fetch_add(1, Ordering::SeqCst) >= MAX_RUNNING {
++    async fn take(core: &Core) -> Result<Slot, RpcError> {
++        let until = Instant::now() + WAIT;
++        loop {
++            crate::api::not_stopping(&core.lock())?;
++            if RUNNING.fetch_add(1, Ordering::SeqCst) < MAX_RUNNING {
++                return Ok(Slot);
++            }
+             RUNNING.fetch_sub(1, Ordering::SeqCst);
+-            return Err(RpcError::new(
+-                "unavailable",
+-                format!("{MAX_RUNNING} execs are running already"),
+-                "try again when one is done",
+-            ));
++            if Instant::now() >= until {
++                return Err(RpcError::new(
++                    "unavailable",
++                    format!("{MAX_RUNNING} execs are running already"),
++                    "try again when one is done",
++                ));
++            }
++            tokio::time::sleep(Duration::from_millis(50)).await;
+         }
+-        Ok(Slot)
+     }
+ }
+ 
+@@ -142,8 +153,7 @@ pub async fn run(core: &Arc<Core>, p: ExecParams, from_afar: bool) -> Result<Exe
+         ),
+         None => None,
+     };
+-    crate::api::not_stopping(&core.lock())?;
+-    let slot = Slot::take()?;
++    let slot = Slot::take(core).await?;
+     let cwd = folder(p.cwd.as_deref(), from_afar);
+     let token = crate::sweep::token();
+     let dir = tokens_dir(&core.paths.state);
+diff --git a/crates/herdr-core/tests/exec.rs b/crates/herdr-core/tests/exec.rs
+index 8c642d0..3bf2f1f 100644
+--- a/crates/herdr-core/tests/exec.rs
++++ b/crates/herdr-core/tests/exec.rs
+@@ -120,6 +120,25 @@ fn exec_ends_everything_it_started_when_it_exits_or_times_out() {
+     gone(pid_in(&s, "slow"));
+ }
+ 
++#[test]
++fn an_exec_past_the_limit_waits_for_a_place_and_only_fails_when_none_comes() {
++    let s = Session::new();
++    s.json(&["exec", "true"]);
++    let sleep = |secs: &str| (0..16).map(|_| exec_on_conn(&s, json!({"argv": ["sleep", secs]}))).collect::<Vec<_>>();
++    let busy = sleep("2");
++    std::thread::sleep(Duration::from_millis(500));
++    let out = s.hc(&["exec", "echo", "ran"]);
++    assert_eq!((out.stdout.as_slice(), out.status.code()), (&b"ran\n"[..], Some(0)), "{out:?}");
++    drop(busy);
++
++    let _busy = sleep("60");
++    std::thread::sleep(Duration::from_millis(500));
++    let start = Instant::now();
++    let (_, error) = s.err(&["--json", "exec", "true"]);
++    assert_eq!(error["error"]["kind"], "unavailable", "{error}");
++    assert!(start.elapsed() >= Duration::from_secs(9), "it waited first");
++}
++
+ #[test]
+ fn exec_keeps_running_past_the_output_cap_and_says_it_cut() {
+     let s = Session::new();

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 01:39:00 +0800
-Subject: [PATCH 141/142] hc file read --out stops once a file sends more than
+Subject: [PATCH 141/143] hc file read --out stops once a file sends more than
  it said it has
 
 A machine that kept answering with more pieces and no SHA-256 would have

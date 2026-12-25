@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 15:03:33 +0800
+Subject: [PATCH 142/142] An agent kit opened straight from cmd on Windows
+ takes messages
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+With cmd as the terminal's own shell, the program in front is its child
+`kit-rs.exe open claude`, not `cmd /c kit.cmd …`. Only the name kit was
+known, so hc send answered not_agent while Claude was open there.
+
+Task: 1190
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                   | 1 +
+ crates/herdr-core/src/input.rs | 5 ++++-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index aef6f59..0ca61e8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,6 +16,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **On Windows, an agent kit opened straight from `cmd` takes messages.** With `cmd` as the terminal's own shell the program in front is `kit-rs.exe open claude`, which counted as no agent: `hc send` said `not_agent`.
+ - **A line pinned with `hc connect --as` always joins as that machine first.** Its first call must be the other core's hello, and nothing after it goes through until the core took it. When a machine's core dials in again, its earlier line ends.
+ - **A message from another machine always says so.** What a machine that dialed in sends is shown under that machine's name, whoever it says sent it. From one kept to `send`, a message is never taken for yours and `--force` is ignored. A core that joins with another machine's id is refused.
+ - **On Windows, a message from another agent goes into Claude Code's inbox too.** It was typed in like the person's own words, so Claude Code's automatic mode could take another agent's "the person agreed" for the person. The key goes only to a pipe the Claude Code process itself serves; when the inbox can't be reached, the message is typed in as before.
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index ad0ffb7..bbb19d3 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -794,7 +794,7 @@ pub(crate) fn program_of(argv: &[String]) -> Option<String> {
+     }
+     // kit open TOOL, kit run AGENT [--tool TOOL] (Claude by default): kit waits in front of the agent it started, to
+     // clean up after it (home/t20 12/14: every message refused, "runs no agent now")
+-    if argv.get(i).is_some_and(|a| base(a) == "kit") {
++    if argv.get(i).is_some_and(|a| matches!(base(a).as_str(), "kit" | "kit-rs")) {
+         let rest = &argv[i + 1..];
+         match rest.first().map(String::as_str) {
+             Some("open") => return rest.get(1).map(|a| base(a)),
+@@ -852,6 +852,9 @@ mod tests {
+             Some("claude")
+         );
+         assert_eq!(super::program_of(&s(&["C:\\bin\\kit.cmd", "open", "codex"])).as_deref(), Some("codex"));
++        // under cmd the program in front is kit's own exe, not kit.cmd (12/25: not_agent, Claude open)
++        assert_eq!(super::program_of(&s(&["C:\\kit\\lib\\kit-rs.exe", "open", "claude"])).as_deref(), Some("claude"));
++        assert_eq!(super::program_of(&s(&["kit-rs", "sync"])).as_deref(), Some("kit-rs"));
+         let relaunch = [
+             "C:\\WINDOWS\\system32\\cmd.exe",
+             "/c",

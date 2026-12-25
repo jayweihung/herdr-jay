@@ -8288,6 +8288,36 @@ test("kit mod 1.246 (#1184): a cell whose role this computer's list lacks: the l
   assert.doesNotMatch(out, /沒在頻道的格/); assert.equal(H.tips["kit-office-nav-in-herdr-srv/t4"], undefined);
   M.common.TABS.delete("srv");
 });
+test("kit mod 1.247 (#1159): a channel's cells of different roles with one title are one row, the busiest's status on it, opened to each; two cells of one role stay two", async (M) => {
+  fresh(); H.props = {};
+  const role = (name, title) => ({ name, title, channels: ["nook"], path: `/k/${name}.md` });
+  M.common.setShared("kit.agents.data.v1", { at: Date.now(), agents: [role("nat-chat", "Nat"), role("nat", "Nat"), role("ci", "CI")] });
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.76", hasStatus: true, pending: [], office: null, tasks: [],
+    channels: M.machines.channelsOf([{ name: "nook", agents: ["t99"], repos: [], configured: true, tasks: {}, lead: null }]) }] };
+  const c = (address, name, status) => ({ address, tab: `b-${address}`, name, status });
+  const cs = [c("t1", "Nat（對話）", "working"), c("t5", "Nat", "idle"), c("t6", "CI", "idle"), c("t7", "CI", "idle")];
+  H.agents = cs.map((x) => ({ address: x.address, tab: x.tab, program: "claude", status: x.status })); H.terminals = cs.map((x) => ({ address: x.address, cwd: "/p", labels: {} }));
+  H.panes = cs.map((x) => ({ id: `p-${x.address}`, terminal: x.address, tab: x.tab })); H.spaces = [{ id: "s1", name: "x", tabs: cs.map((x) => ({ id: x.tab, name: x.name, named: true })) }];
+  const roles = { t1: "nat-chat", t5: "nat", t6: "ci", t7: "ci" };
+  M.common.TABS.set("", cs.map((x) => ({ tab: x.address, agent: roles[x.address], live: true })));
+  const nav = view(M, { role: "office-nav" }); await settle();
+  const rows = () => [...new Set(H.ids.filter((x) => /^kit-office-nav-(in|same|tpl)-/.test(x)).map((x) => x.replace("kit-office-nav-", "")))];
+  let out = render(nav);
+  assert.deepEqual(rows(), ["same-nook-nat", "in-nook-t6", "in-nook-t7"], "one Nat, in the place of the shorter role's cell; two CI");
+  assert.match(out, /2 格 ›\nNat\n/); assert.doesNotMatch(out, /對話/);
+  H.clicks["kit-office-nav-same-nook-nat"]({}, cx); out = render(nav);
+  assert.deepEqual(rows(), ["same-nook-nat", "in-nook-t5", "in-nook-t1", "in-nook-t6", "in-nook-t7"], "pressed: each under it");
+  assert.match(out, /2 格 ⌄/); assert.match(out, /t1\nNat（對話）/);
+  H.runs = []; H.clicks["kit-office-nav-in-nook-t1"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t1" }]]);
+  H.clicks["kit-office-nav-same-nook-nat"]({}, cx); render(nav); assert.equal(rows().length, 3, "folded again");
+  // one of the two not open: still one row, not a 沒開 of the same name beside it
+  const all = H.agents; H.agents = all.filter((a) => a.address !== "t1").map((a) => (a.address === "t5" ? { ...a, status: "working" } : a)); M.common.TABS.set("", M.common.TABS.get("").filter((x) => x.tab !== "t1")); out = render(nav);
+  assert.deepEqual(rows(), ["same-nook-nat", "in-nook-t6", "in-nook-t7"]); assert.match(out, /1 格 ›\nNat\n/); assert.doesNotMatch(out, /沒開/);
+  H.agents = all;
+  const shown = M.names.roleNames({ t1: "x", t5: "y", t6: "z", t7: "w" }, (a) => roles[a], M.common.shared("kit.agents.data.v1").agents).shown;
+  assert.deepEqual(shown, { t1: "Nat", t5: "Nat", t6: "CI（t6）", t7: "CI（t7）" }, "elsewhere too: one name; two of one role by address");
+  M.common.TABS.delete(""); H.store["kit.agents.data.v1"] = null;
+});
 test("kit mod 1.216 (#1036): the left column as the phone's list: a cell named by its role's title, kit's member list then by address; a role this computer can't read from the cell's kit.role label, none 沒開 while one is unknown", async (M) => {
   M.common.ROLES_READ.clear(); M.common.TABS.clear(); fresh(); fakeKit({ api: "1.71" }); const now = Date.now();
   // win: kit tab list refused there (it may only be watched and sent words)

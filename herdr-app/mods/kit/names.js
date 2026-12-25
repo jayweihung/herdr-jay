@@ -100,9 +100,10 @@ export const strange = (role, defs) => Boolean(role && defs && !defs.some((d) =>
 // roleAt(address, Herdr's name) -> its role or null (not read yet: a tab named as a role is that role, as askerFace has it); defs: kit agents -> { shown: address -> name, titles: role -> title }
 export function roleNames(names, roleAt, defs) {
   const titles = Object.fromEntries((defs ?? []).filter((d) => d?.name && d.title).map((d) => [d.name, d.title]));
-  const shown = Object.entries(names).map(([a, n]) => { const r = roleAt(a, n) ?? n; return [a, titles[r] ?? (strange(r, defs) ? n : r)]; }), count = new Map();
-  for (const [, n] of shown) count.set(n, (count.get(n) ?? 0) + 1);
-  return { titles, shown: Object.fromEntries(shown.map(([a, n]) => [a, count.get(n) > 1 ? `${n}（${a}）` : n])) };   // two cells of one role: told apart by address, as the left column's grey one
+  const shown = Object.entries(names).map(([a, n]) => { const r = roleAt(a, n) ?? n; return [a, titles[r] ?? (strange(r, defs) ? n : r), r]; }), count = new Map();
+  for (const [, n, r] of shown) count.set(`${n}\n${r}`, (count.get(`${n}\n${r}`) ?? 0) + 1);
+  // two cells of one role: told apart by address, as the left column's grey one; two roles of one title are one to you (#1159)
+  return { titles, shown: Object.fromEntries(shown.map(([a, n, r]) => [a, count.get(`${n}\n${r}`) > 1 ? `${n}（${a}）` : n])) };
 }
 let ROLE_AT = () => null;   // office.js's roleOf (it reads kit tab list), for the timers' table (tasks.js refreshWho)
 export const setRoleAt = (f) => { ROLE_AT = f; };

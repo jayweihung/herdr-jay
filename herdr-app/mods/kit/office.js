@@ -639,6 +639,8 @@ const movedNow = (group, known) => {
 // channels' twice); each section folds. The page shown is lit; one waiting for you is bold with its count in a red badge.
 // the left column this narrow or less is the sidebar's rail: icons only
 const RAIL = 100;
+const BUSY = ["idle", "done", undefined, null, "working", "blocked"];   // a cell's status, the least busy first
+const roleDef = (role) => (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role);
 const NAV_FOLD = "kit.nav.fold", NAV_Y = "kit.nav.y";
 export class OfficeNav {
   init(_p, cx) {
@@ -781,18 +783,20 @@ export class OfficeNav {
     // name truncates first. The same cell under two channels is two rows (id) going to the one terminal
     // a cell is named by its role as the Agents panel writes it (#385, #1036: its title, as the row of one not open and the
     // phone's list), its tab's name only without one; not D.names' title, which has the address after it when two share it
-    const cell = (id, a, tail = null) => {
+    const lit = (a) => (roleOn ? roleOn === a.address : page == null && Boolean(a.focused));
+    const faceOf = (bot, status, blank) => div().relative().size(S.icon).flex_none().child(bot && botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, blank))
+      .child(status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
+        : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[status] ?? t.muted));
+    // as: another name than its role's title (sameRow's cells)
+    const cell = (id, a, tail = null, as = null) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
       const role = a.as ?? roleOf(a.address, D.tabNames[a.address]);
       const defs = shared(AGENTS_DATA)?.agents, def = (defs ?? []).find((x) => x?.name === role), lost = strange(role, defs), bot = def && (def.bot ?? pickBot(def.name));
-      const name = def?.title || (lost ? null : role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
+      const name = as || def?.title || (lost ? null : role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
-      const face = div().relative().size(S.icon).flex_none().child(bot && botStatus(bot, true) === "ready" ? botIcon(t, bot, S.icon, true) : avatar(t, S.icon, { program: a.program, name: label }))
-        .child(a.status === "working" ? div().absolute().right(-3).bottom(-3).child(spin(9, t.working))
-          : div().absolute().right(-2).bottom(-2).size(8).rounded(4).border_1().border_color(t.chrome).bg(color[a.status] ?? t.muted));
-      const on = roleOn ? roleOn === a.address : page == null && Boolean(a.focused);
+      const face = faceOf(bot, a.status, { program: a.program, name: label }), on = lit(a);
       // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
       const cl = D.claude.get(a.address);
       // #1124: root's cell that can be typed to says so here for as long as it can, with 停止; a click then opens a tab when none is
@@ -863,6 +867,25 @@ export class OfficeNav {
       const fold = () => row(`kit-office-nav-idle-${key}`, open ? "收起" : `${n} 格閒著`, face(), false, (cx) => { localSet(`kit.office.idle.${key}`, open ? "" : "open"); cx.notify(); });
       return { items: open ? items : items.filter((x) => !x.quiet), fold };
     };
+    // #1159 (jay: one Natasha): a channel's cells of different roles with one title (natasha, natasha-chat) are one row, the
+    // busiest one's status on it; pressed, each under it by its tab's name. Two cells of one role (CI on two machines) stay two.
+    // Its place, and what a drag moves: the role with the shortest name (natasha), wherever its cell is
+    const sameRow = (ch, items) => {
+      const by = new Map(), out = [];
+      for (const x of items) if (x.role) by.set(x.name, [...(by.get(x.name) ?? []), x]);
+      for (const x of items) {
+        const l = (x.role && by.get(x.name)) || [];
+        if (new Set(l.map((y) => y.role)).size < 2) { out.push(x); continue; }
+        l.sort((p, q) => p.role.length - q.role.length || (p.role < q.role ? -1 : p.role > q.role ? 1 : 0));
+        if (l[0] !== x) continue;
+        const key = `kit.office.same.${ch}.${x.role}`, open = localGet(key) === "open", as = l.map((y) => y.a).filter(Boolean);
+        const top = [...as].sort((p, q) => BUSY.indexOf(q.status) - BUSY.indexOf(p.status))[0], def = roleDef(x.role);
+        out.push({ ...x, quiet: l.every((y) => y.quiet), el: () => row(`kit-office-nav-same-${ch}-${x.role}`, x.name, faceOf(def && (def.bot ?? pickBot(def.name)), top?.status, { program: top?.program, name: x.name }),
+          !open && as.some(lit), (cx) => { localSet(key, open ? "" : "open"); cx.notify(); }, 0, top?.status === "blocked", tailOf(`${as.length ? `${as.length} 格` : "沒開"} ${open ? "⌄" : "›"}`)),
+          more: open ? () => l.map((y) => (y.a ? y.el(D.tabNames[y.a.address]) : y.el())) : null });
+      }
+      return out;
+    };
     // #599: each list a drop_key (top: the top channels; sub-<p>: p's sub-channels; mem-<ch>: ch's members); a row dragged
     // refuses every other list's
     const keys = ["kit-order-top", ...order.filter((c) => parentOf.has(c)).map((c) => `kit-order-sub-${parentOf.get(c)}`), ...order.filter((c) => c !== NONE).map((c) => `kit-order-mem-${c}`)];
@@ -917,8 +940,8 @@ export class OfficeNav {
       const mo = (D.chans ?? []).find((c) => c.name === ch)?.order ?? [];
       const roles = mine.filter((x) => !upper?.addrs.has(x)).map((x) => roleOfA(byAddr.get(x)));
       const namesOf = (x) => { const r = roleOfA(byAddr.get(x)), k = kitName(x); return !r ? [k] : roles.filter((y) => y === r).length > 1 ? [k, r] : [r, k]; };
-      const all = [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ keys: namesOf(x), name: titleOf(roleOfA(byAddr.get(x))) ?? kitName(x), at: live.indexOf(x), addr: kitName(x), quiet: quiet(byAddr.get(x)), el: () => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x)) })),
-        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ keys: [d.name], name: d.title || d.name, quiet: true, el: () => template(ch, d) }))];
+      const all = sameRow(ch, [...mine.filter((x) => !upper?.addrs.has(x)).map((x) => ({ role: roleOfA(byAddr.get(x)), a: byAddr.get(x), keys: namesOf(x), name: titleOf(roleOfA(byAddr.get(x))) ?? kitName(x), at: live.indexOf(x), addr: kitName(x), quiet: quiet(byAddr.get(x)), el: (as) => cell(`kit-office-nav-in-${ch}-${x}`, byAddr.get(x), null, as) })),
+        ...defs.filter((d) => !upper?.roles.has(d.name)).map((d) => ({ role: d.name, keys: [d.name], name: d.title || d.name, quiet: true, el: () => template(ch, d) }))]);
       const late = (x) => (x.addr == null ? Infinity : x.at < 0 ? 1e6 : x.at);
       const mg = `kit-order-mem-${ch}`, by = movedNow(mg, mo) ?? mo;
       all.sort((a, b) => byRank(rankIn(by, a.keys), rankIn(by, b.keys)) || byRank(late(a), late(b)) || (a.addr != null ? addrCmp(a.addr, b.addr) : 0));
@@ -926,7 +949,7 @@ export class OfficeNav {
       const { items, fold: idle } = idleFold(ch, all);
       const many = dnd && ch !== NONE && all.length > 1;
       lists.set(mg, { keys: all.map((x) => x.keys[0]), known: mo, ch });
-      for (const it of items) put(many ? movable(it.el(), mg, it.keys[0], it.name, ch) : it.el());
+      for (const it of items) { put(many ? movable(it.el(), mg, it.keys[0], it.name, ch) : it.el()); for (const el of it.more?.() ?? []) put(under(el)); }
       // #385: a root cell runs on root's own core (root/t13): Herdr here doesn't list it (home's own does: then it is a cell as any); shown
       // as any cell of its role; a click opens its page (its actions), not a tab here
       for (const y of rootsOf) if (!upper?.addrs.has(y.slice(6))) {

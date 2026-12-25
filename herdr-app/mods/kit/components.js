@@ -70,9 +70,11 @@ const floating = (t, el) => lift(el.rounded(10).border_1().border_color(t.border
 const wordsW = (s, z) => [...String(s ?? "")].reduce((w, c) => w + (c.codePointAt(0) > 0x2e7f ? z : z * 0.62), 0);
 // #731: one choice of a few (全部｜題目｜回你, 跟你有關｜全部): segments in one quiet track, the picked one a raised plate that
 // slides to the next pick; the same { id, label, n, on, click } as filterChips
-export function segChips(t, S, id, list) {
-  const l = list.filter(Boolean), on = l.findIndex((c) => c.on);
-  const ws = l.map((c) => Math.ceil(wordsW(c.label, S.small) + (c.n != null ? 6 + wordsW(c.n, S.meta) : 0)) + 24);
+// fit: how wide the page leaves it; wider than that, its counts go (a page 180 wide cut 全部 off, kit mod 1.251)
+export function segChips(t, S, id, list, fit = 0) {
+  const all = list.filter(Boolean), on = all.findIndex((c) => c.on);
+  const wide = (l) => l.map((c) => Math.ceil(wordsW(c.label, S.small) + (c.n != null ? 6 + wordsW(c.n, S.meta) : 0)) + 24);
+  const l = fit > 0 && wide(all).reduce((a, w) => a + w, 6) > fit ? all.map((c) => ({ ...c, n: null })) : all, ws = wide(l);
   const at = ws.slice(0, Math.max(0, on)).reduce((a, w) => a + w, 3);
   return h_flex().id(id).relative().flex_none().h(30).p(3).items_center().rounded(8).bg(t.raised)
     .when(on >= 0, (el) => el.child(slide(lift(div().id(`${id}-plate`).absolute().top(3).left(at).w(ws[on]).h(24).rounded(6).bg(isLight(t) ? t.popover : t.selected)), ["left", "width"])))
@@ -83,15 +85,15 @@ export function segChips(t, S, id, list) {
 }
 // a pill that opens a menu under it (頻道 ▾): items as filterChips' ({ id, label, n, on, dot, click }); a press outside or
 // Esc closes it (Herdr's Popover); ↑↓ and Enter with keys (a focus handle), at: the item they are on. change(open, cx);
-// maxH: as tall as the page leaves it, the rest scrolls. No Popover in this Herdr: canMenu() is false, use filterChips
-export function menuChip(t, S, id, { label, on = false, dot = null, open = false, items = [], change, keys = null, at = -1, move = null, maxH = 360 }) {
+// maxH: as tall as the page leaves it, the rest scrolls; scroll: a ScrollHandle, so ↑↓ bring the item they are on into view. No Popover in this Herdr: canMenu() is false, use filterChips
+export function menuChip(t, S, id, { label, on = false, dot = null, open = false, items = [], change, keys = null, at = -1, move = null, maxH = 360, scroll = null }) {
   const l = items.filter(Boolean);
   const key = (e, cx) => {
     const i = e.key === "down" ? Math.min(l.length - 1, at + 1) : e.key === "up" ? Math.max(0, at - 1) : null;
-    if (i != null) { cx.stop_propagation(); move?.(i, cx); } else if (e.key === "enter" && l[at]) { cx.stop_propagation(); l[at].click(cx); }
+    if (i != null) { cx.stop_propagation(); try { scroll?.scroll_to_item(i); } catch {} move?.(i, cx); } else if (e.key === "enter" && l[at]) { cx.stop_propagation(); l[at].click(cx); }
   };
   const menu = () => floating(t, v_flex().id(`${id}-menu`).w(216).max_h(maxH).p(4).overflow_y_scroll())
-    .when(Boolean(keys), (el) => el.track_focus(keys).on_key_down(key))
+    .when(Boolean(scroll), (el) => el.track_scroll(scroll)).when(Boolean(keys), (el) => el.track_focus(keys).on_key_down(key))
     .children(l.map((c, i) => h_flex().id(c.id).flex_none().h(30).px(8).gap(8).items_center().rounded(6).cursor_pointer().text_size(S.small)
       .text_color(t.foreground).when(c.on, (el) => el.font_semibold()).when(i === at, (el) => el.bg(t.hover)).hover((st) => st.bg(t.hover))
       .on_mouse_down("left", stop).on_click((_e, cx) => c.click(cx))
@@ -105,13 +107,16 @@ export function menuChip(t, S, id, { label, on = false, dot = null, open = false
 }
 // a face that says who it is when the pointer rests on it: card() is the floating card's inside, made only for the face
 // the pointer is on (want: it is this one; over: tell the page it came), so a list of faces costs what it did. A click goes
-// where the row's name goes: nothing here is reached by the pointer resting alone
-export function faceCard(t, id, face, { want = false, over, card, go = null }) {
+// where the row's name goes: nothing here is reached by the pointer resting alone. up: it opens over the face, not under
+// it: near the window's foot Herdr moved it up onto the face, and the face could not be pressed (kit mod 1.251)
+export const CARD_H = 280;   // about the tallest cellCard
+export const cardUp = (zoom = 1) => { try { const y = window.mouse_position().y, h = window.viewport_size().height; return h - y < CARD_H * zoom && y > h - y; } catch { return false; } };
+export function faceCard(t, id, face, { want = false, up = false, over, card, go = null }) {
   const HC = part("HoverCard"), el = div().id(`${id}-face`).flex_none()
     .when(Boolean(go), (e) => e.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => go(cx))).child(face);
   if (!HC || typeof el.on_hover !== "function") return el;
-  return HC.new(id).open_delay(350).close_delay(200).anchor("top_left").trigger(el.on_hover((h, cx) => { if (h) over(cx); }))
-    .content(want ? div().pt(6).child(floating(t, v_flex().id(`${id}-card`).w(288).p(12).gap(8)).child(card())) : div());
+  return HC.new(id).open_delay(350).close_delay(200).anchor(up ? "bottom_left" : "top_left").trigger(el.on_hover((h, cx) => { if (h) over(cx); }))
+    .content(want ? (up ? div().pb(6) : div().pt(6)).child(floating(t, v_flex().id(`${id}-card`).w(288).p(12).gap(8)).child(card())) : div());
 }
 // done of all: a thin bar that slides on, then n/m in one column (tabular); red: stuck at a step
 export function progress(t, S, id, done, all, { red = null, w = 64 } = {}) {

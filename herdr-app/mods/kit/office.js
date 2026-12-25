@@ -13,7 +13,7 @@ import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOp
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf, statusLine } from "./tasks.js";
 import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, refreshPending, apiOf, apiCmp, splitText, doneRows, loadMachines, whereOf, cellOfAct, tasksOf, rowLabel } from "./machines.js";
 import { whenText } from "./context.js";
-import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, headChips, segChips, canMenu, menuChip, faceCard, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
+import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, headChips, segChips, canMenu, menuChip, faceCard, cardUp, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED } from "./layout.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
@@ -1072,6 +1072,7 @@ export class Office extends Agents {
     this.ownPage = KINDS.includes(props()?.page) ? props().page : "home";
     this.kind = pageNow(this.ownPage);   // kit mod 1.111: the one Kit tab shows PAGE (tasks.js openPage)
     this.menuKeys = cx.focus_handle?.() ?? null;   // 頻道 ▾'s menu: ↑↓ Enter
+    try { this.menuScroll = ScrollHandle.new(); } catch { this.menuScroll = null; }
     this.keys = cx.focus_handle?.() ?? null;   // Esc closes the card: the keyboard is here once a row is clicked
     this.hasNav = Boolean(find(layout(), NAV.id));
     this.find = InputState.new({ placeholder: "找任務：#編號、字、角色…" });
@@ -1532,9 +1533,9 @@ export class Office extends Agents {
       const list2 = () => [{ id: "kit-office-chip-all", label: "全部頻道", on: v.ch == null, click: (cx) => { this.chanOpen = false; pick({}, null)(cx); } },
         ...chs.map(([ch, l]) => ({ id: `kit-office-chip-${ch}`, label: ch === NONE ? NONE : `#${ch}`, n: l.length, on: v.ch === ch, dot: ch === NONE ? null : chanColor(t, ch),
           click: (cx) => { this.chanOpen = false; pick({}, v.ch === ch ? null : ch)(cx); } }))];
-      if (!back) chips = [rel.length > 0 && segChips(t, S, "kit-office-rel-seg", rel),
+      if (!back) chips = [rel.length > 0 && segChips(t, S, "kit-office-rel-seg", rel, this.width ? this.width - 22 : 0),
         chs.length > 0 && canMenu() && menuChip(t, S, "kit-office-chan-pick", { ...chan, open: Boolean(this.chanOpen), items: list2(), maxH: Math.max(120, Math.min(420, (this.height || 480) - 60)),
-          keys: this.menuKeys, at: this.menuAt ?? -1, move: (i, cx) => { this.menuAt = i; cx.notify(); }, change: (o, cx) => { this.chanOpen = o; this.menuAt = -1; cx.notify(); } }),
+          keys: this.menuKeys, scroll: this.menuScroll, at: this.menuAt ?? -1, move: (i, cx) => { this.menuAt = i; cx.notify(); }, change: (o, cx) => { this.chanOpen = o; this.menuAt = -1; cx.notify(); } }),
         ...headChips(t, S, [
           // kit mod 1.178: 定期 by 全部, not after every channel, where a narrow window cut it off
           { id: "kit-office-chip-every", label: "定期", on: v.f === "every", click: pick({ f: v.f === "every" ? null : "every" }) },
@@ -1542,7 +1543,7 @@ export class Office extends Agents {
           sN ? { id: "kit-office-chip-stuck", label: "卡住", n: sN, on: v.f === "stuck", dot: t.ansi1, click: pick({ f: v.f === "stuck" ? null : "stuck" }) } : null,
           c ? { id: "kit-office-chip-ci", label: red ? "CI 紅" : "CI 全綠", n: red || null, on: v.f === "ci", dot: red ? t.ansi1 : t.done, click: pick({ f: v.f === "ci" ? null : "ci" }) } : null])];
       if (!back && this.chanOpen && chs.length && !canMenu()) under = filterChips(t, S, "kit-office-chan-chips", list2());
-      side().child(Input.new(this.find).w(180).h(28).px(10).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(S.small).text_color(t.foreground));
+      side().child(Input.new(this.find).w(this.width ? Math.min(180, Math.max(80, this.width - 22)) : 180).h(28).px(10).rounded(6).border_1().border_color(t.border).bg(t.background).text_size(S.small).text_color(t.foreground));
     } else if (v.v === "channel") {
       title ??= h_flex().flex_none().gap(6).items_center().when(Boolean(v.ch) && v.ch !== NONE, (el) => el.child(chanDot(t, "kit-office-ch-dot", v.ch)))
         .child(div().max_w(320).truncate().text_size(S.body).font_semibold().child(chName(v.ch ?? NONE)));
@@ -1662,7 +1663,7 @@ export class Office extends Agents {
     // 誰: who has it; a click goes to that agent, not the card (the text color only while it is at this task: isLive)
     const a = agentOfTask(x, D), addr = a?.address ?? (x.tabs[0] ? tabAddr(x, x.tabs[0]) : null);
     const go = addr ? (cx) => this.goCell(addr, who, x.where, cx) : null, fid = `kit-task-hc-${x.key}`, face0 = askerFace(t, S, addr, D, a?.as ?? null);
-    const face = a && face0 ? faceCard(t, fid, face0, { want: this.faceOn === fid, over: (cx) => { if (this.faceOn !== fid) { this.faceOn = fid; cx.notify(); } }, go, card: () => this.cellCard(t, S, D, a, go) }) : face0;
+    const face = a && face0 ? faceCard(t, fid, face0, { want: this.faceOn === fid, up: this.faceUp === true, over: (cx) => { const up = cardUp(Number(settings()?.zoom) || 1); if (this.faceOn !== fid || this.faceUp !== up) { this.faceOn = fid; this.faceUp = up; cx.notify(); } }, go, card: () => this.cellCard(t, S, D, a, go) }) : face0;
     return taskRowEl(t, S, `kit-task-${x.key}`, { narrow, face, num: x.id, title: (asks.length && askWords(asks[0])) || x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], red: fl?.k ?? null, where,
       who: who === "—" ? null : { id: `kit-task-who-${x.key}`, text: who, live: isLive(x), tip: `跳到 ${who}`, go },
       on: this.taskOpen === x.key, dim: x.private, click: (cx) => this.openTask(x, cx) });

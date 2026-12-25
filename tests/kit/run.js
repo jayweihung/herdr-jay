@@ -7041,8 +7041,18 @@ test("kit mod 1.248 (#1188): 頻道 is a menu (Herdr's Popover: opens, up/down a
     w.part.faceOn = "kit-task-hc-here#7"; H.ids.length = 0; out = render(w);
     assert.deepEqual(H.ids.filter((id) => /^kit-task-hc-.*-card$/.test(id)), ["kit-task-hc-here#7-card"]);
     assert.match(out, /手上\n#7 題 7\n#8 題 8\n去那格\n/, "what it has; 去那格"); assert.ok(H.clicks["kit-office-hc-go"] && H.clicks["kit-task-hc-here#7-face"], "the face itself goes there too: nothing only by hovering");
+    // kit mod 1.251: up/down bring the item into view (14 channels at 150%: it went out of sight); near the window's foot the card opens over the face
+    pop().on_open_change(true, cx); render(w); H.scrolledTo = []; key("down"); key("down"); assert.deepEqual(H.scrolledTo, [0, 1]); pop().on_open_change(false, cx); render(w);
+    const face = () => seen.cards["kit-task-hc-here#8"], C = M.components;
+    assert.equal(face().anchor, "top_left");
+    for (const [y, h, zoom, up] of [[100, 788, 1, false], [700, 788, 1, true], [450, 788, 1, false], [450, 788, 1.5, true], [160, 300, 1, true], [100, 300, 1, false]]) {
+      window.mouse_position = () => ({ x: 0, y }); window.viewport_size = () => ({ width: 700, height: h }); assert.equal(C.cardUp(zoom), up, `${y} of ${h} at ${zoom}`); }
+    w.part.faceUp = true; render(w); assert.equal(face().anchor, "bottom_left");
+    // a page 180 wide: 跟你有關｜全部 without their counts, the box to find by no wider than the page
+    const segs = (fit) => { H.widths = {}; C.segChips(M.common.theme(), { small: 13, meta: 12 }, "x", [{ id: "a", label: "跟你有關", n: 10, on: true, click() {} }, { id: "b", label: "全部", n: 30, click() {} }], fit); return H.widths.a + H.widths.b + 6; };
+    assert.ok(segs(158) <= 158 && segs(0) > 158 && segs(400) === segs(0), `${segs(158)} ${segs(0)}`);
     await w.close(cx);
-  } finally { delete S0.Popover; delete S0.HoverCard; }
+  } finally { delete S0.Popover; delete S0.HoverCard; delete window.mouse_position; delete window.viewport_size; }
 });
 // ---------- kit mod 1.112 (#265): the CI panel's look ----------
 test("kit mod 1.112 (#265): sections are plain heads (1.250); card lists are job rows (a mark, #id title and its tag, grey n/m · who · when; no table head); buttons two kinds at one height; 首頁's counts are pills; a card is three blocks", async (M) => {

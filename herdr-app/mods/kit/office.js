@@ -1499,8 +1499,7 @@ export class Office extends Agents {
     EVERY.set(k, { ...was, at: Date.now(), busy: true });
     cx.spawn(async (cx) => {
       const got = await everyTasks(C.chanHost).catch((e) => ({ error: String(e?.message ?? e) }));
-      // shortcut: tasksOf keeps 30 cards; more cards with rules than that: page them
-      const list = got.error ? was?.list ?? null : (tasksOf(got.list) ?? []).filter((y) => y.every.length).map((y) => ({ ...y, key: `${r.key}#${y.id}`, where: rowLabel(r), host }));
+      const list = got.error ? was?.list ?? null : (tasksOf(got.list, Infinity) ?? []).filter((y) => y.every.length).map((y) => ({ ...y, key: `${r.key}#${y.id}`, where: rowLabel(r), host }));
       EVERY.set(k, { at: Date.now(), busy: false, list, error: got.error ?? null });
       cx.notify();
     });
@@ -1528,7 +1527,8 @@ export class Office extends Agents {
       // #731: 跟你有關｜全部 one segmented choice; the channels behind one 頻道 ▾ (a row of them overflowed and cut 卡住 off),
       // their pills on a line under the head while it is open; a pick closes it
       // kit mod 1.248 (#1188): in a menu under it, over the page (a Herdr without menus: that line, as before)
-      const rel = this.relChips(t, S, D), chs = channelsOf(D.cards);
+      // kit mod 1.258 (#693): 定期 lists everyone's rules: neither side is lit there, a click goes back to the cards
+      const rel = this.relChips(t, S, D).map((c) => (v.f === "every" ? { ...c, on: false, click: (cx) => { c.click(cx); pick({ f: null })(); } } : c)), chs = channelsOf(D.cards);
       const chan = { label: v.ch == null ? "頻道" : v.ch === NONE ? NONE : `#${v.ch}`, on: v.ch != null, dot: v.ch == null || v.ch === NONE ? null : chanColor(t, v.ch) };
       const list2 = () => [{ id: "kit-office-chip-all", label: "全部頻道", on: v.ch == null, click: (cx) => { this.chanOpen = false; pick({}, null)(cx); } },
         ...chs.map(([ch, l]) => ({ id: `kit-office-chip-${ch}`, label: ch === NONE ? NONE : `#${ch}`, n: l.length, on: v.ch === ch, dot: ch === NONE ? null : chanColor(t, ch),

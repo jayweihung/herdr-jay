@@ -6650,6 +6650,10 @@ test("kit mod 1.107 (#259 這卡我是？): the card lists show the cards that a
   H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.64", at: Date.now() } };
   H.calls = []; await M.tasks.sayOffice("舊的");
   assert.deepEqual(kitCalls("office").map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["office", "say", "--json", "--", "舊的"]], "kit api 1.64: no flag");
+  // kit mod 1.258 (#693): 定期 lists everyone's rules: neither side is lit (no plate under one); a click goes back to the cards
+  await settle(); H.ids = []; render(wk); assert.ok(H.ids.includes("kit-office-rel-seg-plate"));
+  H.clicks["kit-office-chip-every"]({}, cx); await settle(); H.ids = []; render(wk); assert.ok(H.ids.includes("kit-office-rel-seg") && !H.ids.includes("kit-office-rel-seg-plate"), "定期: 跟你有關｜全部 not lit");
+  H.clicks["kit-office-rel-mine"]({}, cx); await settle(); H.ids = []; assert.match(render(wk), /要你答的/, "跟你有關: back to the cards"); assert.ok(H.ids.includes("kit-office-rel-seg-plate"));
   // an older kit (no for_you): every card, no toggle, no relation line
   H.store["kit.machines.v1"] = store(M.machines.tasksOf(mine.map(({ for_you, for_you_why, ...x }) => x)), "1.64");
   out = render(wk);
@@ -8613,13 +8617,13 @@ test("kit mod 1.177 (#656): 任務 › 定期 lists every recurring rule kit giv
   fresh(); fakeKit({ api: "1.74" });
   const now = Date.now(), at7 = new Date(now + 86400000); at7.setHours(7, 0, 0, 0);
   const asked = [], base = H.answer;
-  let old = false;
+  let old = false, more = [];
   H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     if (a[0] === "task" && a[1] === "list") { asked.push(a); return old ? { code: 2, stdout: JSON.stringify({ error: { code: "usage", message: "用法：kit task list" } }), stderr: "" } : { code: 0, stdout: JSON.stringify({ tasks: [
       { id: 655, title: "每日選片", channel: "library", state: "doing", agents: ["librarian", "curator"], tabs: ["t3f", "t9"], since: now, at: now, private: false,
         every: [{ r: 1, text: "選今天的片", spec: "07:00", words: "每天 07:00", agent: "t9", fresh: true, next: at7.getTime(), stopped: null },
           { r: 2, text: "舊的", spec: "7d", words: "每週", agent: "t3f", fresh: false, next: null, stopped: "不用了" }] },
-      { id: 12, title: "沒規則的", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }] }), stderr: "" }; }
+      { id: 12, title: "沒規則的", channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false }, ...more] }), stderr: "" }; }
     return base(argv, on); };
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.74", hasStatus: true, pending: [],
     tasks: [], channels: M.machines.channelsOf([{ name: "library", agents: ["t3f"], configured: true, lead: "t3f" }]) }] };
@@ -8640,6 +8644,17 @@ test("kit mod 1.177 (#656): 任務 › 定期 lists every recurring rule kit giv
   assert.equal(w.part.taskOpen, "here#655", "a rule opens its card");
   await tick(); assert.equal(asked.length, 1, "a minute apart");
   await w.close(cx);
+  // kit mod 1.258 (#693): every running rule of a card (its first 20, stopped ones among them, left most out); on:<name>, kit's
+  // own name for an event, is not said
+  const many = M.machines.rulesOf([...Array.from({ length: 30 }, (_, i) => ({ r: i + 1, text: "舊的", words: "每天", stopped: "x" })),
+    ...Array.from({ length: 33 }, (_, i) => ({ r: i + 31, text: "新的", words: "每次 on:ask-ai", agent: "t9", stopped: null }))]);
+  assert.deepEqual([many.length, many.filter((e) => e.stopped == null).length, many.at(-1).words], [63, 33, "有事件時"]);
+  // and of every card, past the 30 the other lists keep
+  M.office.EVERY.clear(); more = Array.from({ length: 40 }, (_, i) => ({ id: 700 + i, title: `第 ${i} 張`, channel: "herdr", state: "doing", agents: [], tabs: [], since: now, at: now, private: false,
+    every: [{ r: 1, text: "看一下", words: "每天", agent: "t9", next: at7.getTime(), stopped: null }] }));
+  const w3 = view(M, { role: "office", page: "tasks" }); await settle(); await tick();
+  out = render(w3); assert.match(out, /#herdr\n40\n/); assert.match(out, /第 39 張/);
+  await w3.close(cx);
   // an older kit refuses --every: why, no rows
   M.office.EVERY.clear(); old = true;
   const w2 = view(M, { role: "office", page: "tasks" }); await settle(); await tick();

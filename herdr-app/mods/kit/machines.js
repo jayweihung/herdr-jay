@@ -550,10 +550,10 @@ export const forYouOf = (x) => (FOR_YOU.includes(x?.for_you) ? { forYou: x.for_y
 // kit mod 1.198 (#766): a done act in the list (shared, every page reads it whole) without what only an open card shows
 // (its wait, where its cell stood, its proof: the card's own kit task show has them): 30 cards' done acts were ~60% of it
 const leanDone = (a) => (a.done ? { k: a.k, text: a.text, agent: a.agent, after: a.after, done: true, at: a.at, wait: null, now: null, proof: null } : a);
-export function tasksOf(list) {
+export function tasksOf(list, max = 30) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
-  return list.slice(0, 30).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0).map((x) => {
+  return list.slice(0, max).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0).map((x) => {
     const own = x.private === true, acts = own ? [] : actsOf(x.acts);
     // kit api 1.58 / 1.61 (#240): where it is stuck, and whether that is on you; steps, doneActs, pill: for drawing
     const stuck = !own && typeof x.stuck === "string" && x.stuck.trim() ? x.stuck.trim().slice(0, 300) : null, stuckYou = x.stuck_you === true;
@@ -565,10 +565,12 @@ export function tasksOf(list) {
   });
 }
 // kit mod 1.177 (#656): a card's recurring rules as kit gives them (kit task list --every --json): words (the spec in words),
-// agent (the cell each round wakes), next (ms; null: on an event or stopped), stopped (why; null: running)
+// agent (the cell each round wakes), next (ms; null: on an event or stopped), stopped (why; null: running). Every one of them
+// (kit mod 1.258: the first 20 of a card, stopped ones among them, left 73 of 193 running rules out)
+const ruleWords = (e) => { const w = str(e.words, 64) ?? str(e.spec, 64) ?? ""; return /^(每次 )?on:/.test(w) ? "有事件時" : w; };   // on:<name> is kit's own name for an event
 export function rulesOf(v) {
-  return (Array.isArray(v) ? v : []).filter((e) => e && Number.isInteger(e.r)).slice(0, 20).map((e) => ({ r: e.r, text: str(e.text, 300) ?? "",
-    words: str(e.words, 64) ?? str(e.spec, 64) ?? "", agent: str(e.agent, 64), fresh: e.fresh === true, next: ms(e.next), stopped: typeof e.stopped === "string" ? e.stopped.slice(0, 300) : null }));
+  return (Array.isArray(v) ? v : []).filter((e) => e && Number.isInteger(e.r)).map((e) => ({ r: e.r, text: str(e.text, 300) ?? "",
+    words: ruleWords(e), agent: str(e.agent, 64), fresh: e.fresh === true, next: ms(e.next), stopped: typeof e.stopped === "string" ? e.stopped.slice(0, 300) : null }));
 }
 // the task cards of every machine whose kit has them (not a report file's: its task commands are another account's
 // kit), each with where it was read and the Herdr machine to run kit task there on (host: null is this computer);

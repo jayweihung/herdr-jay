@@ -165,6 +165,7 @@ export async function relaunchFromKit(rows, machine) {
     const address = at(r);
     const e = all()[address];
     if (e && !(e.state === "done" && Date.now() - e.at > 120000) && e.state !== "queued") continue;
+    if (keptBg(address)) continue;
     if (!(await relaunchFacts(address, r.tool)).why) {
       const a = agents().find((x) => x.address === address);
       queue({ address, tool: r.tool, name: a ? agentName(a) : address, what: r.what || "設定", now: r.now === true });   // now: kit tab relaunch --now (kit api 1.74)
@@ -273,7 +274,12 @@ function failed(addr, e, why, cmd, stop = null) {
 // closing, it asks whether to send Anthropic a feedback report: not answered for you; 接不回 with why (stop: the header's 等你選)
 // its background work (a schedule, a background shell) would end with it: Esc keeps it, this relaunch skipped, the tab told
 // to restart itself when it can (#155: an /exit then Enter would have killed a tab's scheduled check)
+// (1.257) and not again for 30 min: kit still lists it, queued again at once it was sent /exit and told four times in a minute
+const KEPT_BG = "kit.relaunch.kept", KEPT_FOR = 1800000;
+const keptBg = (addr) => Date.now() - (shared(KEPT_BG)?.[addr] ?? 0) < KEPT_FOR;
 async function kept(addr, e) {
+  const now = Date.now();
+  setShared(KEPT_BG, { ...Object.fromEntries(Object.entries(shared(KEPT_BG) ?? {}).filter(([, at]) => now - at < KEPT_FOR)), [addr]: now });
   await keys(addr, "esc");
   await send(addr, `[kit 自動重開] 你還有背景工作（排程、背景 shell）在跑，這次沒有關你。要讀到新的${e.what}，自己找空檔重開；排程先改成卡上的 --wait time:，重開才不會丟`);
   return skip(e, "它還有背景工作在跑：按了 Esc 留下，已告訴那格自己找時間重開");

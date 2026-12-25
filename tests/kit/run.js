@@ -780,6 +780,11 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   t.screen = "Background work is running\n  ❯ Keep running\n    Exit anyway"; t.sent = [];
   skew += 1501; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t3, t.sent[0], t.sent.length, /背景工作/.test(t.sent[1]?.[1] ?? ""), H.notes.at(-1).title], [undefined, ["keys", "esc"], 2, true, "沒有重開接回"], "Esc, told, dropped; never Enter");
+  const listed = () => M.relaunch.relaunchFromKit([{ address: "t3", tool: "claude", what: "規則", now: true }], null);
+  await listed();
+  assert.equal(H.store[RL].t3, undefined, "kit still lists it: not queued again at once");
+  skew += 1800001; await listed();
+  assert.equal(H.store[RL].t3?.state, "queued", "30 minutes on: tried again");
   assert.equal(M.context.backgroundMenu("❯ "), false);
   // (1.175, #601) the same menu for a tab at its usage limit: Exit and stop tasks (Enter on its first choice), closed
   const BG = "Background work is running\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay";

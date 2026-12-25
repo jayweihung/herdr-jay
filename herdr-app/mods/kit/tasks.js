@@ -193,7 +193,7 @@ export function openPageTab(pg, host = null, from = null) {
 }
 // a 看說明頁 button per page (its title, cut), quiet outlines that wrap
 export function pagesRow(t, z, id, pages, host = null, from = null) {
-  const label = (pg) => { const s = pg.title ?? (pg.url ? pg.url.replace(/^https?:\/\//, "") : pg.path.split("/").pop()).replace(/\.html?$/i, "").replace(/^\d{8}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
+  const label = (pg) => { const s = (pg.title ?? (pg.url ? pg.url.replace(/^https?:\/\//, "") : pg.path.split("/").pop())).replace(/\.html?$/i, "").replace(/^\d{4}-?\d{2}-?\d{2}-\d{4}-/, ""); return `看說明頁：${s.length > 24 ? `${s.slice(0, 23)}…` : s}`; };
   // kit mod 1.115: pressed in a window (帶我走, a card's window): it goes, else it covers the page (Herdr draws no web page under one)
   const open = (pg) => { openPageTab(pg, host, from); const o = props()?.overlay; if (o) closeOverlay(o); };
   return h_flex().gap(6).flex_wrap().items_center().children(pages.map((pg, i) => btn(t, z, `${id}-${i}`, label(pg), { small: true, kind: "outline", on: () => open(pg) })));

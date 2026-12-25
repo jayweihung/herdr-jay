@@ -1828,7 +1828,7 @@ test("說明頁 (#180, kit e410398): a question's and a card's pages, checked; �
   assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "看稿", pages: [{ path: P, title: "設計稿" }] }])[0].pages, [{ path: P, url: null, title: "設計稿", machine: null }]);
   assert.deepEqual(pendingOf([{ kind: "owner", id: "q", what: "舊 kit" }])[0].pages, [], "an older kit: none");
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
-  H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3, host: "srv" }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], pages: [{ path: P, title: "辦公室三分頁設計稿", machine: null }] } }, {}, () => {}, Date.now());
+  H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3, host: "srv" }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], pages: [{ path: P, title: "2026-11-30-0315-辦公室三分頁設計稿", machine: null }] } }, {}, () => {}, Date.now());
   assert.ok(H.strings.includes("說明頁") && H.strings.includes("看說明頁：辦公室三分頁設計稿"), "a 說明頁 row with its button");
   H.runs = []; H.store = {};
   M.tasks.openPageTab({ path: P, title: "設計稿", machine: null }, "srv");

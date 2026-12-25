@@ -31,6 +31,16 @@ const here = dirname(fileURLToPath(import.meta.url));
   if (JSON.stringify(calls) !== want) { console.log(`openPane: ${JSON.stringify(calls)}`); process.exit(1); }
   console.log("ok    a review tab opens with shell: false, and without it on an app that refuses it");
 }
+// opened again in a tab that has nvim-jay: that pane, not a second one; another tab's, and a "claude 'fix nvim-jay'", don't count
+{
+  const { MARK, paneIn } = await import(pathToFileURL(join(here, "..", "..", "herdr-app", "mods", "nvim-jay", "mark.js")));
+  const terms = [{ address: "t1", argv: ["claude", "fix nvim-jay"] }, { address: "srv/t2", argv: ["/bin/sh", "-c", "x", "nvim", "--cmd", MARK] }, { address: "t3" }];
+  const ps = [{ pane: "p0", tab: "a", terminal: null }, { pane: "p1", tab: "a", terminal: "t1" }, { pane: "p2", tab: "a", terminal: "srv/t2" }, { pane: "p3", tab: "b", terminal: "t1" }, { pane: "p4", tab: "b", terminal: "t3" }];
+  const got = JSON.stringify([paneIn("a", ps, terms), paneIn("b", ps, terms), paneIn(undefined, ps, terms)]);
+  const ok = got === JSON.stringify(["p2", null, null]);
+  console.log(`${ok ? "ok  " : "FAIL"}  opening again in a tab with nvim-jay goes to its pane${ok ? "" : `: ${got}`}`);
+  if (!ok) process.exitCode = 1;
+}
 // the bundled tree: files.txt lists exactly its files, and its sum is theirs (tree-files.js rewrites it)
 {
   const { list, sum, dir } = await import(pathToFileURL(join(here, "tree-files.js")));

@@ -1,9 +1,10 @@
 import { View, div } from "gpui-kit";
-import { closeOverlay, focused, notify, props, spaces, window } from "herdr";
+import { closeOverlay, focused, notify, panes, props, run, spaces, terminals, window } from "herdr";
+import { paneIn } from "./mark.js";
 import { openUnix } from "./unix.js";
 import { openWindows } from "./windows.js";
 
-// Opens nvim (with the Lua in nvim.js) in a pane to the right of the focused one. Another mod may open it as an
+// Opens nvim (with the Lua in nvim.js) in a pane to the right of the focused one; the tab has one already: goes to it. Another mod may open it as an
 // overlay with props { review, folder, name, space } (the Gerrit panel's 在 nvim 看): a Gerrit review in a new tab of
 // that space (one on this computer: the review's files are here), in that folder. Which launcher depends on where
 // the pane will run, not on this computer alone: terminal.open has no machine parameter, the pane opens on the
@@ -26,9 +27,11 @@ export default class NvimJay extends View {
     const cwd = rv.review && typeof folder === "string" ? folder : focused()?.cwd ?? null;
     // a review's files are on this computer (its tab opens in a space here)
     const machine = rv.review ? null : machineOf();
+    const there = rv.review ? null : paneIn(focused()?.tab, panes(), terminals());
     cx.spawn(async () => {
       try {
-        if (window()?.platform === "windows" && !machine) await openWindows(cwd, rv);
+        if (there) run("pane.focus", { pane: there });
+        else if (window()?.platform === "windows" && !machine) await openWindows(cwd, rv);
         else await openUnix(cwd, rv, machine);
       } catch (e) {
         notify({ title: "nvim-jay 開不起來", body: String(e?.message ?? e), level: "error" });

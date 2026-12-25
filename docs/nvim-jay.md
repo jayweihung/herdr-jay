@@ -88,7 +88,7 @@ Herdr keys (in `keys.json`, `global`) — differ per OS because Windows has no c
 
 | | macOS | Windows |
 |---|---|---|
-| Open nvim-jay beside the focused pane | `cmd-e` | `ctrl-shift-i` |
+| Open nvim-jay beside the focused pane (the tab has one already: go to it) | `cmd-e` | `ctrl-shift-i` |
 | The agent's files in a popup, picked one opens here ([agent-files](agent-files.md)) | `cmd-o` | `ctrl-shift-j` |
 
 Inside nvim (`space` is the leader), the same everywhere:

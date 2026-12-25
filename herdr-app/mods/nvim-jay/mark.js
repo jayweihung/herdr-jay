@@ -13,3 +13,9 @@ export const openPane = (run, argv, folder, { review, name, space } = {}) => {
 };
 export const reviewArgs = (review) => (typeof review === "string" && review && !/[\r\n]/.test(review)
   ? ["--cmd", `let g:nvim_jay_review = '${review.replace(/'/g, "''")}'`] : []);
+// The pane of an nvim-jay already open in that tab, if any (as agent-files looks for it): opening again goes there,
+// so a second press beside Claude doesn't put a second nvim in the tab.
+export const paneIn = (tab, panes, terminals) => {
+  const ours = new Set(terminals.filter((t) => Array.isArray(t?.argv) && t.argv.includes(MARK)).map((t) => t.address));
+  return tab ? panes.find((p) => p.tab === tab && p.terminal && ours.has(p.terminal))?.pane ?? null : null;
+};

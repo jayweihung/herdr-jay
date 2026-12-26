@@ -1007,8 +1007,8 @@ export function clip(s, n) {
   return s;
 }
 // kit mod 1.264 (#733): how many of them fill two lines of a card's title in a column w wide, one a line kept for a word
-// that goes to the next line whole (34 at most, as it was): the … is cut in here, a box over two lines shows none
-export const titleChars = (w, S, id) => Math.max(16, Math.min(34, 2 * Math.floor((w - 72 - (String(id).length + 1) * S.meta * 0.62) / S.title) - 2));
+// that goes to the next line whole (34 at most, as it was; 1.265: no 16 at least, a 700 window at 150% holds 6): the … is cut in here, a box over two lines shows none
+export const titleChars = (w, S, id) => Math.max(4, Math.min(34, 2 * Math.floor((w - 72 - (String(id).length + 1) * S.meta * 0.62) / S.title) - 2));
 // kit mod 1.110 (#264 站長: 頻道真的很難用，多看外面軟體): the channel's talk laid out as a chat app's -> items, oldest
 // first (the newest at the bottom):
 //   day { at }: a day's line before its first item; new: 以下是新訊息, before the first line after seen (the id of the

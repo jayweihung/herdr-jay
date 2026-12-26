@@ -3102,6 +3102,7 @@ test("頻道好讀 (kit mod 1.98, #245): kit's 開工 line on one line with 分�
   // kit mod 1.264 (#733): the column at its narrowest (340): cut to what two lines hold there, the … still seen
   { const was = w.part.width; w.part.width = 800; const o = render(w), S = M.common.sizes(), k = M.office.titleChars(340, S, 5), short = M.office.clip(title, k);
     assert.ok(k < 34 && k * S.title <= 2 * (340 - 72) && n(o, short) === 1 && short.endsWith("…"), "narrow column: a shorter cut");
+    { const v = M.office.titleChars(181, S, 829); assert.ok(v >= 4 && v * S.title <= 2 * (181 - 72 - 4 * S.meta * 0.62), "kit mod 1.265: 700 wide at 150%, still what two lines hold"); }
     assert.equal(M.office.titleChars(900, S, 5), 34, "wide: as before"); w.part.width = was; render(w); }
   H.clicks["kit-office-card-title"]({}, cx); out = render(w); assert.ok(n(out, cut) === 0 && n(out, title) === 1, "a click shows the whole title (kit mod 1.99: the channel's task list left out while a card is open)");
   assert.equal(M.office.clip("短標題", 34), "短標題");

@@ -1006,6 +1006,9 @@ export function clip(s, n) {
   for (let i = 0; i < s.length; i++) { w += /[\u2e80-\uffff]/.test(s[i]) ? 1 : 0.55; if (w > n) return `${s.slice(0, i).trimEnd()}…`; }
   return s;
 }
+// kit mod 1.264 (#733): how many of them fill two lines of a card's title in a column w wide, one a line kept for a word
+// that goes to the next line whole (34 at most, as it was): the … is cut in here, a box over two lines shows none
+export const titleChars = (w, S, id) => Math.max(16, Math.min(34, 2 * Math.floor((w - 72 - (String(id).length + 1) * S.meta * 0.62) / S.title) - 2));
 // kit mod 1.110 (#264 站長: 頻道真的很難用，多看外面軟體): the channel's talk laid out as a chat app's -> items, oldest
 // first (the newest at the bottom):
 //   day { at }: a day's line before its first item; new: 以下是新訊息, before the first line after seen (the id of the
@@ -1406,7 +1409,7 @@ export class Office extends Agents {
     const ch = v.v === "channel", talkOn = split.stacked && this.talkSide === x.key;
     const n = ch ? (this.talk?.ch === v.ch ? this.talk.list ?? [] : []).filter((m) => m.cards?.includes(x.id)).length : talkCount(this.taskShown?.key === x.key ? this.taskShown : null);
     const talk = ch ? page() : cardTalk(t, z, x, this.taskShown?.key === x.key ? this.taskShown : { loading: true }, D.now);
-    const card = () => v_flex().h_full().flex_1().min_w(0).child(this.cardColumn(t, z, S, D, x, ch)).when(ch && !split.stacked, (el) => el.child(this.composer(t, S, v)));
+    const card = () => v_flex().h_full().flex_1().min_w(0).child(this.cardColumn(t, z, S, D, x, (this.width || 1200) - split.talk, ch)).when(ch && !split.stacked, (el) => el.child(this.composer(t, S, v)));
     return head(root)
       // kit mod 1.112: card or talk as two segments (not two buttons)
       .when(split.stacked, (el) => el.child(h_flex().id("kit-office-split-tabs").flex_none().items_center().border_b(1).border_color(t.border)
@@ -1474,7 +1477,7 @@ export class Office extends Agents {
     return v_flex().size_full()
       .child(h_flex().id("kit-office-chan-back-bar").flex_none().min_h(42).px(14).items_center().border_b(1).border_color(t.border)
         .child(backLink(t, S, "kit-office-chan-back", `回到 #${v.ch}`, (cx) => this.closeCard(cx), "回到頻道（Esc）")))
-      .child(this.cardColumn(t, z, S, D, x, true));
+      .child(this.cardColumn(t, z, S, D, x, this.width > 0 && this.width < CHAN_NARROW ? this.width : chanSideW(this.width), true));
   }
   doneOf(D, ch) { return DONE.get(D.chanHost ?? "")?.byCh.get(ch) ?? { n: 0, list: [] }; }
   // the channels' machine's tasks done in the last 7 days (kit task list --state done), a minute apart, on the tick
@@ -2493,14 +2496,14 @@ export class Office extends Agents {
   // the task card on the right (畫面 4-1), as a chat app's thread panel: its head (#id, the title on up to two lines, its
   // state as a dot and words, its channel, who, which machine; ×), its fields one a row, its talk as messages; × or Esc closes it
   // the main area (kit mod 1.99 a channel page, 1.103 every page), not a 440 column on the right. talk: its 討論串
-  // inside (a channel page, whose right column is the channel's talk); else cardTalk beside it
-  cardColumn(t, z, S, D, x, talk = true) {
+  // inside (a channel page, whose right column is the channel's talk); else cardTalk beside it. w: how wide it is
+  cardColumn(t, z, S, D, x, w, talk = true) {
     const shown = this.taskShown?.key === x.key ? this.taskShown : { loading: true };
     // kit mod 1.108 (#253): the state as the 5 s read says (the list's row may be minutes old, or gone once it is done)
     const [words, color] = stateLook(t, shown.data?.state ? { ...x, state: shown.data.state } : x, D), gone = this.gone?.key === x.key;
     // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
     // at work now as 誰在做's faces with the yellow ring (kit mod 1.98)
-    const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
+    const title = x.title || "（沒有標題）", cut = clip(title, titleChars(w, S, x.id)), wide = this.titleOpen === x.key;
     const acts = shown.data?.acts ?? x.acts ?? [], more = (shown.data ?? x).actsMore ?? 0, done = acts.filter((a) => a.done).length + more, all = acts.length + more;
     // kit mod 1.104 (#250): the cells of its acts not done too (showTask's owners), not only the ones that took it
     const mine = [...cellsOf(x, D), ...(shown.data?.owners ?? []).map((o) => ({ address: o.includes("/") ? o : tabAddr(x, o), name: D.names[o.includes("/") ? o : tabAddr(x, o)] ?? o }))];

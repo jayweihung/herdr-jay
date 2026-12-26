@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:06:38 +0800
+Subject: [PATCH 151/151] fix: a new holder waits 3 s for its first core,
+ whatever HC_HOLDER_GRACE_MS says
+
+With a short grace (tests: 100 ms) a holder with no terminals could quit just as the core that started it was connecting:
+"no holder: Connection reset by peer", CI's upgrade step red now and then. A holder no core has reached yet keeps the
+default 3 s; after its first core, the grace as set.
+
+Task: 1149
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/holder.rs | 11 +++++++----
+ crates/herdr-core/tests/m1.rs   | 11 +++++++++++
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/src/holder.rs b/crates/herdr-core/src/holder.rs
+index 53ee91e..c73577f 100644
+--- a/crates/herdr-core/src/holder.rs
++++ b/crates/herdr-core/src/holder.rs
+@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
+ 
+ const TAIL_BYTES: usize = 1 << 20;
+ const EXIT_DRAIN: Duration = Duration::from_millis(200);
++const GRACE: Duration = Duration::from_secs(3);
+ /// Output queued for a core that reads slowly before programs have to wait for it.
+ const BACKLOG_BYTES: usize = 8 << 20;
+ 
+@@ -97,10 +98,8 @@ pub fn run(socket: std::path::PathBuf) -> io::Result<()> {
+     paths.create_dirs()?;
+     // A taken path means another holder lives there; a stale file is removed by the core.
+     let listener = platform::listen(&socket)?;
+-    let grace = std::env::var("HC_HOLDER_GRACE_MS")
+-        .ok()
+-        .and_then(|v| v.parse().ok())
+-        .map_or(Duration::from_secs(3), Duration::from_millis);
++    let grace =
++        std::env::var("HC_HOLDER_GRACE_MS").ok().and_then(|v| v.parse().ok()).map_or(GRACE, Duration::from_millis);
+     let holder = Arc::new(Holder {
+         login_session,
+         state: Mutex::new(State {
+@@ -464,6 +463,10 @@ impl Holder {
+                 continue;
+             }
+             if st.terms.is_empty() {
++                // The core that started it may still be on its way, whatever the grace.
++                if st.generation == 0 && st.core_left.elapsed() < GRACE {
++                    continue;
++                }
+                 self.exit();
+             }
+             let now = Instant::now();
+diff --git a/crates/herdr-core/tests/m1.rs b/crates/herdr-core/tests/m1.rs
+index 7ed6225..7cf5fc4 100644
+--- a/crates/herdr-core/tests/m1.rs
++++ b/crates/herdr-core/tests/m1.rs
+@@ -769,6 +769,17 @@ fn raw_holder(s: &Session, name: &str) -> (RawHolder, std::path::PathBuf) {
+     (RawHolder(holder), socket)
+ }
+ 
++#[test]
++fn a_new_holder_waits_for_its_first_core_past_a_short_grace() {
++    let s = Session::new();
++    let socket = s.root.join("run/new.sock");
++    let holder = s.cmd().env("HC_HOLDER_GRACE_MS", "1").arg("hold").arg("--socket").arg(&socket).spawn().unwrap();
++    let mut holder = RawHolder(holder);
++    wait_until("holder listening", || socket.exists());
++    std::thread::sleep(Duration::from_millis(500));
++    assert!(holder.0.try_wait().unwrap().is_none(), "the core that started it may still be on its way");
++}
++
+ fn raw_hello(socket: &std::path::Path) -> (std::os::unix::net::UnixStream, proto::Welcome) {
+     raw_hello_mode(socket, true)
+ }

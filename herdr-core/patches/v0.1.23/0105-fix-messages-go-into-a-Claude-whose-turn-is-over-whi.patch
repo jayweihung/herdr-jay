@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 22:13:58 +0800
-Subject: [PATCH 105/149] fix: messages go into a Claude whose turn is over
+Subject: [PATCH 105/151] fix: messages go into a Claude whose turn is over
  while its background shells still run: it says working then ("2 shells still
  running"), and every queued message waited until they ended
 

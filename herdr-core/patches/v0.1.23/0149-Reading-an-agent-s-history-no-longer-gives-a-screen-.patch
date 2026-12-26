@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 13:15:48 +0800
-Subject: [PATCH 149/149] Reading an agent's history no longer gives a screen
+Subject: [PATCH 149/151] Reading an agent's history no longer gives a screen
  that is gone
 
 hc read --lines scrolls a full-screen agent and keeps what it read until the

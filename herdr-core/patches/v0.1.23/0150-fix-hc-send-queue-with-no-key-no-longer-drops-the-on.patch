@@ -1,0 +1,145 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 13:48:43 +0800
+Subject: [PATCH 150/151] fix: hc send --queue with no --key no longer drops
+ the one before it
+
+Every one without a key was the same entry, "send": the next one, from
+anyone, took its place and its sender was never told. Each is its own
+entry now; --key still means "the newer one replaces it".
+
+Task: 1149
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs       | 2 +-
+ crates/herdr-core/src/api/types.rs | 6 +++---
+ crates/herdr-core/src/remote.rs    | 3 +--
+ crates/herdr-core/tests/queue.rs   | 9 +++++----
+ docs/commands.md                   | 4 ++--
+ schema/hc.openrpc.json             | 8 ++++----
+ 6 files changed, 16 insertions(+), 16 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 850e72e..2ba2899 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -704,7 +704,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+     let own_key = || format!("send-{}-{}", now_ms(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+     if p.queue {
+         let expires_ms = ttl.map(|d| now_ms().saturating_add(d.as_millis() as u64));
+-        return Ok(queued(p.key.clone().unwrap_or_else(|| "send".into()), p.force, expires_ms));
++        return Ok(queued(p.key.clone().unwrap_or_else(own_key), p.force, expires_ms));
+     }
+     if tier.is_some() && {
+         let st = core.lock();
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index 7275de3..c747f49 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -567,12 +567,12 @@ pub struct SendParams {
+     #[arg(long, conflicts_with_all = ["queue", "wait", "only_if"])]
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub digest: bool,
+-    /// Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 5 minutes.
++    /// Don't type now: hold it until the program stops working, then type it. What is not a `/command` goes in anyway after 5 minutes.
+     #[arg(long, conflicts_with_all = ["wait", "only_if"])]
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub queue: bool,
+-    /// With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back
+-    /// (default: send).
++    /// With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back.
++    /// Without it each is an entry of its own.
+     #[arg(long)]
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub key: Option<String>,
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index beb3c14..0225d72 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -923,8 +923,7 @@ fn held_to_send(core: &Core, name: &str, called: &str, method: &str, params: &mu
+     }
+     params["only_from"] = format!("{called}/").into();
+     // its keys are its own: one the same as another's names two entries, which no part of the queue tells apart
+-    let key = params["key"].as_str().or((params["queue"] == true).then_some("send"));
+-    if let Some(key) = key.map(|k| format!("{called}/{k}")) {
++    if let Some(key) = params["key"].as_str().map(|k| format!("{called}/{k}")) {
+         params["key"] = key.into();
+     }
+     params["force"] = false.into();
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index d28d536..8825bf6 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -42,8 +42,9 @@ fn queued_sends_waiting_together_go_in_as_one_turn_a_command_alone() {
+     let t = s.json(&["run", "--bg", "sh", "-c", &script(&s, body)])["address"].as_str().unwrap().to_string();
+     wait_until("working", || get(&s, &t)["status"]["state"] == "working");
+     s.json(&["send", "--force", "--queue", "--key", "compact", &t, "/compact"]);
+-    s.json(&["send", "--force", "--queue", "--key", "m1", &t, "first"]);
+-    s.json(&["send", "--force", "--queue", "--key", "m2", &t, "second"]);
++    // no --key: each its own entry (all were "send" before, so the second dropped the first unsaid)
++    s.json(&["send", "--force", "--queue", &t, "first"]);
++    s.json(&["send", "--force", "--queue", &t, "second"]);
+ 
+     touch(&s, "a"); // the command first, alone
+     wait_until("command", || text(&s, &t).contains("got1 /compact"));
+@@ -56,11 +57,11 @@ fn queued_sends_waiting_together_go_in_as_one_turn_a_command_alone() {
+             .into_iter()
+             .flatten()
+             .filter(|x| x["state"] == "sent")
+-            .map(|x| x["key"].clone())
++            .map(|x| x["text"].clone())
+             .collect::<Vec<_>>()
+     };
+     // marked sent once the send returns, a moment after the text shows
+-    wait_until("both sent in one go", || sent(&s) == vec![serde_json::json!("m1"), serde_json::json!("m2")]);
++    wait_until("both sent in one go", || sent(&s) == vec![serde_json::json!("first"), serde_json::json!("second")]);
+ }
+ 
+ #[test]
+diff --git a/docs/commands.md b/docs/commands.md
+index 574f858..84f02a8 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -650,8 +650,8 @@ Options:
+       --wait               Then wait for the turn this send started
+       --now                Type it now even if it is working. Without it, an agent's message to a working agent waits for that turn to end (all waiting ones go in together; typed anyway after 5 minutes, or handed back to the sender if no agent runs there any more); others' messages always go in now
+       --digest             A notice: waits for its turn to end like an agent's message, from anyone; the same sender's notices waiting next to each other go in as one block (（整理 N 則通知）)
+-      --queue              Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 5 minutes
+-      --key <KEY>          With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back (default: send)
++      --queue              Don't type now: hold it until the program stops working, then type it. What is not a `/command` goes in anyway after 5 minutes
++      --key <KEY>          With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back. Without it each is an entry of its own
+       --ttl <TTL>          With queue or digest: drop it if it is still not typed in after this many seconds
+       --timeout <TIMEOUT>  With wait: seconds before it checks in (default: config, else 180)
+   -h, --help               Print help
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 0e82d26..6a48a69 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3570,11 +3570,11 @@
+           }
+         },
+         {
+-          "description": "With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back\n(default: send).",
++          "description": "With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back.\nWithout it each is an entry of its own.",
+           "name": "key",
+           "required": false,
+           "schema": {
+-            "description": "With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back\n(default: send).",
++            "description": "With queue or digest: queuing the same key again replaces the earlier one, and `hc unqueue --key` takes it back.\nWithout it each is an entry of its own.",
+             "type": [
+               "string",
+               "null"
+@@ -3591,11 +3591,11 @@
+           }
+         },
+         {
+-          "description": "Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 5 minutes.",
++          "description": "Don't type now: hold it until the program stops working, then type it. What is not a `/command` goes in anyway after 5 minutes.",
+           "name": "queue",
+           "required": false,
+           "schema": {
+-            "description": "Don't type now: hold it until the program stops working, then type it (one per --key). What is not a `/command` goes in anyway after 5 minutes.",
++            "description": "Don't type now: hold it until the program stops working, then type it. What is not a `/command` goes in anyway after 5 minutes.",
+             "type": "boolean"
+           }
+         },

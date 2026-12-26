@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 07:52:42 +0800
+Subject: [PATCH 153/153] fix: a status written inside an image no longer
+ spills the image as text
+
+Claude Code 2.1.358 writes OSC 7501 in the middle of a kitty image when its
+terminal is read slowly. The ESC ended the APC there, and the rest of the
+base64 was drawn as text over the input box, where it stayed: Claude Code
+only repaints the cells it changed. The core now holds that status until the
+image ends.
+
+Task: 1268
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                   |  1 +
+ crates/herdr-core/src/relay.rs | 30 ++++++++++++++++++++++++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1651ea8..b3a7587 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -17,6 +17,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **A picture in Claude Code no longer turns into rows of letters.** When its terminal was read slowly, Claude Code wrote its status in the middle of a picture; that cut the picture short and the rest of it, base64, was drawn as text over the input box and stayed there. The status now waits for the picture to end.
+ - **Reading an agent's history no longer shows a screen that is gone.** When a full-screen agent redrew a row while `hc read --lines` scrolled it (its turn just ended), the old screen was kept and given again until it printed something, so it still said `esc to interrupt`.
+ - **On Windows, an agent kit opened straight from `cmd` takes messages.** With `cmd` as the terminal's own shell the program in front is `kit-rs.exe open claude`, which counted as no agent: `hc send` said `not_agent`.
+ - **A line pinned with `hc connect --as` always joins as that machine first.** Its first call must be the other core's hello, and nothing after it goes through until the core took it. When a machine's core dials in again, its earlier line ends.
+diff --git a/crates/herdr-core/src/relay.rs b/crates/herdr-core/src/relay.rs
+index bc5b260..2ebeaf6 100644
+--- a/crates/herdr-core/src/relay.rs
++++ b/crates/herdr-core/src/relay.rs
+@@ -23,6 +23,7 @@ const BEL: u8 = 0x07;
+ /// Queries are short; anything longer is passed through unexamined.
+ const MAX_CSI: usize = 64;
+ const MAX_STRING: usize = 512;
++const STATUS: &[u8] = b"\x1b]7501;";
+ 
+ #[derive(Default)]
+ pub struct Relay {
+@@ -30,6 +31,8 @@ pub struct Relay {
+     held: Vec<u8>,
+     /// Inside an APC: how many reply bytes were waiting when it began.
+     apc: Option<usize>,
++    /// Status reports (OSC 7501) that came inside an APC, until it ends.
++    late: Vec<u8>,
+     /// The program's latest win32-input-mode request (DEC 9001, ConPTY's ask
+     /// for key events), until taken. The screen doesn't keep it.
+     pub win32_input: Option<bool>,
+@@ -156,6 +159,13 @@ impl Relay {
+             self.held.push(b);
+             if let Seq::Done { maybe_query } = self.judge() {
+                 let seq = std::mem::take(&mut self.held);
++                // Claude Code 2.1.358, its image only partly written to a slow terminal, writes its status in the
++                // middle: an ESC ends the APC there, and the rest of the image's base64 would be text on the screen.
++                if self.apc.is_some() && seq.starts_with(STATUS) && self.late.len() < MAX_STRING {
++                    self.late.extend(seq);
++                    run = i + 1;
++                    continue;
++                }
+                 if maybe_query {
+                     let before = screen.pending_responses();
+                     screen.write(&seq);
+@@ -193,6 +203,7 @@ impl Relay {
+                         screen.drop_responses_after(keep);
+                     }
+                 }
++                pass(screen, &mut out, &std::mem::take(&mut self.late));
+                 run = i + 1;
+             }
+         }
+@@ -224,6 +235,7 @@ impl Relay {
+         }
+         let paints = std::array::from_fn(|i| formats[i].then(|| screen.paint_with_reflow(0, i == 1)));
+         let mut out = bytes[..n].to_vec();
++        pass(screen, &mut out, &std::mem::take(&mut self.late));
+         out.extend(self.feed(screen, &bytes[n..]));
+         (out, Some((n, paints)))
+     }
+@@ -369,6 +381,24 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn a_status_in_the_middle_of_an_image_leaves_the_image_whole() {
++        for split in [false, true] {
++            let mut screen = Screen::new(80, 24, 1 << 20);
++            let mut relay = Relay::default();
++            let input =
++                b"a\x1b_Ga=T,U=1,q=2,f=100,i=7,m=0;iVBO\x1b]7501;state=working:app=claude-code\x1b\\Rw0KGgo=\x1b\\b";
++            let out =
++                if split { feed_bytewise(&mut relay, &mut screen, input) } else { relay.feed(&mut screen, input) };
++            assert_eq!(
++                String::from_utf8_lossy(&out),
++                "a\x1b_Ga=T,U=1,q=2,f=100,i=7,m=0;iVBORw0KGgo=\x1b\\\x1b]7501;state=working:app=claude-code\x1b\\b",
++                "split={split}"
++            );
++            assert_eq!(screen.plain_text().trim_end(), "ab", "split={split}");
++        }
++    }
++
+     #[test]
+     fn replies_after_an_image_wait_for_a_viewer_to_answer() {
+         // Kitty's query, then a feature query viewers may leave unanswered, then DA1.

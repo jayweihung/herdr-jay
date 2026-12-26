@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 04:29:40 +0800
+Subject: [PATCH 123/123] macOS: HERDR_APP_OFFSCREEN=1 opens the window without
+ showing it
+
+A look at a mod change opened a second Herdr on the screen of the person at work, and took the focus. With the variable
+(Windows has it already) the window is made but never shown nor brought in front; herdr-app shot draws it as before.
+Unset, nothing changes.
+
+Task: 1264
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md | 4 ++++
+ src/main.rs        | 8 +++++++-
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index a7e24562..29e6c2b5 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -77,6 +77,10 @@ first frame or during GPU recovery it reports an error instead of a PNG.
+ On Windows, an app started with `HERDR_APP_OFFSCREEN=1` runs without a desktop
+ (over SSH, as a service) and still answers `shot`; its window shows nothing on a screen.
+ 
++On macOS the same variable opens the window without showing it: nothing comes on
++the screen or takes the focus, and `herdr-app shot` pictures it. Give it its own
++`HERDR_APP_HOME`, so it is not the person's window.
++
+ ## The files
+ 
+ | File | What it decides | Applied |
+diff --git a/src/main.rs b/src/main.rs
+index 05067eb1..f4dbd054 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -267,7 +267,11 @@ fn main() {
+ /// The main window, on a connected core.
+ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
+             let (window_bounds, display_id) = place::initial(cx);
++            // a Mac's window with HERDR_APP_OFFSCREEN=1 (Windows: gpui's own) is never shown nor in front: herdr-app shot pictures it
++            let hidden = cfg!(target_os = "macos") && std::env::var_os("HERDR_APP_OFFSCREEN").is_some_and(|v| v == "1");
+             let options = WindowOptions {
++                show: !hidden,
++                focus: !hidden,
+                 window_bounds: Some(window_bounds),
+                 display_id,
+                 // macOS: always see-through, so a layout can draw its own title bar
+@@ -289,5 +293,7 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
+             };
+             cx.open_window(options, |window, cx| cx.new(|cx| window::AppWindow::new(core, requests, window, cx)))
+                 .expect("cannot open the Herdr window");
+-            cx.activate(true);
++            if !hidden {
++                cx.activate(true);
++            }
+ }

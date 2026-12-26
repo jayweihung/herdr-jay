@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 15:06:56 +0800
-Subject: [PATCH 120/120] A terminal this window starts takes control of its
+Subject: [PATCH 120/121] A terminal this window starts takes control of its
  size
 
 A new tab or split said "Another client is controlling this pane" with no other client there: the app starts it with a

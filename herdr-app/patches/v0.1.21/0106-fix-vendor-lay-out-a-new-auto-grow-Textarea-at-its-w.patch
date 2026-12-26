@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:18:31 +0800
-Subject: [PATCH 106/120] fix(vendor): lay out a new auto-grow Textarea at its
+Subject: [PATCH 106/121] fix(vendor): lay out a new auto-grow Textarea at its
  wrapped height in its first frame
 
 Backports longbridge/gpui-kit#4601 (38686fcf) to the vendored gpui-base.

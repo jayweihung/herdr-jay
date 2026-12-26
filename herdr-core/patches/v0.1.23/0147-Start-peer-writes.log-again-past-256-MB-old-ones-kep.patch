@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:58:50 +0800
+Subject: [PATCH 147/147] Start peer-writes.log again past 256 MB, old ones
+ kept 30 days
+
+It only grew: 563 MB on a machine others run something on every second. The old one keeps the time it ended in its
+name, goes 30 days later, sooner only when all of them pass 4 GB (said in core.log).
+
+Task: 492
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/remote.rs       | 46 +++++++++++++++++++++++--
+ crates/herdr-core/src/remote/tests.rs | 48 +++++++++++++++++++++++++++
+ docs/machines.md                      |  2 ++
+ 3 files changed, 93 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index fb45b58..beb3c14 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -1095,8 +1095,8 @@ pub fn typing_denied(core: &Core, conn: &Arc<Conn>) -> bool {
+ 
+ /// One line per write another machine made here (`peer-writes.log` in the state folder, the owner's only):
+ /// when, which machine, the call, and what it ran or wrote to, cut at 200 characters, secrets masked.
+-/// shortcut: the file only grows, and typing on an attached stream isn't in it; rotate it or log attaches
+-/// once it gets used.
++/// Past 256 MB it starts again (`rotate_peer_log`).
++/// shortcut: typing on an attached stream isn't in it; log attaches once they get used.
+ pub fn log_write(core: &Core, name: &str, method: &str, params: &Value) {
+     if SEND_LEVEL.contains(&method) {
+         return;
+@@ -1114,9 +1114,49 @@ pub fn log_write(core: &Core, name: &str, method: &str, params: &Value) {
+     peer_log(core, name, method, &what);
+ }
+ 
++/// A `peer-writes.log` past `max` bytes becomes `peer-writes.log.<now>`, and the next line starts a new one. Old ones go
++/// by age, 30 days after their last line, not by size: a machine that may only run a few listed things could wash the log
++/// out by running them over and over. Past `cap` bytes in all the oldest go sooner, said in core.log.
++fn rotate_peer_log(state: &std::path::Path, now: u64, max: u64, cap: u64) {
++    const DAY: u64 = 24 * 60 * 60 * 1000;
++    let path = state.join("peer-writes.log");
++    if !std::fs::metadata(&path).is_ok_and(|m| m.len() > max) {
++        return;
++    }
++    let old = |at: u64| state.join(format!("peer-writes.log.{at}"));
++    let at = (now..).find(|&at| !old(at).exists()).unwrap_or(now); // two in one millisecond: neither lost
++    let _ = std::fs::rename(&path, old(at));
++    let mut kept: Vec<(u64, u64)> = std::fs::read_dir(state)
++        .into_iter()
++        .flatten()
++        .flatten()
++        .filter_map(|e| {
++            let at = e.file_name().to_str()?.strip_prefix("peer-writes.log.")?.parse().ok()?;
++            Some((at, e.metadata().ok()?.len()))
++        })
++        .collect();
++    kept.sort_unstable();
++    let mut total: u64 = max + kept.iter().map(|k| k.1).sum::<u64>();
++    for (at, len) in kept {
++        let days = now.saturating_sub(at) / DAY;
++        if days < 30 && total <= cap {
++            break;
++        }
++        if std::fs::remove_file(old(at)).is_ok() && days < 30 {
++            let _ = writeln!(
++                io::stderr(),
++                "core: peer-writes.log is past {cap} bytes: lines up to {days} days ago deleted"
++            );
++        }
++        total -= len;
++    }
++}
++
+ /// One line in `peer-writes.log`: when, which machine, what, and about what.
+ fn peer_log(core: &Core, name: &str, method: &str, what: &str) {
+-    let line = format!("{} {name} {method} {what:?}\n", now_ms());
++    let now = now_ms();
++    let line = format!("{now} {name} {method} {what:?}\n");
++    rotate_peer_log(&core.paths.state, now, 256 << 20, 4 << 30);
+     let mut open = std::fs::OpenOptions::new();
+     open.create(true).append(true);
+     #[cfg(unix)]
+diff --git a/crates/herdr-core/src/remote/tests.rs b/crates/herdr-core/src/remote/tests.rs
+index a89d353..33738e5 100644
+--- a/crates/herdr-core/src/remote/tests.rs
++++ b/crates/herdr-core/src/remote/tests.rs
+@@ -721,10 +721,58 @@ async fn a_machine_allowed_send_may_not_write_and_writes_are_logged_for_the_owne
+         let mode = std::fs::metadata(core.paths.state.join("peer-writes.log")).unwrap().permissions().mode();
+         assert_eq!(mode & 0o777, 0o600);
+     }
++    // Past 256 MB (a sparse file here) the next write starts a new one; the old one stays beside it, the owner's only too.
++    let path = core.paths.state.join("peer-writes.log");
++    std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len((256 << 20) + 1).unwrap();
++    log_write(&core, "home", "file.write", &json!({"path": "/tmp/b"}));
++    let log = std::fs::read_to_string(&path).unwrap();
++    assert!(log.ends_with("home file.write \"/tmp/b\"\n") && log.lines().count() == 1, "{} bytes", log.len());
++    let old: Vec<_> = std::fs::read_dir(&core.paths.state)
++        .unwrap()
++        .flatten()
++        .filter(|e| e.file_name().to_string_lossy().starts_with("peer-writes.log."))
++        .collect();
++    assert_eq!(old.iter().map(|e| e.metadata().unwrap().len()).collect::<Vec<_>>(), [(256 << 20) + 1]);
++    #[cfg(unix)]
++    for f in [&path, &old[0].path()] {
++        use std::os::unix::fs::PermissionsExt;
++        assert_eq!(std::fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600);
++    }
+     drop(core);
+     let _ = std::fs::remove_dir_all(&root);
+ }
+ 
++#[test]
++fn old_peer_logs_go_after_30_days_or_past_the_cap_oldest_first() {
++    let dir = std::path::PathBuf::from(format!("/var/tmp/hc-peerlog-{}", crate::platform::random_hex()));
++    std::fs::create_dir_all(&dir).unwrap();
++    let day = 24 * 60 * 60 * 1000;
++    let now = 100 * day;
++    let put = |name: String| std::fs::write(dir.join(name), "0123456789").unwrap();
++    let left = || {
++        let mut v: Vec<String> =
++            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
++        v.sort();
++        v
++    };
++    let old = |at: u64| format!("peer-writes.log.{at}");
++    put(old(now - 31 * day));
++    put(old(now - 29 * day));
++    put("peer-writes.log".into());
++    rotate_peer_log(&dir, now, 10, 1000);
++    assert_eq!(left().len(), 3, "not past 10 bytes: nothing moves");
++    rotate_peer_log(&dir, now, 9, 1000);
++    put("peer-writes.log".into());
++    rotate_peer_log(&dir, now, 9, 1000);
++    let mut want = [old(now), old(now + 1), old(now - 29 * day)];
++    want.sort();
++    assert_eq!(left(), want, "31 days: gone, 29: kept, two in one millisecond: both kept");
++    put("peer-writes.log".into());
++    rotate_peer_log(&dir, now + 5, 9, 30); // 9 for the next one and four of 10: two go
++    assert_eq!(left(), [old(now + 1), old(now + 5)]);
++    let _ = std::fs::remove_dir_all(&dir);
++}
++
+ #[tokio::test]
+ async fn a_send_machine_runs_and_reads_only_what_its_lists_name() {
+     let root = std::path::PathBuf::from(format!("/var/tmp/hc-lists-{}", crate::platform::random_hex()));
+diff --git a/docs/machines.md b/docs/machines.md
+index 39435bf..de982f3 100644
+--- a/docs/machines.md
++++ b/docs/machines.md
+@@ -221,6 +221,8 @@ and the first 200 characters of what it ran or touched. Values after `Authorizat
+ `token=`, `key=`, `password=`, `secret=`, password, token and api-key flags (long, or a lone dash p) are masked
+ before the line is written. Keys typed with `hc keys` are logged as typed, so a password typed into
+ a terminal here from another machine lands in the log; the file is the owner's only.
++Past 256 MB the log starts again, the previous one kept as `peer-writes.log.<ms>` for 30 days after its last line
++(less only when they come to more than 4 GB; core.log then says so).
+ 
+ Every message sent to a terminal here, from this machine or another, adds a line to `sends.log` in the same
+ folder (mode 600): when, the machine it came from, the caller as hc gave it, the terminal, and the first 120

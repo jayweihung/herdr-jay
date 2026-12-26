@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 20 Dec 2026 23:58:53 +0800
-Subject: [PATCH 108/146] fix: sudo root-claude without arguments counts as
+Subject: [PATCH 108/147] fix: sudo root-claude without arguments counts as
  claude in front, as with attach: root's Claude starts that way now, and 33 of
  kit's messages to it stayed held over 4 hours; an agent's are still refused
  there

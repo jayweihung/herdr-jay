@@ -565,7 +565,7 @@ export class Agents {
     cx.spawn(async (cx) => {
       const r = await sent;
       this.sendFail = r.kept ? null : { why: r.text, at: Date.now() };   // kit mod 1.114: 辦公室's box says so in red, 重試
-      setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
+      setShared(AGENTS_MSG, { ok: r.ok, part: r.kept, label: "任務", text: r.text, at: Date.now() });
       if (!r.kept) { if (!box.value()) box.set_value(text); }   // given back to send again
       else { if (this.taskOpen === x.key) this.loadTask(x, cx); refreshPending(cx); }   // its card and the list's last line
       cx.notify();

@@ -131,7 +131,8 @@ export function shotRow(t, S, x, shots, id, big = false) {
     const e = SHOTS.get(shotKey(x, s.name)), box = (big ? shots.length > 1 ? div().id(`${id}-${s.name}`).flex_1().min_w(200).h(200) : div().id(`${id}-${s.name}`).w_full().h(260) : div().id(`${id}-${s.name}`).w(120).h(80).flex_none()).rounded(6).overflow_hidden().border_1().border_color(t.border);
     if (e?.state === "ready") return box.bg(t.background).cursor_pointer().hover((st) => st.border_color(t.muted)).tooltip("點一下放大")
       .on_mouse_down("left", stop).on_click(() => openShot(e.file, `#${x.id} · ${s.name}${s.by ? ` · ${s.by}` : ""}`)).flex().items_center().justify_center().child(whole(e.file));
-    if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").child("✕ 讀不到圖");
+    if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").cursor_pointer().hover((st) => st.border_color(t.muted)).child("✕ 讀不到圖，按一下再試")
+      .on_mouse_down("left", stop).on_click((_e, cx) => { SHOTS.delete(shotKey(x, s.name)); const got = loadShots(x, [s]); cx.spawn(async (cx) => { await got; cx.notify(); }); cx.notify(); });   // kit mod 1.271 (#253): one failed read isn't for good
     return box.bg(t.raised);
   }));
 }
@@ -283,7 +284,7 @@ async function sayKit(task, text) {
   const asked = typeof j.data.asked === "string" && j.data.asked ? j.data.asked : null;   // kit api 1.45: whom it waits for
   if (asked) return j.data.sent === false ? { ok: false, kept: true, text: `記在任務 #${task.id} 了，但沒送到 ${asked}` }
     : { ok: true, kept: true, text: `記在任務 #${task.id} 了，送給 ${asked} 了，等 ${asked} 回` };
-  return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${to.length ? `（送給 ${to.join("、")}）` : ""}` };
+  return { ok: j.data.sent !== false, kept: true, text: `記在任務 #${task.id} 了${j.data.sent === false ? "，但沒送到" : ""}${to.length ? `（送給 ${to.join("、")}）` : ""}` };
 }
 
 // kit api 1.65 (#259): a card you open from here is marked yours (你開的); an older kit doesn't know the flag
@@ -295,8 +296,8 @@ export async function sayOffice(text, channel = null) {
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const d = j.data, id = Number.isInteger(d.id) ? d.id : "?", boss = typeof d.boss === "string" ? d.boss : "", tab = typeof d.tab === "string" ? d.tab : null;
   const made = Number.isInteger(d.id) ? d.id : null;   // the card made: 辦公室 opens it on the right (kit mod 1.48)
-  return tab ? { ok: d.sent !== false, kept: true, id: made, text: `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
-    : { ok: false, kept: true, id: made, text: `開了任務 #${id}，還沒有主管格（office.conf 設 boss=）` };
+  return tab ? { ok: d.sent !== false, kept: true, id: made, text: d.sent === false ? `開了任務 #${id}，但沒送到主管 ${boss}（${tab}）` : `開了任務 #${id}，交給主管 ${boss}（${tab}）` }
+    : { ok: false, kept: true, id: made, text: `開了任務 #${id}，但還沒有主管格來接（office.conf 設 boss=）` };
 }
 // a channel's talk (kit api 1.44), on the machine whose kit has the channels: kit channel show -> { list } or { error };
 // kit channel say -> { ok, kept, text } (its lead is told), as sayTask's
@@ -326,7 +327,7 @@ export async function channelSay(host, ch, text) {
   const j = kitJson(await kit(["channel", "say", ch, "--json", "--", text], SAY_TTL, host), "kit channel say");
   if (j.error) return { ok: false, kept: false, text: `沒送出：${j.error.message}` };
   const lead = typeof j.data.lead === "string" ? j.data.lead : null;
-  return { ok: j.data.sent !== false, kept: true, text: `問了 #${ch}${lead ? `，${lead} 會回` : ""}` };
+  return { ok: j.data.sent !== false, kept: true, text: j.data.sent === false ? `記在 #${ch} 了，但沒送到${lead ? ` ${lead}` : ""}` : `問了 #${ch}${lead ? `，${lead} 會回` : ""}` };
 }
 // kit office patrol's why (README kit office): words for each; one kit adds later shows as kit wrote it
 export const WHY = { idle: "很久沒動靜", act: "行動該開始了", meet: "會議等回覆", overdue: "等的過了預計時間", user: "你問的話還沒回", ask: "等你回答" };

@@ -2166,7 +2166,7 @@ test("辦公室 keys: kit.office opens the 交給主管 dialog (one copy acts: t
   assert.deepEqual(H.closed, [], "a failure stays open");
   sayAnswer = { id: 10, boss: "boss", tab: null, sent: false };
   H.clicks["kit-office-send"]({}, cx); await settle();
-  assert.match(render(d), /開了任務 #10，還沒有主管格（office.conf 設 boss=）/);
+  assert.match(render(d), /開了任務 #10，但還沒有主管格來接（office.conf 設 boss=）/);
   // ⌘K again while it is open: closed
   H.commands = ["office"]; view(M, { role: "agents-toggle" }); await settle();
   assert.deepEqual(H.closed, ["o1"]); await d.close(cx);
@@ -2350,6 +2350,9 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了（打 kit pending 看有哪些）", at: Date.now() - 5000 };
   wm.part.viewAt = Date.now() - 6000;   // the filter pressed above, before it (the tick above saw it only now)
   out = render(wm); assert.match(out, /沒做成：kit 壞了/, "a failure stays a while, said so"); assert.doesNotMatch(out, /打 kit/, "kit's terminal hint left out (kit mod 1.98)");
+  H.store["kit.agents.msg"] = { ok: false, part: true, label: "任務", text: "開了任務 #3，但還沒有主管格來接", at: Date.now() };
+  out = render(wm); assert.match(out, /開了任務 #3，但還沒有主管格來接/); assert.doesNotMatch(out, /沒做成/, "kit mod 1.271 (#253): the task was made, only not told: not a failure");
+  H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() - 5000 };
   H.store["kit.agents.msg"].at = Date.now() - 11000; assert.ok(!ids(wm).includes("kit-office-msg"), "a failure goes after 10 s (kit mod 1.98: one stayed for hours)");
   H.store["kit.agents.msg"] = { ok: false, label: "回答", text: "kit 壞了", at: Date.now() }; assert.ok(ids(wm).includes("kit-office-msg"));
   H.store["kit.agents.msg"].at = Date.now() - 1; wm.part.viewAt = Date.now(); assert.ok(!ids(wm).includes("kit-office-msg"), "another page, channel or card: the one from before goes");
@@ -7410,7 +7413,10 @@ test("kit mod 1.114 (#234): a card's screenshots: small pictures under their act
   let out = render(w);
   assert.ok(H.ids.includes(`kit-task-shots-here#234-2-${OK}`), "under its act (#2)");
   assert.ok(H.ids.includes(`kit-task-shots-here#234-line-0-${UI}`), "under the line said with it");
-  assert.match(out, /還有這張\n✕ 讀不到圖/, "one kit couldn't give: said on its box"); assert.doesNotMatch(out, /1796900|\.\.\/x/, "no file names as lines of talk");
+  assert.match(out, /還有這張\n✕ 讀不到圖，按一下再試/, "one kit couldn't give: said on its box"); assert.doesNotMatch(out, /1796900|\.\.\/x/, "no file names as lines of talk");
+  // kit mod 1.271 (#253): a failed one clicked is read again, that one only (it stayed 讀不到圖 till Herdr was opened again)
+  { const id = H.ids.find((x) => x.startsWith("kit-task-shots-here#234-") && x.endsWith(BAD)); H.calls = []; H.clicks[id]({}, cx); await settle();
+    assert.deepEqual(shotCalls(), [[null, ["234", BAD, "--path"]]]); out = render(w); }
   // a click: big, in a dialog; Esc (or ×, or a click on it) closes it
   H.overlays = []; H.clicks[`kit-task-shots-here#234-2-${OK}`]({}, cx);
   assert.deepEqual(H.overlays.map((o) => [o.kind, o.props.role, o.props.file, o.width, o.height]), [["dialog", "shot", `data/kit/shots/here-234-${OK}`, 0.8, 0.85]]);

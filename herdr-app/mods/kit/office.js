@@ -1352,7 +1352,8 @@ export class Office extends Agents {
   compose(cx) {
     const text = this.say.value().trim(), v = viewOf(this.kind);
     if (this.onCard()) return this.sayTask(this.taskOpenTask, cx, this.say);
-    if (!text || this.sending) return;
+    if (!text) return this.say.focus();   // kit mod 1.271 (#253): nothing written yet: to the box, not nowhere (the phone does too)
+    if (this.sending) return;
     this.say.set_value(""); this.sending = true; this.sendFail = null;
     cx.spawn(async (cx) => {
       let r;
@@ -1369,7 +1370,7 @@ export class Office extends Agents {
       }
       this.sending = false;
       this.sendFail = r.kept ? null : { why: r.text, at: Date.now() };   // kit mod 1.114: on the box in red, 重試
-      if (!r.quiet) setShared(AGENTS_MSG, { ok: r.ok, label: "任務", text: r.text, at: Date.now() });
+      if (!r.quiet) setShared(AGENTS_MSG, { ok: r.ok, part: r.kept, label: "任務", text: r.text, at: Date.now() });
       if (!r.kept) { if (!this.say.value()) this.say.set_value(text); } else refreshPending(cx);
       if (Number.isInteger(r.id) && this.kind !== "role") this.wanted = { id: r.id, until: Date.now() + 30000 };   // its card opens on the right once listed
       cx.notify();
@@ -1896,12 +1897,12 @@ export class Office extends Agents {
   // mod 1.98: one stayed at the top for hours), or once you open another page, channel or card; × closes it at once.
   // kit's hints for a terminal (（打 kit pending 看有哪些）) are left out: jay doesn't type kit
   message(t, z, msg) {
-    const S = sizes(z), ok = msg.ok !== false;
+    const S = sizes(z), ok = msg.ok !== false, part = !ok && msg.part;   // part (kit mod 1.271, #253): written down, only not told: no 沒做成, not red
     if (Date.now() - (msg.at ?? 0) > (ok ? 8000 : 10000) || (this.viewAt && (msg.at ?? 0) < this.viewAt)) return div();
     const text = String(msg.text ?? "").replace(/[（(][^（）()]*打 kit[^（）()]*[）)]/g, "").split("\n").map((l) => l.trim()).filter(Boolean).join(" · ");
     return h_flex().id("kit-office-msg").flex_none().px(14).py(6).gap(8).items_center().border_b(1).border_color(t.border).text_size(S.small)
-      .child(markEl(t, ok ? "ok" : "bad"))
-      .child(div().flex_1().min_w(0).text_color(ok ? t.foreground : t.ansi1).when(ok, (el) => el.truncate()).child(ok ? text : `沒做成：${text}`))
+      .child(markEl(t, ok ? "ok" : part ? "part" : "bad"))
+      .child(div().flex_1().min_w(0).text_color(ok || part ? t.foreground : t.ansi1).when(ok, (el) => el.truncate()).child(ok || part ? text : `沒做成：${text}`))
       .child(div().id("kit-office-msg-close").flex_none().px(4).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
         .on_mouse_down("left", stop).on_click((_e, cx) => { setShared(AGENTS_MSG, null); cx.notify(); }).child("×"));
   }

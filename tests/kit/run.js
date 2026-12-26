@@ -1599,6 +1599,26 @@ test("任務 (kit api 1.28): every machine's task cards; 辦公室 opens one (ki
     assert.deepEqual([y.acts[1].wait.kind, y.acts[1].after], ["review", [1]]);
     assert.deepEqual(y.steps.map((s) => s.tone), ["done", "wait"]); assert.equal(y.doneActs, 1);
   }
+  { // kit mod 1.260 (#693): a card with more than 50 acts keeps every one not done and the newest done ones, and says how many it left out
+    const { actsOf, actsMore } = M.machines, long = Array.from({ length: 120 }, (_, i) => ({ k: i + 1, text: `事 ${i + 1}`, after: i === 119 ? [1, 60] : [], done: ![60, 110, 120].includes(i + 1) }));
+    const got = actsOf(long);
+    assert.equal(got.length, 50); assert.deepEqual(got.filter((a) => !a.done).map((a) => a.k), [60, 110, 120], "all still to do, wherever they are");
+    assert.deepEqual([got[0].k, got[1].k, got[2].k], [60, 72, 73], "the newest done ones, in kit's order");
+    assert.equal(actsMore(long, got), 70); assert.equal(actsMore(long, got, 9), 79, "and those kit left out itself");
+    assert.equal(actsOf(long.map((a) => ({ ...a, done: false }))).length, 120, "none to do is ever cut");
+    assert.equal(actsMore(long.slice(0, 5), actsOf(long.slice(0, 5)), undefined), 0, "a short card, an older kit: nothing left out");
+    const [y] = tasksOf([{ id: 5, state: "doing", agents: [], tabs: [], acts: long.slice(-50), acts_more: 70 }]);
+    assert.deepEqual([y.acts.length, y.actsMore, y.doneActs], [50, 70, 118]);
+    const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+    const card = () => { H.strings = []; H.clicks = {}; M.tasks.cardView(t, 14, { key: "h#5", id: 5 }, { data: { meets: [], thread: [], acts: got, actsMore: 70 } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };
+    let out = card();
+    for (const w of [/✓ 117 個做完 ›/, /行動 117\/120/, /▸ 做完 117 個/, /#110 事 110/, /#120 事 120/, /\n等 60\n/]) assert.match(out, w);
+    assert.doesNotMatch(out, /更早做完的沒列出來/, "folded: not said yet");
+    H.clicks["kit-task-done-h#5"]({}, cx); out = card();
+    assert.match(out, /#119 事 119/); assert.match(out, /還有 70 個更早做完的沒列出來\n[^]*▾ 做完 117 個/); H.clicks["kit-task-done-h#5"]({}, cx);
+    H.strings = []; M.components.taskRow(t, M.common.sizes(14), "r", { num: 5, title: "長的", steps: y.steps, more: y.actsMore });
+    assert.ok(H.strings.includes("118/120"), "the list's count is of all of them");
+  }
   assert.deepEqual(parsed[0].meets.map((m) => [m.m, m.topic, m.with, m.open, m.replies]), [[1, "parser 怎麼拆", ["dev", "ops"], true, 1], [2, "要不要先上線", ["ops"], false, 1]], "kit api 1.32's meets");
   assert.deepEqual(parsed[1].meets, [], "a private card: no meets");
   assert.deepEqual(tasksOf([{ ...t3, meets: undefined }])[0].meets, [], "an older kit: no meets");
@@ -1950,6 +1970,7 @@ test("kit api 1.31: the office (kit status), 卡住的 from kit office patrol (a
     const api0 = H.store["kit.api.v1"]; H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.67", at: Date.now() } }; M.common.forget("s:kit.api.v1");
     H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
       if (a[0] !== "status" || on) return prev(argv, on);
+      if (a.includes("--since-hash")) assert.ok(a.includes("--lite"), "kit mod 1.260: the short form (api 1.67 has both)");
       const i = a.indexOf("--since-hash"); seen.push(i < 0 ? null : a[i + 1]);
       return { code: 0, stdout: JSON.stringify(i >= 0 && a[i + 1] === "h1" ? { same: true, hash: "h1" } : { ...st, ...(i >= 0 ? { hash: "h1" } : {}) }), stderr: "" }; };
     M.machines.patrolAged(); H.calls = [];

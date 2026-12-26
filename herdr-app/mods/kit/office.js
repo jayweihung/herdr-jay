@@ -1668,7 +1668,7 @@ export class Office extends Agents {
     const a = agentOfTask(x, D), addr = a?.address ?? (x.tabs[0] ? tabAddr(x, x.tabs[0]) : null);
     const go = addr ? (cx) => this.goCell(addr, who, x.where, cx) : null, fid = `kit-task-hc-${x.key}`, face0 = askerFace(t, S, addr, D, a?.as ?? null);
     const face = a && face0 ? faceCard(t, fid, face0, { want: this.faceOn === fid, up: this.faceUp === true, over: (cx) => { const up = cardUp(Number(settings()?.zoom) || 1); if (this.faceOn !== fid || this.faceUp !== up) { this.faceOn = fid; this.faceUp = up; cx.notify(); } }, go, card: () => this.cellCard(t, S, D, a, go) }) : face0;
-    return taskRowEl(t, S, `kit-task-${x.key}`, { narrow, face, num: x.id, title: (asks.length && askWords(asks[0])) || x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], red: fl?.k ?? null, where,
+    return taskRowEl(t, S, `kit-task-${x.key}`, { narrow, face, num: x.id, title: (asks.length && askWords(asks[0])) || x.title, ch: x.channel, at, now: D.now, steps: x.steps ?? [], more: x.actsMore ?? 0, red: fl?.k ?? null, where,
       who: who === "—" ? null : { id: `kit-task-who-${x.key}`, text: who, live: isLive(x), tip: `跳到 ${who}`, go },
       on: this.taskOpen === x.key, dim: x.private, click: (cx) => this.openTask(x, cx) });
   }
@@ -2501,7 +2501,7 @@ export class Office extends Agents {
     // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
     // at work now as 誰在做's faces with the yellow ring (kit mod 1.98)
     const title = x.title || "（沒有標題）", cut = clip(title, 34), wide = this.titleOpen === x.key;
-    const acts = shown.data?.acts ?? x.acts ?? [], done = acts.filter((a) => a.done).length;
+    const acts = shown.data?.acts ?? x.acts ?? [], more = (shown.data ?? x).actsMore ?? 0, done = acts.filter((a) => a.done).length + more, all = acts.length + more;
     // kit mod 1.104 (#250): the cells of its acts not done too (showTask's owners), not only the ones that took it
     const mine = [...cellsOf(x, D), ...(shown.data?.owners ?? []).map((o) => ({ address: o.includes("/") ? o : tabAddr(x, o), name: D.names[o.includes("/") ? o : tabAddr(x, o)] ?? o }))];
     // kit mod 1.119 (#295 誰在做): only the cells at one of this task's acts now (showTask's moves), not every one that works
@@ -2529,8 +2529,8 @@ export class Office extends Agents {
           .when(gone, (el) => el.child(div().id("kit-office-card-gone").text_size(S.small).font_semibold().text_color(t.done)
             .child(`${lastOn.get(`${x.host ?? ""}|${x.id}`) === "通過" ? "你驗收通過，這張收了" : "這張已經收了"}，馬上回到${PAGES[this.kind]}`)))
           .when(acts.length > 0, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
-            .child(doneBar(t, done, acts.length))   // kit mod 1.112: 6 tall on a track in the line color
-            .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${acts.length} 做完`))
+            .child(doneBar(t, done, all))   // kit mod 1.112: 6 tall on a track in the line color
+            .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${all} 做完`))
             .children(live.map((c) => div().id(`kit-office-card-live-${c.address}`).flex_none().tooltip(`${c.name} 正在做`).cursor_pointer().on_mouse_down("left", stop).on_click(() => jumpTo(c.address, x, back)).child(faceEl(t, S, c.name, true)))))))
         .child(h_flex().id("kit-office-card-close").size(28).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("關掉（Esc）")

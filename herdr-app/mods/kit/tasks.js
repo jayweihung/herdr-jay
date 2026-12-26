@@ -9,7 +9,7 @@ import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_DATA, kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost, agents } from "./common.js";
-import { forYouOf, agoText, lineOf, actsOf, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask, shotsOf } from "./machines.js";
+import { forYouOf, agoText, lineOf, actsOf, actsMore, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask, shotsOf } from "./machines.js";
 import { avatar, labeled, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
@@ -65,7 +65,7 @@ export async function showTask(task) {
   const d = j.data, acts = actsOf(d.acts).map((a) => ({ ...a, move: moveOf(a, live, at) })), stuck = typeof d.stuck === "string" && d.stuck.trim() ? d.stuck.trim().slice(0, 300) : null;
   const steps = actStepsOf(acts, stuck, d.stuck_you === true), thread = Array.isArray(d.thread) ? d.thread.slice(-200).map(lineOf).filter(Boolean) : [];
   return { title: typeof d.title === "string" ? d.title : null, state: typeof d.state === "string" ? d.state : null, private: d.private === true,
-    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null,
+    goal: typeof d.goal === "string" ? d.goal : null, verify: typeof d.verify === "string" ? d.verify : null, actsMore: actsMore(d.acts, acts, d.acts_more),
     why: typeof d.why === "string" ? d.why : null, bounds: typeof d.bounds === "string" ? d.bounds : null, acts, meets: meetsOf(d.meets),
     proof: typeof d.proof === "string" && d.proof.trim() ? d.proof.trim().slice(0, 600) : null,   // #731: 驗證結果 (kit task done --proof)
     claude: wantsOf(d.claude),   // #927 (kit api 1.76): the model and account each member uses on this card
@@ -357,7 +357,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // not read yet, or kit didn't answer (a busy machine): what the list already has (acts, meetings, asks), a grey line
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
-  const d = shown.data ?? { acts: x.acts ?? [], meets: x.meets ?? [], thread: [], part: true, stuck: x.stuck ?? null, stuckYou: x.stuckYou === true, steps: x.steps };
+  const d = shown.data ?? { acts: x.acts ?? [], actsMore: x.actsMore, meets: x.meets ?? [], thread: [], part: true, stuck: x.stuck ?? null, stuckYou: x.stuckYou === true, steps: x.steps };
   const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now), flow = d.flow ?? flowOf(d.acts, steps);
   // #240 輪到你: the question the stuck act waits on (else the card's first) answered on the band, not again under 等你
   const youStep = d.stuckYou ? steps.find((s) => s.tone === "you") : null;
@@ -383,7 +383,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
       .when(Boolean(bandAsk), (el) => el.child(answerRow(t, z, bandAsk, onAnswer, { roomy: plain }).flex_wrap())));
     // kit mod 1.119 (#295): 在等：<plain words> in grey, 卡住 (red) only past its ETA or flagged by the patrol
     else if (!plain && !d.part && d.stuck) cur.children([whereLine(t, S, `kit-task-where-${x.key}`, whereOf({ ...x, ...d, stuckYou: false, asks: 0 }, { acts: d.acts, steps, flag, last: d.thread?.at(-1) ?? x.last, now }), now)].filter(Boolean));   // whereOf has nothing to say: no line (child(null) breaks the page)
-    if (steps.length) cur.child(flowEl(t, S, x, flow, now, d.members));
+    if (steps.length) cur.child(flowEl(t, S, x, flow, now, d.members, d.actsMore));
     if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) cur.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners, d.acts, onTask, d.members)));
     // #731 (jay 12/20: 任務 目標 行動 狀態 驗證結果 邊界條件，寫清楚點): the same four always, 還沒寫／還沒驗 when kit has none,
     // so what is missing shows; 為什麼 only when written
@@ -404,16 +404,16 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
     // 13 to go showed the 37 first: kit mod 1.48)
-    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(plain ? 0 : 2), done = acts.filter((a) => a.done), fold = done.length > 3 && !openDone.has(x.key);
+    const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(plain ? 0 : 2), done = acts.filter((a) => a.done), more = d.actsMore ?? 0, doneN = done.length + more, fold = doneN > 3 && !openDone.has(x.key);
     // plain: a 14 wide mark column, no line between them (kit mod 1.250)
     const rowLook = (el) => (plain ? el.px(8).py(6).rounded(8).text_size(S.name) : el.rounded(4));
     const foldRow = () => rowLook(h_flex().id(`kit-task-done-${x.key}`).gap(6).items_center().cursor_pointer().hover((s) => s.bg(t.hover)))
       .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
-      .child(div().w(14).flex_none().flex().justify_center().text_color(t.done).child("✓")).child(div().text_color(t.muted).child(fold ? `▸ 做完 ${done.length} 個` : `▾ 做完 ${done.length} 個`));
+      .child(div().w(14).flex_none().flex().justify_center().text_color(t.done).child("✓")).child(div().text_color(t.muted).child(fold ? `▸ 做完 ${doneN} 個` : `▾ 做完 ${doneN} 個`));
     // kit's now.last is its owner's last line on the card, the same under each of its acts: quoted once, under the first
     const quoted = new Set();
     for (const a of [...acts.filter((b) => !b.done), ...(fold ? [] : done)]) {
-      const wait = a.done ? [] : a.after.filter((n) => !acts.find((b) => b.k === n)?.done), st = a.done ? null : actLine(a, now);
+      const wait = a.done ? [] : a.after.filter((n) => acts.some((b) => b.k === n && !b.done)), st = a.done ? null : actLine(a, now);
       if (st?.said) { const q = `${st.said.at}|${st.said.text}`; if (quoted.has(q)) st.said = null; else quoted.add(q); }
       const mb = memberOf(d.members, a.agent), canUse = Boolean(use && mb && !a.done && use.seat(mb));
       const lit = picked.get(x.key) === a.k;   // its node clicked in the chart: lit, with its proof
@@ -444,8 +444,9 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
           .child(mb?.short ?? a.agent)))
         .when(!st && wait.length > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`等 ${wait.join("、")}`))));
     }
-    if (done.length > 3) list.child(foldRow());
-    actsN = `${done.length}/${acts.length}`;
+    if (more > 0 && !fold) list.child(div().id(`kit-task-acts-more-${x.key}`).px(plain ? 8 : 0).py(plain ? 6 : 0).text_size(S.small).text_color(t.muted).child(`還有 ${more} 個更早做完的沒列出來`));
+    if (doneN > 3) list.child(foldRow());
+    actsN = `${doneN}/${acts.length + more}`;
     if (acts.length && plain) actsEl = list;
     else if (acts.length) v.child(field(`行動 ${actsN}`, list));
     const rest = asks.filter((p) => p !== bandAsk);
@@ -570,8 +571,8 @@ const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, 
 const picked = new Map();   // card key -> the act whose node was clicked (this screen only)
 // kit mod 1.253: 「✓ N 個做完」 only as wide as its words, by the first row: in 頻道's column it took a node's width and cut the open ones off
 const FLOW_W = 176, DONE_W = 104, ARROW_W = 24;
-function flowEl(t, S, x, flow, now, members = null) {
-  const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.flat().length;
+function flowEl(t, S, x, flow, now, members = null, more = 0) {
+  const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.flat().length + more;
   const node = (s) => {
     const c = toneColor(t, s.tone), you = s.tone === "you", mark = { done: "✓", you: "!", bad: "✕" }[s.tone], text = stepText(s, now);
     return v_flex().id(`kit-task-node-${x.key}-${s.k}`).w(FLOW_W).h(NH).flex_none().px(10).py(6).gap(2).rounded(8).overflow_hidden().cursor_pointer()

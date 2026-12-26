@@ -194,9 +194,9 @@ export function itemRow(t, S, id, { mark = null, face = null, lead = null, main 
 // a task in a list: its state's dot, who has it, #N ● #頻道 · 誰 · 多久前, then its title with where it stands in plain
 // words (whereLine) and how far (progress) at the line's end, in columns; narrow, or a question's card name (sub): that on
 // a line of its own under it. who: { text, live (at it now), tip, go (a click goes to that cell) }
-export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], red = null, where = null, who = null, face = null, on = false, click = null, dim = false, narrow = false }) {
-  const when = at ? (now - at < 2 * 60000 ? "剛剛" : agoText(at, now)) : null, done = steps.filter((s) => s.tone === "done").length;
-  const far = () => (steps.length ? progress(t, S, `${id}-steps`, done, steps.length, { red }) : div().w(108).flex_none());
+export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], more = 0, red = null, where = null, who = null, face = null, on = false, click = null, dim = false, narrow = false }) {
+  const when = at ? (now - at < 2 * 60000 ? "剛剛" : agoText(at, now)) : null, done = steps.filter((s) => s.tone === "done").length + more;   // more: done ones left out of the steps
+  const far = () => (steps.length ? progress(t, S, `${id}-steps`, done, steps.length + more, { red }) : div().w(108).flex_none());
   const alone = where?.tone === "you" && where.text === "等你" && !red;   // its group's name says it already
   const under = Boolean(where) && !alone && (narrow || where.tone === "you"), side = Boolean(where) && !alone && !under;
   const says = () => h_flex().min_w(0).gap(8).items_center().when(Boolean(red), (el) => el.child(div().flex_none().text_size(S.small).text_color(t.ansi1).child(`第 ${red} 步卡住`)))

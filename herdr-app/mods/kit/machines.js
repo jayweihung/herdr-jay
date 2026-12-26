@@ -272,16 +272,23 @@ export function lineOf(x) {
     answered: typeof x.answered === "boolean" ? x.answered : null };
 }
 // a task card's acts (kit api 1.30): [{ k, text, agent, after: [k], done, at, wait }], each checked; none (an older kit, a
-// private card): []; wait (kit api 1.40): waitOf
+// private card): []; wait (kit api 1.40): waitOf. A long card (#945 has 734): every act not done, and the newest done ones
+// up to 50 in all (kit mod 1.260, #693: the first 50 by number left the ones still to do out); actsMore: how many done it left
+const isAct = (a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0;
+const ACTS_KEEP = 50;
 export function actsOf(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 50).filter((a) => a && typeof a === "object" && Number.isInteger(a.k) && a.k > 0).map((a) => ({
+  const all = list.filter(isAct), done = all.filter((a) => a.done === true).length;
+  let drop = done - Math.max(0, ACTS_KEEP - (all.length - done));
+  return all.filter((a) => a.done !== true || drop-- <= 0).map((a) => ({
     k: a.k, text: typeof a.text === "string" ? a.text.slice(0, 300) : "", agent: str(a.agent, 64),
     after: Array.isArray(a.after) ? a.after.filter((n) => Number.isInteger(n) && n > 0).slice(0, 20) : [], done: a.done === true, at: ms(a.at), wait: waitOf(a.wait), now: nowOf(a.now),
     proof: typeof a.proof === "string" && a.proof.trim() ? a.proof.trim().slice(0, 300) : null,
     // kit api 1.76 (#927): its own Claude model and account, why its cell can't be on it
     ...(wantOf(a.claude) ? { claude: wantOf(a.claude) } : {}), ...(typeof a.claude_cant === "string" && a.claude_cant.trim() ? { cant: a.claude_cant.trim().slice(0, 200) } : {}) }));
 }
+// said: kit's own acts_more (its list leaves done ones out too); an older kit: none
+export const actsMore = (list, acts, said) => (Array.isArray(list) ? list.filter(isAct).length : 0) - acts.length + (Number.isInteger(said) && said > 0 ? said : 0);
 // kit mod 1.99 (#245 jay: 版面多一點流程圖): acts as columns left to right by after: 0 with no after (among the same
 // acts; one on an act outside them, e.g. a done one, counts as met), else 1 + the highest of what it waits on; a column
 // in k order. -> [[k, ...], ...]
@@ -555,13 +562,13 @@ export function tasksOf(list, max = 30) {
   if (!Array.isArray(list)) return null;
   const names = (v) => (Array.isArray(v) ? v.map((x) => str(x, 64)).filter(Boolean).slice(0, 8) : []);
   return list.slice(0, max).filter((x) => x && typeof x === "object" && Number.isInteger(x.id) && x.id > 0).map((x) => {
-    const own = x.private === true, acts = own ? [] : actsOf(x.acts);
+    const own = x.private === true, acts = own ? [] : actsOf(x.acts), more = own ? 0 : actsMore(x.acts, acts, x.acts_more);
     // kit api 1.58 / 1.61 (#240): where it is stuck, and whether that is on you; steps, doneActs, pill: for drawing
     const stuck = !own && typeof x.stuck === "string" && x.stuck.trim() ? x.stuck.trim().slice(0, 300) : null, stuckYou = x.stuck_you === true;
     const y = { id: x.id, title: own ? "（私人）" : str(x.title, 300) ?? "", channel: str(x.channel, 64), state: str(x.state, 20) ?? "new",
       agents: names(x.agents), tabs: names(x.tabs), since: ms(x.since), at: ms(x.at), last: own ? null : lineOf(x.last), private: own,
-      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts: acts.map(leanDone), meets: own ? [] : meetsOf(x.meets),
-      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length, every: rulesOf(x.every), ...forYouOf(x) };
+      asks: Array.isArray(x.asks) ? x.asks.length : 0, acts: acts.map(leanDone), actsMore: more, meets: own ? [] : meetsOf(x.meets),
+      stuck, stuckYou, steps: actStepsOf(acts, stuck, stuckYou), doneActs: acts.filter((a) => a.done).length + more, every: rulesOf(x.every), ...forYouOf(x) };
     return { ...y, pill: pillOf(y) };
   });
 }
@@ -724,7 +731,9 @@ const statusSeen = new Map();   // machine ("": this one) → { hash, data }: ki
 async function statusOf(machine, since = apiAtLeast(machine, 67)) {
   // kit api 1.67: --since-hash, the last answer's hash: unchanged, kit says {"same": true} and the last one is used (285 KB not read and parsed every 5 s)
   const key = machine ?? "", seen = since ? statusSeen.get(key) : null;
-  const r = await kit(["status", "--json", ...(since ? ["--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
+  // --lite (api 1.67 too, kit mod 1.260 #693): a done act without its proof, times and long words, which no list draws (2.4 MB → 0.7);
+  // this computer only: another machine's kit lets only the plain form in (peer.rs)
+  const r = await kit(["status", "--json", ...(since ? [...(machine ? [] : ["--lite"]), "--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
   if (r.missing || r.timedOut) return { r, j: {} };
   let j = kitJson(r, "kit status --json");
   if (j.data?.same === true) j = seen && j.data.hash === seen.hash ? { data: seen.data } : (statusSeen.delete(key), kitJson(await kit(["status", "--json"], ASK_TTL, machine), "kit status --json"));

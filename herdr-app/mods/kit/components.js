@@ -233,20 +233,20 @@ export function questionHead(t, S, { id = null, text, lead = null, leadEl = null
 // kit mod 1.202 (jay 12/22 「#任務 #channel agent name 在第一列」「沒有顏色嗎」): a question's first line: #N in the accent
 // (go: a click opens its card), #頻道 in its channel's colour after its dot, who asked; strings: right-click copies the line
 // kit mod 1.203 (#876): the first line of every row (itemRow); right: the time (mono, dim) or an element, at the line's
-// end; who as a link (whoGo: a click goes to that cell; whoLive: at it now) on a task's row
+// end; who as a link (whoGo: a click goes to that cell; whoLive: at it now) on a task's row. Too narrow for all of it: the
+// name shortens (…) down to a few letters, then the time goes to the next line's right end
 export function leadLine(t, S, id, { task = null, ch = null, who = null, go = null, right = null, whoGo = null, whoTip = null, whoLive = true, whoId = null }) {
   const words = [[task != null ? `#${task}` : null, ch ? `#${ch}` : null].filter(Boolean).join(" "), who].filter(Boolean).join(" · ");
-  return copyOnRight(h_flex().id(id).min_w(0).gap(6).items_center().text_size(S.small).font_semibold(), words)
+  return copyOnRight(h_flex().id(id).min_w(0).gap(6).items_center().flex_wrap().text_size(S.small).font_semibold(), words)
     .when(task != null, (el) => el.child(div().id(`${id}-task`).flex_none().font_family(mono()).text_color(t.accent)
       .when(Boolean(go), (e2) => e2.cursor_pointer().hover((st) => st.underline()).tooltip("打開這個任務").on_mouse_down("left", stop).on_click((_e, cx) => go(cx)))
       .child(`#${task}`)))
     .when(Boolean(ch), (el) => el.child(h_flex().flex_none().gap(4).items_center().child(chanDot(t, `${id}-dot`, ch)).child(div().text_color(chanColor(t, ch)).child(`#${ch}`))))
-    .when(Boolean(who), (el) => el.when(task != null || Boolean(ch), (e2) => e2.child(div().flex_none().text_color(t.dim).child("·")))
+    .when(Boolean(who), (el) => el.child(h_flex().flex_1().min_w(S.small * 3).gap(6).when(task != null || Boolean(ch), (e2) => e2.child(div().flex_none().text_color(t.dim).child("·")))
       .child(div().id(whoId ?? `${id}-who`).min_w(0).truncate().text_color(whoLive === false ? t.muted : t.foreground)
         .when(Boolean(whoGo), (e2) => e2.cursor_pointer().hover((st) => st.underline()).tooltip(whoTip ?? "").on_mouse_down("left", stop).on_click((_e, cx) => whoGo(cx)))
-        .child(who)))
-    .child(div().flex_1())
-    .when(right != null, (el) => el.child(typeof right === "function" ? right() : typeof right === "string" ? div().flex_none().font_normal().text_size(S.meta).text_color(t.dim).child(right) : right));
+        .child(who))))
+    .when(right != null, (el) => el.child(div().flex_none().ml_auto().font_normal().text_size(S.meta).text_color(t.dim).child(typeof right === "function" ? right() : right)));
 }
 // one kind of question card everywhere (等你, 帶我走, a role, the task card): the question bold; one dim line 「#283 卡名 ·
 // 誰問 · 4 天前」; what it needs (steps, a page, 按了之後); the answers in a row (the recommended one solid, the rest

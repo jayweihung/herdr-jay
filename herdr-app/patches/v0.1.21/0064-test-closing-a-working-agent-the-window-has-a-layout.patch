@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 13 Dec 2026 17:43:18 +0800
-Subject: [PATCH 064/121] test: closing a working agent: the window has a
+Subject: [PATCH 064/122] test: closing a working agent: the window has a
  layout document, only dialogs count; docs/commands.md regenerated
 
 Task: 386

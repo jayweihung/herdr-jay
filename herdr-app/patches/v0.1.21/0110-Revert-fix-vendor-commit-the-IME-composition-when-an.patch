@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:31:03 +0800
-Subject: [PATCH 110/121] Revert "fix(vendor): commit the IME composition when
+Subject: [PATCH 110/122] Revert "fix(vendor): commit the IME composition when
  an input loses focus"
 
 The system's composition is not cancelled with it (upstream waits for

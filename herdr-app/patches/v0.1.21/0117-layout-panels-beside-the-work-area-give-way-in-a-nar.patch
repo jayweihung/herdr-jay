@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 14:18:47 +0800
-Subject: [PATCH 117/121] layout: panels beside the work area give way in a
+Subject: [PATCH 117/122] layout: panels beside the work area give way in a
  narrow window
 
 A row's fixed-width children never shrank, so three panels opened at 1100 px left the work area nothing and the last one ran past the window's right edge, its buttons out of reach. A px child with a min now shrinks to it before the work area goes under 240 px; when that isn't enough the panel opened first closes. One closed because the window got narrower opens again when it is wider, and is saved as open.

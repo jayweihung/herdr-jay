@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 07:30:17 +0800
-Subject: [PATCH 095/121] .ci/mac: the Windows exe and its test programs in one
+Subject: [PATCH 095/122] .ci/mac: the Windows exe and its test programs in one
  build; Zig's packages fetched at the same time
 
 As herdr-core's, the same two files. cargo build came first and cargo test then built the exe again (its dev-dependencies change the

@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 15:30:21 +0800
+Subject: [PATCH 122/122] .ci/mac: vendor/ghostty is fetched again when GitHub
+ cuts it off
+
+One fetch ended half way (curl 16, HTTP/2 framing) and the version, all green, was never built for the Mac. Three tries, as
+the packages below already have.
+
+Task: 822
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .ci/mac/zig.sh | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/.ci/mac/zig.sh b/.ci/mac/zig.sh
+index 44d1e704..1646b1f0 100644
+--- a/.ci/mac/zig.sh
++++ b/.ci/mac/zig.sh
+@@ -27,7 +27,8 @@ trap 'chmod -R u+w "$t"; rm -rf "$t"' EXIT
+ unset CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN
+ export HOME=$t/home ZIG=$C/zig-$V/zig ZIG_GLOBAL_CACHE_DIR=$t/zig-cache
+ rm -rf "${CARGO_TARGET_DIR:-target}" || fail "清不掉上次編的"
+-git submodule update -q --init --depth 1 || fail "拿不到子模組 vendor/ghostty"
++# (GitHub cut one fetch off half way, 2026-12-26: the version passed everything and was never built)
++for i in 1 2 3; do git submodule update -q --init --depth 1 && break; [ $i -lt 3 ] || fail "拿不到子模組 vendor/ghostty"; sleep $((i * 10)); done
+ # (a package vendor/ghostty no longer asks for does no harm; one it asks for that is not here fails in cargo build, by name)
+ cat > "$t/zig-packages" <<'EOF'
+ N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE https://github.com/google/highway/archive/66486a10623fa0d72fe91260f96c892e41aceb06.tar.gz

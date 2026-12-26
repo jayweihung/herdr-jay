@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 12:01:18 +0800
-Subject: [PATCH 080/121] feat: the done and needs-you notes name the agent's
+Subject: [PATCH 080/122] feat: the done and needs-you notes name the agent's
  tab and show its icon, so two at once can be told apart
 
 Task: 733

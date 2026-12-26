@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 12:42:16 +0800
-Subject: [PATCH 084/121] web: a mod's page may be one this computer serves
+Subject: [PATCH 084/122] web: a mod's page may be one this computer serves
  itself (http://127.0.0.1:<port> in web.allow); every other http stays out
 
 Task: 945

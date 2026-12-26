@@ -832,8 +832,11 @@ export function kit(args, timeout = 60000, machine = null) {
 function askOrDo(args, timeout, machine) {
   if (!isRead(args)) return isPreview().then((p) => (p ? PREVIEW_NO : runKit(args, timeout, machine))).finally(() => changedOn(machine));
   const key = JSON.stringify([machine ?? "", CHANGES.get(machine ?? "") ?? 0, timeout, args]);
-  if (!UNDER_WAY.has(key)) UNDER_WAY.set(key, runKit(args, timeout, machine).finally(() => UNDER_WAY.delete(key)));
-  return UNDER_WAY.get(key);
+  // one that never ended (the script engine out of memory ends a read without a word, #693): not waited for past what two ways can take
+  const was = UNDER_WAY.get(key);
+  if (was && Date.now() - was.at < 2 * timeout + 20000) return was.run;
+  const now = { at: Date.now(), run: null }; UNDER_WAY.set(key, now);
+  return now.run = runKit(args, timeout, machine).finally(() => { if (UNDER_WAY.get(key) === now) UNDER_WAY.delete(key); });
 }
 async function runKit(args, timeout, machine) {
   const ways = machine ? [REMOTE_SH, ["kit.cmd"]] : localWays();
@@ -869,8 +872,10 @@ export const KIT_ERRORS = ["usage", "not_init", "busy", "no_source", "not_git", 
   "error"];
 // kit's answer (from kit()) -> { data } or { error: { code, message } }; what: the command, for a message of our own
 export function kitJson(r, what) {
-  let j = null;
-  try { j = JSON.parse(String(r?.out ?? "").trim() || "null"); } catch { j = null; }
+  let j = null, full = false, bad = "";
+  // the script engine's 256 MB used up: "out of memory", or null when even the error doesn't fit. Not kit's doing (#693, 12/26)
+  try { j = JSON.parse(String(r?.out ?? "").trim() || "null"); } catch (e) { j = null; bad = clean(String(e?.message ?? "")).slice(0, 120); full = e == null || /out of memory|allocation failed/i.test(bad); }
+  if (full) return { error: { code: "error", message: `Herdr 面板的記憶體用完了，讀不下 ${what}：重開 Herdr 就好（不是 kit 的問題）` } };
   if (r?.code === 0 && j && typeof j === "object" && !Array.isArray(j) && !j.error) return { data: j };
   const e = j && typeof j === "object" ? j.error : null;
   if (e && typeof e === "object") {
@@ -880,7 +885,7 @@ export function kitJson(r, what) {
     return { error: { code, message: String(e.message || clean(r.err ?? "") || `${what} 失敗（${code}）`), ...(servers ? { servers } : {}) } };
   }
   if (r?.missing || r?.timedOut) return { error: { code: r.timedOut ? "timeout" : "missing", message: String(r.err ?? "") } };
-  return { error: { code: "error", message: r?.code === 0 ? `${what} 的輸出讀不懂（kit 太舊？請打 kit self-update）`
+  return { error: { code: "error", message: r?.code === 0 ? `${what} 的輸出讀不懂（${bad ? `${bad}；` : ""}kit 太舊？請打 kit self-update）`
     : clean(r?.err || r?.out || "") || `${what} 失敗（${r?.code}）` } };
 }
 

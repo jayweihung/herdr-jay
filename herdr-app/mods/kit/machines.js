@@ -830,7 +830,10 @@ async function askReport(row) {
 // line (kit note) is read every 15 s, so its card's color keeps up with its words. One at a time across every copy.
 export const PEND_HERE = 5000, PEND_EVERY = 15000;
 const SLACK = 500;   // the 5-second timer that asks may run a little early
-let pendBusy = false, pendAgain = null;
+// pendBusy: when the read under way began (0: none). One that never ended (out of memory, #693 12/26: the list stood still for
+// 13 minutes) holds the next ones up for LOAD_TTL at most
+let pendBusy = 0, pendAgain = null;
+const pendRuns = () => pendBusy > 0 && Date.now() - pendBusy < LOAD_TTL;
 // kit mod 1.113: when pending was last asked, kept here for the MACHINES value it was asked on (writing the 500 KB value
 // only to note the time made every mod draw again and every reader copy it, every 5 s); a newer value carries its own
 let pendMark = { d: null, at: 0, hereAt: 0 }, pendSig = { d: null, sigs: {} };
@@ -838,7 +841,7 @@ const pendTimes = (d) => (pendMark.d === d ? pendMark : { d, at: d.pendAt ?? 0, 
 // -> "all", "here" (this computer only) or null (not yet)
 export function pendingDue() {
   const d = machinesData();
-  if (!(d?.rows && d.done) || pendBusy || machinesLoading()) return null;
+  if (!(d?.rows && d.done) || pendRuns() || machinesLoading()) return null;
   const m = pendTimes(d), now = Date.now(), all = Math.max(m.at, d.at ?? 0);
   if (now - all >= PEND_EVERY - SLACK) return "all";
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
@@ -850,9 +853,9 @@ const pendPart = (s) => ({ ...Object.fromEntries(Object.entries(PEND_KEYS).map((
 export function refreshPending(cx, which = "all") {
   const d = machinesData();
   if (!d?.rows) return;
-  if (pendBusy) { pendAgain = pendAgain === "all" || which === "all" ? "all" : "here"; return; }
-  pendBusy = true;
+  if (pendRuns()) { pendAgain = pendAgain === "all" || which === "all" ? "all" : "here"; return; }
   const at = Date.now(), was = pendTimes(d);
+  pendBusy = at;
   pendMark = { d, at: which === "all" ? at : was.at, hereAt: at };
   const seq = d.seq;
   cx.spawn(async (cx) => {
@@ -875,7 +878,8 @@ export function refreshPending(cx, which = "all") {
       pendSig = { d: machinesData(), sigs: { ...(pendSig.d === now ? pendSig.sigs : {}), ...sigs } };
       cx.notify();
     } finally {
-      pendBusy = false;
+      if (pendBusy !== at) return;   // given up on, and a newer one runs
+      pendBusy = 0;
       const again = pendAgain; pendAgain = null;
       if (again) refreshPending(cx, again);
     }

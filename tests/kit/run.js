@@ -4442,9 +4442,14 @@ test("kit's JSON: data on exit 0; {error:{code,message}} on failure, an unknown 
   assert.deepEqual(C.kitJson({ code: 1, out: '{"error": {"code": "not_init", "message": "還沒設定：先打  kit init <網址或資料夾>"}}\n', err: "kit：還沒設定" }, "x"),
     { error: { code: "not_init", message: "還沒設定：先打  kit init <網址或資料夾>" } });
   assert.equal(C.kitJson({ code: 1, out: '{"error": {"code": "brand_new", "message": "m"}}' }, "x").error.code, "error");
-  assert.deepEqual(C.kitJson({ code: 0, out: "abc" }, "kit list --json").error, { code: "error", message: "kit list --json 的輸出讀不懂（kit 太舊？請打 kit self-update）" });
+  // what the parser said comes along (#693 act 191); JSON that isn't an answer: no such words
+  assert.match(C.kitJson({ code: 0, out: "abc" }, "kit list --json").error.message, /^kit list --json 的輸出讀不懂（[^（]*(JSON|token)[^（]*；kit 太舊？請打 kit self-update）$/);
+  assert.deepEqual(C.kitJson({ code: 0, out: "[]" }, "kit list --json").error, { code: "error", message: "kit list --json 的輸出讀不懂（kit 太舊？請打 kit self-update）" });
   assert.deepEqual(C.kitJson({ code: 2, out: "", err: "kit: 壞了" }, "x").error, { code: "error", message: "壞了" });
   assert.deepEqual(C.kitJson({ code: 0, out: '{"error": {"code": "busy", "message": "b"}}' }, "x").error, { code: "busy", message: "b" });
+  // the script engine out of memory (null: even the error didn't fit): said as that, not as an old kit (#693)
+  for (const e of [new Error("out of memory"), new Error("Allocation failed while creating object"), null])
+    assert.match(C.kitJson({ code: 0, out: { toString() { throw e; } } }, "kit status --json").error.message, /記憶體用完了，讀不下 kit status --json：重開 Herdr 就好/);
   assert.equal(C.kitJson({ code: -1, out: "", err: "找不到 kit", missing: true }, "x").error.code, "missing");
   assert.equal(C.kitJson({ code: -1, out: "", err: "kit 沒在 60 秒內回應", timedOut: true }, "x").error.code, "timeout");
   for (const code of ["usage", "not_init", "busy", "no_source", "not_git", "check_failed", "no_git_identity", "author_not_allowed", "bad_push_mode",
@@ -7229,6 +7234,15 @@ test("kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): the 
   H.answer = (argv, on) => ((argv[0] === "sh" ? argv[4] : argv[1]) === "status" ? slow.then(() => plain(argv, on)) : plain(argv, on));
   M.machines.refreshPending(cx, "here"); M.machines.refreshPending(cx, "here"); go(); await settle();
   assert.equal(kitCalls("status").length, 2, "the second ask ran after the first, not dropped");
+  // a read that never ends (the script engine out of memory, #693 12/26): the next ones wait LOAD_TTL for it, then go on
+  H.calls = []; let late; const turns = () => new Promise((r) => setTimeout(r, 20)), never = new Promise((r) => { late = r; });
+  H.answer = (argv, on) => ((argv[0] === "sh" ? argv[4] : argv[1]) === "status" ? never.then(() => plain(argv, on)) : plain(argv, on));
+  M.machines.refreshPending(cx, "here"); await turns(); H.answer = plain;
+  skew += 60000; assert.equal(M.machines.pendingDue(), null, "a minute on: it may still come");
+  skew += M.machines.LOAD_TTL; assert.equal(M.machines.pendingDue(), "all", "past what a read can take: due again");
+  status = { ...status, pending: [{ ...q, id: "q3" }] }; M.machines.refreshPending(cx, "here"); await turns();
+  assert.deepEqual(M.machines.pendingRows(H.store["kit.machines.v1"].rows).map((p) => p.id), ["q3"], "read again, not the dead run's promise waited for");
+  late(); await turns(); assert.equal(M.machines.pendingDue(), "all", "the old one ending late changes nothing");
   // 6. what an agent said / its sub-agents, read again the same: nothing written (each write drew the whole window again)
   M.said.clearBook(); H.files = { "/Users/amy/.cache/nvim-jay/said/t9": JSON.stringify({ at: now, text: "做好了。" }), "/Users/amy/.cache/nvim-jay/subs/t9": JSON.stringify({ at: now, list: [] }) };
   const t9 = [ag("t9", "done")], r9 = [{ address: "t9", status_ms: now - 1000 }];

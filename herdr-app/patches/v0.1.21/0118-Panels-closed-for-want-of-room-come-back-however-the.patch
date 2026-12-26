@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:24:04 +0800
+Subject: [PATCH 118/119] Panels closed for want of room come back however the
+ room does; a divider between two follows the pointer
+
+A sidebar dragged wide closed the panel opened first for good; now only opening one more panel does. Between two panels
+shrunk to fit, the divider moved less than the pointer: what one gives the other takes, and the rest keep the width shown.
+
+Task: 766
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md            |  2 +-
+ src/window.rs                 | 77 +++++++++++++++++++++++++----------
+ src/window/panel_fit.rs       |  2 +-
+ src/window/panel_fit_tests.rs | 30 ++++++++++++++
+ 4 files changed, 87 insertions(+), 24 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 6c154c55..a7e24562 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -300,7 +300,7 @@ Properties any node can have:
+   (shares of what fixed siblings leave), `min` / `max` (px), `hidden`.
+   In a row, a `px` child with a `min` is a panel: short of room it shrinks to
+   its `min` before the weighted child goes under 240 px; if that isn't enough,
+-  the panel opened first closes (a wider window opens it again).
++  the panel opened first closes (it opens again once there is room).
+ - Paint: `background` (a color; `{ "gradient": ["#2a6cbd", "#0b2a57"], "angle": 165 }`;
+   or `{ "image": "backgrounds/sky.jpg", "fit": "cover" | "contain" }`, a path in
+   the home folder), `border` (`{ "width": 1, "color": "border" }`), `radius`,
+diff --git a/src/window.rs b/src/window.rs
+index 9bf088e6..fab48493 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -513,8 +513,10 @@ pub struct AppWindow {
+     zoom_hid: Option<(String, Vec<String>, Option<Span>, Option<f32>)>,
+     /// Panels in the order they were opened, the newest last (panel_fit.rs closes the oldest first).
+     opened: Vec<String>,
+-    /// The window's width (unzoomed) the panels were last fitted to, and those closed because it got narrower: a wider
+-    /// window opens them again (never saved, like zoom_hid).
++    /// One was opened since the panels were last fitted.
++    just_opened: bool,
++    /// The window's width (unzoomed) the panels were last fitted to, and those closed because the window or their row got
++    /// narrower: with room again they open (never saved, like zoom_hid).
+     fit_width: Option<f32>,
+     squeezed: Vec<String>,
+     /// Whether the shown layout's file read and parsed (or is simply
+@@ -652,6 +654,7 @@ impl AppWindow {
+             picked_theme: None,
+             zoom_hid: None,
+             opened: Vec::new(),
++            just_opened: false,
+             fit_width: None,
+             squeezed: Vec::new(),
+             layout_file_ok: true,
+@@ -4021,6 +4024,7 @@ impl AppWindow {
+                     self.opened.push(id.to_owned());
+                 }
+                 if hidden { self.opened.retain(|x| x != id); }
++                self.just_opened |= !hidden;
+             }
+             // A node alone in its row or column, like pane.zoom; again (or another id) shows the rest.
+             "layout.zoom" => {
+@@ -4284,39 +4288,42 @@ impl AppWindow {
+         self.squeezed.clear();
+     }
+ 
+-    /// Closes the panels the window has no room for (panel_fit.rs). Too narrow a window only closes them until it is
+-    /// wider; one more panel opened closes the oldest for good, as its button would.
+-    fn fit_panels(&mut self, window: &Window) {
++    /// Closes the panels there is no room for (panel_fit.rs), until there is: a narrower window, a wider sidebar. One
++    /// more panel opened closes the oldest for good, as its button would. Whether what is shown changed.
++    fn fit_panels(&mut self, window: &Window) -> bool {
+         if self.zoom_hid.is_some() {
+-            return;
++            return false;
+         }
+         let width = f32::from(window.viewport_size().width) / settings::zoom();
+         if width <= 0.0 {
+-            return;
++            return false;
+         }
+-        let resized = self.fit_width != Some(width);
++        self.fit_width = Some(width);
+         let mut tree = self.shown_chrome().clone();
+-        let back = if resized { std::mem::take(&mut self.squeezed) } else { Vec::new() };
+-        for id in &back {
++        let before = std::mem::take(&mut self.squeezed);
++        for id in &before {
+             if let Some(n) = tree.find_mut(id) {
+                 n.hidden = false;
+             }
+         }
+         let mut closed = Vec::new();
+         panel_fit::crowded(&mut tree, width, &self.opened, &|id| self.option_binds(id, "hidden"), &mut closed);
+-        for (ids, hidden) in [(&back, false), (&closed, true)] {
++        let back: Vec<&String> = before.iter().filter(|id| !closed.contains(id)).collect();
++        let gone: Vec<&String> = closed.iter().filter(|id| !before.contains(id)).collect();
++        for (ids, hidden) in [(&back, false), (&gone, true)] {
+             for id in ids {
+                 if let Some(n) = self.chrome_mut().find_mut(id) {
+                     n.hidden = hidden;
+                 }
+             }
+         }
+-        if resized {
+-            self.squeezed = closed;
+-        } else {
+-            self.opened.retain(|id| !closed.contains(id));
++        let changed = !back.is_empty() || !gone.is_empty();
++        if std::mem::take(&mut self.just_opened) {
++            self.opened.retain(|id| !closed.contains(id) || before.contains(id));
++            closed.retain(|id| before.contains(id));
+         }
+-        self.fit_width = Some(width);
++        self.squeezed = closed;
++        changed
+     }
+ 
+     fn find_node_mut(&mut self, id: &str) -> Option<&mut Node> {
+@@ -5670,16 +5677,39 @@ impl AppWindow {
+         let total = la + lb;
+         // Squeezed and zero-size siblings cannot both keep the drag minimum.
+         if total <= 48.0 { return; }
+-        let mut new_a = (p - start).clamp(24.0, total - 24.0);
+-        if let Some(min) = a.min {
+-            new_a = new_a.max(min);
++        let fits = panel_fit::shrinks(node);
++        // The work area keeps its width, and a panel its `min`: more would only squeeze the panels past it.
++        let least = |n: &Node| n.min.unwrap_or(if fits && pane_size::weight(n) > 0.0 { panel_fit::WORK } else { 24.0 });
++        let mut new_a = p - start;
++        if fits {
++            new_a = new_a.min(total - least(b));
++        }
++        new_a = new_a.max(24.0).max(a.min.unwrap_or(0.0));
++        if fits {
++            new_a = new_a.max(least(a).min(la));
+         }
+         if let Some(max) = a.max {
+             new_a = new_a.min(max);
+         }
+         let new_a = new_a.min(total - 24.0);
+         let (sa, sb) = (a.size, b.size);
++        // Panels shrunk to fit are kept as they show, or they would take what the drag gives away.
++        let mut kept: Vec<(String, Option<Span>)> = Vec::new();
++        if fits {
++            let bounds = self.bounds.borrow();
++            for c in node.children().iter().filter(|c| !c.hidden && c.id != a.id && c.id != b.id && !self.option_binds(&c.id, "size")) {
++                if let (Some(Span::Px { px }), Some(shown)) = (c.size, bounds.get(&c.id)) {
++                    let shown = f32::from(shown.size.width) / zoom;
++                    if shown < px - 0.5 {
++                        kept.push((c.id.clone(), Some(Span::Px { px: shown.round() })));
++                    }
++                }
++            }
++        }
+         let (a_size, b_size) = match resize {
++            // Between two panels, what one gives the other takes.
++            DividerResize::Before if fits && matches!(sb, Some(Span::Px { .. })) && !self.option_binds(&b.id, "size") =>
++                (Some(Span::Px { px: new_a.round() }), Some(Span::Px { px: total - new_a.round() })),
+             DividerResize::Before => (Some(Span::Px { px: new_a.round() }), None),
+             DividerResize::After => (None, Some(Span::Px { px: (total - new_a).round() })),
+             DividerResize::Both => {
+@@ -5690,12 +5720,12 @@ impl AppWindow {
+                     Some(Span::Weight { weight: sum * (total - new_a) / total }))
+             }
+         };
+-        let (a_id, b_id) = (a.id.clone(), b.id.clone());
++        kept.extend([(a.id.clone(), a_size), (b.id.clone(), b_size)]);
+         let resize = |parent: &mut Node| {
+             if let Some(children) = parent.children_mut() {
+-                for (id, size) in [(&a_id, a_size), (&b_id, b_size)] {
++                for (id, size) in &kept {
+                     if let Some(size) = size && let Some(child) = children.iter_mut().find(|child| &child.id == id) {
+-                        child.size = Some(size);
++                        child.size = Some(*size);
+                     }
+                 }
+             }
+@@ -6689,6 +6719,9 @@ impl Render for AppWindow {
+                     return;
+                 }
+                 this.drag_to(ev.position);
++                if this.fit_panels(window) {
++                    this.sync(window, cx);
++                }
+                 cx.notify();
+             }))
+             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
+diff --git a/src/window/panel_fit.rs b/src/window/panel_fit.rs
+index 0487bfdc..ae5c772d 100644
+--- a/src/window/panel_fit.rs
++++ b/src/window/panel_fit.rs
+@@ -4,7 +4,7 @@ use super::pane_size;
+ use crate::layout::{Kind, Node, Size as Span};
+ 
+ /// What the work area keeps beside panels, unless it has a `min` of its own.
+-const WORK: f32 = 240.0;
++pub(super) const WORK: f32 = 240.0;
+ 
+ fn is_panel(n: &Node) -> bool {
+     matches!(n.size, Some(Span::Px { .. })) && n.min.is_some()
+diff --git a/src/window/panel_fit_tests.rs b/src/window/panel_fit_tests.rs
+index 85a7917f..f0ba7d94 100644
+--- a/src/window/panel_fit_tests.rs
++++ b/src/window/panel_fit_tests.rs
+@@ -89,4 +89,34 @@ fn narrow_window_panels(cx: &mut gpui::TestAppContext) {
+     assert_eq!(shown(cx), ["kit"], "its button opens the one the window had closed");
+     resize(300.0 * zoom, cx);
+     view.read_with(cx, |this, _| assert!(!this.chrome.find("sidebar").unwrap().hidden && !this.chrome.find("kit").unwrap().hidden, "a row's last panel never closes"));
++
++    // the sidebar dragged wide takes the room of the one opened first, and gives it back
++    resize(1700.0 * zoom, cx);
++    for id in ["files", "agents", "kit"] { run("layout.hide", id, cx); }
++    for id in ["files", "agents", "kit"] { run("layout.toggle", id, cx); }
++    let edge = |id: &str, cx: &mut VisualTestContext| view.read_with(cx, |this, _| f32::from(this.bounds.borrow()[id].right()));
++    let drag = |container: &str, index: usize, to: f32, cx: &mut VisualTestContext| {
++        view.update_in(cx, |this, window, cx| {
++            this.drag = Some(super::Drag { container: container.into(), index, axis: super::Axis::Row });
++            this.drag_to(gpui::point(px(to), px(300.0)));
++            if this.fit_panels(window) { this.sync(window, cx); }
++            cx.notify();
++        });
++        for _ in 0..2 { cx.update(|window, cx| window.draw(cx).clear(cx)); cx.run_until_parked(); }
++    };
++    drag("root", 0, 620.0 * zoom, cx);
++    let hidden = |cx: &mut VisualTestContext| view.read_with(cx, |this, _| ["files", "kit", "agents"].map(|id| this.chrome.find(id).unwrap().hidden));
++    assert_eq!(hidden(cx), [true, false, false], "files was opened first");
++    view.read_with(cx, |this, _| assert!(!this.unzoomed().find("files").unwrap().hidden, "files is saved as open"));
++    drag("root", 0, 268.0 * zoom, cx);
++    assert_eq!(shown(cx), ["files", "kit", "agents"], "the room is back, and so is files");
++
++    // between two shrunk panels the divider follows the pointer, and the third keeps its width
++    let files = width_of("files", cx);
++    let start = edge("kit", cx);
++    for by in [-10.0, -20.0, -30.0, -20.0] {
++        drag("body", 2, start + by, cx);
++        assert!((edge("kit", cx) - start - by).abs() < 2.0, "dragged {by}, kit ends {} away", edge("kit", cx) - start);
++        assert!((width_of("files", cx) - files).abs() < 1.5, "files went from {files} to {}", width_of("files", cx));
++    }
+ }

@@ -1,0 +1,408 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:18:47 +0800
+Subject: [PATCH 117/119] layout: panels beside the work area give way in a
+ narrow window
+
+A row's fixed-width children never shrank, so three panels opened at 1100 px left the work area nothing and the last one ran past the window's right edge, its buttons out of reach. A px child with a min now shrinks to it before the work area goes under 240 px; when that isn't enough the panel opened first closes. One closed because the window got narrower opens again when it is wider, and is saved as open.
+
+Task: 766
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md            |  3 ++
+ src/window.rs                 | 90 +++++++++++++++++++++++++++++++++-
+ src/window/panel_fit.rs       | 77 +++++++++++++++++++++++++++++
+ src/window/panel_fit_tests.rs | 92 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 261 insertions(+), 1 deletion(-)
+ create mode 100644 src/window/panel_fit.rs
+ create mode 100644 src/window/panel_fit_tests.rs
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 755cf1bd..6c154c55 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -298,6 +298,9 @@ A layout is a tree of nodes. Four types:
+ Properties any node can have:
+ - `id` (unique; commands use it), `size`: `{ "px": 240 }` or `{ "weight": 2 }`
+   (shares of what fixed siblings leave), `min` / `max` (px), `hidden`.
++  In a row, a `px` child with a `min` is a panel: short of room it shrinks to
++  its `min` before the weighted child goes under 240 px; if that isn't enough,
++  the panel opened first closes (a wider window opens it again).
+ - Paint: `background` (a color; `{ "gradient": ["#2a6cbd", "#0b2a57"], "angle": 165 }`;
+   or `{ "image": "backgrounds/sky.jpg", "fit": "cover" | "contain" }`, a path in
+   the home folder), `border` (`{ "width": 1, "color": "border" }`), `radius`,
+diff --git a/src/window.rs b/src/window.rs
+index 17b8a26d..9bf088e6 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -10,6 +10,7 @@ mod floats;
+ mod movable;
+ mod pane_drag;
+ mod pane_size;
++mod panel_fit;
+ mod titlebar;
+ 
+ use crate::layout::{Axis, Background as Paint, Content, Divider, Fit, HeaderContent, Kind, Line, Node, PaneFrame, Size as Span};
+@@ -510,6 +511,12 @@ pub struct AppWindow {
+     /// layout.zoom: the node shown alone in its row or column, and the siblings that hid for it
+     /// (never saved: quitting, or a layout that changes, shows them again).
+     zoom_hid: Option<(String, Vec<String>, Option<Span>, Option<f32>)>,
++    /// Panels in the order they were opened, the newest last (panel_fit.rs closes the oldest first).
++    opened: Vec<String>,
++    /// The window's width (unzoomed) the panels were last fitted to, and those closed because it got narrower: a wider
++    /// window opens them again (never saved, like zoom_hid).
++    fit_width: Option<f32>,
++    squeezed: Vec<String>,
+     /// Whether the shown layout's file read and parsed (or is simply
+     /// missing): a broken one is never written over.
+     layout_file_ok: bool,
+@@ -644,6 +651,9 @@ impl AppWindow {
+             written_state: String::new(),
+             picked_theme: None,
+             zoom_hid: None,
++            opened: Vec::new(),
++            fit_width: None,
++            squeezed: Vec::new(),
+             layout_file_ok: true,
+             written_view: String::new(),
+             person: settings::Person::default(),
+@@ -703,6 +713,10 @@ impl AppWindow {
+             if let Some(t) = crate::place::changed(window, cx) {
+                 this.place_write = Some(t);
+             }
++            if this.fit_width.is_some_and(|w| w != f32::from(window.viewport_size().width) / settings::zoom()) {
++                this.sync(window, cx);
++                cx.notify();
++            }
+         }));
+         // A hidden window draws no frames, so publish here rather than in render:
+         // a mod's timer can see it and stop work nobody can see.
+@@ -1204,6 +1218,7 @@ impl AppWindow {
+     fn load_layout(&mut self, name: &str) {
+         self.reset_divider_interaction();
+         self.zoom_hid = None;
++        self.forget_fit();
+         self.layout_name = name.to_owned();
+         self.failed_link_enrollments.clear();
+         self.written_layout.clear();
+@@ -1341,6 +1356,7 @@ impl AppWindow {
+                 self.file_chrome = n.clone();
+                 *self.chrome_mut() = n;
+                 self.zoom_hid = None;
++                self.forget_fit();
+                 self.picked_theme = state.theme.clone();
+                 state.apply(self.chrome_mut());
+                 self.write_state(&state);
+@@ -1766,6 +1782,10 @@ impl AppWindow {
+                 self.apply_look(window, cx);
+             }
+         }
++        self.fit_panels(window);
++        if self.option_projection_dirty {
++            self.refresh_option_projection();
++        }
+         let changed = self.publish_layout_options() | mods::publish_layout(&self.chrome, self.zoom_hid.as_ref().map(|(id, _, _, _)| id.as_str()));
+         if changed {
+             self.refresh_snapshot_mods(cx);
+@@ -3973,6 +3993,7 @@ impl AppWindow {
+                     self.file_chrome = n.clone();
+                     *self.chrome_mut() = n;
+                     self.zoom_hid = None;
++                    self.forget_fit();
+                     self.picked_theme = None;
+                     self.write_state(&layout_sync::State::default());
+                     self.apply_look(window, cx);
+@@ -3993,6 +4014,13 @@ impl AppWindow {
+                     "layout.show" => false,
+                     _ => true,
+                 };
++                let hidden = n.hidden;
++                self.squeezed.retain(|x| x != id);
++                if !hidden && (name == "layout.toggle" || !self.opened.iter().any(|x| x == id)) {
++                    self.opened.retain(|x| x != id);
++                    self.opened.push(id.to_owned());
++                }
++                if hidden { self.opened.retain(|x| x != id); }
+             }
+             // A node alone in its row or column, like pane.zoom; again (or another id) shows the rest.
+             "layout.zoom" => {
+@@ -4228,9 +4256,14 @@ impl AppWindow {
+         self.sync(window, cx);
+     }
+ 
+-    /// The layout as it is without layout.zoom's hiding (what is saved).
++    /// The layout as it is without layout.zoom's hiding nor a narrow window's (what is saved).
+     fn unzoomed(&self) -> Node {
+         let mut n = self.chrome.clone();
++        for h in &self.squeezed {
++            if let Some(x) = n.find_mut(h) {
++                x.hidden = false;
++            }
++        }
+         if let Some((id, hid, size, max)) = &self.zoom_hid {
+             for h in hid {
+                 if let Some(x) = n.find_mut(h) {
+@@ -4245,6 +4278,47 @@ impl AppWindow {
+         n
+     }
+ 
++    /// Another tree is shown: its panels are fitted afresh.
++    fn forget_fit(&mut self) {
++        self.fit_width = None;
++        self.squeezed.clear();
++    }
++
++    /// Closes the panels the window has no room for (panel_fit.rs). Too narrow a window only closes them until it is
++    /// wider; one more panel opened closes the oldest for good, as its button would.
++    fn fit_panels(&mut self, window: &Window) {
++        if self.zoom_hid.is_some() {
++            return;
++        }
++        let width = f32::from(window.viewport_size().width) / settings::zoom();
++        if width <= 0.0 {
++            return;
++        }
++        let resized = self.fit_width != Some(width);
++        let mut tree = self.shown_chrome().clone();
++        let back = if resized { std::mem::take(&mut self.squeezed) } else { Vec::new() };
++        for id in &back {
++            if let Some(n) = tree.find_mut(id) {
++                n.hidden = false;
++            }
++        }
++        let mut closed = Vec::new();
++        panel_fit::crowded(&mut tree, width, &self.opened, &|id| self.option_binds(id, "hidden"), &mut closed);
++        for (ids, hidden) in [(&back, false), (&closed, true)] {
++            for id in ids {
++                if let Some(n) = self.chrome_mut().find_mut(id) {
++                    n.hidden = hidden;
++                }
++            }
++        }
++        if resized {
++            self.squeezed = closed;
++        } else {
++            self.opened.retain(|id| !closed.contains(id));
++        }
++        self.fit_width = Some(width);
++    }
++
+     fn find_node_mut(&mut self, id: &str) -> Option<&mut Node> {
+         if self.chrome.find(id).is_some() {
+             return self.chrome_mut().find_mut(id);
+@@ -5272,6 +5346,11 @@ impl AppWindow {
+                     .map(|c| pane_size::weight(c))
+                     .sum::<f32>()
+                     .max(f32::EPSILON);
++                // Beside panels the work area keeps some room and they shrink to their `min` (panel_fit.rs).
++                let work = panel_fit::shrinks(n).then(|| {
++                    let width = self.bounds.borrow().get(&n.id).map_or(f32::MAX, |b| f32::from(b.size.width) / settings::zoom());
++                    panel_fit::work_width(n, width)
++                });
+                 for (i, child) in shown.iter().enumerate() {
+                     if i > 0 {
+                         el = el.child(self.separator(n, axis, gap, i - 1, rendered_dividers, cx));
+@@ -5279,6 +5358,14 @@ impl AppWindow {
+                     // No clipping here: a child's shadow may fall outside it (the child clips itself).
+                     let mut slot = div().relative().flex().min_w_0().min_h_0();
+                     slot = sized(slot, child, axis, total);
++                    if let Some(work) = work {
++                        slot = match child.size {
++                            Some(Span::Px { .. }) if child.min.is_some() => slot.flex_shrink(1.0),
++                            Some(Span::Px { .. }) => slot,
++                            _ if child.min.is_none() => slot.min_w(settings::z(work)),
++                            _ => slot,
++                        };
++                    }
+                     el = el.child(slot.child(self.render_node(child, focused, frame, scope, rendered_dividers, cx)));
+                 }
+                 el
+@@ -10002,6 +10089,7 @@ export default class Probe extends View {
+     }
+ 
+     include!("window/drag_tests.rs");
++    include!("window/panel_fit_tests.rs");
+ 
+     /// The whole path, in a real window: a layout names the toast mod, a
+     /// notification opens it with its props, and it can close itself (as one
+diff --git a/src/window/panel_fit.rs b/src/window/panel_fit.rs
+new file mode 100644
+index 00000000..0487bfdc
+--- /dev/null
++++ b/src/window/panel_fit.rs
+@@ -0,0 +1,77 @@
++//! Panels beside the work area: `size` px with a `min`, in a row whose rest a weighted child fills. Short of room they
++//! shrink to their `min` (`shrinks`, the row's flex); when even that is too wide, the one opened first closes (`crowded`).
++use super::pane_size;
++use crate::layout::{Kind, Node, Size as Span};
++
++/// What the work area keeps beside panels, unless it has a `min` of its own.
++const WORK: f32 = 240.0;
++
++fn is_panel(n: &Node) -> bool {
++    matches!(n.size, Some(Span::Px { .. })) && n.min.is_some()
++}
++
++/// A visible child's smallest width in its row.
++fn least(n: &Node) -> f32 {
++    match n.size {
++        Some(Span::Px { px }) => n.min.map_or(px, |min| min.min(px)),
++        _ => n.min.unwrap_or(WORK),
++    }
++}
++
++/// Whether `row`'s panels give way to its weighted children.
++pub(super) fn shrinks(row: &Node) -> bool {
++    let shown = || row.children().iter().filter(|c| !c.hidden);
++    matches!(row.kind, Kind::Row { .. }) && shown().any(is_panel) && shown().any(|c| pane_size::weight(c) > 0.0)
++}
++
++/// What a weighted child keeps in a row `width` wide: `WORK`, less where the panels' own `min` leave less.
++pub(super) fn work_width(row: &Node, width: f32) -> f32 {
++    let shown: Vec<&Node> = row.children().iter().filter(|c| !c.hidden).collect();
++    let (works, fixed): (Vec<&Node>, Vec<&Node>) = shown.iter().partition(|c| pane_size::weight(c) > 0.0);
++    let room = width - around(row, shown.len()) - fixed.iter().map(|c| least(c)).sum::<f32>();
++    (room / works.len().max(1) as f32).clamp(0.0, WORK)
++}
++
++/// The row's padding and what stands between its `count` shown children.
++fn around(row: &Node, count: usize) -> f32 {
++    2.0 * pane_size::padding(row).1 + pane_size::separator_width(row, pane_size::gap(row, None)) * count.saturating_sub(1) as f32
++}
++
++/// Hides in `n` (`width` wide, unzoomed) the panels there is no room for, the one opened first (`opened`: oldest first;
++/// one not in it is older) before the rest, never a row's last panel nor one `keep` names. Their ids go to `out`.
++pub(super) fn crowded(n: &mut Node, width: f32, opened: &[String], keep: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
++    if n.hidden {
++        return;
++    }
++    let width = width - 2.0 * pane_size::padding(n).1;
++    let mut rest = None;
++    if matches!(n.kind, Kind::Row { .. }) {
++        while shrinks(n) {
++            let shown: Vec<&Node> = n.children().iter().filter(|c| !c.hidden).collect();
++            let need = shown.iter().map(|c| least(c)).sum::<f32>() + around(n, shown.len()) - 2.0 * pane_size::padding(n).1;
++            if need <= width || shown.iter().filter(|c| is_panel(c)).count() < 2 {
++                break;
++            }
++            let first = shown.iter().filter(|c| is_panel(c) && !keep(&c.id))
++                .min_by_key(|c| opened.iter().position(|id| *id == c.id).map_or(0, |i| i + 1))
++                .map(|c| c.id.clone());
++            let Some(first) = first else { break };
++            if let Some(c) = n.children_mut().and_then(|cs| cs.iter_mut().find(|c| c.id == first)) {
++                c.hidden = true;
++            }
++            out.push(first);
++        }
++        let shown: Vec<&Node> = n.children().iter().filter(|c| !c.hidden).collect();
++        let fixed: f32 = shown.iter().filter_map(|c| match c.size { Some(Span::Px { px }) => Some(px), _ => None }).sum();
++        let total: f32 = shown.iter().map(|c| pane_size::weight(c)).sum::<f32>().max(f32::EPSILON);
++        rest = Some(((width - fixed).max(WORK), total));
++    }
++    for c in n.children_mut().into_iter().flatten() {
++        let w = match (rest, c.size) {
++            (Some(_), Some(Span::Px { px })) => px,
++            (Some((rest, total)), _) => rest * pane_size::weight(c) / total,
++            _ => width,
++        };
++        crowded(c, w, opened, keep, out);
++    }
++}
+diff --git a/src/window/panel_fit_tests.rs b/src/window/panel_fit_tests.rs
+new file mode 100644
+index 00000000..85a7917f
+--- /dev/null
++++ b/src/window/panel_fit_tests.rs
+@@ -0,0 +1,92 @@
++#[test]
++fn panels_give_way_in_a_narrow_window() {
++    in_own_process("narrow_window_panels");
++}
++
++#[gpui::test]
++fn narrow_window_panels(cx: &mut gpui::TestAppContext) {
++    use gpui::{px, size, VisualTestContext};
++    use serde_json::json;
++    if !running_alone("narrow_window_panels") { return; }
++
++    let panel = |id: &str, width: f32, min: f32| json!({
++        "id": id, "type": "column", "size": { "px": width }, "min": min, "max": 900, "hidden": true,
++        "children": [{ "id": format!("{id}-body"), "type": "block", "content": { "mod": "panel-probe" } }]
++    });
++    let layout = json!({ "id": "root", "type": "row", "titlebar": "none", "children": [
++        { "id": "sidebar", "type": "block", "size": { "px": 268 }, "min": 44, "content": { "mod": "panel-probe" } },
++        { "id": "work", "type": "column", "children": [
++            { "id": "bar", "type": "block", "size": { "px": 42 }, "content": { "mod": "panel-probe" } },
++            { "id": "body", "type": "row", "divider": { "width": 1, "color": "border" }, "children": [
++                { "id": "main", "type": "block", "content": { "mod": "panel-probe" } },
++                panel("files", 368.0, 280.0), panel("kit", 420.0, 320.0), panel("agents", 420.0, 320.0)
++            ] }
++        ] }
++    ] });
++    let (view, cx) = open_window(cx, "panel-probe", "export default () => null;", layout);
++    let resize = |width: f32, cx: &mut VisualTestContext| {
++        cx.simulate_resize(size(px(width), px(700.0)));
++        for _ in 0..2 { cx.update(|window, cx| window.draw(cx).clear(cx)); cx.run_until_parked(); }
++    };
++    let run = |name: &str, id: &str, cx: &mut VisualTestContext| {
++        view.update_in(cx, |this, window, cx| { this.run(name, json!({ "id": id }), window, cx); cx.notify(); });
++        for _ in 0..2 { cx.update(|window, cx| window.draw(cx).clear(cx)); cx.run_until_parked(); }
++    };
++    // The panels shown, after checking that each is at least its `min` wide and inside the window.
++    let shown = |cx: &mut VisualTestContext| {
++        let width = cx.update(|window, _| f32::from(window.viewport_size().width));
++        view.read_with(cx, |this, _| {
++            let zoom = super::settings::zoom();
++            let at = |id: &str| this.bounds.borrow()[id];
++            assert!((f32::from(at("sidebar").size.width) - 268.0 * zoom).abs() < 1.0, "the sidebar keeps its width");
++            ["files", "kit", "agents"].into_iter().filter(|id| {
++                let n = this.chrome.find(id).unwrap();
++                if n.hidden { return false; }
++                let b = at(id);
++                assert!(f32::from(b.right()) <= width + 0.5, "{id} ends at {:?} in a window {width} wide", b.right());
++                assert!(f32::from(b.size.width) >= n.min.unwrap() * zoom - 0.5, "{id} is {:?} wide", b.size.width);
++                assert!(f32::from(at("main").size.width) >= 239.0 * zoom, "the work area keeps {:?}", at("main").size.width);
++                true
++            }).collect::<Vec<_>>()
++        })
++    };
++    let width_of = |id: &str, cx: &mut VisualTestContext| view.read_with(cx, |this, _| f32::from(this.bounds.borrow()[id].size.width) / super::settings::zoom());
++    let zoom = super::settings::zoom();
++
++    resize(1700.0 * zoom, cx);
++    for id in ["files", "agents", "kit"] { run("layout.toggle", id, cx); }
++    assert_eq!(shown(cx), ["files", "kit", "agents"], "a window wide enough shows all three");
++    assert!(width_of("kit", cx) < 420.0 && width_of("files", cx) < 368.0, "short of their full widths, they shrink");
++    resize(2200.0 * zoom, cx);
++    assert_eq!((width_of("files", cx).round(), width_of("kit", cx).round(), width_of("agents", cx).round()), (368.0, 420.0, 420.0), "with room, their own widths");
++
++    // a narrower window closes the one opened first, until it is wider again; what is saved keeps it open
++    resize(1300.0 * zoom, cx);
++    assert_eq!(shown(cx), ["kit", "agents"], "files was opened first");
++    resize(1100.0 * zoom, cx);
++    assert_eq!(shown(cx), ["kit"], "then agents; kit, the last opened, stays");
++    view.read_with(cx, |this, _| for id in ["files", "agents"] {
++        assert!(!this.unzoomed().find(id).unwrap().hidden, "{id} is saved as open");
++    });
++    resize(1700.0 * zoom, cx);
++    assert_eq!(shown(cx), ["files", "kit", "agents"], "wider again: all back");
++
++    // one more opened in a narrow window closes the oldest for good, as its button would
++    for id in ["files", "agents", "kit"] { run("layout.hide", id, cx); }
++    resize(1100.0 * zoom, cx);
++    for id in ["files", "agents", "kit"] {
++        run("layout.toggle", id, cx);
++        assert_eq!(shown(cx), [id], "{id} is the one just opened");
++    }
++    resize(1700.0 * zoom, cx);
++    assert_eq!(shown(cx), ["kit"], "closed by another one opened: it stays closed");
++
++    // closed by the window, then closed or opened by its button: the button decides
++    run("layout.show", "agents", cx);
++    resize(1100.0 * zoom, cx);
++    assert_eq!(shown(cx), ["agents"]);
++    run("layout.toggle", "kit", cx);
++    assert_eq!(shown(cx), ["kit"], "its button opens the one the window had closed");
++    resize(300.0 * zoom, cx);
++    view.read_with(cx, |this, _| assert!(!this.chrome.find("sidebar").unwrap().hidden && !this.chrome.find("kit").unwrap().hidden, "a row's last panel never closes"));
++}

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 12:39:33 +0800
-Subject: [PATCH 082/116] perf: a turning icon turns by itself instead of
+Subject: [PATCH 082/119] perf: a turning icon turns by itself instead of
  redrawing the whole window ten times a second, once per view: many agents
  working no longer keep the window busy
 

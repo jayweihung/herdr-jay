@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:18:31 +0800
-Subject: [PATCH 105/116] fix(vendor): grow an auto-grow Textarea when a new
+Subject: [PATCH 105/119] fix(vendor): grow an auto-grow Textarea when a new
  font re-wraps it
 
 Backports longbridge/gpui-kit#4291 (57db94a3) to the vendored gpui-base.

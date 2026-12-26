@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 14:27:39 +0800
+Subject: [PATCH 119/119] The sidebar shown again only borrows a panel's room:
+ it is back when the sidebar goes
+
+Only one more panel in the same row closes the panel opened first for good.
+
+Task: 766
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/window.rs                 | 18 ++++++++++--------
+ src/window/panel_fit_tests.rs | 11 +++++++++++
+ 2 files changed, 21 insertions(+), 8 deletions(-)
+
+diff --git a/src/window.rs b/src/window.rs
+index fab48493..8041317c 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -513,8 +513,8 @@ pub struct AppWindow {
+     zoom_hid: Option<(String, Vec<String>, Option<Span>, Option<f32>)>,
+     /// Panels in the order they were opened, the newest last (panel_fit.rs closes the oldest first).
+     opened: Vec<String>,
+-    /// One was opened since the panels were last fitted.
+-    just_opened: bool,
++    /// The node opened since the panels were last fitted.
++    just_opened: Option<String>,
+     /// The window's width (unzoomed) the panels were last fitted to, and those closed because the window or their row got
+     /// narrower: with room again they open (never saved, like zoom_hid).
+     fit_width: Option<f32>,
+@@ -654,7 +654,7 @@ impl AppWindow {
+             picked_theme: None,
+             zoom_hid: None,
+             opened: Vec::new(),
+-            just_opened: false,
++            just_opened: None,
+             fit_width: None,
+             squeezed: Vec::new(),
+             layout_file_ok: true,
+@@ -4024,7 +4024,7 @@ impl AppWindow {
+                     self.opened.push(id.to_owned());
+                 }
+                 if hidden { self.opened.retain(|x| x != id); }
+-                self.just_opened |= !hidden;
++                if !hidden { self.just_opened = Some(id.to_owned()); }
+             }
+             // A node alone in its row or column, like pane.zoom; again (or another id) shows the rest.
+             "layout.zoom" => {
+@@ -4289,7 +4289,7 @@ impl AppWindow {
+     }
+ 
+     /// Closes the panels there is no room for (panel_fit.rs), until there is: a narrower window, a wider sidebar. One
+-    /// more panel opened closes the oldest for good, as its button would. Whether what is shown changed.
++    /// more panel opened beside them closes the oldest for good, as its button would. Whether what is shown changed.
+     fn fit_panels(&mut self, window: &Window) -> bool {
+         if self.zoom_hid.is_some() {
+             return false;
+@@ -4318,9 +4318,11 @@ impl AppWindow {
+             }
+         }
+         let changed = !back.is_empty() || !gone.is_empty();
+-        if std::mem::take(&mut self.just_opened) {
+-            self.opened.retain(|id| !closed.contains(id) || before.contains(id));
+-            closed.retain(|id| before.contains(id));
++        if let Some(new) = self.just_opened.take() {
++            let beside: Vec<String> = tree.parent_of(&new).into_iter().flat_map(|n| n.children()).map(|c| c.id.clone()).collect();
++            let good: Vec<String> = closed.iter().filter(|id| !before.contains(id) && beside.contains(id)).cloned().collect();
++            self.opened.retain(|id| !good.contains(id));
++            closed.retain(|id| !good.contains(id));
+         }
+         self.squeezed = closed;
+         changed
+diff --git a/src/window/panel_fit_tests.rs b/src/window/panel_fit_tests.rs
+index f0ba7d94..798be095 100644
+--- a/src/window/panel_fit_tests.rs
++++ b/src/window/panel_fit_tests.rs
+@@ -111,6 +111,17 @@ fn narrow_window_panels(cx: &mut gpui::TestAppContext) {
+     drag("root", 0, 268.0 * zoom, cx);
+     assert_eq!(shown(cx), ["files", "kit", "agents"], "the room is back, and so is files");
+ 
++    // so does the sidebar shown again: it isn't one more panel beside them
++    run("layout.hide", "sidebar", cx);
++    resize(1250.0 * zoom, cx);
++    assert_eq!(hidden(cx), [false, false, false]);
++    run("layout.show", "sidebar", cx);
++    assert_eq!(hidden(cx), [true, false, false]);
++    run("layout.hide", "sidebar", cx);
++    assert_eq!(hidden(cx), [false, false, false], "files is back once the sidebar is gone");
++    run("layout.show", "sidebar", cx);
++    resize(1700.0 * zoom, cx);
++
+     // between two shrunk panels the divider follows the pointer, and the third keeps its width
+     let files = width_of("files", cx);
+     let start = edge("kit", cx);

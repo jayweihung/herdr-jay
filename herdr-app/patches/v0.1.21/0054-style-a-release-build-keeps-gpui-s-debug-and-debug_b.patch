@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 02:28:19 +0800
-Subject: [PATCH 054/116] style: a release build keeps gpui's debug and
+Subject: [PATCH 054/119] style: a release build keeps gpui's debug and
  debug_below, doing nothing (b759df0 broke api/released/)
 
 b759df0 left them out of both builds so the generated declarations matched, but they

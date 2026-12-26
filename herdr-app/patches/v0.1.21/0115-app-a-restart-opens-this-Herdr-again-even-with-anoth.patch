@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 10:34:56 +0800
-Subject: [PATCH 115/119] app: a restart opens this Herdr again even with
+Subject: [PATCH 115/120] app: a restart opens this Herdr again even with
  another one still open
 
 A plain `open` of a bundle that already has a program running only brings that one forward: with a second Herdr open from the same folder (its own HERDR_APP_HOME), the one that quit to restart never came back. `open -n` starts it; a second start of the same Herdr still only raises the first.

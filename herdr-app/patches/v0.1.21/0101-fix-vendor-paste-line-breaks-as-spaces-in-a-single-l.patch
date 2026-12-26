@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:17:57 +0800
-Subject: [PATCH 101/119] fix(vendor): paste line breaks as spaces in a
+Subject: [PATCH 101/120] fix(vendor): paste line breaks as spaces in a
  single-line input
 
 Backports longbridge/gpui-kit#4721 (548de6f7) to the vendored gpui-base.

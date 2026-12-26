@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 15:06:56 +0800
+Subject: [PATCH 120/120] A terminal this window starts takes control of its
+ size
+
+A new tab or split said "Another client is controlling this pane" with no other client there: the app starts it with a
+guessed size, and the first attach joined as a resumed (passive) one, which the core never gives the size to. The window
+that started it now attaches it the first time as its own; every later attach, and everybody else's terminal, as before.
+
+Task: 822
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/hc.rs       | 21 +++++++++++++++++++++
+ src/terminal.rs | 40 +++++++++++++++++++++++++++++++++++++---
+ src/window.rs   |  4 ++++
+ 3 files changed, 62 insertions(+), 3 deletions(-)
+
+diff --git a/src/hc.rs b/src/hc.rs
+index 793f274a..996b5185 100644
+--- a/src/hc.rs
++++ b/src/hc.rs
+@@ -675,6 +675,27 @@ pub fn offline() -> Arc<Core> {
+     })
+ }
+ 
++/// A core that says `hello`, keeps what it is asked and refuses every call.
++#[cfg(test)]
++pub fn refusing(hello: Value) -> (Arc<Core>, Arc<Mutex<Vec<Value>>>) {
++    let (writer, frames) = mpsc::channel::<Vec<u8>>();
++    let mut core = offline();
++    let own = Arc::get_mut(&mut core).unwrap();
++    (own.hello, own.writer, own.routes) = (hello, writer, Default::default());
++    let asked = Arc::new(Mutex::new(Vec::new()));
++    let (seen, routes) = (asked.clone(), core.routes.clone());
++    std::thread::spawn(move || {
++        for frame in frames {
++            let Some(at) = frame.iter().position(|b| *b == b'{') else { continue };
++            let Ok(request) = serde_json::from_slice::<Value>(&frame[at..]) else { continue };
++            let reply = request["id"].as_u64().and_then(|id| routes.lock().unwrap().replies.remove(&id));
++            seen.lock().unwrap().push(request);
++            if let Some(reply) = reply { let _ = reply.send(Err(json!({"message": "refused"}))); }
++        }
++    });
++    (core, asked)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/terminal.rs b/src/terminal.rs
+index cab0dfb4..8289bddb 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -251,6 +251,8 @@ pub struct TerminalView {
+     pending_search_nav: Option<bool>,
+     search_task: Option<Task<()>>,
+     attach_deadline: Instant,
++    /// The next attach takes control of the size (`claim_size`).
++    claims_size: bool,
+     /// Last observed distance; output only publishes transitions to/from the end.
+     published_from_bottom: Option<u64>,
+     restoring: Option<Restoring>,
+@@ -468,6 +470,7 @@ impl TerminalView {
+             pending_search_nav: None,
+             search_task: None,
+             attach_deadline,
++            claims_size: false,
+             published_from_bottom: None,
+             restoring: None,
+             _render_hold: None,
+@@ -477,6 +480,12 @@ impl TerminalView {
+         view
+     }
+ 
++    /// This window started the terminal: its first attach takes control of the size. Started with a guessed size, it would
++    /// otherwise join as a follower of nobody ("Another client is controlling this pane").
++    pub fn claim_size(&mut self) {
++        self.claims_size = true;
++    }
++
+     /// Attaches to the same terminal on a (new) core connection.
+     pub fn reattach(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
+         if matches!(self.ended.as_deref(), Some("exited" | "killed" | "finished")) {
+@@ -537,14 +546,15 @@ impl TerminalView {
+                     }
+                 }).await;
+             }
+-            let Ok((cols, rows, facts)) = this.update(cx, |this, _| {
++            let Ok((cols, rows, facts, claim)) = this.update(cx, |this, _| {
++                let claim = std::mem::take(&mut this.claims_size);
+                 let mut g = this.grid.borrow_mut();
+                 g.ready_to_attach();
+                 let cell = device_cell(g.cell, g.scale);
+                 let facts = display_update(&mut g.told_display, &vt::theme(), cell).unwrap();
+-                (g.fitted.0, g.fitted.1, facts)
++                (g.fitted.0, g.fitted.1, facts, claim)
+             }) else { return };
+-            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, true) }).await;
++            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, !claim) }).await;
+             let Ok(Some(rx)) = this.update(cx, |this, cx| this.attached(attached, (cols, rows), cx)) else {
+                 return;
+             };
+@@ -3931,6 +3941,30 @@ mod tests {
+         });
+     }
+ 
++    /// A new pane said "Another client is controlling this pane" with no other client there.
++    #[gpui::test]
++    fn a_terminal_started_here_takes_control_of_its_size_once(cx: &mut gpui::TestAppContext) {
++        use gpui::AppContext as _;
++        let resumed = |started_here: bool, cx: &mut gpui::TestAppContext| {
++            let (core, asked) = crate::hc::refusing(serde_json::json!({"features": ["size_control"]}));
++            let view = cx.new(|cx| {
++                let mut view = super::TerminalView::attach(core.clone(), "t1".into(), (120, 40), cx);
++                if started_here {
++                    view.claim_size();
++                }
++                view
++            });
++            cx.executor().advance_clock(std::time::Duration::from_millis(200));
++            cx.run_until_parked();
++            view.update(cx, |view, cx| view.reattach(core.clone(), cx));
++            cx.run_until_parked();
++            let asked = asked.lock().unwrap();
++            asked.iter().filter(|r| r["method"] == "terminal.attach").map(|r| r["params"]["resumed"].clone()).collect::<Vec<_>>()
++        };
++        assert_eq!(resumed(true, cx), [false, true]);
++        assert_eq!(resumed(false, cx), [true, true]);
++    }
++
+     #[gpui::test]
+     fn fit_and_claim_keep_the_stream_grid_until_the_core_confirms(cx: &mut gpui::TestAppContext) {
+         use gpui::*;
+diff --git a/src/window.rs b/src/window.rs
+index 8041317c..5084d1f3 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -1833,8 +1833,12 @@ impl AppWindow {
+             let size_hint = (dim("cols", 120), dim("rows", 40));
+             // Scrolled up when Herdr last quit: once, for its first view.
+             let scrolled = self.initial_view.as_mut().and_then(|v| v.scrolled.remove(&address));
++            let started_here = self.just_born(&address);
+             let view = cx.new(|cx| {
+                 let mut view = TerminalView::attach(self.core.clone(), address.clone(), size_hint, cx);
++                if started_here {
++                    view.claim_size();
++                }
+                 view.restore_scroll(scrolled);
+                 if !displayed.contains(&id) {
+                     view.blur();

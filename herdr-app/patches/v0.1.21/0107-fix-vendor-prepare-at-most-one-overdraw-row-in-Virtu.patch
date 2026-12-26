@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:18:32 +0800
-Subject: [PATCH 107/119] fix(vendor): prepare at most one overdraw row in
+Subject: [PATCH 107/120] fix(vendor): prepare at most one overdraw row in
  VirtualList
 
 Backports longbridge/gpui-kit#4743 (e159c264) to the vendored gpui-base.

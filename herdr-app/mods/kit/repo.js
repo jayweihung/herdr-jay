@@ -622,7 +622,7 @@ export class Repo {
     const tabs = [["rule", "規則"], ["skill", "技能"], ["mcp", "MCP"], ["plugin", "外掛"], ["machines", "各機器"]];
     const kind = tabs.some(([k]) => k === this.kind) ? this.kind : "skill";
     const box = v_flex().flex_1().min_h(0);
-    box.child(h_flex().flex_none().px(10).pt(8).gap(4).items_center().children(tabs.map(([k, label]) => {
+    box.child(h_flex().flex_none().px(10).pt(8).gap(4).items_center().flex_wrap().children(tabs.map(([k, label]) => {
       const on = k === kind, n = items.filter((i) => i.kind === k).length, ch = items.filter((i) => i.kind === k && i.changed).length;
       return h_flex().id(`tab-${k}`).h(28).px(10).gap(5).items_center().rounded(6).cursor_pointer()
         .bg(on ? t.selected : t.surface).text_color(on ? t.foreground : t.muted).font_semibold()
@@ -634,14 +634,14 @@ export class Repo {
         })
         .child(label).when(k !== "machines", (el) => el.child(div().text_size(z - 2).text_color(t.dim).child(String(n))))
         .when(ch > 0, (el) => el.child(div().size(6).rounded(3).bg(t.working)));
-    })).child(div().flex_1())
+    }))
       .when(kind === "machines", (el) => el.child(btn(t, z, "machines-reload", machinesLoading() ? spin(z - 2, t.dim) : "⟳", { small: true,
-        off: machinesLoading(), on: (cx) => loadMachines(cx) })))
+        off: machinesLoading(), on: (cx) => loadMachines(cx) }).ml_auto()))
       .when(kind !== "machines", (el) => el.child(btn(t, z, "new", "＋ 新增", { small: true, on: (cx) => {
         this.making = this.making ? null : { source: (d.sources ?? [])[0]?.name ?? null, mode: "write", look: null, pick: 0 };
         if (this.making) this.newName.focus();
         cx.notify();
-      } }))));
+      } }).ml_auto())));
     // the yellow bar lives on the item tabs: here, one line that takes you there (the 30-minute reminder opens this panel as it is)
     if (kind === "machines") return box.child((d.dirty ?? []).length && !this.plan
       ? h_flex().flex_none().mx(10).mt(8).px(10).py(6).gap(8).items_center().rounded(8).bg(t.raised).border_1().border_color(t.working)

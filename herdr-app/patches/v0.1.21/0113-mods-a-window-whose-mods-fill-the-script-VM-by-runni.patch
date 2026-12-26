@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:26:19 +0800
+Subject: [PATCH 113/113] mods: a window whose mods fill the script VM by
+ running frees garbage, then starts a new VM
+
+Only a mod edit checked how full the VM was. Past two thirds of the 256 MiB
+ceiling QuickJS's own next collection is over the ceiling, so garbage piled up
+until every call failed ("out of memory", or a JSON answer a mod called
+unreadable) and stayed that way until someone edited a mod or opened Herdr
+again. Once a minute the window now looks: at 90% it collects, and if that is
+not enough it restarts the mods, at most every ten minutes. Measuring takes
+about 5 ms and a collection 18 ms with 500,000 objects.
+
+`herdr-app status` says how full it is (mod_memory).
+
+Task: 693
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-shell/src/engine/quickjs/mod.rs |  9 ++
+ defaults/AGENTS.md                           |  2 +-
+ src/SKILL.md                                 |  2 +-
+ src/window.rs                                | 99 ++++++++++++++++++++
+ 4 files changed, 110 insertions(+), 2 deletions(-)
+
+diff --git a/crates/herdr-shell/src/engine/quickjs/mod.rs b/crates/herdr-shell/src/engine/quickjs/mod.rs
+index b03d2019..2d064d51 100644
+--- a/crates/herdr-shell/src/engine/quickjs/mod.rs
++++ b/crates/herdr-shell/src/engine/quickjs/mod.rs
+@@ -2165,6 +2165,15 @@ impl ShellRuntime {
+         used / sandbox::memory_limit_bytes() as f64
+     }
+ 
++    /// HERDR: frees the values only reference cycles still hold.
++    ///
++    /// QuickJS does this on its own when the heap has grown by half since the
++    /// last time. Past two thirds of the ceiling that point is over the
++    /// ceiling, so a full VM fails allocations while it still holds garbage.
++    pub fn collect_garbage(&self) {
++        self.js_runtime.run_gc();
++    }
++
+     pub(crate) fn global(cx: &App) -> Option<Rc<Self>> {
+         cx.try_global::<RuntimeGlobal>()
+             .and_then(|global| global.0.upgrade())
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 4b79c4e7..beaf88d8 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -958,7 +958,7 @@ From a shell:
+ herdr-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
+ herdr-app do pane.split:right
+ herdr-app ls          # spaces, their tabs and terminals (sub-agents under their parent)
+-herdr-app status      # what's on screen: layout, focus, overlays (overlay_ids, in the same order, are what overlay.close {id} takes), zoom, errors from files and mods
++herdr-app status      # what's on screen: layout, focus, overlays (overlay_ids, in the same order, are what overlay.close {id} takes), zoom, errors from files and mods, how full the mods' memory is (mod_memory, 0 to 1)
+ herdr-app commands    # every command and its arguments
+ ```
+ 
+diff --git a/src/SKILL.md b/src/SKILL.md
+index 5be5d107..73f472e6 100644
+--- a/src/SKILL.md
++++ b/src/SKILL.md
+@@ -10,7 +10,7 @@ Your terminal address is `$HC_TERMINAL_ID`; it is not a pane ID.
+ 
+ ```sh
+ herdr-app ls          # spaces > tabs > terminals, including pane IDs
+-herdr-app status      # current layout, focus, overlays (overlay_ids: for overlay.close {id}), zoom and file/mod errors
++herdr-app status      # current layout, focus, overlays (overlay_ids: for overlay.close {id}), zoom, file/mod errors and how full the mods' memory is (mod_memory, 0 to 1)
+ herdr-app commands    # available commands, arguments and descriptions
+ ```
+ 
+diff --git a/src/window.rs b/src/window.rs
+index bda70d8d..8a755c49 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -361,6 +361,11 @@ const SWAP: &str = "#swap";
+ /// new VM instead of reloading into the old one (`files_changed`).
+ const RESTART_MODS_AT: f64 = 0.75;
+ 
++/// The share past which a window nobody edits starts a new VM too
++/// (`tend_mod_memory`). Higher than an edit's: a restart closes what a mod
++/// keeps only in memory, so it waits until allocations are about to fail.
++const MODS_FULL_AT: f64 = 0.9;
++
+ /// QuickJS reports allocation failures both as exceptions and as host errors.
+ fn out_of_memory(error: &anyhow::Error) -> bool {
+     error.chain().any(|cause| {
+@@ -4690,6 +4695,8 @@ impl AppWindow {
+                 // The same order: what `overlay.close {id}` takes (the welcome has no name to guess).
+                 "overlay_ids": self.overlays.iter().map(|o| &o.id).collect::<Vec<_>>(),
+                 "errors": errors,
++                // How full the mods' script VM is, from 0 to 1. Near 1, calls fail with out of memory.
++                "mod_memory": self.runtime.as_ref().map(|r| (r.memory_share() * 100.0).round() / 100.0),
+                 "mod_costs": mods::mod_costs(),
+             });
+         }
+@@ -4763,6 +4770,9 @@ impl AppWindow {
+         if self.polls.is_multiple_of(25) {
+             self.observe();
+         }
++        if self.polls.is_multiple_of(150) {
++            self.tend_mod_memory(window, cx);
++        }
+         if self.file_events.is_none() || self.polls.is_multiple_of(25) {
+             self.reload_config(window, cx);
+             self.check_layout_file(window, cx);
+@@ -4884,6 +4894,26 @@ impl AppWindow {
+         true
+     }
+ 
++    /// Once a minute: mods fill the VM by running too, not only by edits, and
++    /// then every call fails until someone edits a mod or opens Herdr again.
++    /// Frees garbage first, and restarts the mods only if that is not enough,
++    /// at most every ten minutes (a mod may need this much all the time).
++    fn tend_mod_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
++        let Some(runtime) = self.runtime.clone() else { return };
++        if runtime.memory_share() < MODS_FULL_AT {
++            return;
++        }
++        runtime.collect_garbage();
++        if runtime.memory_share() < MODS_FULL_AT
++            || self.load_recovery.is_some_and(|last| last.elapsed() < Duration::from_secs(600))
++        {
++            return;
++        }
++        if self.restart_mods(window, cx) {
++            self.load_recovery = Some(Instant::now());
++        }
++    }
++
+     /// The window's mods on a new VM, as when the window opens: every copy
+     /// closes on the old one and the shown ones load again, open popups,
+     /// dialogs and windows too (toasts close). Hidden copies start fresh when
+@@ -8052,6 +8082,75 @@ export default class TestSettings extends Settings {
+         assert!(share < super::RESTART_MODS_AT, "the current VM has room: {share}");
+     }
+ 
++    #[test]
++    fn mods_that_fill_the_vm_by_running_start_a_new_one() {
++        in_own_process("running_mods_restart_full_vm");
++    }
++
++    /// Nothing is edited here: the mod itself keeps more on each command.
++    /// Garbage alone is freed in place; kept values take a new VM, once. With
++    /// 180 MiB kept, QuickJS's own next collection is past the ceiling.
++    #[gpui::test]
++    fn running_mods_restart_full_vm(cx: &mut gpui::TestAppContext) {
++        if !running_alone("running_mods_restart_full_vm") {
++            return;
++        }
++        let source = r#"import { View, div } from "gpui-kit";
++            import { nextCommand } from "herdr";
++            const kept = [];
++            const text = (i) => "x".padEnd(1 << 20, String(i));
++            export default class Heavy extends View {
++                constructor() { super(); this.listen(); }
++                async listen() {
++                    for (;;) {
++                        const [command, mib] = (await nextCommand()).split(" ");
++                        for (let i = 0; i < Number(mib); i++) {
++                            if (command === "keep") kept.push(text(i));
++                            else { const cycle = { text: text(i) }; cycle.self = cycle; }
++                        }
++                    }
++                }
++                render() { return div().child(String(kept.length)); }
++            }"#;
++        let (view, cx) = open_window(cx, "heavy", source, serde_json::json!({ "id": "heavy", "type": "block", "content": { "mod": "heavy" } }));
++        cx.run_until_parked();
++        let vm = |cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
++            let vm = this.runtime.clone().unwrap();
++            (std::rc::Rc::as_ptr(&vm) as usize, vm.memory_share())
++        });
++        // A minute of the window's own polls.
++        let minute = |cx: &mut gpui::VisualTestContext| {
++            for _ in 0..150 {
++                cx.executor().advance_clock(std::time::Duration::from_millis(400));
++                cx.run_until_parked();
++            }
++        };
++        let fill = |name: &str, cx: &mut gpui::VisualTestContext| {
++            assert!(crate::mods::send_command("heavy", name));
++            cx.run_until_parked();
++        };
++        let (first, _) = vm(cx);
++        fill("keep 180", cx);
++        for _ in 0..20 {
++            if vm(cx).1 < 0.9 {
++                fill("drop 10", cx);
++            }
++        }
++        assert!(vm(cx).1 >= 0.9, "QuickJS leaves this garbage: {}", vm(cx).1);
++        minute(cx);
++        let (same, share) = vm(cx);
++        assert!(same == first && share < 0.75, "garbage is freed in place: {share}");
++        fill("keep 55", cx);
++        let status = view.update_in(cx, |this, window, cx| this.control(serde_json::json!({ "status": true }), window, cx));
++        assert!(status["mod_memory"].as_f64().unwrap() >= 0.9, "{}", status["mod_memory"]);
++        minute(cx);
++        let (second, share) = vm(cx);
++        assert!(second != first && share < 0.2, "a new VM with room: {share}");
++        fill("keep 235", cx);
++        minute(cx);
++        assert_eq!(vm(cx).0, second, "not again within ten minutes");
++    }
++
+     #[test]
+     fn a_reload_that_runs_out_of_memory_starts_a_new_vm() {
+         in_own_process("out_of_memory_restarts_vm");

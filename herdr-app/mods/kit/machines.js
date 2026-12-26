@@ -940,7 +940,6 @@ export function loadMachines(cx) {
 }
 
 // ---------- the tab ----------
-const COL = { kit: 52, feat: 120, ok: 58, when: 82 };
 export function machinesTab(t, z) {
   const d = machinesData(), rows = d?.rows ?? [], top = newest(rows), loading = machinesLoading();
   const box = v_flex().id("kit-machines-body").flex_1().min_h(0).overflow_y_scrollbar().px(10).py(8).gap(2);
@@ -948,10 +947,6 @@ export function machinesTab(t, z) {
   const head = [top.kit ? `kit ${top.kit}` : null, top.serial != null ? `核准簽到第 ${top.serial} 號${top.serialReported ? "（自報）" : ""}` : null].filter(Boolean).join(" · ");
   box.child(h_flex().gap(6).items_center().pb(6).font_semibold()
     .child(`最新：${head || "—"}`).when(loading, (el) => el.child(spin(z - 2, t.muted))));
-  const cell = (w, el) => div().w(w).flex_none().min_w(0).child(el);
-  box.child(h_flex().gap(6).px(4).pb(2).text_size(z - 2).text_color(t.dim).border_b(1).border_color(t.border)
-    .child(div().flex_1().min_w(0).child("機器 / 帳號")).child(cell(COL.kit, "kit")).child(cell(COL.feat, "功能"))
-    .child(cell(COL.ok, "核准")).child(cell(COL.when, "上次回報")));
   for (const r of rows) box.child(machineRow(t, z, r, top, rows));
   if (d.settingsError) box.child(div().pt(4).text_size(z - 2).text_color(t.ansi1).child(textBlock("machines-settings", d.settingsError)));
   const mods = modsCard(t, z, d.mods, agoText, notTold());
@@ -960,6 +955,7 @@ export function machinesTab(t, z) {
   return box;
 }
 
+// two lines a computer, no columns: the panel is about 360 wide, and columns left its name no room
 function machineRow(t, z, r, top, rows) {
   const dim = t.dim, down = r.state === "down", bad = r.state === "error", wait = r.state === "loading";
   const gap = r.state === "ok" ? missing(r, top) : { lacks: [], kit: null };
@@ -967,23 +963,22 @@ function machineRow(t, z, r, top, rows) {
   const dot = wait ? spin(z - 4, t.muted) : div().size(8).flex_none().rounded(4).bg(color);
   const fg = down ? dim : t.foreground;
   const ap = r.approvals, at = atApproved(r);
-  const approval = !r.hasStatus || !ap ? "—" : !ap.valid ? "簽章不對" : ap.serial == null ? "—" : `#${ap.serial}${at === true ? " ✓" : at === false ? " ⚠" : ""}`;
-  const apColor = ap && !ap.valid ? t.ansi1 : at === false ? t.working : fg;
+  const approval = !r.hasStatus || !ap ? null : !ap.valid ? "核准簽章不對" : ap.serial == null ? null : `核准 #${ap.serial}${at === true ? " ✓" : at === false ? " ⚠" : ""}`;
+  const apColor = ap && !ap.valid ? t.ansi1 : at === false ? t.working : t.muted;
   const when = r.reported ? (r.reportedAt ? `${agoText(r.reportedAt)}（自己回報）` : "—") : r.asked ? `${agoText(r.asked)}${r.stale ? "（這次沒讀到）" : ""}` : "—";   // kit mod 1.50: kept from before
   const old = r.reported && r.reportedAt && Date.now() - r.reportedAt > 172800000;
-  const feat = r.state !== "ok" ? div().text_color(dim).child("—")
-    : gap.lacks.length ? div().text_color(t.working).child(`沒有：${gap.lacks.map((f) => f.name).join("、")}`)
+  const feat = () => gap.lacks.length ? div().text_color(t.working).child(`沒有：${gap.lacks.map((f) => f.name).join("、")}`)
       : div().text_color(t.done).child("齊全");
   const v = v_flex().px(4).py(4).gap(3).rounded(6).hover((s) => s.bg(t.hover))
-    .child(h_flex().gap(6).items_start().text_size(z - 1).text_color(fg)
+    .child(h_flex().gap(6).items_center().text_size(z - 1).text_color(fg)
       .child(h_flex().flex_1().min_w(0).gap(6).items_center()
         .child(dot)
         .child(copyOnRight(div().min_w(0).truncate().font_semibold().child(rowLabel(r)), rowLabel(r)))
         .when(Boolean(r.user), (el) => el.child(div().flex_none().text_color(t.muted).child(r.user))))
-      .child(div().w(COL.kit).flex_none().font_family(mono()).text_size(z - 2).child(r.kit ?? "—"))
-      .child(div().w(COL.feat).flex_none().min_w(0).text_size(z - 2).child(feat))
-      .child(div().w(COL.ok).flex_none().text_size(z - 2).text_color(apColor).child(approval))
-      .child(div().w(COL.when).flex_none().text_size(z - 2).text_color(old ? t.working : t.muted).child(when)));
+      .child(div().flex_none().text_size(z - 2).text_color(old ? t.working : t.muted).child(when)));
+  if (r.state === "ok") v.child(h_flex().pl(14).gap(10).items_center().flex_wrap().text_size(z - 2).text_color(t.muted)
+    .child(div().flex_none().font_family(mono()).child(`kit ${r.kit ?? "—"}`)).child(feat())
+    .when(Boolean(approval), (el) => el.child(div().flex_none().text_color(apColor).child(approval))));
   if (down || bad) v.child(div().pl(14).text_size(z - 2).text_color(bad ? t.ansi1 : dim).child(textBlock(`why-${r.key}`, r.why || (down ? "連不到" : "出錯了"))));
   else if (gap.lacks.length) {
     // the same machine's normal row says whether it runs kit.cmd (Windows) or sh

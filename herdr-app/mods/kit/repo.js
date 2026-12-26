@@ -1076,7 +1076,7 @@ export class Repo {
   // 收來的's head: what kit outdated said (原作者有 N 個新版、M 個連不到原作者, when), ⟳, and 更新（N）
   theirsHead(t, z) {
     const o = shared(OUTDATED), api = apiAtLeast(null, 8), mine = (this.data?.items ?? []).filter((i) => (i.kind === "skill" || i.kind === "plugin") && i.from);
-    const nNew = mine.filter((i) => outdatedOf(o, i) === "new").length, nGone = mine.filter((i) => outdatedOf(o, i) === "unreachable").length;
+    const nNew = mine.filter((i) => outdatedOf(o, i) === "new").length, nGone = mine.filter((i) => i.kind === this.kind && outdatedOf(o, i) === "unreachable").length; // (this tab's: the list below shows no other)
     const nLater = mine.filter((i) => outdatedOf(o, i) === "later").length;
     // 更新 takes one source at a time (collectNew): its count is what this press does
     const firstSrc = mine.find((i) => outdatedOf(o, i) === "new")?.src, nNow = mine.filter((i) => i.src === firstSrc && outdatedOf(o, i) === "new").length;

@@ -4789,20 +4789,20 @@ test("收來的: kit outdated --json once a day (kit api 1.8): 原作者有新�
   // the panel
   const skill = (name) => ({ kind: "skill", name, status: "used", new: false, changed: false, source: "mine", description: `${name} desc`, path: `/x/skills/${name}/SKILL.md` });
   const row = (name, state) => ({ source: "mine", name, url: "https://github.com/a/r", path: `skills/${name}`, ref: "", commit: "a".repeat(40), now: state === "unreachable" ? "" : "b".repeat(40), state });
-  let out = { kit: "0.6.8", api: "1.8", at: 1, skills: [row("tdd", "new"), row("triage", "latest"), row("archify", "unreachable")] };
+  let out = { kit: "0.6.8", api: "1.8", at: 1, skills: [row("tdd", "new"), row("triage", "latest"), row("archify", "unreachable"), row("gadget", "unreachable")] };
   fresh();
-  fakeKit({ api: "1.8", list: { ...TEAM_LIST, sources: [{ name: "mine", source: "/x", dir: "/x", push: "direct", changed: [] }], items: [skill("calm"), skill("tdd"), skill("triage"), skill("archify")] },
+  fakeKit({ api: "1.8", list: { ...TEAM_LIST, sources: [{ name: "mine", source: "/x", dir: "/x", push: "direct", changed: [] }], items: [skill("calm"), skill("tdd"), skill("triage"), skill("archify"), { ...skill("gadget"), kind: "plugin" }] },
     push: () => ({ code: 0, stdout: `${JSON.stringify({ source: "mine", push: "direct", files: ["skills/tdd/SKILL.md"], sent: true })}\n`, stderr: "kit：已送出\n" }) });
   const base = H.answer;
   H.answer = (argv) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
     return a[0] === "outdated" ? { code: 0, stdout: `${JSON.stringify(out)}\n`, stderr: "" } : a[0] === "collect" ? { code: 0, stdout: "", stderr: "kit：已收\n" } : base(argv); };
-  H.files = { "/x/third_party.lock": "tdd\thttps://github.com/a/r\tskills/tdd\ntriage\thttps://github.com/a/r\tskills/triage\narchify\thttps://github.com/tt/archify\t.\n" };
+  H.files = { "/x/third_party.lock": "tdd\thttps://github.com/a/r\tskills/tdd\ntriage\thttps://github.com/a/r\tskills/triage\narchify\thttps://github.com/tt/archify\t.\ngadget\thttps://github.com/tt/gadget\t.\n" };
   for (const k of ["kit.outdated", "kit.groups"]) try { localStorage.removeItem(k); } catch {}
   const args = (sub) => kitCalls(sub).map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1));
   const v = view(M, { role: "repo" }); await settle(); await tick(); await settle(); await tick(); await settle();
   assert.deepEqual(args("outdated"), [["outdated", "--json"]]);
   let shown = render(v);
-  assert.match(shown, /收來的（照網址分）[\s\S]*原作者有 1 個新版、1 個連不到原作者/);
+  assert.match(shown, /收來的（照網址分）[\s\S]*原作者有 1 個新版、1 個連不到原作者/, "a plugin's is said on 外掛, not here (#766)");
   assert.match(shown, /更新（1）/);
   assert.match(shown, /archify[\s\S]*連不到[\s\S]*收自 tt\/archify/, "a single row: its badge");
   assert.match(shown, /a\/r[\s\S]*2 個[\s\S]*1 個原作者有新版/, "the group says how many");
@@ -6105,6 +6105,7 @@ machinesTest("各機器 (#1094): the mod versions each computer's window runs, a
   const { v, open } = await machinesPanel(M), text = await open();
   assert.match(text, /每台視窗現在用的面板版本/); assert.match(text, /air 還是舊的/); assert.doesNotMatch(text, /pc[^\n]*還是舊的/);
   assert.match(text, /1\.225 舊的/); assert.match(text, /沒開（3 小時前）/); assert.match(text, /看板/);
+  assert.match(text, /studio[\s\S]*?開著[\s\S]*?Kit[\s\S]*?1\.226[\s\S]*?看板[\s\S]*?1\.32[\s\S]*?Herdr[\s\S]*?0\.1\.21/, "each mod named beside its version (#766)");
   const again = async () => { render(v); H.clicks["machines-reload"]({}, cx); await settle(); return render(v); };
   list = [x("studio", "kit", "1.226")]; assert.match(await again(), /開著的都是最新/);
   list = [x("studio", "kit", "1.226", { behind: null, state: "stale" })]; assert.match(await again(), /有的比不出來/);
@@ -6154,7 +6155,8 @@ machinesTest("各機器: self-reported accounts (kit-machines.json): read, never
   assert.equal(r.state, "ok"); assert.equal(r.user, "root"); assert.deepEqual(r.approvals, { serial: 7, used: 7, valid: true }); assert.equal(r.command, undefined);
   assert.match(rowOf("r:1").why, /不認得 stranger/); assert.match(rowOf("r:2").why, /還沒有回報檔/); assert.match(rowOf("r:3").why, /太大/);
   assert.match(text, /最新：kit 0\.4\.1 · 核准簽到第 7 號（自報）/, "only a report file has approvals: labelled so");
-  assert.match(text, /#7 ✓/); assert.match(text, /12 分鐘前（自己回報）/);
+  assert.match(text, /box root[\s\S]*?12 分鐘前（自己回報）\s+kit 0\.4\.1\s+齊全\s+核准 #7 ✓\s+elsewhere/, "its name and when on one line, the rest under it (#766)");
+  assert.doesNotMatch(text, /機器 \/ 帳號|上次回報/, "no columns: they left the name no room");
   // this computer's sources against root's approved commits
   assert.match(text, /核准紀錄：第 7 號（box root root 回報的）（自報）/);
   assert.match(text, /agentkit[\s\S]*✓ 跟核准的一樣/);

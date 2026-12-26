@@ -511,7 +511,7 @@ export class Agents {
 
   header(t, z, d, a) {
     const busy = this.busy, n = (d?.agents ?? []).length;
-    const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent · 用 kit run 開` : "Kit 來源裡定義好的 agent";
+    const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent` : "Kit 來源裡定義好的 agent";
     const overlay = props()?.overlay;
     return h_flex().flex_none().px(10).py(8).gap(8).items_center().border_b(1).border_color(t.border)
       .when(Boolean(a) && !this.edit, (el) => el.child(btn(t, z, "back", "← 回去", { small: true, on: (cx) => { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; this.deleting = null; cx.notify(); } })))

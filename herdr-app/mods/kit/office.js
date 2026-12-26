@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { isPreview, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
+import { isPreview, clip, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
 import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, CAN_SOON, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf, statusLine } from "./tasks.js";
@@ -1006,14 +1006,9 @@ const sayPh = (kind) => { const k = kind === "home" ? keyFor("kit.office") : nul
 // width: the panel's (0: not known yet)
 export const NARROW = 900;
 export const cardSplit = (width) => (width && width < NARROW ? { stacked: true, talk: 0 } : { stacked: false, talk: Math.max(320, Math.round((width || 1200) / 3)) });
-export function clip(s, n) {
-  let w = 0;
-  for (let i = 0; i < s.length; i++) { w += /[\u2e80-\uffff]/.test(s[i]) ? 1 : 0.55; if (w > n) return `${s.slice(0, i).trimEnd()}…`; }
-  return s;
-}
 // kit mod 1.264 (#733): how many of them fill two lines of a card's title in a column w wide, one a line kept for a word
-// that goes to the next line whole (34 at most, as it was; 1.265: no 16 at least, a 700 window at 150% holds 6): the … is cut in here, a box over two lines shows none
-export const titleChars = (w, S, id) => Math.max(4, Math.min(34, 2 * Math.floor((w - 72 - (String(id).length + 1) * S.meta * 0.62) / S.title) - 2));
+// that goes to the next line whole (64 at most, 1.274; 1.265: no 16 at least, a 700 window at 150% holds 6): the … is cut in here, a box over two lines shows none
+export const titleChars = (w, S, id) => Math.max(4, Math.min(64, 2 * Math.floor((w - 72 - (String(id).length + 1) * S.meta * 0.62) / S.title) - 2));
 // kit mod 1.110 (#264 站長: 頻道真的很難用，多看外面軟體): the channel's talk laid out as a chat app's -> items, oldest
 // first (the newest at the bottom):
 //   day { at }: a day's line before its first item; new: 以下是新訊息, before the first line after seen (the id of the
@@ -2531,9 +2526,9 @@ export class Office extends Agents {
               .when(!wide, (el) => el.max_h(Math.ceil(S.title * 1.3 * 2)).overflow_hidden()).child(wide ? title : cut)))
           .child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.muted)
             .child(dotEl(color)).child(div().flex_none().child(words))
-            .child(div().min_w(0).truncate().child(` · ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
+            .child(div().min_w(0).truncate().child(`· ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
           // kit mod 1.114 (ui-feel, as GitHub's merge box): where it is stuck, else what comes next, one line in the fixed head
-          .when(Boolean(where), (el) => el.child(div().id("kit-office-card-where-box").min_w(0).tooltip(where.text).child(whereLine(t, S, "kit-office-card-where", where, D.now))))
+          .when(Boolean(where), (el) => el.child(div().id("kit-office-card-where-box").min_w(0).tooltip(where.text).child(whereLine(t, S, "kit-office-card-where", { ...where, since: null }, D.now))))
           // kit mod 1.109 (#253): your last answer on it was 通過 (an acceptance), so that is why it closed
           .when(gone, (el) => el.child(div().id("kit-office-card-gone").text_size(S.small).font_semibold().text_color(t.done)
             .child(`${lastOn.get(`${x.host ?? ""}|${x.id}`) === "通過" ? "你驗收通過，這張收了" : "這張已經收了"}，馬上回到${PAGES[this.kind]}`)))
@@ -2547,7 +2542,8 @@ export class Office extends Agents {
       .child(div().id("kit-office-card").flex_1().min_h(0).overflow_y_scrollbar()
         .child(this.afterBox(t, S, x.key) ?? div())
         .child(cardView(t, z, x, shown, null, null, D.now,   // no box of its own: the bar at the bottom says on it (kit mod 1.103)
-          { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk,
+          { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk, w,
+            onShots: (p) => (this.shotWant ??= new Map()).set(askKey(p), p),   // fetched by the timer, as 等你's (askShots)
             // kit mod 1.119 (#295): a page opens beside this pane with ‹ 回到 任務 #N; 正在做 #M opens that one here
             from: { id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null, use: this.claudeUse(D, x) })));
   }

@@ -24,16 +24,18 @@ export const selfOk = (p) => !/^要你(做|親口)/.test(String(p?.what ?? ""));
 export function answerRow(t, z, p, onAnswer, { roomy = false } = {}) {
   const row = h_flex().gap(roomy ? 8 : 4).items_center(), sending = answeringNow(p), off = sending != null, say = (c, label) => (sending === c ? answeringWord(p) : label);
   if (signed(p) && !canSignHere()) return row.child(div().text_size(z - 2).text_color(t.muted).child(NO_SIGN));
-  if (signed(p)) row.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(z - 2.5).text_color(t.muted).child("要按指紋"));
+  if (signed(p) && !roomy) row.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(z - 2.5).text_color(t.muted).child("要按指紋"));
   // roomy (辦公室; kit mod 1.119, #295 §3 題目, the phone's): the recommended answer solid (one that says 建議, else the
   // first), the rest bordered, 你自己決定 as words
   const rec = p.choices.find((c) => /建議/.test(c)) ?? p.choices[0];
-  const look = (c) => (!roomy ? { tiny: true } : { small: true, kind: c === rec ? "primary" : "outline" });
+  const look = (c) => (!roomy ? { tiny: true } : { small: true, kind: c === rec && !signed(p) ? "primary" : "outline" });
   // kit mod 1.114 (ui-feel, as Slack's failed message): kit didn't take it: on this question in red, why, and 重試 (the same answer)
   const failed = off ? null : failedAnswer(p);
   if (failed) row.child(div().id(`kit-graph-failed-${p.id}`).flex_none().max_w(320).truncate().text_size(z - 1).text_color(t.ansi1).child(`✕ 沒送出：${failed.why || "kit 沒收下"}`))
     .child(btn(t, z, `kit-graph-retry-${p.id}`, "重試", { ...(roomy ? { small: true } : { tiny: true }), kind: "outline", on: (cx) => onAnswer(p, failed.text, cx) }));
   for (const [n, c] of p.choices.entries()) row.child(btn(t, z, `kit-graph-answer-${p.id}-${n}`, say(c, c), { ...look(c), off, on: (cx) => onAnswer(p, c, cx) }));
+  // kit mod 1.274 (#1264): one to sign has no solid button and says so after them, as on the phone
+  if (signed(p) && roomy) row.child(div().flex_none().text_size(z - 1.5).text_color(t.muted).child("按了要指紋"));
   if (!selfOk(p)) return row;
   return row.child(btn(t, z, `kit-graph-answer-${p.id}-self`, say(SELF, "你自己決定"), { ...(roomy ? { roomy: true, kind: "text" } : { tiny: true }), off, on: (cx) => onAnswer(p, SELF, cx) }));
 }

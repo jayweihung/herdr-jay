@@ -1594,7 +1594,9 @@ test("辦公室: an ask to sign (kit api 1.34's sign) is answered with a fingerp
   H.layout = { id: "root", children: [NAV_BLOCK] };
   // this Mac has herdr-sign and a key: the probe (sh -c "command -v herdr-sign && [ -f key.blob ]") answers 0
   const v = view(M, { role: "office", page: "mine" }); render(v); await settle();
-  assert.match(render(v), /要按指紋/);
+  assert.match(render(v), /按了要指紋/);
+  { const was = H.theme; H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) }); H.colors = {}; render(v);
+    assert.notEqual(H.colors["kit-graph-answer-buy-0"].bg, "#solid", "one to sign: no solid button (kit mod 1.274)"); assert.ok(H.colors["kit-graph-answer-buy-0"].border_color); H.theme = was; }
   H.calls = [];
   H.clicks["kit-graph-answer-buy-0"]({}, cx);
   // kit mod 1.121 (#379): the pressed answer says 請按指紋… at once, the other greyed; signed, 送出中… while kit takes it
@@ -1702,9 +1704,9 @@ test("任務 (kit api 1.28): every machine's task cards; 辦公室 opens one (ki
   assert.deepEqual(show.map((c) => [c.on, c.argv.slice(c.argv[0] === "sh" ? 4 : 1)]), [["srv", ["task", "show", "3", "--json"]]], "on the card's machine");
   v.part.width = 1500; out = render(v);
   // the card (the office plan's 畫面 4-1): labelled rows, acts with ✓ and who they wait for, then the talk folded to its last 6 lines
-  assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.match(out, /驗收方式\n還沒寫/, "#731: no verify yet: said, not left out"); assert.match(out, /驗證結果\n還沒驗/); assert.match(out, /成員\n/);
+  assert.match(out, /目標\n/); assert.match(out, /parser 不再當掉/); assert.match(out, /還沒寫\n邊界條件、驗收方式/, "#731: no verify yet: said, not left out (1.274: the ones missing in one line)"); assert.match(out, /驗證結果\n還沒驗/); assert.match(out, /成員\n/);
   assert.match(out, /✓\n#1 寫測試\ndev\n/); assert.match(out, /\n#2 改 parser\n#3 上線/, "no agent, no wait: nothing (kit mod 1.114: a grey dot, no ○)"); assert.match(out, /#3 上線\nops\n等 2\n/, "waits only on the undone");
-  assert.match(out, /行動 1\/3\n/, "the acts' row says done/total");
+  assert.match(out, /行動 還有 2 個\n/, "the acts' title says how many are left (kit mod 1.274; done/total is in the head)");
   assert.match(out, /#1\nparser 怎麼拆\n進行中\n1\/2\n問 dev、ops/, "a meeting: #, topic, state, answered of asked, whom"); assert.match(out, /#2\n要不要先上線\n已結論\n1\/1\n問 ops/);
   assert.ok(out.indexOf("1 寫測試") < out.indexOf("parser 怎麼拆\n進行中") && H.ids.includes("kit-office-talk-side"), "acts, then meetings; the talk beside the card");
   assert.match(out, /先修再上線\n決定/, "the meetings' conclusions: 決定");
@@ -1855,7 +1857,7 @@ test("任務卡 (kit mod 1.97, #240 jay's design): 輪到你 band only when stuc
   assert.ok(!H.colors["kit-task-you-h#9"]?.bg, "kit mod 1.112: a to-do line in its color, not a solid orange block");
   H.clicks["kit-graph-answer-accept-1-0"]({}, cx); assert.deepEqual(answered, [["accept-1", "通過"]]);
   assert.equal(out.match(/驗收：字大小/g).length, 1, "not again under 等你"); assert.match(out, /另一題/, "the other question stays under 等你");
-  assert.match(out, /✓ 1 個做完 ›\n!\n#3\n驗收\n等你\n✕\n#6\n補\n沒過\n#2\n等 CI\n跑 12 分\n#4\n改\n在做\n#5\n上線\n等 #3、#4\n#7\n舊\n/, "a node per act, what needs a look first (kit mod 1.263), the done one in front");
+  assert.match(out, /#3 驗收\n[^]*#6 補\n[^]*#2 等 CI\n[^]*#4 改\n[^]*#5 上線\n[^]*#7 舊\n/, "what needs a look first, the list alone: none has an order here (kit mod 1.274)"); assert.doesNotMatch(out, /個做完 ›/);
   H.store["kit.answered"] = { "home|accept-1": { at: now, text: "通過" } };
   out = card({}, { stuck: "行動 #3 等你回答（t16q，1 分鐘）", stuckYou: true, steps }, { asks: [other], onAnswer: () => {} });
   assert.doesNotMatch(out, /^等你：/m, "kit mod 1.100: its question just answered here: the band goes before the card is read again"); assert.doesNotMatch(out, /輪到你/);
@@ -1918,9 +1920,9 @@ test("說明頁 (#180, kit e410398): a question's and a card's pages, checked; �
 test("任務卡 (kit api 1.43, #731): 目標、邊界條件、驗收方式、驗證結果 always (還沒寫／還沒驗 when kit has none), 為什麼 when written; the members and the acts each owns", async (M) => {
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };
-  assert.match(card({ why: "使用者卡住", bounds: "不改畫面" }), /目標\ng\n邊界條件\n不改畫面\n驗收方式\n還沒寫\n驗證結果\n還沒驗\n為什麼\n使用者卡住\n/);
+  assert.match(card({ why: "使用者卡住", bounds: "不改畫面" }), /目標\ng\n邊界條件\n不改畫面\n還沒寫\n驗收方式\n驗證結果\n還沒驗\n為什麼\n使用者卡住\n/);
   assert.doesNotMatch(card({ why: null, bounds: null }), /為什麼/);
-  assert.match(card({ state: "done", proof: "CI 綠 abc" }), /驗證結果\nCI 綠 abc/); assert.match(card({ state: "done" }), /驗證結果\n收卡時沒寫/);
+  assert.match(card({ state: "done", proof: "CI 綠 abc" }), /\nCI 綠 abc\n驗證結果\n/); assert.match(card({ state: "done" }), /驗證結果\n收卡時沒寫/);
   const acts = [{ k: 1, text: "畫", agent: "dev", done: true, after: [] }, { k: 2, text: "審", agent: "rev", done: false, after: [] }, { k: 3, text: "改", agent: "dev", done: false, after: [] }];
   const ms = M.tasks.membersOf({ agents: ["dev"] }, acts);
   assert.deepEqual(ms.map((m) => [m.name, M.tasks.memberText(m)]), [["dev", "接的 · 負責 #3 · 做完 #1"], ["rev", "負責 #2"]], "who took it first, each one's acts");
@@ -1928,9 +1930,9 @@ test("任務卡 (kit api 1.43, #731): 目標、邊界條件、驗收方式、驗
   assert.deepEqual(M.tasks.membersIn([{ tab: "t5", agent: "dev", took: true, open: [3], done: [1, "x"] }, { tab: "t9" }, {}]).map((m) => [m.name, M.tasks.memberText(m)]), [["dev", "接的 · 負責 #3 · 做完 #1"], ["t9", "參與"]], "kit's members win; a tab without a role by its tab");
   assert.match(card({ acts, members: M.tasks.membersIn([{ agent: "kitrole", open: [2] }]) }), /kitrole\n負責 #2/);
   assert.equal(M.tasks.verifiedIn({ state: "none" }), null);
-  assert.match(card({ verified: M.tasks.verifiedIn({ state: "answered", by: "站長", how: "手機走一遍", result: "通過" }) }), /驗證結果\n通過　— 站長　怎麼驗的：手機走一遍/);
-  assert.match(card({ verified: M.tasks.verifiedIn({ state: "asking" }) }), /驗證結果\n驗收題還沒答/); assert.match(card({ acts }), /#2 審[\s\S]*\nrev\n/, "each act's owner on its row");
-  assert.match(card({ verified: M.tasks.verifiedIn({ state: "done" }), proof: "CI 綠 abc" }), /驗證結果\nCI 綠 abc/, "verified with nothing written in it: the card's proof (as the phone)");
+  assert.match(card({ verified: M.tasks.verifiedIn({ state: "answered", by: "站長", how: "手機走一遍", result: "通過" }) }), /\n通過\n站長\n怎麼驗\n手機走一遍\n驗證結果/);
+  assert.match(card({ verified: M.tasks.verifiedIn({ state: "asking" }) }), /\n驗收題還沒答\n驗證結果/); assert.match(card({ acts }), /#2 審[\s\S]*\nrev\n/, "each act's owner on its row");
+  assert.match(card({ verified: M.tasks.verifiedIn({ state: "done" }), proof: "CI 綠 abc" }), /\nCI 綠 abc\n驗證結果\n/, "verified with nothing written in it: the card's proof (as the phone)");
   // jay 12/20 03:00: 「這些請用 agents panel agent 的名字」: kit's label on a member's row, its title on an act's owner and a face; the address in the tooltip
   const kms = M.tasks.membersIn([{ tab: "home/t1h", agent: "reviewer", title: "reviewer", label: "#herdr › reviewer", open: [2] }, { tab: "t5", agent: "dev", title: "Herdr 設計", label: "#herdr › Herdr 設計", took: true, open: [3], done: [1] }]);
   assert.deepEqual(kms.map((m) => [m.name, m.short, m.tab]), [["#herdr › reviewer", "reviewer", "home/t1h"], ["#herdr › Herdr 設計", "Herdr 設計", "t5"]]);
@@ -1941,7 +1943,7 @@ test("任務卡 (kit api 1.43, #731): 目標、邊界條件、驗收方式、驗
     assert.deepEqual(two.map((m) => [m.name, m.short]), [["#infra › 審查（home/t1h）", "審查（home/t1h）"], ["#infra › 審查（box/t2c）", "審查（box/t2c）"], ["Herdr 設計", "Herdr 設計"]]);
     assert.equal(M.tasks.memberOf(two, "reviewer").short, "審查", "which of the two isn't known"); assert.equal(M.tasks.memberOf(two, "t2c").short, "審查（box/t2c）");
     H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3, tabs: ["home/t1h"], agents: ["reviewer"] }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], members: two } }, {}, () => {}, Date.now());
-    assert.match(H.strings.join("\n"), /^審查（home\/t1h）\n誰在做\n/, "the face alone, no 審查 beside it"); }
+    assert.match(H.strings.join("\n"), /還沒驗\n審查（home\/t1h）\n誰在做\n/, "the face alone, no 審查 beside it"); }
   assert.match(named, /#herdr › reviewer\n負責 #2/); assert.match(named, /#2 審[\s\S]*\nreviewer\n/, "the act's owner by its Agents panel name"); assert.doesNotMatch(named, /\nhome\/t1h\n/, "not the address");
 });
 test("任務卡 (kit api 1.46, kit mod 1.49): a meeting's steps, who handed in what, the ways with the supervisor's pick, a closed one's conclusion folded; 放行: the 3 shas, kit's ok and same; an older kit: as before", async (M) => {
@@ -2109,7 +2111,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   // the window: the card read on its machine, a line said there
   const w = view(M, { role: "task", host: null, id: 3, overlay: "o7" }); await settle();
   out = render(w);
-  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /parser 不再當掉/); assert.match(out, /邊界條件\n還沒寫/, "#731: not written: said"); assert.match(out, /還沒有人說話/);
+  assert.match(out, /#3\n修 parser 的 bug\n在做/); assert.match(out, /parser 不再當掉/); assert.match(out, /還沒寫\n邊界條件、驗收方式/, "#731: not written: said"); assert.match(out, /還沒有人說話/);
   w.part.input.set_value("-補測試"); H.clicks["kit-task-say-here#3"]({}, cx); await settle();
   assert.ok(kitCalls("task").some((c) => c.argv.slice(1).join(" ") === "task say 3 --json -- -補測試"));
   assert.match(render(w), /記在任務 #3 了（送給 t1）/);
@@ -2425,9 +2427,9 @@ test("辦公室 (the office plan's 畫面 1-1, 2-2, 4-1): the left column change
   render(wk); H.clicks["kit-task-m:srv#5"]({}, cx); await settle();
   out = render(wk);
   assert.equal(wk.part.taskOpen, "m:srv#5"); assert.deepEqual(H.store["kit.office.open"], { host: "srv", id: 5 });
-  assert.ok(H.clicks["kit-office-card-close"], "×"); assert.match(out, /等你 1 題\n · #herdr · ci · srv/);
+  assert.ok(H.clicks["kit-office-card-close"], "×"); assert.match(out, /等你 1 題\n· #herdr · ci · srv/);
   assert.match(out, /目標\nCI 綠/); assert.match(out, /驗收方式\n重跑三次都綠/); assert.match(out, /✓\n#1 找出哪步紅/); assert.match(out, /\n#2 修好\nci/);
-  assert.match(out, /行動 1\/2/); assert.match(out, /看全部（9）/); assert.doesNotMatch(out, /第 3 句/, "the talk folded to its last 6"); assert.match(out, /第 9 句/);
+  assert.match(out, /行動 還有 1 個\n/); assert.match(out, /看全部（9）/); assert.doesNotMatch(out, /第 3 句/, "the talk folded to its last 6"); assert.match(out, /第 9 句/);
   assert.equal(Object.entries(H.tips).filter(([k, v]) => /^kit-task-line-.*-who$/.test(k) && v === "t7").length, 1, "the talk as messages: the same one again shows no name (kit mod 1.110: Herdr's name; 1.120: its tab only as the name's tooltip)");
   assert.doesNotMatch(out, /t7 · /, "kit mod 1.120 (#295 名字): no address written beside the name");
   assert.ok(H.clicks["kit-task-cell-srv/t7"], "格子: its terminal, a click goes there");
@@ -3146,16 +3148,16 @@ test("頻道好讀 (kit mod 1.98, #245): kit's 開工 line on one line with 分�
   assert.match(out, /‹ 回到 #herdr\n#5\n/, "the card in the right column under its way back");
   // 6 and 3: the card's head: the title cut (…) with the whole one on click; the done bar
   assert.ok(out.includes("2/3 做完"), "done acts / all");
-  const cut = M.office.clip(title, 34), n = (o, x) => o.split("\n").filter((l) => l === x).length;
+  const cut = out.split("\n").find((l) => l.endsWith("…") && title.startsWith(l.slice(0, -1))) ?? "", n = (o, x) => o.split("\n").filter((l) => l === x).length;
   assert.ok(cut.endsWith("…") && cut.length < title.length && n(out, cut) === 1, "a long title cut, … at its end");
   assert.ok(!H.ids.includes("kit-office-card-live-srv/t7"), "kit mod 1.119 (#295 誰在做): t7 works, but kit says none of this task's acts is its now: no ring");
   // kit mod 1.264 (#733): the column at its narrowest (340): cut to what two lines hold there, the … still seen
-  { const was = w.part.width; w.part.width = 800; const o = render(w), S = M.common.sizes(), k = M.office.titleChars(340, S, 5), short = M.office.clip(title, k);
+  { const was = w.part.width; w.part.width = 800; const o = render(w), S = M.common.sizes(), k = M.office.titleChars(340, S, 5), short = M.common.clip(title, k);
     assert.ok(k < 34 && k * S.title <= 2 * (340 - 72) && n(o, short) === 1 && short.endsWith("…"), "narrow column: a shorter cut");
     { const v = M.office.titleChars(181, S, 829); assert.ok(v >= 4 && v * S.title <= 2 * (181 - 72 - 4 * S.meta * 0.62), "kit mod 1.265: 700 wide at 150%, still what two lines hold"); }
-    assert.equal(M.office.titleChars(900, S, 5), 34, "wide: as before"); w.part.width = was; render(w); }
+    assert.equal(M.office.titleChars(900, S, 5), 64, "wide: two whole lines (kit mod 1.274)"); w.part.width = was; render(w); }
   H.clicks["kit-office-card-title"]({}, cx); out = render(w); assert.ok(n(out, cut) === 0 && n(out, title) === 1, "a click shows the whole title (kit mod 1.99: the channel's task list left out while a card is open)");
-  assert.equal(M.office.clip("短標題", 34), "短標題");
+  assert.equal(M.common.clip("短標題", 34), "短標題");
   H.clicks["kit-office-chan-back"]({}, cx); out = render(w); assert.equal(w.part.taskOpen, null, "‹ 回到 #herdr: closed");
   assert.match(out, /很長的一段話/); assert.ok(H.ids.includes("kit-office-chan-tasks"), "the list again");
   await w.close(cx);
@@ -3216,34 +3218,61 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   assert.equal(M.office.cardSplit(960).talk, 320, "the talk at least 320");
   // (a channel's page: kit mod 1.120's own layout, tested there)
 });
-test("kit mod 1.263 (#733): three or more acts with no order are a grid under the chart, not one tall column; what needs a look first", (M) => {
+test("kit mod 1.274 (#1264, was 1.263's grid): only an order is drawn; acts with none are the list alone, what needs a look first, eight of a long one", (M) => {
   const { actsOf, actStepsOf, flowOf } = M.machines, now = Date.now(), t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const nums = (re) => H.ids.filter((i) => re.test(i)).map((i) => Number(i.split("-").at(-1)));
   const shown = (raw, stuck = null) => { const acts = actsOf(raw), steps = actStepsOf(acts, stuck, Boolean(stuck), now), flow = flowOf(acts, steps, 733);
     H.strings = []; H.clicks = {}; H.ids = [];
-    M.tasks.cardView(t, 14, { key: "h#733", id: 733 }, { data: { meets: [], thread: [], acts, steps, flow, stuck, stuckYou: Boolean(stuck) } }, {}, () => {}, now);
-    return { flow, out: H.strings.join("\n"), nodes: H.ids.filter((i) => /^kit-task-node-h#733-\d+$/.test(i)).map((i) => Number(i.split("-").at(-1))) }; };
+    M.tasks.cardView(t, 14, { key: "h#733", id: 733 }, { data: { meets: [], thread: [], acts, steps, flow, stuck, stuckYou: Boolean(stuck) } }, {}, () => {}, now, { plain: true, w: 700 });
+    return { flow, out: H.strings.join("\n"), nodes: nums(/^kit-task-node-h#733-\d+$/), rows: nums(/^kit-task-act-h#733-\d+$/) }; };
   const free = (n, from = 1) => Array.from({ length: n }, (_x, i) => ({ k: from + i, text: `事 ${from + i}` }));
-  // 13 with no order: #9 on you, #7 failed, #5 being done come first; ten drawn, how many more is said
+  // 13 with no order: no chart; #9 on you, #7 failed, #5 being done come first; eight listed, the rest a press away
   let raw = [{ k: 1, text: "做完", done: true }, ...free(13, 2)];
   Object.assign(raw[4], { now: { state: "doing", since: now } }); Object.assign(raw[6], { wait: { kind: "ci", key: "d", since: now, met: { at: now, result: "fail" } } }); Object.assign(raw[8], { wait: { kind: "ask", key: "q", since: now } });
   let r = shown(raw, "行動 #9 等你回答");
-  assert.deepEqual(r.flow.todo.cols, [], "none left in a column"); assert.deepEqual(r.nodes, [9, 7, 5, 2, 3, 4, 6, 8, 10, 11]);
-  assert.match(r.out, /還有 3 項，在下面的清單/); assert.doesNotMatch(r.out, /^→$/m, "no arrow: nothing waits on anything here");
-  assert.ok(H.ids.includes("kit-task-loose-todo-h#733") && H.ids.includes("kit-task-flow-done-h#733") && !H.ids.includes("kit-task-flow-h#733"), "✓ N 個做完 on its line, the grid under it");
-  // an order beside them: those keep the chart, the rest the grid; each act once
+  assert.deepEqual(r.nodes, [], "no order: nothing drawn twice"); assert.deepEqual(r.rows, [9, 7, 5, 2, 3, 4, 6, 8, 1]);
+  assert.match(r.out, /行動 還有 13 個/); assert.match(r.out, /還有 5 個還沒做 ›/);
+  H.clicks["kit-task-fold-todo:h#733"]({}, cx); r = shown(raw, "行動 #9 等你回答"); assert.equal(r.rows.length, 14, "a press: all of them");
+  // ten: all listed
+  assert.equal(shown(free(10)).rows.length, 10); assert.ok(!H.clicks["kit-task-fold-todo:h#733"]);
+  // an order: the chart has those, how many have none is said; the list has every act once
   r = shown([...free(4), { k: 5, text: "先" }, { k: 6, text: "後", after: [5] }]);
-  assert.deepEqual(r.flow.todo.cols.map((c) => c.map((s) => s.k)), [[5], [6]]); assert.deepEqual([...r.nodes].sort(), [1, 2, 3, 4, 5, 6]); assert.match(r.out, /^→$/m);
-  assert.doesNotMatch(r.out, /在下面的清單/);
+  assert.deepEqual(r.flow.todo.cols.map((c) => c.map((s) => s.k)), [[5], [6]]); assert.deepEqual(r.nodes, [5, 6]); assert.match(r.out, /^→$/m);
+  assert.match(r.out, /還有 4 項不分先後，在下面的清單/); assert.deepEqual([...r.rows].sort(), [1, 2, 3, 4, 5, 6]);
   // waits on an act of this card (act:733#1, or #1) are an order too; on another card's, or met: not. Six wait on #1: four drawn
   const on = (key, met = null) => ({ kind: "act", key, since: now, ...(met ? { met } : {}) });
   r = shown([{ k: 1, text: "先" }, ...free(5, 2).map((a) => ({ ...a, wait: on("733#1") })), { k: 7, text: "也等", wait: on("#1") }, { k: 8, text: "別張", wait: on("829#1") }, { k: 9, text: "到了", wait: on("733#1", { at: now, result: "ok" }) }, { k: 10, text: "自己" }]);
   assert.deepEqual(r.flow.todo.cols.map((c) => c.map((s) => s.k)), [[1], [2, 3, 4, 5, 6, 7]]); assert.deepEqual(r.flow.todo.loose.map((s) => s.k), [8, 9, 10]);
-  assert.deepEqual(r.nodes, [1, 2, 3, 4, 5, 8, 9, 10]); assert.match(r.out, /^還有 2 項$/m);
-  // two: as before, a column
-  r = shown(free(2)); assert.deepEqual([r.flow.todo.cols.length, r.flow.todo.loose.length], [1, 0]); assert.ok(!H.ids.includes("kit-task-loose-todo-h#733"));
-  // the done ones opened: the newest first
-  raw = free(12).map((a) => ({ ...a, done: true })); r = shown(raw); assert.deepEqual(r.nodes, []); H.clicks["kit-task-flow-done-h#733"]({}, cx);
-  r = shown(raw); assert.deepEqual(r.nodes.slice(0, 2), [12, 11]); assert.equal(r.nodes.length, 10); H.clicks["kit-task-flow-done-h#733"]({}, cx);
+  assert.deepEqual(r.nodes, [1, 2, 3, 4, 5]); assert.match(r.out, /^還有 2 項$/m);
+  assert.deepEqual(shown(free(2)).nodes, [], "two with no order: the list alone"); assert.deepEqual(shown(free(12).map((a) => ({ ...a, done: true }))).nodes, []); assert.match(H.strings.join("\n"), /行動 都做完了/);
+});
+test("kit mod 1.274 (#1264): the task's page: what is asked of you first, its pictures over its buttons, one to sign with no solid button; three questions, the rest a press; how it was checked in lines; an act in two lines, whole on a press, its owner once", async (M) => {
+  fresh(); fakeKit({ api: "1.46" });
+  const now = Date.now(), t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) }), long = "把每一台的紀錄都對過一次".repeat(12);
+  const ask = (id, what, more = {}) => ({ kind: "owner", id, what, answer: true, choices: ["通過", "要改"], task: 9, ...more }), wanted = [];
+  const card = (data = {}, opts = {}) => { H.strings = []; H.clicks = {}; H.colors = {}; H.ids = [];
+    M.tasks.cardView(t, 14, { key: "h#9", id: 9, tabs: ["t2"], agents: ["dev"] }, { data: { goal: "看得懂", meets: [], thread: [], acts: [], ...data } }, {}, () => {}, now, { plain: true, w: 700, onAnswer: () => {}, onShots: (p) => wanted.push(p.id), ...opts });
+    return H.strings.join("\n"); };
+  let out = card({}, { asks: [ask("accept-9", "驗收：新的一頁", { shots: [{ path: "/s/after.png", name: "after.png", at: now }] })] });
+  assert.match(out, /^驗收：新的一頁\n[^]*通過\n要改\n[^]*目標\n看得懂\n還沒寫\n邊界條件、驗收方式\n/, "the question, then what the task is for");
+  const shot = H.ids.findIndex((i) => i.startsWith("kit-task-ask-shots-h#9-accept-9")), press = H.ids.indexOf("kit-graph-answer-accept-9-0");
+  assert.ok(shot >= 0 && shot < press, "its pictures over its buttons (#1097)"); assert.deepEqual(wanted, ["accept-9"], "and asked for");
+  assert.equal(H.colors["kit-graph-answer-accept-9-0"].bg, "#solid"); assert.ok(H.ids.indexOf("kit-task-now-h#9") < H.ids.indexOf("kit-task-more-h#9"), "who and the rest after");
+  // five: three, the rest a press
+  const five = { asks: [1, 2, 3, 4, 5].map((n) => ask(`q${n}`, `第 ${n} 題`)) };
+  out = card({}, five); assert.match(out, /第 3 題/); assert.doesNotMatch(out, /第 4 題/); assert.match(out, /還有 2 題要你答 ›/);
+  H.clicks["kit-task-fold-asks:h#9"]({}, cx); assert.match(card({}, five), /第 5 題[^]*收起/); H.clicks["kit-task-fold-asks:h#9"]({}, cx);
+  // how it was checked
+  const how = (v) => M.tasks.verifiedParts(M.tasks.verifiedIn({ state: "answered", by: "站長", result: "通過", how: v })).how;
+  assert.deepEqual(how("身分：站長；在哪：電腦，Kit 面板；跑了：點開三張；都看過"), [["身分", "站長"], ["在哪", "電腦，Kit 面板"], ["跑了", "點開三張；都看過"]]);
+  assert.deepEqual(how("手機走一遍"), [["怎麼驗", "手機走一遍"]]); assert.equal(M.tasks.verifiedParts(null), null);
+  // an act: two lines, whole on a press; its owner once, under it on a narrow page
+  const acts = M.machines.actsOf([{ k: 1, text: long, agent: "dev", now: { state: "waiting", who: "dev", since: now }, wait: { kind: "time", key: String(Math.floor(now / 1000) + 3600), since: now } }]);
+  for (const w of [700, 400]) {
+    out = card({ acts }, { w }); assert.ok(!out.includes(long)); assert.match(out, /#1 把每一台[^\n]*…\n/);
+    const row = out.slice(out.indexOf("#1 把"), out.indexOf("\nt2\n")); assert.equal(row.match(/dev/g).length, 1, `${w} wide: its owner once`); assert.match(row, w === 400 ? /…\ndev\n等時間/ : /…\n等時間[^\n]*\ndev/);
+    H.clicks["kit-task-act-h#9-1"]({}, cx); assert.ok(card({ acts }, { w }).includes(long)); H.clicks["kit-task-act-h#9-1"]({}, cx);
+  }
 });
 test("正在做，然後呢 (kit mod 1.101, #250): a working cell says what it does and a click shows its terminal, 回到 #N brings the card back; an act quiet for 2 hours greys out; 接著 on top", async (M) => {
   const { actsOf, nowOf, nowText, actStepsOf, stepText, nextOf, tasksOf, flowOf } = M.machines;
@@ -6829,13 +6858,13 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   // 1. the open card's state as the 5 s read says, though the list's row is the old one
   const wk = view(M, { role: "office", page: "tasks" }); await settle();
   render(wk); H.clicks["kit-task-here#240"]({}, cx); await settle();
-  assert.match(render(wk), /在做\n · #herdr/);
+  assert.match(render(wk), /在做\n· #herdr/);
   state = "review"; await tick();
-  assert.match(render(wk), /等審查\n · #herdr/, "the next read's state, the list not read again");
+  assert.match(render(wk), /等審查\n· #herdr/, "the next read's state, the list not read again");
   // 2. closed: 做完 and 這張已經收了 on it; 3 s later the page underneath, nothing kept
   state = "done"; await tick(); await tick();   // the read, then the 400 ms tick that sees it
   let out = render(wk);
-  assert.match(out, /做完\n · #herdr/); assert.match(out, /這張已經收了，馬上回到任務/); assert.match(out, /1\/1 做完/);
+  assert.match(out, /做完\n· #herdr/); assert.match(out, /這張已經收了，馬上回到任務/); assert.match(out, /1\/1 做完/);
   await tick(); assert.equal(wk.part.taskOpen, "here#240", "still there before 3 s");
   wk.part.gone.at -= 3100; await tick();
   assert.equal(wk.part.taskOpen, null, "back to 卡片"); assert.equal(H.store["kit.office.open"], null); assert.doesNotMatch(render(wk), /已經收了/);
@@ -7253,10 +7282,10 @@ test("kit mod 1.112 (#265): sections are plain heads (1.250); card lists are job
   H.clicks["kit-office-brief-line"]({}, cx); look(w);
   assert.ok(!H.colors["kit-office-brief-巡邏發現"]?.border_color, "主管早報's parts: the same heads");
   H.clicks["kit-office-brief-line"]({}, cx);
-  // a card: 現在 / 行動 1/2 blocks with a title bar each (the chrome band), the progress 6 tall; 輪到你 not a solid block
+  // a card: what it is for, 行動, 成員和資料, plain titles (kit mod 1.274)
   look(w); H.clicks["kit-task-here#7"]({}, cx); await settle(); out = look(w);
   assert.ok(H.ids.includes("kit-task-now-here#7") && H.ids.includes("kit-task-acts-here#7"), "現在 and 行動 blocks");
-  assert.ok(["kit-task-now-here#7", "kit-task-now-here#7-hd"].every((i) => !H.colors[i]?.bg && !H.colors[i]?.border_color), "kit mod 1.250: a plain title, no box, no band"); assert.match(out, /現在\n/); assert.match(out, /行動 1\/2\n/);
+  assert.ok(["kit-task-now-here#7", "kit-task-acts-here#7-hd"].every((i) => !H.colors[i]?.bg && !H.colors[i]?.border_color), "kit mod 1.250: a plain title, no box, no band"); assert.doesNotMatch(out, /\n現在\n/, "kit mod 1.274: no title over what it is for"); assert.match(out, /行動 還有 1 個\n/); assert.match(out, /成員和資料\n/);
   assert.match(out, /目標\n字 15/, "目標 in 現在");
   // every button 辦公室 draws is one of two kinds at one height (solid for the one to press, else bordered)
   const src = ["office.js", "components.js"].map((f) => readFileSync(join(MOD, f), "utf8")).join("\n"), calls = src.match(/\bbtn\(t, [^\n]*/g);

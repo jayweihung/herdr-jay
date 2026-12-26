@@ -313,7 +313,7 @@ const upsOf = (a, id) => { const x = a.wait?.kind === "act" && !a.wait.met ? /^(
 // three or more that wait on none of the same set, none of it waiting on them: not a column of the chart but a grid of
 // their own. Both: what needs a look first, else by number (the done ones of a grid the newest first)
 const LOOSE_MIN = 3, TONE_FIRST = ["you", "bad", "ci", "doing"];
-const toneRank = (tone) => { const i = TONE_FIRST.indexOf(tone); return i < 0 ? TONE_FIRST.length : i; };
+export const toneRank = (tone) => { const i = TONE_FIRST.indexOf(tone); return i < 0 ? TONE_FIRST.length : i; };
 // the flow chart's nodes (cardView), worked out with the steps, not while drawing: the done acts and the rest each as
 // { cols: levelsOf's columns, loose: [...] } of { ...step, label (first 24 characters: the node cuts what it has no room for), text, agent, after (the ones in its own set), proof }
 export function flowOf(acts, steps, id = null) {

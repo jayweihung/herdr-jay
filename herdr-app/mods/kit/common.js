@@ -246,6 +246,12 @@ export function frame(t, S, id, title, body) {
     .child(div().id(`${id}-hd`).px(8).pt(10).pb(6).text_size(S.body).font_semibold().text_color(t.foreground).child(title))
     .child(body);
 }
+// a text cut to n wide letters (a Latin one 0.55), … after it
+export function clip(s, n) {
+  let w = 0;
+  for (let i = 0; i < s.length; i++) { w += /[\u2e80-\uffff]/.test(s[i]) ? 1 : 0.55; if (w > n) return `${s.slice(0, i).trimEnd()}…`; }
+  return s;
+}
 // done of all as a bar: a 4 tall track (as a row's, components.js progress), filled in its color
 export const bar = (t, done, all, color = t.done) => div().flex_1().h(4).rounded(2).overflow_hidden().bg(t.selected)
   .child(div().h_full().rounded(2).bg(color).w(`${all ? Math.round((done / all) * 100) : 0}%`));

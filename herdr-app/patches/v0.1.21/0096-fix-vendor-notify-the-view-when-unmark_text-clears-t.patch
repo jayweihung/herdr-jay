@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:17:56 +0800
-Subject: [PATCH 096/114] fix(vendor): notify the view when unmark_text clears
+Subject: [PATCH 096/115] fix(vendor): notify the view when unmark_text clears
  the marked range
 
 Backports longbridge/gpui-kit#4230 (aa1720ba) to the vendored gpui-base.

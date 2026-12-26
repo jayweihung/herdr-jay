@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:17:57 +0800
-Subject: [PATCH 098/114] fix(vendor): walk wrapped rows instead of every
+Subject: [PATCH 098/115] fix(vendor): walk wrapped rows instead of every
  character when projecting a selection
 
 Backports longbridge/gpui-kit#4423 (6f1aca47) to the vendored gpui-base.

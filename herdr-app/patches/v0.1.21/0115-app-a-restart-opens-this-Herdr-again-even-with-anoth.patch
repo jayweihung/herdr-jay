@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:34:56 +0800
+Subject: [PATCH 115/115] app: a restart opens this Herdr again even with
+ another one still open
+
+A plain `open` of a bundle that already has a program running only brings that one forward: with a second Herdr open from the same folder (its own HERDR_APP_HOME), the one that quit to restart never came back. `open -n` starts it; a second start of the same Herdr still only raises the first.
+
+Task: 693
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/update.rs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/update.rs b/src/update.rs
+index 1d9fcfc0..31a65a5f 100644
+--- a/src/update.rs
++++ b/src/update.rs
+@@ -798,7 +798,9 @@ fn relaunch_expected(expected: Option<&str>) -> bool {
+     let bundle = cfg!(target_os = "macos") && expected.is_none() && root.is_some();
+     let target = if bundle { root } else { relaunch_exe(root, expected) };
+     let Some(target) = target else { return false };
+-    let open = if bundle { r#"open "$@""# } else { r#"exec "$1""# };
++    // -n: with another Herdr of this folder still open (one with its own HERDR_APP_HOME), a plain
++    // `open` only brings that one forward and this one never comes back.
++    let open = if bundle { r#"open -n "$@""# } else { r#"exec "$1""# };
+     let script = format!("while kill -0 \"$0\" 2>/dev/null; do sleep 0.1; done; {open}");
+     let spawned = {
+         use std::os::unix::process::CommandExt;

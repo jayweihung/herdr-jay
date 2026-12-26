@@ -726,16 +726,24 @@ async function mineNow() {
 const PATROL_EVERY = 30000;
 let patrolLast = { at: 0, hash: null, stuck: null };
 export const patrolAged = (ms = PATROL_EVERY) => { patrolLast = { ...patrolLast, at: patrolLast.at - ms }; };   // (tests: time passing)
+const noLite = new Map();   // machine → when its kit refused --lite from another one (asked again after LITE_AGAIN: it may be updated by then)
+const LITE_AGAIN = 3600000;
 const statusSeen = new Map();   // machine ("": this one) → { hash, data }: kit status's last full answer
 // kit status --json there (null: this computer) -> { r, j }: kit's run, and its JSON (kitJson's)
 async function statusOf(machine, since = apiAtLeast(machine, 67)) {
   // kit api 1.67: --since-hash, the last answer's hash: unchanged, kit says {"same": true} and the last one is used (285 KB not read and parsed every 5 s)
   const key = machine ?? "", seen = since ? statusSeen.get(key) : null;
   // --lite (api 1.67 too, kit mod 1.260 #693): a done act without its proof, times and long words, which no list draws (2.4 MB → 0.7);
-  // this computer only: another machine's kit lets only the plain form in (peer.rs)
-  const r = await kit(["status", "--json", ...(since ? [...(machine ? [] : ["--lite"]), "--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
+  // another machine's kit may let only the plain form in (peer.rs, before #693 act 179): refused, asked so for an hour (kit mod 1.261)
+  const lite = since && !(Date.now() - (noLite.get(key) ?? -Infinity) < LITE_AGAIN);
+  const ask = (l) => kit(["status", "--json", ...(since ? [...(l ? ["--lite"] : []), "--since-hash", seen?.hash ?? ""] : [])], ASK_TTL, machine);
+  let r = await ask(lite);
   if (r.missing || r.timedOut) return { r, j: {} };
   let j = kitJson(r, "kit status --json");
+  if (j.error && lite && machine) {
+    const r2 = await ask(false), j2 = r2.missing || r2.timedOut ? {} : kitJson(r2, "kit status --json");
+    if (j2.data) { noLite.set(key, Date.now()); r = r2; j = j2; }
+  }
   if (j.data?.same === true) j = seen && j.data.hash === seen.hash ? { data: seen.data } : (statusSeen.delete(key), kitJson(await kit(["status", "--json"], ASK_TTL, machine), "kit status --json"));
   else if (typeof j.data?.hash === "string") statusSeen.set(key, { hash: j.data.hash, data: j.data });
   return { r, j };

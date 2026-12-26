@@ -1991,6 +1991,25 @@ test("kit api 1.31: the office (kit status), 卡住的 from kit office patrol (a
     await askKit(null);
     assert.equal(pat(), 3, "kit status changed: the patrol asked at once");
     H.answer = prev; H.store["kit.api.v1"] = api0; M.common.forget("s:kit.api.v1"); }
+  { // kit mod 1.261 (#693): another machine's kit asked in the short form too; one that refuses it: the plain form, and so for an hour
+    const prev = H.answer, api0 = H.store["kit.api.v1"], up = { ok: true, kind: "ok", api: "1.76", at: Date.now() };
+    H.store["kit.api.v1"] = { "": up, old: up, fresh: up, down: up }; M.common.forget("s:kit.api.v1");
+    const seen = { old: [], fresh: [], down: [] };
+    H.answer = (argv, on) => { const a = argv[0] === "sh" ? argv.slice(4) : argv.slice(1);
+      if (a[0] !== "status" || !seen[on]) return prev(argv, on);
+      const lite = a.includes("--lite"); seen[on].push(lite);
+      if (on === "down" || (on === "old" && lite)) return { code: 1, stdout: "", stderr: "kit: 別台叫的 kit 這台不做「kit status」" };
+      return { code: 0, stdout: JSON.stringify({ kit: "0.32.60", api: "1.76", office: { boss: on, tab: "t3" }, tasks: [], hash: "h" }), stderr: "" }; };
+    const wait = () => new Promise((r) => setTimeout(r, 1)), hour = skew;
+    assert.equal((await askKit("fresh")).office.boss, "fresh"); await wait(); await askKit("fresh");
+    assert.deepEqual(seen.fresh, [true, true], "let in: always the short form");
+    assert.equal((await askKit("old")).office.boss, "old", "refused: read all the same"); await wait(); await askKit("old");
+    assert.deepEqual(seen.old, [true, false, false], "refused once, not each time");
+    skew += 3700000; await askKit("old"); skew = hour;
+    assert.deepEqual(seen.old.slice(3), [true, false], "an hour on: the short form tried again");
+    await askKit("down"); assert.equal(seen.down.length, 2); await wait(); await askKit("down");
+    assert.deepEqual(seen.down.slice(2), [true, false], "failed both ways: not taken for a refusal");
+    H.answer = prev; H.store["kit.api.v1"] = api0; M.common.forget("s:kit.api.v1"); }
   H.calls = [];
   await Promise.all([M.common.kit(["office", "patrol", "--json"], 5000), M.common.kit(["office", "patrol", "--json"], 5000)]);
   assert.equal(kitCalls("office").length, 1, "patrol is a read: two at once share one run");

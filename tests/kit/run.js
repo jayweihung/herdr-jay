@@ -1508,6 +1508,21 @@ test("a computer where nobody opened the Agents panel: the button reads which ch
   await tick(); await settle();
   assert.equal(kitCalls("agents").length, 2, "not at once");
 });
+test("#1256: the Agents panel opened (Herdr opened again) while kit can't answer: the roles in hand stay, their cells under their channels; asked again after a minute, not on every tick", async (M) => {
+  fresh(); const good = { kit: "0.3.0", tools: ["claude"], available: {}, agents: [{ name: "ci", title: "測試", path: "/k/ci.md", channels: ["infra"], rules: [], skills: [], mcp: [] }] };
+  fakeKit({ agents: { code: 1, stdout: JSON.stringify({ error: { code: "busy", message: "kit 正在更新" } }), stderr: "" } });
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", title: "", text: "", busy: false, started: Date.now(), at: Date.now() } };
+  M.common.setShared("kit.agents.data.v1", { ...good, at: Date.now() - 600000 }); H.store["kit.agents.load"] = null;
+  const v = view(M, { role: "agents" }); await settle();
+  for (let i = 0; i < 4; i++) { await tick(); await settle(); }
+  assert.deepEqual(H.store["kit.agents.data.v1"].agents?.map((a) => a.name), ["ci"], "the list in hand");
+  assert.equal(kitCalls("agents").length, 1, "not on every tick");
+  assert.match(render(v), /1 個 agent，這次沒讀到，先用 .+ 的/, "said, with the list's own time"); const got = H.store["kit.agents.data.v1"].failed.got;
+  const real = Date.now; Date.now = () => real() + 61000;
+  try { await tick(); await settle(); assert.equal(kitCalls("agents").length, 2, "again after a minute"); assert.equal(H.store["kit.agents.data.v1"].failed.got, got, "still the time it was read");
+    fakeKit({ agents: good }); Date.now = () => real() + 122000; await tick(); await settle(); } finally { Date.now = real; }
+  assert.equal(H.store["kit.agents.data.v1"].failed, undefined); assert.doesNotMatch(render(v), /沒讀到/);
+});
 test("kit pending's choices (kit api 1.27): answered in one click there (kit pending answer); an older kit or a report file: no buttons", async (M) => {
   const { pendingOf, pendingRows } = M.machines;
   assert.deepEqual(pendingOf([{ kind: "owner", id: "a", what: "x", choices: ["好", 3, "", "x".repeat(81), "不要", "c", "d", "e", "f", "g"] }])[0].choices, ["好", "不要", "c", "d", "e", "f"]);

@@ -57,10 +57,11 @@ async function loadAgents() {
   return { ...data, agents, at: Date.now() };
 }
 // not read yet on this computer (or it failed: again after a minute), or an hour old
-// (failed with a good list in hand: that one kept, tried again in a minute)
+// (failed with a good list in hand: that one kept, tried again in a minute). Every read goes through here (kit mod 1.272,
+// #1256: the panel's own, as Herdr opened again, put the error in its place: every cell under no channel, by its code)
 const rereadAgents = async () => {
   const d = await loadAgents().catch((e) => ({ error: `讀不到：${e?.message ?? e}`, at: Date.now() })), old = readShared(AGENTS_DATA);
-  return d.agents || !old?.agents ? d : { ...old, at: Date.now() - ROLES_AGE + 60000 };
+  return d.agents || !old?.agents ? d : { ...old, at: Date.now() - ROLES_AGE + 60000, failed: { at: d.at, got: old.failed?.got ?? old.at, error: d.error } };
 };
 // #1184 (jay 12/25: teacher-music under 沒在頻道的格): or a cell runs a role the list doesn't have: at once, then not again
 // for that role for 10 minutes (its file isn't on this computer yet)
@@ -319,7 +320,7 @@ export class Agents {
     this.mine = null;      // the id of the action this window started in kit.busy (shared with Kit: one kit action at a time)
     dropStaleBusy();
     // first whether kit is new enough (kit api), then kit agents --json; again when it is older than STALE
-    const stale = () => !this.data || Date.now() - (this.data.at ?? 0) > STALE;
+    const stale = () => !this.data || Date.now() - (this.data.failed?.at ?? this.data.at ?? 0) > STALE;
     const tick = (cx) => {
       refreshWho();   // kit mod 1.110: who is who by Herdr's names now (a tab renamed: the next tick)
       // kit mod 1.113: a page of 辦公室 (office.js) draws none of the agents' list: the Agents button's timers keep the
@@ -362,7 +363,7 @@ export class Agents {
   refresh(cx) {
     if (apiState(null)?.ok === false) return checkApi(null, cx, true);   // ⟳ while kit can't be used: ask kit api again
     this.first = false;
-    cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents); this.liveBot(); cx.notify(); });
+    cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, rereadAgents); this.liveBot(); cx.notify(); });
     this.loadFound(cx);
   }
   // the agent page's logo, drawn live: one view, made on the first agent opened (cx: an event's), told when the agent
@@ -511,7 +512,7 @@ export class Agents {
 
   header(t, z, d, a) {
     const busy = this.busy, n = (d?.agents ?? []).length;
-    const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent` : "Kit 來源裡定義好的 agent";
+    const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent${d.failed ? `，這次沒讀到，先用 ${whenText(d.failed.got)} 的` : ""}` : "Kit 來源裡定義好的 agent";
     const overlay = props()?.overlay;
     return h_flex().flex_none().px(10).py(8).gap(8).items_center().border_b(1).border_color(t.border)
       .when(Boolean(a) && !this.edit, (el) => el.child(btn(t, z, "back", "← 回去", { small: true, on: (cx) => { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; this.deleting = null; cx.notify(); } })))
@@ -798,7 +799,7 @@ export class Agents {
       this.making = null; this.nameInput().set_value("");
       this.open = name; localSet("kit.agents.open", name); this.adding = {};
       cx.spawn(async (cx) => {
-        const d = await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents);
+        const d = await loadNewest(AGENTS_LOAD, AGENTS_DATA, rereadAgents);
         this.liveBot();
         const a = (d?.agents ?? []).find((x) => x.name === name);
         if (a) await this.editFile(a, cx);

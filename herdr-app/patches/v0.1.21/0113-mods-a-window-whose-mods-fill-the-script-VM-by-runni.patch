@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 09:26:19 +0800
-Subject: [PATCH 113/113] mods: a window whose mods fill the script VM by
+Subject: [PATCH 113/114] mods: a window whose mods fill the script VM by
  running frees garbage, then starts a new VM
 
 Only a mod edit checked how full the VM was. Past two thirds of the 256 MiB

@@ -1,0 +1,243 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:45:06 +0800
+Subject: [PATCH 114/114] web: a saved mod.json changes what a mod's pages may
+ show at once
+
+web.allow was read only when the mod's copy loaded, and an open page kept the rules it was made with, so a site added to a running mod stayed shut until Herdr opened again. The folder's change reads it again (one that isn't JSON leaves the old list), and pages made with another list are made again.
+
+Task: 961
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md |  3 ++-
+ src/mods.rs        |  5 +++--
+ src/web.rs         | 49 ++++++++++++++++++++++++++++++++++------------
+ src/window.rs      | 33 +++++++++++++++++++++++++++++++
+ 4 files changed, 75 insertions(+), 15 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index beaf88d8..755cf1bd 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -1564,7 +1564,8 @@ All of it is in `herdr.d.ts`. In short:
+   children show under the page until it loads. The sites it may show are listed
+   in `mod.json`, not in props: `"web": { "allow": ["https://example.com"] }`
+   (exact `https` origins). `src` is one of them, or `file://` inside the mod's
+-  own folder. Changing `src` loads it; the same id keeps its page while the
++  own folder. A saved change to that list works at once (open pages load
++  again). Changing `src` loads it; the same id keeps its page while the
+   copy lives. Links, redirects, new windows and downloads to anything else open
+   in the system browser and the page stays; a new window to an allowed site
+   loads in the element. The microphone (speech input) and camera are granted to
+diff --git a/src/mods.rs b/src/mods.rs
+index 18ac0d87..06e21fa9 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -1425,7 +1425,8 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+         commands.retain(|(_, _, tx)| !tx.is_closed());
+         commands.push((copy, inst.name.clone(), cmd_tx));
+     });
+-    let web_rules = Rc::new(crate::web::Rules::for_mod(&inst.name));
++    crate::web::read_rules(&inst.name);
++    let web_name = inst.name.clone();
+     let web_events = crate::web::events(copy);
+     let module = drops::register(HostModule::new("herdr"), &inst)
+         .async_function("exec", |a| {
+@@ -1687,7 +1688,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+         })
+         .component("web", move |mut args, window, cx| {
+             let children = args.take_children();
+-            crate::web::element(copy, &web_rules, args.id(), from_host(args.props()), children, window, cx)
++            crate::web::element(copy, &web_name, args.id(), from_host(args.props()), children, window, cx)
+         })
+         .function("webCall", move |a| crate::web::call(copy, a.string(0)?, a.string(1)?).map(|()| HostValue::Null).map_err(HostError::new))
+         .async_function("nextWebEvent", move |_| {
+diff --git a/src/web.rs b/src/web.rs
+index d61683a5..3f314d1e 100644
+--- a/src/web.rs
++++ b/src/web.rs
+@@ -98,7 +98,7 @@ pub struct Key {
+ }
+ 
+ /// What a mod's mod.json lets its pages show.
+-#[derive(Debug, Default)]
++#[derive(Debug, Default, PartialEq)]
+ pub struct Rules {
+     /// The mod's folder name (`frame-` mods included), for data stores.
+     pub name: String,
+@@ -132,17 +132,20 @@ fn loopback(u: &url::Url) -> bool {
+ }
+ 
+ impl Rules {
+-    /// Reads `"web": { "allow": [...] }` from the mod's mod.json.
+-    pub fn for_mod(name: &str) -> Rules {
++    /// Reads `"web": { "allow": [...] }` from the mod's mod.json; None when that isn't JSON.
++    fn read(name: &str) -> Option<Rules> {
+         if name.is_empty() {
+-            return Rules::default();
++            return Some(Rules::default());
+         }
+         let dir = match name.strip_prefix("frame-") {
+             Some(rest) => crate::mods::frame_dir().join(rest),
+             None => crate::mods::mods_dir().join(name),
+         };
+-        let meta: Value = std::fs::read_to_string(dir.join("mod.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+-        Rules::parse(name, &meta, std::fs::canonicalize(&dir).ok())
++        let meta = match std::fs::read_to_string(dir.join("mod.json")) {
++            Ok(s) => serde_json::from_str(&s).ok()?,
++            Err(_) => Value::Null,
++        };
++        Some(Rules::parse(name, &meta, std::fs::canonicalize(&dir).ok()))
+     }
+ 
+     pub fn parse(name: &str, meta: &Value, folder: Option<PathBuf>) -> Rules {
+@@ -281,6 +284,8 @@ pub fn store_id(name: &str, id: &str) -> [u8; 16] {
+ 
+ struct View {
+     page: imp::Page,
++    /// The rules it was made with: others now (`read_rules`) take a new page.
++    rules: Rc<Rules>,
+     spec: Spec,
+     /// The element's whole bounds and the part of them visible when last
+     /// painted (window px): the page keeps its whole size and is cut to the
+@@ -304,6 +309,8 @@ thread_local! {
+     // tearing down, and dropping a web view then aborts ("Herdr quit
+     // unexpectedly"). The process is ending; the system takes them back.
+     static VIEWS: std::mem::ManuallyDrop<RefCell<HashMap<Key, View>>> = std::mem::ManuallyDrop::new(RefCell::new(HashMap::new()));
++    /// Each mod's rules, as its mod.json last said (`read_rules`).
++    static RULES: RefCell<HashMap<String, Rc<Rules>>> = RefCell::new(HashMap::new());
+     /// Each copy's `nextWebEvent()` queue.
+     static EVENTS: RefCell<HashMap<u64, async_channel::Sender<Value>>> = RefCell::new(HashMap::new());
+     static SERIAL: Cell<u64> = const { Cell::new(0) };
+@@ -317,6 +324,23 @@ thread_local! {
+     static CREATING: RefCell<HashMap<Key, Option<(Spec, String)>>> = RefCell::new(HashMap::new());
+ }
+ 
++/// Reads a mod's rules again: when a copy loads and when its folder changes. A
++/// mod.json that isn't JSON (half saved) leaves the ones it had.
++pub fn read_rules(name: &str) {
++    let new = Rules::read(name);
++    RULES.with_borrow_mut(|all| match (all.get(name), new) {
++        (Some(old), Some(new)) if **old == new => {}
++        (Some(_), None) => {}
++        (_, new) => {
++            all.insert(name.to_owned(), Rc::new(new.unwrap_or_default()));
++        }
++    });
++}
++
++pub(crate) fn rules(name: &str) -> Rc<Rules> {
++    RULES.with_borrow(|all| all.get(name).cloned()).unwrap_or_default()
++}
++
+ /// A copy's `nextWebEvent()` queue (called when its `herdr` module is built).
+ pub fn events(copy: u64) -> async_channel::Receiver<Value> {
+     let (tx, rx) = async_channel::bounded(256);
+@@ -364,13 +388,14 @@ pub(crate) fn download(key: &Key, url: &str) {
+ 
+ /// The element: the mod's children (drawn under the page: seen while it loads
+ /// or steps aside) and a probe that records where it was painted.
+-pub fn element(copy: u64, rules: &Rc<Rules>, id: &str, props: Value, children: Vec<AnyElement>, window: &mut Window, _cx: &mut App) -> AnyElement {
++pub fn element(copy: u64, name: &str, id: &str, props: Value, children: Vec<AnyElement>, window: &mut Window, _cx: &mut App) -> AnyElement {
+     let key = Key { copy, id: id.to_owned() };
+     let el = div().size_full().relative().children(children);
+     // `herdr-app check` and the default policy have no copy: no page.
+     if copy == 0 {
+         return el.into_any_element();
+     }
++    let rules = &rules(name);
+     let shown = match &rules.problem {
+         Some(p) => Err(p.clone()),
+         None => Spec::parse(&props, rules).and_then(|spec| ensure(&key, spec, rules, window, _cx)),
+@@ -388,7 +413,7 @@ pub fn element(copy: u64, rules: &Rc<Rules>, id: &str, props: Value, children: V
+ fn ensure(key: &Key, spec: Spec, rules: &Rc<Rules>, window: &mut Window, _cx: &mut App) -> Result<(), String> {
+     let same = with_views_mut(|v| {
+         let view = v.get_mut(key)?;
+-        if view.spec.persist != spec.persist {
++        if view.spec.persist != spec.persist || !Rc::ptr_eq(&view.rules, rules) {
+             return Some(false);
+         }
+         if view.spec.src != spec.src {
+@@ -399,7 +424,7 @@ fn ensure(key: &Key, spec: Spec, rules: &Rc<Rules>, window: &mut Window, _cx: &m
+     });
+     match same {
+         Some(true) => return Ok(()),
+-        // Another data store: a new page.
++        // Another data store, or other rules: a new page.
+         Some(false) => dispose(key),
+         None => {}
+     }
+@@ -411,7 +436,7 @@ fn ensure(key: &Key, spec: Spec, rules: &Rc<Rules>, window: &mut Window, _cx: &m
+     {
+         let page = imp::Page::new(window, key, &spec, rules.clone())?;
+         page.load(&spec.url);
+-        with_views_mut(|v| v.insert(key.clone(), View { page, spec, rect: None, painter: 0, zoom: 0.0 }));
++        with_views_mut(|v| v.insert(key.clone(), View { page, rules: rules.clone(), spec, rect: None, painter: 0, zoom: 0.0 }));
+         Ok(())
+     }
+ }
+@@ -436,11 +461,11 @@ fn create_later(key: &Key, spec: Spec, rules: &Rc<Rules>, window: &mut Window, c
+     let (key, rules, here) = (key.clone(), rules.clone(), imp::window_of(window));
+     window
+         .spawn(cx, async move |cx| {
+-            match imp::Page::new(here, &key, &spec, rules) {
++            match imp::Page::new(here, &key, &spec, rules.clone()) {
+                 Ok(page) => {
+                     page.load(&spec.url);
+                     CREATING.with_borrow_mut(|c| c.remove(&key));
+-                    with_views_mut(|v| v.insert(key, View { page, spec, rect: None, painter: 0, zoom: 0.0 }));
++                    with_views_mut(|v| v.insert(key, View { page, rules, spec, rect: None, painter: 0, zoom: 0.0 }));
+                 }
+                 Err(e) => {
+                     CREATING.with_borrow_mut(|c| c.insert(key, Some((spec, e))));
+diff --git a/src/window.rs b/src/window.rs
+index 8a755c49..17b8a26d 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -4837,6 +4837,9 @@ impl AppWindow {
+             return;
+         }
+         self.failed_loads.retain(|name| !edited.contains(name));
++        for name in &edited {
++            crate::web::read_rules(name);
++        }
+         // Copies that load now (a new folder, a fixed failed load) already run the
+         // saved code: reloading them too would start them twice.
+         let loaded: BTreeSet<u64> = self.copies.values().filter(|c| c.root.is_some()).map(|c| c.id).collect();
+@@ -8082,6 +8085,36 @@ export default class TestSettings extends Settings {
+         assert!(share < super::RESTART_MODS_AT, "the current VM has room: {share}");
+     }
+ 
++    #[test]
++    fn a_saved_mod_json_changes_what_its_pages_may_show() {
++        in_own_process("web_rules_follow_mod_json");
++    }
++
++    #[gpui::test]
++    fn web_rules_follow_mod_json(cx: &mut gpui::TestAppContext) {
++        use crate::web::Nav;
++        if !running_alone("web_rules_follow_mod_json") {
++            return;
++        }
++        let (view, cx) = open_heavy(cx, 0);
++        let shows = |url: &str| crate::web::rules("heavy").decide(url);
++        let save = |text: &str, cx: &mut gpui::VisualTestContext| {
++            std::fs::write(crate::mods::app_dir().join("mods/heavy/mod.json"), text).unwrap();
++            cx.update(|window, cx| view.update(cx, |this, cx| this.files_changed(vec!["mods/heavy/mod.json".into()], window, cx)));
++            cx.run_until_parked();
++        };
++        assert_eq!(shows("https://a.example/x"), Nav::Outside);
++        save(r#"{"web":{"allow":["https://a.example"]}}"#, cx);
++        assert_eq!(shows("https://a.example/x"), Nav::Allow, "added while the mod runs");
++        let one = crate::web::rules("heavy");
++        save(r#"{"title":"x","web":{"allow":["https://a.example"]}}"#, cx);
++        assert!(std::rc::Rc::ptr_eq(&one, &crate::web::rules("heavy")), "the same list keeps its pages");
++        save(r#"{"web":{"allow":["https://b.exam"#, cx);
++        assert_eq!(shows("https://a.example/x"), Nav::Allow, "half saved: as before");
++        save(r#"{"web":{"allow":["https://b.example"]}}"#, cx);
++        assert_eq!((shows("https://a.example/x"), shows("https://b.example/")), (Nav::Outside, Nav::Allow), "taken out");
++    }
++
+     #[test]
+     fn mods_that_fill_the_vm_by_running_start_a_new_one() {
+         in_own_process("running_mods_restart_full_vm");

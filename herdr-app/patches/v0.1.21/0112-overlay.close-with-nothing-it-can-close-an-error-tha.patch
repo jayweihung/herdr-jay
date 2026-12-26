@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 15:17:51 +0800
-Subject: [PATCH 112/113] overlay.close: with nothing it can close, an error
+Subject: [PATCH 112/114] overlay.close: with nothing it can close, an error
  that names what is open (a program's call); Esc stays quiet
 
 Task: 822

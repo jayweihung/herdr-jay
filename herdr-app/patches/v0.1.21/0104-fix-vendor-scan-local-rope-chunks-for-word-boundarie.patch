@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 00:18:25 +0800
-Subject: [PATCH 104/113] fix(vendor): scan local rope chunks for word
+Subject: [PATCH 104/114] fix(vendor): scan local rope chunks for word
  boundaries instead of copying the document
 
 Backports longbridge/gpui-kit#4629 (c872452b) to the vendored gpui-base. Same words as before; Herdr's Ctrl+Delete (B24) still goes through the next word.

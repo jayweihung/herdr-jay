@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 13:15:48 +0800
+Subject: [PATCH 149/149] Reading an agent's history no longer gives a screen
+ that is gone
+
+hc read --lines scrolls a full-screen agent and keeps what it read until the
+agent prints again. A row redrawn while it was read was kept as it had been:
+an agent whose turn had just ended went on saying "esc to interrupt" to
+whoever asked, for as long as it sat there. The rows now end with the screen
+as it is when they are kept.
+
+Task: 1034
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                      |  1 +
+ crates/herdr-core/src/stitch.rs   | 41 ++++++++++++++++++++++++++++---
+ crates/herdr-core/tests/stitch.rs | 17 +++++++++++++
+ 3 files changed, 55 insertions(+), 4 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5979108..1651ea8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -17,6 +17,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **Reading an agent's history no longer shows a screen that is gone.** When a full-screen agent redrew a row while `hc read --lines` scrolled it (its turn just ended), the old screen was kept and given again until it printed something, so it still said `esc to interrupt`.
+ - **On Windows, an agent kit opened straight from `cmd` takes messages.** With `cmd` as the terminal's own shell the program in front is `kit-rs.exe open claude`, which counted as no agent: `hc send` said `not_agent`.
+ - **A line pinned with `hc connect --as` always joins as that machine first.** Its first call must be the other core's hello, and nothing after it goes through until the core took it. When a machine's core dials in again, its earlier line ends.
+ - **A message from another machine always says so.** What a machine that dialed in sends is shown under that machine's name, whoever it says sent it. From one kept to `send`, a message is never taken for yours and `--force` is ignored. A core that joins with another machine's id is refused.
+diff --git a/crates/herdr-core/src/stitch.rs b/crates/herdr-core/src/stitch.rs
+index 022ab66..e9c8208 100644
+--- a/crates/herdr-core/src/stitch.rs
++++ b/crates/herdr-core/src/stitch.rs
+@@ -144,10 +144,11 @@ fn limit() -> Duration {
+ }
+ 
+ /// What a stitched read captured: the rows (history, then the screen), how
+-/// many of them are the screen, and whether it reached the top.
++/// many of them are the screen, that screen as it was, and whether it reached the top.
+ pub struct Capture {
+     rows: Vec<String>,
+     screen: usize,
++    initial: Vec<String>,
+     top: bool,
+ }
+ 
+@@ -162,6 +163,22 @@ impl Capture {
+         let keep = (lines + self.screen).min(self.rows.len());
+         (text(&self.rows[self.rows.len() - keep..]), self.covers(lines))
+     }
++
++    /// The screen as it is now in place of the one the read started from: the app may have redrawn a row or two
++    /// meanwhile (its turn just ended), and would print nothing more. False: another screen, not the end of these rows.
++    /// A row that a page further up filled in (a pinned header hid it) stays: the screen has the header there.
++    fn end_with(&mut self, now: &[String]) -> bool {
++        let same = similar(&self.initial, now);
++        if same {
++            let at = self.rows.len() - self.screen;
++            for ((row, was), now) in self.rows[at..].iter_mut().zip(&self.initial).zip(now) {
++                if row == was {
++                    row.clone_from(now);
++                }
++            }
++        }
++        same
++    }
+ }
+ 
+ impl Core {
+@@ -221,9 +238,11 @@ impl Core {
+                 });
+             }
+         }
+-        let capture = result?;
++        let mut capture = result?;
++        let now = st.screens.get(&id).map(|s| s.screen_rows()).unwrap_or_default();
++        let current = capture.end_with(&now);
+         let answer = capture.answer(lines);
+-        if held.is_empty() {
++        if held.is_empty() && current {
+             let seq = st.output_seq.get(&id).copied().unwrap_or(0);
+             st.stitched.insert(id, (seq, capture));
+         }
+@@ -305,7 +324,7 @@ impl Core {
+         }
+         self.wheel(id, false, ups);
+         let restored = self.put_back(id, &initial, &mut pace, ups).await;
+-        (valid && restored).then_some(Capture { rows: history, screen: initial.len(), top })
++        (valid && restored).then_some(Capture { rows: history, screen: initial.len(), initial, top })
+     }
+ 
+     /// The probe moved a view someone scrolled up: one notch back, then let it draw.
+@@ -484,6 +503,20 @@ mod tests {
+         assert_eq!(ids(&history), want);
+     }
+ 
++    #[test]
++    fn the_screen_as_it_is_now_does_not_cover_text_a_pinned_header_hid() {
++        let initial = page(&["pinned", "line 5", "line 6", "line 7", "line 8", "line 9", "working"]);
++        let next = page(&["pinned", "line 3", "line 4", "line 5", "line 6", "line 7", "working"]);
++        let mut rows = initial.clone();
++        assert!(matches!(merge_up(&mut rows, &initial, &next), Merge::Advanced(_)));
++        let mut capture = Capture { rows, screen: initial.len(), initial, top: true };
++        assert!(capture.end_with(&page(&["pinned", "line 5", "line 6", "line 7", "line 8", "line 9", "idle"])));
++        let want = ["pinned", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "idle"];
++        assert_eq!(ids(&capture.rows), want);
++        assert!(!capture.end_with(&page(&["a", "b", "c", "d", "e", "f", "idle"])));
++        assert_eq!(ids(&capture.rows), want);
++    }
++
+     #[test]
+     fn repeated_continuation_rows_survive_scrolling() {
+         let rows: Vec<String> = (1..=18)
+diff --git a/crates/herdr-core/tests/stitch.rs b/crates/herdr-core/tests/stitch.rs
+index 5bc2d79..716ca1a 100644
+--- a/crates/herdr-core/tests/stitch.rs
++++ b/crates/herdr-core/tests/stitch.rs
+@@ -65,6 +65,23 @@ fn a_full_screen_agent_is_read_whole_and_left_where_it_was() {
+     assert_eq!(wheels(&screen(&s, &t)), after);
+ }
+ 
++/// The status row changes while it is read (here: wheels=N) and nothing is printed after: that read and the ones from
++/// memory end with the row as it is, not as it was when the read began (an agent's "esc to interrupt" stayed for good).
++#[test]
++fn a_row_redrawn_while_it_was_read_is_not_kept_as_it_was() {
++    let s = session();
++    let t = app(&s, &["--lines", "50"]);
++    let status = |text: &str| text.lines().rfind(|l| l.starts_with("status ")).map(|l| l.trim_end().to_string());
++    assert_eq!(status(&screen(&s, &t)).as_deref(), Some("status wheels=0 keys="));
++    let r = read(&s, &t);
++    assert_eq!(r["complete"], true, "{r}");
++    let now = status(&screen(&s, &t));
++    assert_ne!(now.as_deref(), Some("status wheels=0 keys="), "scrolled");
++    assert_eq!(status(r["text"].as_str().unwrap()), now);
++    assert_eq!(status(read(&s, &t)["text"].as_str().unwrap()), now, "from memory");
++    assert!(whole(read(&s, &t)["text"].as_str().unwrap(), 50));
++}
++
+ #[test]
+ fn wheel_keys_scroll_a_full_screen_app_at_once() {
+     let s = session();

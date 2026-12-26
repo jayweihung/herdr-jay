@@ -1782,7 +1782,7 @@ export class Office extends Agents {
     const box = this.typed?.get(hk);
     if (!box) return null;
     if (!box.open) return div().id(`kit-office-type-open-${hk}`).text_size(S.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { box.open = true; cx.notify(); }).child("自己打…");
+      .on_click((_e, cx) => { box.open = true; cx.notify(); box.state.focus(); }).child("自己打…");   // the cursor in it (kit mod 1.271, #253)
     // kit mod 1.201 (jay 12/22 「電腦版不能打字啊」): it sits in the answers' wrapping row, where nothing gave it a width and
     // the box shrank to a sliver; it takes the rest of the line, at least 280, else a line of its own
     return h_flex().id(`kit-office-type-${hk}`).flex_1().min_w(280).gap(8).items_center()

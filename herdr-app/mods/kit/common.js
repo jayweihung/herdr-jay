@@ -986,12 +986,13 @@ export function apiCard(t, z, a, machine, id) {
 // ---------- shared cards ----------
 // kit's words after an action (msg: { ok, label, text, plain }): kit's own lines in mono, or one plain sentence
 export function messageBox(t, z, id, msg, onClose, shape = (s) => s) {
+  const ok = msg.ok || msg.part;   // part (office.js message): written down, only not told
   return h_flex().flex_none().mx(10).mt(8).p(8).gap(8).items_start().rounded(6).bg(t.raised)
-    .border_1().border_color(msg.ok ? t.border : t.ansi1)
+    .border_1().border_color(ok ? t.border : t.ansi1)
     .child(msg.plain
       ? div().flex_1().min_w(0).text_size(z - 1).text_color(t.foreground).child(textBlock(`msg-text-${id}`, msg.text))
-      : div().flex_1().min_w(0).text_size(z - 1).font_family(mono()).text_color(msg.ok ? t.foreground : t.ansi1)
-        .child(textBlock(`msg-text-${id}`, `${msg.label}：${msg.ok ? "" : "失敗\n"}${shape(msg.text)}`)))
+      : div().flex_1().min_w(0).text_size(z - 1).font_family(mono()).text_color(ok ? t.foreground : t.ansi1)
+        .child(textBlock(`msg-text-${id}`, `${msg.label}：${ok ? "" : "失敗\n"}${shape(msg.text)}`)))
     .child(div().id(`msg-close-${id}`).flex_none().px(4).cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
       .on_mouse_down("left", stop).on_click((_e, cx) => { onClose(); cx.notify(); }).child("✕"));
 }

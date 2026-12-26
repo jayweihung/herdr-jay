@@ -22,12 +22,16 @@ const terminals = () => once("terminals", hostTerminals), panes = () => once("pa
 export const STATES = { new: "新的", doing: "在做", review: "等人看", verify: "在驗證", done: "做完" };
 const SHOW_TTL = 20000, SAY_TTL = 30000;
 // what a line of the talk says, by its kind (the rest, reply / fyi / notice and newer ones: its text)
-const SAYS = { new: (x) => `開了這張：${x.text}`, set: (x) => `把${x.extra ?? ""}改成：${x.text}`, take: () => "接下了", off: () => "放下了",
+const FIELD = { state: "狀態", channel: "頻道", title: "標題", goal: "目標", verify: "怎麼證明", why: "為什麼", bounds: "邊界", level: "等級" };   // the phone's words
+const SAYS = { new: (x) => `開了這張：${x.text}`, set: (x) => (x.extra === "private" ? "設成私人" : `把${FIELD[x.extra] ?? x.extra ?? ""}改成：${x.extra === "state" ? STATES[x.text] ?? x.text : x.text}`),
+  page: (x) => `附了一頁：${String(x.text ?? "").split(/[\\/]/).pop()}`, give: (x) => `行動 #${String(x.extra ?? "").replace("|", " 交給 ")}`, retext: (x) => `行動 #${x.extra ?? ""} 改寫成：${x.text}`, take: () => "接下了", off: () => "放下了",
   done: (x) => `做完了${x.text ? `，下次：${x.text}` : ""}`, act: (x) => `記下行動：${x.text}`, actdone: (x) => `行動做完：${x.text}`,
   wait: (x) => { const [k, ...v] = String(x.text ?? "").split(":"); return /^[a-z]+$/.test(k) && v.length ? waitText({ kind: k, key: v.join(":") }).text : x.text; },   // time:1796693400 -> 等到 12/8 09:30
   meet: (x) => `開會：${x.text}${x.extra ? `（${x.extra.split(",").map((a) => a.trim()).filter(Boolean).join("、")}）` : ""}`, meetend: (x) => `會議結論：${x.text}` };
 // on a card these are already in its title, 格子 and 行動: the talk leaves them out (jay 12/7: 記下行動 twice, time:<epoch>)
-const QUIET = new Set(["new", "take", "act", "actdone", "wait", "shot"]);   // shot (kit mod 1.114): a picture under the line it came with
+const QUIET = new Set(["new", "take", "act", "actdone", "wait", "shot", "splitdue", "everyrun"]);   // shot (kit mod 1.114): a picture under the line it came with
+// kit mod 1.271 (#253): and what kit notes for itself, a word and a sha (把sent改成：b56a73…, dozens on a long task)
+const quiet = (l) => QUIET.has(l.kind) || (l.kind === "set" && /^(sent|reviewed|unreviewed|byowner|event|goalcard|claude.*)$/.test(l.extra ?? ""));
 export const lineText = (x) => (SAYS[x.kind] ?? ((y) => y.text))(x);
 // who said it: its agent, else its tab, else you
 export const whoOf = (x) => x.agent ?? x.tab ?? "你";
@@ -509,7 +513,7 @@ const sysOpen = new Set();   // kit mod 1.114: the runs of system lines opened (
 // the card's 討論串: the lines said, folded to the last FOLD, then yours still on the way (sayTask), greyed
 // framed: in a 討論串 block (kit mod 1.112) that says its name: only 看全部 here
 function talkInto(t, z, x, d, now, v, framed = false) {
-  const said = d.thread.filter((l) => !QUIET.has(l.kind)), all = unfolded.has(x.key), lines = all ? said : said.slice(-FOLD);
+  const said = d.thread.filter((l) => !quiet(l)), all = unfolded.has(x.key), lines = all ? said : said.slice(-FOLD);
   if (!framed || said.length > FOLD) v.child(h_flex().pt(framed ? 0 : 6).gap(6).items_center()
     .child(div().flex_1().text_size(z - 2).font_semibold().text_color(t.muted).child(framed ? "" : `討論串${said.length ? ` ${said.length}` : ""}`))
     .when(said.length > FOLD, (el) => el.child(btn(t, z, `kit-task-all-${x.key}`, all ? "收起" : `看全部（${said.length}）`,
@@ -525,7 +529,7 @@ function talkInto(t, z, x, d, now, v, framed = false) {
   // with an act's number is that act's, under the act)
   const pics = new Map(), S = sizes(z);
   let last = null;
-  for (const l of d.thread) if (l.kind !== "shot") { if (!QUIET.has(l.kind)) last = l; } else if (last && !/^\d+\|/.test(l.extra ?? "")) pics.set(last, [...(pics.get(last) ?? []), { name: l.text, act: null }]);
+  for (const l of d.thread) if (l.kind !== "shot") { if (!quiet(l)) last = l; } else if (last && !/^\d+\|/.test(l.extra ?? "")) pics.set(last, [...(pics.get(last) ?? []), { name: l.text, act: null }]);
   let prev = null;
   const line = (l, i) => {
     const color = ["reply", "fyi", "notice"].includes(l.kind) || !SAYS[l.kind] ? t.foreground : t.muted;
@@ -560,7 +564,7 @@ export function cardTalk(t, z, x, shown, now) {
   talkInto(t, z, x, shown.data, now, v);
   return v;
 }
-export const talkCount = (shown) => (shown?.data?.thread ?? []).filter((l) => !QUIET.has(l.kind)).length;
+export const talkCount = (shown) => (shown?.data?.thread ?? []).filter((l) => !quiet(l)).length;
 // #240: the four meanings' colors (jay's design): orange needs you (Herdr's blocked), yellow runs, grey waits, green
 // done; red only a failure
 const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, doing: t.working, bad: t.ansi1, done: t.done }[tone] ?? t.dim);

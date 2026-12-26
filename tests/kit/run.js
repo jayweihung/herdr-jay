@@ -7436,6 +7436,13 @@ test("kit mod 1.114 (#234): a card's screenshots: small pictures under their act
   assert.deepEqual(shotCalls(), [[null, ["234", BAD, "--path"]]], "only the one not there");
   H.answer = base; await w.close(cx);
 });
+test("kit mod 1.271 (#253): a task's talk leaves out what kit notes for itself (sent, reviewed, byowner: a word and a sha); the rest in words, a page by its file's name", ({ tasks: T }) => {
+  const line = (kind, extra, text) => ({ kind, extra, text, at: 1, tab: "t1", agent: null });
+  const own = [line("set", "sent", "b56a73652aef fc425a69"), line("set", "reviewed", "b56a73652aef"), line("set", "byowner", "1"), line("everyrun", "3|44", "")];
+  const said = [line("set", "state", "verify"), line("set", "level", "優先"), line("page", null, "/data/pages/a-plan.html"), line("give", "18|t3", "修登入"), line("retext", "33", "改成別的")];
+  assert.equal(T.talkCount({ data: { thread: [...own, ...said] } }), 5);
+  assert.deepEqual(said.map(T.lineText), ["把狀態改成：在驗證", "把等級改成：優先", "附了一頁：a-plan.html", "行動 #18 交給 t3", "行動 #33 改寫成：改成別的"]);
+});
 test("kit mod 1.114 (ui-feel): 已答…撤銷 at the bottom for 6 s; 已處理 keeps kit's answers of the day; a line that didn't go: the box red, its words kept, 重試; a card's head says where it is stuck or what is next; its spinner only after a second; 等你 says when nothing waits (kit mod 1.119)", async (M) => {
   fresh(); fakeKit({ api: "1.60" });
   H.theme = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });

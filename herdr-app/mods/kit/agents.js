@@ -559,7 +559,8 @@ export class Agents {
   // box: the one typed in (辦公室's bar at the bottom while a card is open, kit mod 1.103)
   sayTask(x, cx, box) {
     const text = box.value().trim();
-    if (!x || !text) return;
+    if (!x) return;
+    if (!text) return box.focus();   // as office.js compose
     box.set_value(""); this.sendFail = null;
     const sent = sayTask(x, text).catch((e) => ({ ok: false, kept: false, text: `沒送出：${e?.message ?? e}` }));   // on the card at once (kit mod 1.100)
     cx.spawn(async (cx) => {

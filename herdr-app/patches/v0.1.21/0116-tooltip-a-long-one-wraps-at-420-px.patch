@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 11:21:04 +0800
+Subject: [PATCH 116/116] tooltip: a long one wraps at 420 px
+
+A tooltip had no width of its own: a whole sentence stayed on one line and ran past the window's right edge, its end never readable.
+
+Task: 733
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/materialize/components/tooltip.rs     | 46 ++++++++++++++++++-
+ 1 file changed, 45 insertions(+), 1 deletion(-)
+
+diff --git a/crates/herdr-shell/src/materialize/components/tooltip.rs b/crates/herdr-shell/src/materialize/components/tooltip.rs
+index 334b9844..9b5e90c2 100644
+--- a/crates/herdr-shell/src/materialize/components/tooltip.rs
++++ b/crates/herdr-shell/src/materialize/components/tooltip.rs
+@@ -48,7 +48,7 @@ use std::{cell::Cell, rc::Rc};
+ 
+ use gpui::{
+     AppContext as _, Bounds, Context, IntoElement, MouseButton, ParentElement, Pixels, Render,
+-    SharedString, StatefulInteractiveElement, Styled as _, Window,
++    SharedString, StatefulInteractiveElement, Styled as _, Window, px,
+ };
+ use gpui_base::{ElementExt as _, Theme, Tooltip, TooltipRequest};
+ 
+@@ -83,6 +83,8 @@ impl Render for TooltipLabel {
+             .border_color(colors.border)
+             .rounded(radius.md)
+             .text_sm()
++            // HERDR: a sentence wraps; one line of it ran past the window's edge.
++            .max_w(px(420.0))
+             .child(self.text.clone())
+     }
+ }
+@@ -175,3 +177,45 @@ fn honours_tooltip(component: &Component) -> bool {
+         Component::Div | Component::HFlex | Component::VFlex | Component::Button(_)
+     )
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use gpui::{AvailableSpace, Size, TestAppContext, canvas, point, size};
++
++    /// The size GPUI gives a tooltip with this text: it measures one with no width of its own.
++    fn measured(text: &'static str, cx: &mut TestAppContext) -> Size<Pixels> {
++        cx.update(gpui_base::init);
++        let cx = cx.add_empty_window();
++        let out = Rc::new(Cell::new(Size::default()));
++        let seen = Rc::new(Cell::new(false));
++        let (w, s) = (out.clone(), seen.clone());
++        cx.draw(point(px(0.0), px(0.0)), size(px(1000.0), px(800.0)), move |_, _| {
++            canvas(
++                move |_, window, cx| {
++                    let label = cx.new(|_| TooltipLabel { text: text.into() });
++                    let mut label = gpui::AnyView::from(label).into_any_element();
++                    w.set(label.layout_as_root(AvailableSpace::min_size(), window, cx));
++                    s.set(true);
++                },
++                |_, _, _, _| {},
++            )
++        });
++        assert!(seen.get());
++        out.get()
++    }
++
++    #[gpui::test]
++    fn a_long_tooltip_wraps(cx: &mut TestAppContext) {
++        let short = measured("Close", cx);
++        let long = measured(
++            "A whole sentence about what this button does, and another one after it, \
++             and one more, which together are far wider than the window they are shown in, \
++             so that on one line the end of it could never be read by anyone at all",
++            cx,
++        );
++        assert!(short.width < px(200.0), "{short:?}");
++        assert!(long.width <= px(440.0) && long.width > px(300.0), "{long:?}");
++        assert!(long.height > short.height * 2.0, "{short:?} {long:?}");
++    }
++}

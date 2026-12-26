@@ -77,7 +77,7 @@ export async function showTask(task) {
     shas: shasOf(d.shas),
     // kit api 1.58: where the card is stuck now, a sentence (its first act not done nor moving); null: moving, done, an older kit
     stuck, stuckYou: d.stuck_you === true,   // kit api 1.61 (#240): the stuck spot is on jay
-    steps, flow: flowOf(acts, steps),   // #240 / #245: the acts as a flow chart, worked out here, not while drawing
+    steps, flow: flowOf(acts, steps, task.id),   // #240 / #245: the acts as a flow chart, worked out here, not while drawing
     // #180: the pages the card points to (its cells' 說明頁, design drafts), shown to every member
     pages: pagesOf(d.pages), ...forYouOf(d), shots: shotsOf(d.shots) };
 }
@@ -358,7 +358,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // why the rest waits, never a lone red line in an empty card; the 5 s read fills it in
   const none = (text) => div().flex_1().min_w(0).text_color(t.dim).child(text);
   const d = shown.data ?? { acts: x.acts ?? [], actsMore: x.actsMore, meets: x.meets ?? [], thread: [], part: true, stuck: x.stuck ?? null, stuckYou: x.stuckYou === true, steps: x.steps };
-  const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now), flow = d.flow ?? flowOf(d.acts, steps);
+  const steps = d.steps ?? actStepsOf(d.acts, d.stuck, d.stuckYou, now), flow = d.flow ?? flowOf(d.acts, steps, x.id);
   // #240 輪到你: the question the stuck act waits on (else the card's first) answered on the band, not again under 等你
   const youStep = d.stuckYou ? steps.find((s) => s.tone === "you") : null;
   // its question just answered here (kit mod 1.100): the band goes now, not after the card's next read
@@ -569,13 +569,14 @@ const toneColor = (t, tone) => ({ you: t.accent, ci: t.working, run: t.working, 
 // plate, only its mark and state line in color; the one on you alone has a line round it). Hover: the whole
 // text; a click lights its row below (its proof there)
 const picked = new Map();   // card key -> the act whose node was clicked (this screen only)
-// kit mod 1.253: 「✓ N 個做完」 only as wide as its words, by the first row: in 頻道's column it took a node's width and cut the open ones off
-const FLOW_W = 176, DONE_W = 104, ARROW_W = 24;
+// kit mod 1.263 (#733): the ones with no order (flowOf's loose) under it as a grid that wraps, the first LOOSE_MAX; a column
+// the first COL_MAX (#1124: 13 wait on one): the list below has them all. 「✓ N 個做完」 is a line of its own: beside the chart it took a column's width of a narrow page
+const FLOW_W = 176, ARROW_W = 24, LOOSE_W = 208, LOOSE_MAX = 10, COL_MAX = 4, LINE_H = 28;
 function flowEl(t, S, x, flow, now, members = null, more = 0) {
-  const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.flat().length + more;
-  const node = (s) => {
+  const NH = 36 + Math.ceil((S.small + S.meta) * 1.5), open = openDone.has(x.key), nDone = flow.done.cols.flat().length + flow.done.loose.length + more;
+  const node = (s, w = FLOW_W) => {
     const c = toneColor(t, s.tone), you = s.tone === "you", mark = { done: "✓", you: "!", bad: "✕" }[s.tone], text = stepText(s, now);
-    return v_flex().id(`kit-task-node-${x.key}-${s.k}`).w(FLOW_W).h(NH).flex_none().px(10).py(6).gap(2).rounded(8).overflow_hidden().cursor_pointer()
+    return v_flex().id(`kit-task-node-${x.key}-${s.k}`).w(w).max_w_full().h(NH).flex_none().px(10).py(6).gap(2).rounded(8).overflow_hidden().cursor_pointer()
       .bg(picked.get(x.key) === s.k ? t.selected : t.raised).hover((st) => st.bg(t.hover)).when(you, (el) => el.border_1().border_color(c))
       .tooltip([`#${s.k} ${s.text}`, s.proof ? `證明：${s.proof}` : text, s.after.length ? `等 ${s.after.map((n) => `#${n}`).join("、")}` : null].filter(Boolean).join("\n"))
       .on_mouse_down("left", stop).on_click((_e, cx) => { if (picked.get(x.key) === s.k) picked.delete(x.key); else picked.set(x.key, s.k); cx.notify(); })
@@ -590,15 +591,21 @@ function flowEl(t, S, x, flow, now, members = null, more = 0) {
       .child(div().truncate().text_size(S.small).text_color(s.tone === "done" ? t.muted : t.foreground).child(s.label))
       .when(Boolean(text), (el) => el.child(div().id(`kit-task-node-${x.key}-${s.k}-st`).truncate().text_size(S.meta).text_color(["wait", "idle", "done"].includes(s.tone) ? t.muted : c).child(text)));
   };
-  const lead = nDone ? [[v_flex().id(`kit-task-flow-done-${x.key}`).w(DONE_W).h(NH).flex_none().px(4).justify_center().rounded(8).cursor_pointer().hover((st) => st.bg(t.hover))
+  const levels = [...(open ? flow.done.cols : []), ...flow.todo.cols];
+  const rest = (n, words) => div().h(LINE_H).flex_none().flex().items_center().px(4).text_size(S.small).text_color(t.muted).child(`還有 ${n} 項${words}`);
+  const tall = Math.max(0, ...levels.map((c) => Math.min(c.length, COL_MAX) * (NH + 6) + (c.length > COL_MAX ? LINE_H + 6 : 0))),
+    row = h_flex().w(levels.length * (FLOW_W + ARROW_W) - ARROW_W).items_start();
+  const head = nDone ? [h_flex().id(`kit-task-flow-done-${x.key}`).h(LINE_H).flex_none().px(4).items_center().rounded(8).cursor_pointer().text_size(S.small).text_color(t.muted).hover((st) => st.bg(t.hover))
     .on_mouse_down("left", stop).on_click((_e, cx) => { if (openDone.has(x.key)) openDone.delete(x.key); else openDone.add(x.key); cx.notify(); })
-    .child(div().text_size(S.small).text_color(t.muted).child(`✓ ${nDone} 個做完 ${open ? "‹" : "›"}`))]] : [];
-  const cols = [...lead, ...(open ? flow.done : []).map((c) => c.map(node)), ...flow.todo.map((c) => c.map(node))];
-  const tall = Math.max(1, ...cols.map((c) => c.length)), wOf = (i) => (i < lead.length ? DONE_W : FLOW_W),
-    row = h_flex().w(cols.reduce((a, _c, i) => a + wOf(i) + (i ? ARROW_W : 0), 0)).items_start();
-  cols.forEach((c, i) => row.when(i > 0, (el) => el.child(div().w(ARROW_W).h(NH).flex_none().flex().items_center().justify_center().text_color(t.dim).child("→")))
-    .child(v_flex().w(wOf(i)).flex_none().gap(6).children(c)));
-  return div().id(`kit-task-flow-${x.key}`).w_full().h(tall * (NH + 6) + 8).overflow_x_scrollbar().child(row);
+    .child(`✓ ${nDone} 個做完 ${open ? "‹" : "›"}`)] : [];
+  const v = v_flex().w_full().min_w(0).pb(8).children(head);
+  levels.forEach((c, i) => row.when(i > 0, (el) => el.child(div().w(ARROW_W).h(NH).flex_none().flex().items_center().justify_center().text_color(t.dim).child("→")))
+    .child(v_flex().w(FLOW_W).flex_none().gap(6).children(c.slice(0, COL_MAX).map((s) => node(s))).children(c.length > COL_MAX ? [rest(c.length - COL_MAX, "")] : [])));
+  const grid = (list, id) => list.length ? [h_flex().id(`kit-task-loose-${id}-${x.key}`).w_full().min_w(0).flex_wrap().gap(8).children(list.slice(0, LOOSE_MAX).map((s) => node(s, LOOSE_W))),
+    ...(list.length > LOOSE_MAX ? [rest(list.length - LOOSE_MAX, "，在下面的清單")] : [])] : [];
+  return v.when(levels.length > 0, (el) => el.child(div().id(`kit-task-flow-${x.key}`).w_full().h(tall + 8).flex_none().overflow_x_scrollbar().child(row)))
+    .children(open ? grid(flow.done.loose, "done") : []).when(open && flow.done.loose.length > 0 && flow.todo.loose.length > 0, (el) => el.child(div().h(8).flex_none()))
+    .children(grid(flow.todo.loose, "todo"));
 }
 // a card's tab as Herdr's agents() names it: "t2" on the card's machine, or "home/t2" as kit wrote it
 const cellAddr = (x, tab) => (tab.includes("/") || !x.host ? tab : `${x.host}/${tab}`);

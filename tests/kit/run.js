@@ -1808,7 +1808,7 @@ test("任務卡 (kit mod 1.97, #240 jay's design): 輪到你 band only when stuc
   assert.ok(!H.colors["kit-task-you-h#9"]?.bg, "kit mod 1.112: a to-do line in its color, not a solid orange block");
   H.clicks["kit-graph-answer-accept-1-0"]({}, cx); assert.deepEqual(answered, [["accept-1", "通過"]]);
   assert.equal(out.match(/驗收：字大小/g).length, 1, "not again under 等你"); assert.match(out, /另一題/, "the other question stays under 等你");
-  assert.match(out, /✓ 1 個做完 ›\n#2\n等 CI\n跑 12 分\n!\n#3\n驗收\n等你\n#4\n改\n在做\n#5\n上線\n等 #3、#4\n✕\n#6\n補\n沒過\n#7\n舊\n/, "a node per act, in k order (kit mod 1.99: the flow chart; the done one in front)");
+  assert.match(out, /✓ 1 個做完 ›\n!\n#3\n驗收\n等你\n✕\n#6\n補\n沒過\n#2\n等 CI\n跑 12 分\n#4\n改\n在做\n#5\n上線\n等 #3、#4\n#7\n舊\n/, "a node per act, what needs a look first (kit mod 1.263), the done one in front");
   H.store["kit.answered"] = { "home|accept-1": { at: now, text: "通過" } };
   out = card({}, { stuck: "行動 #3 等你回答（t16q，1 分鐘）", stuckYou: true, steps }, { asks: [other], onAnswer: () => {} });
   assert.doesNotMatch(out, /^等你：/m, "kit mod 1.100: its question just answered here: the band goes before the card is read again"); assert.doesNotMatch(out, /輪到你/);
@@ -3134,16 +3134,16 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
     { k: 6, text: "補", after: [4], wait: { kind: "ci", key: "d", since: now, met: { at: now, result: "fail" } } },
     { k: 7, text: "上線", after: [4, 6] }]);
   const steps = actStepsOf(acts, "行動 #4 等你回答", true, now), flow = flowOf(acts, steps);
-  assert.deepEqual(flow.done.map((c) => c.map((s) => s.k)), [[1, 2]]);
-  assert.deepEqual(flow.todo.map((c) => c.map((s) => s.k)), [[3, 5], [4], [6], [7]], "by after, the done ones left out");
-  assert.equal(flow.done[0][0].label, "第一步做完了的那件事情很長很長"); assert.deepEqual(flow.todo[0][0].after, [], "after a done act: nothing to wait on in the chart");
-  assert.deepEqual(flow.todo[3][0].after, [4, 6]);
+  assert.deepEqual(flow.done.cols.map((c) => c.map((s) => s.k)), [[1, 2]]);
+  assert.deepEqual(flow.todo.cols.map((c) => c.map((s) => s.k)), [[3, 5], [4], [6], [7]], "by after, the done ones left out");
+  assert.equal(flow.done.cols[0][0].label, "第一步做完了的那件事情很長很長"); assert.deepEqual(flow.todo.cols[0][0].after, [], "after a done act: nothing to wait on in the chart");
+  assert.deepEqual(flow.todo.cols[3][0].after, [4, 6]);
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = () => { H.strings = []; H.clicks = {}; H.colors = {}; H.ids = [];
     M.tasks.cardView(t, 14, { key: "h#9", id: 9 }, { data: { meets: [], thread: [], acts, steps, flow, stuck: "行動 #4 等你回答", stuckYou: true } }, {}, () => {}, now); return H.strings.join("\n"); };
   let out = card();
-  assert.match(out, /✓ 2 個做完 ›\n#3\n等 CI\n跑 5 分\n#5\n改\n在做\n!\n#4\n驗收\n等你\n✕\n#6\n補\n沒過\n#7\n上線\n/, "the done ones one node, then the columns left to right");
-  assert.equal((out.match(/^→$/gm) ?? []).length, 4, "an arrow between columns");
+  assert.match(out, /✓ 2 個做完 ›\n#3\n等 CI\n跑 5 分\n#5\n改\n在做\n→\n!\n#4\n驗收\n等你\n→\n✕\n#6\n補\n沒過\n→\n#7\n上線\n/, "the done ones one node, then the columns left to right");
+  assert.equal((out.match(/^→$/gm) ?? []).length, 3, "an arrow between columns, none after the done ones' line");
   assert.ok(!H.ids.includes("kit-task-node-h#9-1"), "done acts folded into the ✓ node");
   const c = (k) => H.colors[`kit-task-node-h#9-${k}-st`].text_color, box = (k) => H.colors[`kit-task-node-h#9-${k}`];
   assert.equal(c(3), "#working", "CI running: yellow"); assert.equal(c(5), "#working", "doing: yellow");
@@ -3160,6 +3160,35 @@ test("卡片當主畫面＋流程圖 (kit mod 1.99, #245): a card open on a chan
   assert.equal(M.office.cardSplit(0).stacked, false, "width not known yet: side by side"); assert.equal(M.office.cardSplit(899).stacked, true);
   assert.equal(M.office.cardSplit(960).talk, 320, "the talk at least 320");
   // (a channel's page: kit mod 1.120's own layout, tested there)
+});
+test("kit mod 1.263 (#733): three or more acts with no order are a grid under the chart, not one tall column; what needs a look first", (M) => {
+  const { actsOf, actStepsOf, flowOf } = M.machines, now = Date.now(), t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
+  const shown = (raw, stuck = null) => { const acts = actsOf(raw), steps = actStepsOf(acts, stuck, Boolean(stuck), now), flow = flowOf(acts, steps, 733);
+    H.strings = []; H.clicks = {}; H.ids = [];
+    M.tasks.cardView(t, 14, { key: "h#733", id: 733 }, { data: { meets: [], thread: [], acts, steps, flow, stuck, stuckYou: Boolean(stuck) } }, {}, () => {}, now);
+    return { flow, out: H.strings.join("\n"), nodes: H.ids.filter((i) => /^kit-task-node-h#733-\d+$/.test(i)).map((i) => Number(i.split("-").at(-1))) }; };
+  const free = (n, from = 1) => Array.from({ length: n }, (_x, i) => ({ k: from + i, text: `事 ${from + i}` }));
+  // 13 with no order: #9 on you, #7 failed, #5 being done come first; ten drawn, how many more is said
+  let raw = [{ k: 1, text: "做完", done: true }, ...free(13, 2)];
+  Object.assign(raw[4], { now: { state: "doing", since: now } }); Object.assign(raw[6], { wait: { kind: "ci", key: "d", since: now, met: { at: now, result: "fail" } } }); Object.assign(raw[8], { wait: { kind: "ask", key: "q", since: now } });
+  let r = shown(raw, "行動 #9 等你回答");
+  assert.deepEqual(r.flow.todo.cols, [], "none left in a column"); assert.deepEqual(r.nodes, [9, 7, 5, 2, 3, 4, 6, 8, 10, 11]);
+  assert.match(r.out, /還有 3 項，在下面的清單/); assert.doesNotMatch(r.out, /^→$/m, "no arrow: nothing waits on anything here");
+  assert.ok(H.ids.includes("kit-task-loose-todo-h#733") && H.ids.includes("kit-task-flow-done-h#733") && !H.ids.includes("kit-task-flow-h#733"), "✓ N 個做完 on its line, the grid under it");
+  // an order beside them: those keep the chart, the rest the grid; each act once
+  r = shown([...free(4), { k: 5, text: "先" }, { k: 6, text: "後", after: [5] }]);
+  assert.deepEqual(r.flow.todo.cols.map((c) => c.map((s) => s.k)), [[5], [6]]); assert.deepEqual([...r.nodes].sort(), [1, 2, 3, 4, 5, 6]); assert.match(r.out, /^→$/m);
+  assert.doesNotMatch(r.out, /在下面的清單/);
+  // waits on an act of this card (act:733#1, or #1) are an order too; on another card's, or met: not. Six wait on #1: four drawn
+  const on = (key, met = null) => ({ kind: "act", key, since: now, ...(met ? { met } : {}) });
+  r = shown([{ k: 1, text: "先" }, ...free(5, 2).map((a) => ({ ...a, wait: on("733#1") })), { k: 7, text: "也等", wait: on("#1") }, { k: 8, text: "別張", wait: on("829#1") }, { k: 9, text: "到了", wait: on("733#1", { at: now, result: "ok" }) }, { k: 10, text: "自己" }]);
+  assert.deepEqual(r.flow.todo.cols.map((c) => c.map((s) => s.k)), [[1], [2, 3, 4, 5, 6, 7]]); assert.deepEqual(r.flow.todo.loose.map((s) => s.k), [8, 9, 10]);
+  assert.deepEqual(r.nodes, [1, 2, 3, 4, 5, 8, 9, 10]); assert.match(r.out, /^還有 2 項$/m);
+  // two: as before, a column
+  r = shown(free(2)); assert.deepEqual([r.flow.todo.cols.length, r.flow.todo.loose.length], [1, 0]); assert.ok(!H.ids.includes("kit-task-loose-todo-h#733"));
+  // the done ones opened: the newest first
+  raw = free(12).map((a) => ({ ...a, done: true })); r = shown(raw); assert.deepEqual(r.nodes, []); H.clicks["kit-task-flow-done-h#733"]({}, cx);
+  r = shown(raw); assert.deepEqual(r.nodes.slice(0, 2), [12, 11]); assert.equal(r.nodes.length, 10); H.clicks["kit-task-flow-done-h#733"]({}, cx);
 });
 test("正在做，然後呢 (kit mod 1.101, #250): a working cell says what it does and a click shows its terminal, 回到 #N brings the card back; an act quiet for 2 hours greys out; 接著 on top", async (M) => {
   const { actsOf, nowOf, nowText, actStepsOf, stepText, nextOf, tasksOf, flowOf } = M.machines;
@@ -3252,7 +3281,7 @@ test("在做 only while its cell is at it (kit mod 1.104, #250, the phone's 0.0.
   H.agents = [{ address: "home/t1", status: "idle" }, { address: "home/t2", status: "working" }, { address: "home/t5", status: "working" }];
   let d = await M.tasks.showTask(x);
   assert.deepEqual(d.owners, ["home/t2", "t5"], "the acts not done: their cells");
-  assert.equal(d.acts[1].move.k, "moving"); assert.equal(d.flow.todo.flat().find((n) => n.k === 2).live, true);
+  assert.equal(d.acts[1].move.k, "moving"); assert.equal(d.flow.todo.cols.flat().find((n) => n.k === 2).live, true);
   const t = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : `#${String(k)}`) });
   const card = () => { H.strings = []; H.clicks = {}; H.colors = {}; H.ids = []; M.tasks.cardView(t, 14, x, { data: d }, {}, () => {}, now); return H.strings.join("\n"); };
   let out = card();

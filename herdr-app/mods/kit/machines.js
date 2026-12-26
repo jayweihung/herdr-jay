@@ -305,15 +305,29 @@ export function levelsOf(acts) {
   for (const a of [...acts].sort((p, q) => p.k - q.k)) (cols[of(a, new Set())] ??= []).push(a.k);
   return cols.filter(Boolean);
 }
+// kit mod 1.263 (#733): what an act waits on in its own card: its after, and a wait on an act of this card not met yet
+// (act:829#33 on #829; 45 of 74 cards had one, only 3 an after, so their charts showed no order at all)
+const upsOf = (a, id) => { const x = a.wait?.kind === "act" && !a.wait.met ? /^(\d*)#(\d+)$/.exec(a.wait.key) : null, n = x && (!x[1] || Number(x[1]) === Number(id)) ? Number(x[2]) : null;
+  return n && n !== a.k && !a.after.includes(n) ? [...a.after, n] : a.after; };
+// three or more that wait on none of the same set, none of it waiting on them: not a column of the chart but a grid of
+// their own. Both: what needs a look first, else by number (the done ones of a grid the newest first)
+const LOOSE_MIN = 3, TONE_FIRST = ["you", "bad", "ci", "doing"];
+const toneRank = (tone) => { const i = TONE_FIRST.indexOf(tone); return i < 0 ? TONE_FIRST.length : i; };
 // the flow chart's nodes (cardView), worked out with the steps, not while drawing: the done acts and the rest each as
-// levelsOf's columns of { ...step, label (first 24 characters: the node cuts what it has no room for), text, agent, after (the ones in its own set), proof }
-export function flowOf(acts, steps) {
+// { cols: levelsOf's columns, loose: [...] } of { ...step, label (first 24 characters: the node cuts what it has no room for), text, agent, after (the ones in its own set), proof }
+export function flowOf(acts, steps, id = null) {
   const st = new Map((steps ?? []).map((s) => [s.k, s]));
-  const cols = (list) => { const by = new Map(list.map((a) => [a.k, a]));
-    return levelsOf(list).map((ks) => ks.map((k) => { const a = by.get(k), cs = [...a.text];
+  const part = (given) => {
+    const ids = new Set(given.map((a) => a.k)), list = given.map((a) => ({ ...a, after: upsOf(a, id).filter((n) => ids.has(n)) })), by = new Map(list.map((a) => [a.k, a]));
+    const linked = new Set(list.flatMap((a) => (a.after.length ? [a.k, ...a.after] : [])));
+    const node = (k) => { const a = by.get(k), cs = [...a.text];
       return { ...(st.get(k) ?? { k, tone: a.done ? "done" : "wait", what: "" }), label: cs.length > 24 ? `${cs.slice(0, 24).join("")}…` : a.text,
-        text: a.text, agent: a.agent, after: a.after.filter((n) => by.has(n)), proof: a.proof }; })); };
-  return { done: cols((acts ?? []).filter((a) => a.done)), todo: cols((acts ?? []).filter((a) => !a.done)) };
+        text: a.text, agent: a.agent, after: a.after, proof: a.proof }; };
+    const free = list.filter((a) => !linked.has(a.k)), grid = free.length >= LOOSE_MIN, look = (p, q) => toneRank(p.tone) - toneRank(q.tone);
+    return { cols: levelsOf(grid ? list.filter((a) => linked.has(a.k)) : list).map((c) => c.map(node).sort((p, q) => look(p, q) || p.k - q.k)),
+      loose: grid ? free.map((a) => node(a.k)).sort((p, q) => look(p, q) || (p.tone === "done" ? q.k - p.k : p.k - q.k)) : [] };
+  };
+  return { done: part((acts ?? []).filter((a) => a.done)), todo: part((acts ?? []).filter((a) => !a.done)) };
 }
 // an act's now (kit api 1.58): { state: done|waiting|doing|idle, who, since, wait ("ci:abc" or "after:#1"), next, last: { at,
 // who, text } }, each checked; none or a state kit doesn't say yet (an older kit): null, the card draws as before

@@ -510,8 +510,13 @@ async function readRoles() {
   for (const a of [...LABELED.keys()]) if (seen.has(splitAddr(a)[0])) LABELED.delete(a);
   for (const x of terms) { const l = x.labels?.["kit.role"]; if (typeof l === "string" && ROLE_NAME.test(l)) LABELED.set(x.address, l); }
   for (const a of [...(agents() ?? []), ...terms]) { const [m, tab] = splitAddr(a.address); by.set(m, [...new Set([...(by.get(m) ?? []), tab])]); }
-  const due = [...by].filter(([m, tabs]) => { const r = ROLES_READ.get(m), key = tabs.sort().join(); if (r?.key === key && Date.now() - r.at < 600000) return false; ROLES_READ.set(m, { key, at: Date.now() }); return true; });
-  const read = (await Promise.all(due.map(([m]) => tabList(m || null).catch(() => null)))).some(Boolean);
+  const due = [...by].filter(([m, tabs]) => { const r = ROLES_READ.get(m), key = tabs.sort().join(); if (r?.key === key && Date.now() - r.at < (r.wait ?? 600000)) return false; ROLES_READ.set(m, { key, at: Date.now(), last: r?.wait }); return true; });
+  // no answer (kit mod 1.273, #1256): asked again in a minute, then 2, 4 … 10 (a machine this one may not ask never answers)
+  const read = (await Promise.all(due.map(async ([m]) => {
+    const got = await tabList(m || null).catch(() => null), r = ROLES_READ.get(m);
+    if (r) { if (!got) { r.at = Date.now(); r.wait = Math.min((r.last ?? 30000) * 2, 600000); } delete r.last; }
+    return got;
+  }))).some(Boolean);
   rolesKeep();
   return read || JSON.stringify([...LABELED]) !== was;
 }

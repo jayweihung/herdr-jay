@@ -49,25 +49,28 @@ const TOOL_NAMES = { claude: "Claude", codex: "Codex", omp: "omp" };
 const GIT = { new: "新的，還沒送出", changed: "改過" };
 
 // kit agents --json, and each agent's logo from its file (bot, null: none named there)
-async function loadAgents() {
-  const { data, error } = kitJson(await kit(["agents", "--json"], 60000), "kit agents --json");
+const AGENTS_WAIT = 120000;   // a computer just started answers in over a minute (#1256: 60 s ran out)
+async function askAgents() {
+  const { data, error } = kitJson(await kit(["agents", "--json"], AGENTS_WAIT), "kit agents --json");
   if (error) return { error: error.message, code: error.code, at: Date.now() };
   const agents = await Promise.all((data.agents ?? []).map(async (a) => ({ ...a, bot: readBot(await readTextFile(a.path).catch(() => null)) })));
   if (apiAtLeast(null, 22)) await tabList(null).catch(() => null);   // kit 0.17: the tabs each agent runs in here, for the cards' drag (place.js)
   return { ...data, agents, at: Date.now() };
 }
 // not read yet on this computer (or it failed: again after a minute), or an hour old
-// (failed with a good list in hand: that one kept, tried again in a minute). Every read goes through here (kit mod 1.272,
+// (failed with a good list in hand: that one kept, tried again in a minute). The one way to read it (kit mod 1.272,
 // #1256: the panel's own, as Herdr opened again, put the error in its place: every cell under no channel, by its code)
-const rereadAgents = async () => {
-  const d = await loadAgents().catch((e) => ({ error: `讀不到：${e?.message ?? e}`, at: Date.now() })), old = readShared(AGENTS_DATA);
+const loadAgents = async () => {
+  const d = await askAgents().catch((e) => ({ error: `讀不到：${e?.message ?? e}`, at: Date.now() })), old = readShared(AGENTS_DATA);
   return d.agents || !old?.agents ? d : { ...old, at: Date.now() - ROLES_AGE + 60000, failed: { at: d.at, got: old.failed?.got ?? old.at, error: d.error } };
 };
 // #1184 (jay 12/25: teacher-music under 沒在頻道的格): or a cell runs a role the list doesn't have: at once, then not again
 // for that role for 10 minutes (its file isn't on this computer yet)
 const ASKED = new Map();   // role -> when the list was read again for it
+// one under way; one started before this Herdr was (it closed meanwhile) never answers: not waited for
+const loadingAgents = () => (shared(AGENTS_LOAD)?.at ?? 0) >= BORN && loadingNow(AGENTS_LOAD, AGENTS_WAIT + 10000);
 const rolesDue = () => {
-  if (!apiState(null)?.ok || loadingNow(AGENTS_LOAD)) return false;
+  if (!apiState(null)?.ok || loadingAgents()) return false;
   const d = readShared(AGENTS_DATA), now = Date.now();
   const lacks = [...new Set((agents() ?? []).map((a) => roleAt(a.address)))].filter((r) => strange(r, d?.agents) && now - (ASKED.get(r) ?? 0) > 600000);
   if (lacks.length) { for (const r of lacks) ASKED.set(r, now); return true; }
@@ -306,7 +309,7 @@ export class Agents {
       cx.timer.every(5000, (cx) => held(() => {
         // 1.214 (jay 12/23, a new computer: the left column's channels were not the other's): which channel a role is in comes
         // from kit agents --json, read until now only by an opened Agents panel
-        try { if (rolesDue()) cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, rereadAgents); cx.notify(); }); } catch {}
+        try { if (rolesDue()) cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents); cx.notify(); }); } catch {}
         try { if (machinesDue()) loadMachines(cx); else { const w = pendingDue(); if (w) refreshPending(cx, w); } whoTick(cx); publishWaiting(); } catch {}
       }));
       return;
@@ -358,12 +361,12 @@ export class Agents {
 
   get data() { return readShared(AGENTS_DATA) ?? null; }   // kit mod 1.115: copied out of Herdr only when it changed (its #rev), not every draw of the button
   get busy() { return busyNow(); }
-  get loading() { return loadingNow(AGENTS_LOAD); }
+  get loading() { return loadingAgents(); }
 
   refresh(cx) {
     if (apiState(null)?.ok === false) return checkApi(null, cx, true);   // ⟳ while kit can't be used: ask kit api again
     this.first = false;
-    cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, rereadAgents); this.liveBot(); cx.notify(); });
+    cx.spawn(async (cx) => { await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents); this.liveBot(); cx.notify(); });
     this.loadFound(cx);
   }
   // the agent page's logo, drawn live: one view, made on the first agent opened (cx: an event's), told when the agent
@@ -512,7 +515,7 @@ export class Agents {
 
   header(t, z, d, a) {
     const busy = this.busy, n = (d?.agents ?? []).length;
-    const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent${d.failed ? `，這次沒讀到，先用 ${whenText(d.failed.got)} 的` : ""}` : "Kit 來源裡定義好的 agent";
+    const sub = a ? `${a.source} · ${shortDir(a.path)}` : d && !d.error ? `${n} 個 agent${d.failed ? `，這次沒讀到，先用 ${whenText(d.failed.got)} 的（${d.failed.error}）` : ""}` : "Kit 來源裡定義好的 agent";
     const overlay = props()?.overlay;
     return h_flex().flex_none().px(10).py(8).gap(8).items_center().border_b(1).border_color(t.border)
       .when(Boolean(a) && !this.edit, (el) => el.child(btn(t, z, "back", "← 回去", { small: true, on: (cx) => { this.open = null; localSet("kit.agents.open", ""); this.adding = {}; this.deleting = null; cx.notify(); } })))
@@ -799,7 +802,7 @@ export class Agents {
       this.making = null; this.nameInput().set_value("");
       this.open = name; localSet("kit.agents.open", name); this.adding = {};
       cx.spawn(async (cx) => {
-        const d = await loadNewest(AGENTS_LOAD, AGENTS_DATA, rereadAgents);
+        const d = await loadNewest(AGENTS_LOAD, AGENTS_DATA, loadAgents);
         this.liveBot();
         const a = (d?.agents ?? []).find((x) => x.name === name);
         if (a) await this.editFile(a, cx);

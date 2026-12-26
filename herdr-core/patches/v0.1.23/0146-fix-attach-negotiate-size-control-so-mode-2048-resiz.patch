@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Ogulcan Celik <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 21 Dec 2026 15:03:43 +0000
-Subject: [PATCH 146/147] fix(attach): negotiate size control so mode 2048
+Subject: [PATCH 146/148] fix(attach): negotiate size control so mode 2048
  resizes reach programs
 
 (cherry picked from commit fae26f209609bd3207b9eae587444d8d175f91eb)

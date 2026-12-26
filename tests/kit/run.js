@@ -8280,6 +8280,10 @@ test("kit mod 1.169 (#601): Claude 帳號 in Agents (kit api 1.74): each account
   const rows = H.store["kit.machines.v1"].rows;
   H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows: [{ ...rows[0], claude: M.machines.claudeOf({ ...raw, claude_accounts: raw.claude_accounts.map(({ slot, has, days }) => ({ slot, has, days })) }) }] };
   assert.ok(!render(view(M, { role: "agents" })).includes("Claude 帳號"), "an older kit (1.72, no usage): no section");
+  const no2 = raw.claude_accounts.map((a) => (a.slot === 2 ? { ...a, seven_d: null, refused: true } : a));
+  H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows: [{ ...rows[0], claude: M.machines.claudeOf({ ...raw, claude_accounts: no2 }) }] };
+  const bad = render(view(M, { role: "agents" }));
+  assert.ok(!out.includes("Anthropic 不收")); assert.match(bad, /Anthropic 不收這個帳號：看訂閱或付款/); assert.ok(!bad.includes("撞到"), "refused is no limit");
   H.store["kit.machines.v1"] = { ...H.store["kit.machines.v1"], rows };
   // the context card of t2 (account 3) and t1 (auto: the office's current, 1)
   fakeKit({ api: "1.74" });

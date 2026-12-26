@@ -643,8 +643,8 @@ export class Agents {
       .child(div().flex_none().w(36).text_right().font_family(mono()).text_color(tone(w?.pct, t.muted)).child(w ? `${w.pct}%` : "—"));
     const wins = (a) => [["5 小時", a.five_h], ["每週", a.seven_d]];
     for (const a of accs) {
-      const on = a.slot === c.current, full = a.limited && (wins(a).filter(([, w]) => w?.pct >= 100).pop() ?? ["", null]);
-      const note = full ? `撞到${full[0]}上限${full[1]?.resets ? `，${whenText(full[1].resets)} 恢復` : ""}`
+      const on = a.slot === c.current, full = a.limited && !a.refused && (wins(a).filter(([, w]) => w?.pct >= 100).pop() ?? ["", null]);
+      const note = a.refused ? "Anthropic 不收這個帳號：看訂閱或付款" : full ? `撞到${full[0]}上限${full[1]?.resets ? `，${whenText(full[1].resets)} 恢復` : ""}`
         : wins(a).filter(([, w]) => w?.resets > Date.now()).map(([n, w]) => `${n} ${whenText(w.resets)} 重置`).join(" · ");
       const name = div().min_w(0).truncate().font_semibold().text_color(a.has ? t.foreground : t.dim).child(a.name ?? `第 ${a.slot} 份`);
       body.child(h_flex().id(`ag-acc-${a.slot}`).gap(10).items_start().px(8).py(6).rounded(6).hover((s) => s.bg(t.hover))
@@ -657,7 +657,7 @@ export class Agents {
             .when(on, (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.accent).child("在用"))))
           .child(a.has ? h_flex().gap(12).child(bar(`ag-acc-5h-${a.slot}`, "5 小時", a.five_h)).child(bar(`ag-acc-7d-${a.slot}`, "每週", a.seven_d))
             : div().text_size(z - 2).text_color(t.dim).child("還沒登入"))
-          .when(Boolean(note), (el) => el.child(div().text_size(z - 2).text_color(full ? t.blocked : t.muted).child(note))))
+          .when(Boolean(note), (el) => el.child(div().text_size(z - 2).text_color(full || a.refused ? t.blocked : t.muted).child(note))))
         .child(div().flex_none().pt(2).font_family(mono()).text_size(z - 2).text_color(t.dim).child(`${cells.get(a.slot) ?? 0} 格`)));
     }
     const seen = Math.max(...accs.map((a) => a.seen ?? 0));

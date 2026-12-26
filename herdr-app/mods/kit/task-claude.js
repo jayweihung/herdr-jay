@@ -71,7 +71,7 @@ export function claudeBox(t, S, x, m, a, wants, use) {
   return v_flex().id(`kit-task-claude-box-${x.key}`).mt(4).mb(8).p(12).gap(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
     .child(line("模型", seg("model", [{ v: null, label: own }, ...Object.entries(NAMES).map(([v, label]) => ({ v, label }))])))
     .child(line("帳號", seg("account", [{ v: null, label: own }, ...accounts.map((y) => ({ v: String(y.slot), label: `第 ${y.slot} 份`, pct: y.seven_d?.pct ?? null, full: y.limited || y.seven_d?.pct >= 100, off: !y.has,
-      tip: !y.has ? "那台沒有這份帳號" : y.limited ? "這份的額度用完了" : y.seven_d ? "這週用掉的額度" : null }))]))
+      tip: !y.has ? "那台沒有這份帳號" : y.refused ? "Anthropic 不收這個帳號：看訂閱或付款" : y.limited ? "這份的額度用完了" : y.seven_d ? "這週用掉的額度" : null }))]))
       .when(accounts.some((y) => y.seven_d), (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("％ 是這週用掉的"))))
     .child(div().text_size(S.meta).text_color(c).child(text));
 }

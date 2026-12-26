@@ -101,9 +101,10 @@ export function claudeOf(j) {
   const accounts = j.claude_accounts.slice(0, 3).filter((a) => a && [1, 2, 3].includes(a.slot))
     .map((a) => ({ slot: a.slot, has: a.has === true, days: Number.isInteger(a.days) && a.days >= 0 ? a.days : null,
       // kit api 1.74: what it calls the account (its mail; only in this machine's status), its 5 小時 / 每週 ({ pct, resets
-      // ms } or null), stopped at a limit, when it was read (ms)
+      // ms } or null), stopped at a limit, when it was read (ms); refused: Anthropic takes the account no more (12/26)
       name: typeof a.name === "string" ? a.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 120) || null : null,
-      five_h: windowOf(a.five_h), seven_d: windowOf(a.seven_d), limited: a.limited === true, seen: ms(a.seen) ? a.seen * 1000 : null }));
+      five_h: windowOf(a.five_h), seven_d: windowOf(a.seven_d), limited: a.limited === true,
+      ...(a.refused === true ? { refused: true } : {}), seen: ms(a.seen) ? a.seen * 1000 : null }));
   const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && /^(auto|[123])$/.test(x.account) && ["opus", "sonnet", "haiku", "default"].includes(x.model));
   // kit api 1.76 (#927): what the cell really runs now (a task's setting may differ from its own); not known: left out
   const onOf = (o) => (o && typeof o === "object" ? { on: { model: ["opus", "sonnet", "haiku"].includes(o.model) ? o.model : null, account: /^[123]$/.test(String(o.account ?? "")) ? String(o.account) : null } } : {});

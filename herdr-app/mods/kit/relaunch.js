@@ -18,7 +18,7 @@ import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, cardsOn, fs, btn, isWindo
 // kit mod 1.115: read once per tick (the header's, common.js held)
 const terminals = () => once("terminals", hostTerminals);
 import { claudeInFront } from "./names.js";
-import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
+import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, resumeTold, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
   resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, screenLimited, RELAUNCH_QUEUED } from "./context.js";
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
@@ -344,15 +344,16 @@ const STEPS = {
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {
+    const text = await screen(addr);
     // once more right before typing: its shell in front and no agent saying its status (the agent still runs: never typed into it, #91)
     const g = await getJson(addr);
     if (!g || shellBack(g) !== true || g.status) return skip(e, "看起來還沒關掉（它還在跑，或讀不到那一格），沒有打接回指令");
     if (e.tab === null) return failed(addr, e, "讀不到那台的 kit tab list，不知道它是不是 kit 開的格，沒有打接回指令（打錯會開在別的資料夾）", plainByHand(e.tool, e.id));
-    const r = parseResume(e.tool, await screen(addr)), by = byHand(e);
+    const r = parseResume(e.tool, text), by = byHand(e);
     if (!r) return failed(addr, e, "畫面上找不到它印的接回指令", by);
     if (r.id !== e.id) return failed(addr, e, "畫面上的接回指令不是原本那個對話，沒有打", by);
     const cmd = resumeTyped(e.tool, e.tab ? tabResume(e.tool, r.cmd) : r.cmd, g);   // its shell's way (#151)
-    if (!(await typeLine(addr, cmd))) return failed(addr, e, "接回指令沒打進去", cmd);
+    if (!resumeTold(e.tool, text) && !(await typeLine(addr, cmd))) return failed(addr, e, "接回指令沒打進去", cmd);
     return { ...e, state: "starting", cmd, sent: Date.now(), lock: 0 };
   },
   async menu(addr, e) {   // Codex: its update menu, as it opens

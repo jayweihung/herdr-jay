@@ -270,10 +270,19 @@ const RESUME = {
   codex: /(?:^|[\s"'])(codex\s+resume\s+([0-9a-f][0-9a-f-]{7,}))/,
   omp: /(?:^|[\s"'])(omp\s[^\n]*?--resume[= ]([\w-]{6,}))/,
 };
+// a resume line as this mod types it (resumeTyped, tabResume), not one the tool printed
+const TYPED = /CLAUDE_CODE_CHILD_SESSION|kit open (claude|codex|omp)\b/;
+// (#693) below the line the tool printed stands one already typed: another Herdr window restarts this cell too (12/26: two
+// open here, the second typed its line into the Claude the first had started, which got no message for 2 hours)
+export function resumeTold(tool, text) {
+  const ls = String(text ?? "").split("\n"), re = RESUME[tool];
+  return Boolean(re) && ls.slice(ls.findLastIndex((l) => re.test(l) && !TYPED.test(l)) + 1).some((l) => TYPED.test(l));
+}
 export function parseResume(tool, text) {
   const re = RESUME[tool];
   if (!re) return null;
   for (const l of String(text ?? "").split("\n").reverse()) {
+    if (TYPED.test(l)) continue;
     const m = re.exec(l);
     if (m) return /[;&|`$<>(){}\\]/.test(m[1]) ? null : { cmd: m[1].trim(), id: m[2] };
   }

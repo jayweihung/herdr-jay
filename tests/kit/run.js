@@ -6637,6 +6637,14 @@ test("kit 0.17 (relaunch.js): a tab kit open started is resumed through kit open
   t.front = "shell"; t.screen = `Resume this session with:\nclaude --model opus --resume ${SID}\n% `;
   await relaunchStep(M);
   assert.deepEqual(t.sent.at(-1), ["send", `env -u CLAUDE_CODE_CHILD_SESSION kit open claude --tab-env HC_TERMINAL_ID -- --model opus --resume ${SID}`]);
+  // (#693) another Herdr window typed it already: not typed again, watched as if this one had
+  const typed = `env -u CLAUDE_CODE_CHILD_SESSION kit open claude --tab-env HC_TERMINAL_ID -- --resume ${SID}`;
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "MCP" } };
+  t.front = "tool"; await relaunchStep(M); t.sent = [];
+  t.front = "shell"; t.screen = `${typed}\nclaude --resume ${SID}\n% ${typed}\n`; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[], "starting"]);
+  // (one typed before the tool printed its own is the last restart's: typed as ever)
+  assert.equal(M.context.resumeTold("claude", `% ${typed}\nclaude --resume ${SID}\n% `), false);
   // the printed line is another conversation's: 接不回 with the kit open line to type
   H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "MCP" } };
   t.front = "tool"; t.sent = []; await relaunchStep(M);

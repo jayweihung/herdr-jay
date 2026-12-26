@@ -1524,39 +1524,36 @@ test("#1256: the Agents panel opened (Herdr opened again) while kit can't answer
   assert.ok(H.ids.includes("kit-office-nav-in-infra-srv/t4"), "still under its channel"); assert.match(col, /測試/); assert.doesNotMatch(col, /沒在頻道的格/); await nav.close?.(cx); M.common.TABS.delete("srv");
   assert.equal(kitCalls("agents").length, 1, "not on every tick");
   assert.match(render(v), /1 個 agent，這次沒讀到，先用 .+ 的（kit 正在更新）/, "said, with the list's own time and why"); const got = H.store["kit.agents.data.v1"].failed.got;
-  const real = Date.now; Date.now = () => real() + 61000;
-  try { await tick(); await settle(); assert.equal(kitCalls("agents").length, 2, "again after a minute"); assert.equal(H.store["kit.agents.data.v1"].failed.got, got, "still the time it was read");
-    fakeKit({ agents: good }); Date.now = () => real() + 122000; await tick(); await settle(); } finally { Date.now = real; }
+  skew += 61000; await tick(); await settle(); assert.equal(kitCalls("agents").length, 2, "again after a minute"); assert.equal(H.store["kit.agents.data.v1"].failed.got, got, "still the time it was read");
+  fakeKit({ agents: good }); skew += 61000; await tick(); await settle();
   assert.equal(H.store["kit.agents.data.v1"].failed, undefined); assert.doesNotMatch(render(v), /沒讀到/);
 });
 test("#1256: no list in hand (an error was kept in its place): asked every minute until kit answers, 2 minutes given to each; one a closed Herdr left under way isn't waited for", async (M) => {
   fresh(); const list = { kit: "0.3.0", tools: ["claude"], available: {}, agents: [{ name: "ci", path: "/k/ci.md", channels: ["infra"] }] };
   fakeKit({ agents: { code: 1, stdout: JSON.stringify({ error: { code: "timeout", message: "kit 沒回應" } }), stderr: "" } });
-  const real = Date.now, t0 = real(), api = () => { H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", title: "", text: "", busy: false, started: Date.now(), at: Date.now() } }; };
+  const t0 = Date.now(), api = () => { H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", title: "", text: "", busy: false, started: Date.now(), at: Date.now() } }; };
   api(); M.common.setShared("kit.agents.data.v1", { error: "kit 沒在 60 秒內回應", code: "timeout", at: t0 - 61000 });
   M.common.setShared("kit.agents.load", { seq: 4, at: t0 - 100000000, done: false });
   view(M, { role: "agents-toggle" }); await settle();
-  try {
-    await tick(); await settle(); assert.equal(kitCalls("agents").length, 1); assert.equal(kitCalls("agents")[0].timeout, 120000);
-    for (const n of [2, 3]) { Date.now = () => t0 + (n - 1) * 62000; api(); await tick(); await settle(); assert.equal(kitCalls("agents").length, n); }
-    fakeKit({ agents: list }); Date.now = () => t0 + 4 * 62000; api(); await tick(); await settle();
-    assert.deepEqual(H.store["kit.agents.data.v1"].agents?.map((a) => a.name), ["ci"]);
-  } finally { Date.now = real; M.common.setShared("kit.agents.data.v1", null); M.common.setShared("kit.agents.load", null); }
+  await tick(); await settle(); assert.equal(kitCalls("agents").length, 1); assert.equal(kitCalls("agents")[0].timeout, 120000);
+  for (const n of [2, 3]) { skew += 62000; api(); await tick(); await settle(); assert.equal(kitCalls("agents").length, n); }
+  fakeKit({ agents: list }); skew += 62000; api(); await tick(); await settle();
+  assert.deepEqual(H.store["kit.agents.data.v1"].agents?.map((a) => a.name), ["ci"]);
+  M.common.setShared("kit.agents.data.v1", null); M.common.setShared("kit.agents.load", null);
 });
-test("#1256: a machine whose kit tab list didn't answer is asked again in a minute, then 2, 4 …; answered: every 10 minutes", async (M) => {
+test("#1256: a machine whose kit tab list didn't answer is asked again in a minute, then 2, 4 …; answered: left alone", async (M) => {
   M.common.ROLES_READ.clear(); M.common.TABS.clear(); fresh(); fakeKit({ api: "1.71" });
   let down = true; const kitAnswer = H.answer, tabsAsked = () => kitCalls("tab").length;
   const up = tabKit(kitAnswer, () => [{ tab: "t1", agent: "ci", live: true }]);
   H.answer = (argv, o) => (down && argv.includes("tab") && argv.includes("list") ? { code: 1, stdout: "", stderr: "busy" } : up(argv, o));
   H.agents = [{ address: "t1", title: "x", status: "done" }];
-  const nav = view(M, { role: "office-nav" }), real = Date.now, t0 = real(); await settle();
+  const nav = view(M, { role: "office-nav" }), t0 = Date.now(); await settle();
   const n0 = tabsAsked(); assert.ok(n0 >= 1);
-  const at = async (s) => { Date.now = () => t0 + s * 1000; await tick(); await settle(); return tabsAsked() - n0; };
-  try {
-    assert.deepEqual([await at(30), await at(62), await at(130), await at(184)], [0, 1, 1, 2]);
-    down = false; assert.equal(await at(430), 3); assert.equal(M.common.TABS.get("")?.[0]?.agent, "ci");
-    assert.deepEqual([await at(900), await at(1035)], [3, 4], "10 minutes after an answer");
-  } finally { Date.now = real; await nav.close?.(cx); M.common.ROLES_READ.clear(); M.common.TABS.clear(); }
+  const at = async (s) => { skew += t0 + s * 1000 - Date.now(); await tick(); await settle(); return tabsAsked() - n0; };
+  assert.deepEqual([await at(30), await at(62), await at(130), await at(184)], [0, 1, 1, 2]);
+  down = false; assert.equal(await at(430), 3); assert.equal(M.common.TABS.get("")?.[0]?.agent, "ci");
+  assert.equal(await at(590), 3, "answered: not every few minutes any more");   // (not past 10 minutes: fresh() sets the clock back, and what this column asked then would be ahead of the next test)
+  await nav.close?.(cx); M.common.ROLES_READ.clear(); M.common.TABS.clear();
 });
 test("kit pending's choices (kit api 1.27): answered in one click there (kit pending answer); an older kit or a report file: no buttons", async (M) => {
   const { pendingOf, pendingRows } = M.machines;

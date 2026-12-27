@@ -8999,7 +8999,8 @@ test("#1278: 要做 sends the draft and the version drawn; one with a field miss
   H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT }; H.runs = []; H.clicks = {};
   const v = view(M, { role: "natasha" }); let out = render(v);
   for (const w of [DRAFT.title, DRAFT.goal, DRAFT.bounds, DRAFT.check, "設計", "要做", "先不要"]) assert.ok(out.includes(w), w);
-  H.clicks["kit-natasha-do"]({}, cx); H.clicks["kit-natasha-no"]({}, cx);
+  H.runs = []; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [], "the draft came under the pointer just now: read it first");
+  skew += 1000; H.clicks["kit-natasha-do"]({}, cx); H.clicks["kit-natasha-no"]({}, cx);
   assert.deepEqual(H.runs.filter((r) => r[0] !== "natasha.seeing"), [["natasha.do", { draft: "d1", rev: 2 }], ["natasha.decline", { draft: "d1", rev: 2 }]]);
   H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: { ...DRAFT, check: " ", to: null } }; out = render(v);
   assert.equal(H.clicks["kit-natasha-do"], undefined); assert.match(out, /還差驗收方式、派給/);

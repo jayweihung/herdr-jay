@@ -10,7 +10,7 @@ import { NODES, theme, fs, sizes, btn, stop, find, layout, shared, slash, rootTy
 import { avatar } from "./components.js";
 import { paneTask, shownPage, OPEN } from "./tasks.js";
 import { whoName } from "./names.js";
-import { machinesData } from "./machines.js";
+import { machinesData, movingTask, taskRows } from "./machines.js";
 import * as files from "fs/promises";
 
 export const FAKE = "kit.natasha.fake";   // a preview's or a test's state, for an App that has none of its own yet
@@ -54,8 +54,8 @@ export function seeingNow() {
   if (cell.startsWith("root/") || cell.includes("/root/") || rootTyping(cell)) return { root: true };   // (by what the tab was opened to run: its label comes a moment later)
   if (!(host.terminals?.() ?? []).some((x) => x.address === cell)) return null;   // not listed yet: it can't be said it isn't root's
   const at = cell.lastIndexOf("/"), machine = at > 0 ? cell.slice(0, at) : null;
-  let pt = null;
-  try { pt = paneTask(machinesData()?.rows, machine, cell); } catch {}
+  let pt = null;   // the task it works on now, else the one it took
+  try { const rows = machinesData()?.rows, y = movingTask(taskRows(rows) ?? [], cell, host.agents?.() ?? []); pt = y ? { host: y.host ?? null, task: y } : paneTask(rows, machine, cell); } catch {}
   return { cell, host: pt?.host ?? null, task: pt?.task?.id ?? null, label: `${whoName(null, cell).name}${pt?.task ? `・#${pt.task.id}` : ""}` };
 }
 
@@ -187,7 +187,9 @@ export class Natasha {
 
   draft(t, z, S, s) {
     const d = s.draft, r = s.result && s.result.draft === d.id ? s.result : null, card = v_flex().id("kit-natasha-draft").flex_none().p(S.pad).gap(12).rounded(12).bg(t.raised);
-    const pick = (action) => () => send(action, { draft: d.id, rev: d.rev });
+    // what goes is the version on the screen; one that came under the pointer just now is read first (the scope's 16)
+    const key = JSON.stringify([d.id, d.rev]); if (this.drew?.key !== key) this.drew = { key, at: Date.now() };
+    const pick = (action) => () => (Date.now() - this.drew.at < 700 ? null : send(action, { draft: d.id, rev: d.rev }));
     if (r && r.state !== "changed") {
       const [bold, small, label, act] = resultWords(r, d.to?.name);
       return card.child(h_flex().gap(12).items_center()

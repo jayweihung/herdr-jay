@@ -130,10 +130,10 @@ export function compactsOf(list) {
 // the chip's words for a compact: 排了自動壓縮 → 壓縮中 → 剛壓縮 N 分鐘前; "" without one
 export const compactChipText = (e, now = Date.now()) => (!e ? "" : e.state === "queued" ? "排了自動壓縮" : e.state === "sent" ? "壓縮中…"
   : e.state === "done" && now - e.at < 1800000 ? `剛壓縮 ${agoText(e.at, now)}`.replace("剛壓縮 剛剛", "剛壓縮好") : "");
-// kit api 1.49 (office.conf relaunch=auto): the agents kit restarts once they stop, to read what changed: [{ address, tool, what }]
+// kit api 1.49 (office.conf relaunch=auto): the agents kit restarts once they stop, to read what changed: [{ address, tool, what }]; by kit's patrol: why it waits now
 export function relaunchOf(list) {
   if (!Array.isArray(list)) return [];
-  return list.slice(0, 100).filter((x) => x && typeof x === "object" && str(x.address, 128)).map((x) => ({ address: x.address, tool: str(x.tool, 64), what: str(x.what, 200), ...(x.by === "patrol" ? { by: "patrol" } : {}) }));
+  return list.slice(0, 100).filter((x) => x && typeof x === "object" && str(x.address, 128)).map((x) => ({ address: x.address, tool: str(x.tool, 64), what: str(x.what, 200), ...(x.by === "patrol" ? { by: "patrol", ...(str(x.why, 200) ? { why: str(x.why, 200) } : {}) } : {}) }));
 }
 // kit status's channels (kit api 1.38, as kit channel list --json): [{ name, repos, agents }]; older or bad: null
 const openOf = (n) => (n && typeof n === "object" ? Object.entries(n).reduce((s, [k, x]) => s + (k !== "done" && Number.isInteger(x) && x > 0 ? x : 0), 0) : 0);

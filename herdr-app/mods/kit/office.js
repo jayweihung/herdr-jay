@@ -696,7 +696,7 @@ export class OfficeNav {
   roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if (!(await isPreview())) nameTabs(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
   // #601: a Claude cell's account (自動: the office's current one; a slot not stored can't be picked) and model, each a
   // row of segments; a click runs kit tab claude on its machine (kit restarts it once idle, the same conversation)
-  claudeMenu(t, S, addr, c) {
+  claudeMenu(t, S, addr, c, wait) {
     const busy = this.claudeBusy, said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
     const seg = (key, items) => h_flex().flex_none().gap(2).p(2).rounded(6).bg(t.chrome).children(items.map(([v, label, on, off, tip]) =>
       div().id(`kit-office-claude-${key}-${v}`).h(22).px(8).flex().items_center().rounded(4).text_size(S.meta)
@@ -714,7 +714,8 @@ export class OfficeNav {
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod)))
-      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "閒著時重開：換模型接回同一個對話，換帳號開新的（舊的留著）"));
+      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "閒著時重開：換模型接回同一個對話，換帳號開新的（舊的留著）"))
+      .when(Boolean(wait), (el) => el.child(div().text_size(S.meta).text_color(t.muted).child(`還沒重開：${wait}`)));   // #766: kit's own reason, as in 停下來就重開
   }
   // #1124 (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): the tab that types to root's cell, closed from its row. It stays let in
   rootMenu(t, S, addr, open) {
@@ -823,7 +824,7 @@ export class OfficeNav {
       const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)), says, lost ? `這台的角色檔還沒更新：沒有「${role}」，不知道它的名字和頻道` : null)
         .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
       return !(cl || tab) || this.claudeOpen !== a.address ? el : v_flex().w_full().flex_none().child(el)
-        .when(Boolean(tab), (x) => x.child(this.rootMenu(t, S, a.address, open))).when(Boolean(cl), (x) => x.child(this.claudeMenu(t, S, a.address, cl)));
+        .when(Boolean(tab), (x) => x.child(this.rootMenu(t, S, a.address, open))).when(Boolean(cl), (x) => x.child(this.claudeMenu(t, S, a.address, cl, D.relaunch?.find((r) => r.addr === a.address)?.why)));
     };
     const under = (el) => (rail ? el : div().w_full().flex_none().pl(16).child(el));
     const template = (ch, def) => {
@@ -1939,7 +1940,7 @@ export class Office extends Agents {
     box.child(this.section(t, S, "停下來就重開", D.relaunch.length, "等它做完這一輪，kit 自動重開、接回同一段對話"));
     for (const x of D.relaunch) box.child(listRow(t, S, `kit-office-relaunch-${x.addr}`, { mark: dotEl(t.muted), click: () => focusCell(x.addr), right: x.by === "patrol" ? "巡邏會重開" : x.tool ?? "",
       name: h_flex().flex_1().min_w(0).gap(10).items_center().child(div().flex_none().text_size(S.name).font_medium().child(D.names[x.addr] ?? x.addr))
-        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(x.what ? `重開後讀到新的${x.what}` : "重開後讀到新的設定")) }));
+        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(`${x.what ? `重開後讀到新的${x.what}` : "重開後讀到新的設定"}${x.why ? ` · ${x.why}` : ""}`)) }));
   }
   // the morning report's commits (kit api 1.49): yesterday's commits that name a task card, all and each repo's;
   // under 90% (the aim on its card) in the blocked colour

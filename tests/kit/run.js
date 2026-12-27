@@ -2943,7 +2943,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
     { key: "here", machine: null, here: true, state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], office: { boss: "boss", tab: "t3" }, stuck: [],
       relaunch: M.machines.relaunchOf([{ address: "t7", tool: "claude", what: "MCP、規則" }]) },
-    { key: "m:srv", machine: "srv", state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], relaunch: M.machines.relaunchOf([{ address: "t2", tool: "codex", what: null }, { address: "t9", what: "規則", by: "patrol", since: 1, last: null }]) }] };
+    { key: "m:srv", machine: "srv", state: "ok", api: "1.49", hasStatus: true, pending: [], tasks: [], relaunch: M.machines.relaunchOf([{ address: "t2", tool: "codex", what: null }, { address: "t9", what: "規則", by: "patrol", since: 1, why: "輸入框有字", last: null }]) }] };
   H.layout = { id: "root", children: [NAV_BLOCK] };
   H.store["kit.office.view"] = { home: { v: "home" } };
   const w = view(M, { role: "office", page: "tasks" }); await settle();   // kit mod 1.119: 主管早報 is on 任務, opened from its line
@@ -2953,7 +2953,7 @@ test("kit api 1.49 in 辦公室 (kit mod 1.52): 早報 says yesterday's commits 
   assert.match(out, /開工先講分工\n昨天 3 個任務問了分工，2 個有人回\n/, "kit api 1.51: yesterday's 分工 meetings");
   // 停下來就重開 is on 等你 (#171; kit mod 1.119: 找我的 is 等你)
   H.store["kit.office.page"] = null; const wm = view(M, { role: "office", page: "home" }); await settle(); const om = render(wm);
-  assert.match(om, /srv\/t9\n重開後讀到新的規則\n巡邏會重開/, "#492: kit's patrol restarts it");
+  assert.match(om, /srv\/t9\n重開後讀到新的規則 · 輸入框有字\n巡邏會重開/, "#492: kit's patrol restarts it; #766: and why not yet");
   assert.match(om, /停下來就重開\n3\n等它做完這一輪，kit 自動重開、接回同一段對話\n/);
   assert.match(om, /t7\n重開後讀到新的MCP、規則\nclaude\n/); assert.match(om, /srv\/t2\n重開後讀到新的設定\ncodex/, "another machine's, addressed from here");
   H.clicks["kit-office-relaunch-srv/t2"]({}, cx); await wm.close(cx);
@@ -8297,7 +8297,8 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
   assert.equal(M.machines.claudeOf({ kit: "0.32", api: "1.71" }), null, "an older kit: none");
   const ch = (name, agents) => ({ name, agents, repos: [], configured: true, tasks: {}, lead: null });
   H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.72", hasStatus: true, pending: [],
-    office: { boss: "boss", tab: "t9" }, tasks: [], channels: M.machines.channelsOf([ch("zeta", ["t1", "t2"])]), claude }] };
+    office: { boss: "boss", tab: "t9" }, tasks: [], channels: M.machines.channelsOf([ch("zeta", ["t1", "t2"])]), claude,
+    relaunch: M.machines.relaunchOf([{ address: "t1", what: "模型", by: "patrol", why: "它的子 agent 還在做事" }]) }] };
   const nav = view(M, { role: "office-nav" }); await settle();
   H.rights = {}; render(nav);
   assert.ok(H.rights["kit-office-nav-in-zeta-t1"] && !H.rights["kit-office-nav-in-zeta-t2"], "t1 (a Claude kit lists) takes a right click, t2 not");
@@ -8305,6 +8306,7 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
   H.rights["kit-office-nav-in-zeta-t1"]({}, cx);
   const text = render(nav);
   assert.ok(text.includes("自動 · 1") && text.includes("2 舊") && text.includes("Sonnet") && text.includes("預設"), "自動 says the office's current one, a slot kept over 80 days 舊");
+  assert.ok(text.includes("還沒重開：它的子 agent 還在做事"), "#766: a change still waiting says what it waits for");
   assert.ok(H.clicks["kit-office-claude-account-1"] && H.clicks["kit-office-claude-model-opus"], "the others take a click");
   assert.ok(!H.clicks["kit-office-claude-account-3"] && !H.clicks["kit-office-claude-account-auto"] && !H.clicks["kit-office-claude-model-default"], "a slot not stored, and the ones in use: no click");
   H.calls = []; H.clicks["kit-office-claude-model-sonnet"]({}, cx); await settle();

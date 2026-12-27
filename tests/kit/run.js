@@ -5283,6 +5283,26 @@ test("#564 (jay 18:22: 要你簽 21, 12 of them Natasha's --sign; the question j
   assert.equal(M.office.lotsOf(M.machines.pendingOf([...pending, { ...nat(4), blocking: true }]))[0][1].length, 3, "one holding up a release is not folded");
   await h.close(cx);
 });
+test("#1272 (jay 12/27: the question he had just talked about, asked at 04:40, was 25th): the cell you last sent a message to: its questions on top, however old", async (M) => {
+  const now = Date.now(), H1 = 3600000, q = (id, h, agent, talked, extra = {}) => ({ kind: "owner", id, what: `要你決定：題${id}`, since: now - h * H1, choices: ["好"], agent, talked, ...extra });
+  const pending = [q("morning", 9, "cell-a", now - 60000), q("sign", 1, "cell-a", now - 60000, { sign: true }), q("other", 8, "cell-b", now - 90 * 60000), q("late", 10, "cell-c", now - 3 * H1), q("new", 0.2, "cell-d", null), q("old", 30, "cell-d", null)];
+  const list = M.machines.pendingOf(pending), ids = (l) => l.map((p) => p.id);
+  assert.deepEqual(ids(M.office.guideOrder(list, now)), ["morning", "new", "sign", "old", "late", "other"], "帶我走: 剛剛談到的, 剛來的, 要你簽, the oldest");
+  assert.deepEqual(ids(M.office.talkOf(list, now + 2 * H1)), [], "2 hours later: as before");
+  assert.deepEqual(ids(M.office.talkOf(list.slice(0, 3), now)), ["morning"], "few questions: still first");
+  assert.deepEqual(M.office.talkOf(M.machines.pendingOf(pending.map(({ talked, ...p }) => p)), now), [], "an older kit says nothing");
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  H.store["kit.machines.v1"] = { done: true, at: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.46", hasStatus: true, office: { boss: "boss", tab: "t3" }, stuck: [], pending: list, tasks: [] }] };
+  const h = view(M, { role: "office" }); await settle(); const out = render(h), at = (x) => out.indexOf(x);
+  assert.ok(at("剛剛談到的") >= 0 && at("剛剛談到的") < at("題morning") && at("題morning") < at("剛來的") && at("剛來的") < at("題new") && at("題new") < at("要你簽"), "等你: its own band on top");
+  assert.equal(out.split("題morning").length, 2, "drawn once");
+  await h.close(cx);
+  // 帶我走 left on another one before you talked: opens on the talked one; left after: goes on where it was
+  for (const [at, key] of [[now - 5 * 60000, "morning"], [now - 1000, "old"]]) {
+    H.store["kit.guide.at"] = { key: M.common.askKey(list.find((p) => p.id === "old")), at }; delete H.store["kit.guide.go"];
+    const g = view(M, { role: "guide" }); await settle(); assert.ok(render(g).includes(`題${key}`), `opens on ${key}`); await g.close(cx);
+  }
+});
 test("帶我走 order (kit mod 1.106): 擋住上線 first, then the oldest; an answered one gone: the one after it, 第 n 題 goes on; 跳過 goes round", ({ office: O }) => {
   const now = Date.now(), at = (m) => now - m * 60000;
   const a = { host: "srv", id: "a", since: at(5) }, b = { host: "srv", id: "b", since: at(50) }, c = { host: "srv", id: "c", since: at(1), blocking: true }, d = { host: null, id: "d", since: at(500) };
@@ -6069,8 +6089,8 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
     { kind: "owner", id: "deploy", what: "要你同意：要上線 web", since: "soon", machine: "srv", pid: 9, up: [9, 7, "x", 1, 3], then: "web 上線，網址寄給你" }, { kind: "sign" }, "x"] }).pending;
   assert.deepEqual(pend, [
-    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], shots: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: null, how: null },
-    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], shots: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你", how: null }]);
+    { kind: "sign", what: "agentkit 有 3 個新 commit 等核准", name: "agentkit", commits: 3, since: 5e11, machine: "srv", id: null, dir: null, pid: null, up: [], head: SHA("e"), task: null, taskTitle: null, taskChannel: null, choices: [], shots: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, talked: null, pages: [], steps: [], check: null, check_result: null, then: null, how: null },
+    { kind: "owner", what: "要你同意：要上線 web", name: null, commits: null, since: null, machine: "srv", id: "deploy", dir: null, pid: 9, up: [9, 7, 3], head: null, task: null, taskTitle: null, taskChannel: null, choices: [], shots: [], sign: false, fyi: false, say: null, in: null, blocking: false, asker: null, talked: null, pages: [], steps: [], check: null, check_result: null, then: "web 上線，網址寄給你", how: null }]);
   const rows = [{ here: true, state: "ok", pending: [] }, { reported: true, label: "srv root", state: "ok", pending: pend }, { machine: "x", state: "down", pending: pend }];
   const pr = X.pendingRows(rows);
   assert.deepEqual(pr.map((p) => p.where), ["srv root", "srv root"], "only rows that answered");

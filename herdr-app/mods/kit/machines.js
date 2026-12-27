@@ -227,6 +227,7 @@ export function pendingOf(list) {
     sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
     say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true, pages: pagesOf(p.pages),
     steps: stepsOf(p.steps), check: str(p.check, 200), check_result: checkOf(p.check_result),   // #198
+    talked: Number.isFinite(p.talked) && p.talked > 0 ? p.talked : null,   // kit mod 1.275 (#1272): when you last sent the cell that asked a message yourself (ms); an older kit: none
     asker: str(p.agent, 64) ?? str(p.tab, 64),   // #564: the agent or cell that asked (home/natasha): 3 or more from one are one row on 等你
     then: str(p.then, 300),   // kit 0.32.34 (kit mod 1.106, #256): what happens once answered (帶我走 says 按了之後：…); older: none
     how: str(p.how, 600),   // kit mod 1.180 (#703): a 驗收's 身分／在哪／跑了 (kit pending add --how); older kit or other questions: none

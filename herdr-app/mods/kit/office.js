@@ -2014,9 +2014,10 @@ export class Office extends Agents {
     if (after) box.child(after);
     this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
     const items = (D.mine?.items ?? []).filter((i) => i.kind === "reply" && show("reply") && !this.cleared?.has(i.id));
-    // #564: 剛來的, 要你簽, one row a cell that asked 3 or more, then the rest by channel
-    const fresh = show("q") ? freshOf(D.asks, D.now) : [], lots = show("q") ? lotsOf(D.asks.filter((p) => !fresh.includes(p))) : [], inLots = new Set(lots.flatMap(([, l]) => l));
-    if (fresh.length) { box.child(band(t, S, "kit-office-fresh", "剛來的", { n: fresh.length, color: t.accent })); for (const p of fresh) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch", true)); } }
+    // #1272: 剛剛談到的, #564: 剛來的, 要你簽, one row a cell that asked 3 or more, then the rest by channel
+    const talk = show("q") ? talkOf(D.asks, D.now) : [], news = show("q") ? freshOf(D.asks, D.now) : [], fresh = [...talk, ...news], lots = show("q") ? lotsOf(D.asks.filter((p) => !fresh.includes(p))) : [], inLots = new Set(lots.flatMap(([, l]) => l));
+    for (const [k, title, l] of [["talk", "剛剛談到的", talk], ["fresh", "剛來的", news]]) if (l.length) {
+      box.child(band(t, S, `kit-office-${k}`, title, { n: l.length, color: t.accent })); for (const p of l) { this.keyAsks.push(p); box.child(this.askRow(t, S, D, p, "ch", true)); } }
     const signs = show("q") && D.asks.some(toSign);
     if (signs) this.signBox(t, S, D, box);
     for (const [who, l] of lots) this.lotBox(t, S, D, box, who, l);
@@ -2619,15 +2620,21 @@ function recheck(p) {
   RECHECKING.add(askKey(p));
   kit(["pending", "recheck", p.id, "--for", "300"], 330000, p.host ?? null).catch(() => {}).finally(() => RECHECKING.delete(askKey(p)));
 }
-export const GUIDE_AT = "kit.guide.at";   // { key }: the question 帶我走 showed last: opened again, it goes on there (kit mod 1.115)
+export const GUIDE_AT = "kit.guide.at";   // { key, at }: the question 帶我走 showed last: opened again, it goes on there (kit mod 1.115)
 export const GUIDE = "kit.guide.go";   // { key, f, at }: the question to show (askKey; null: the first), f: the list 看清單 opens
 const guided = { id: null, live: 0 };   // the open dialog's overlay id (module code is shared by copies): one at a time; live: its last step (one closed without close() doesn't block the next)
 export const askWords = (p) => (p.kind === "sign" ? `等你簽：${p.what ?? p.name}` : askText(p));
-// #564: 剛來的 first (freshOf), then 要你簽 (toSign, the newest first), 擋住上線, the oldest
-export const guideOrder = (asks, now = Date.now()) => { const f = freshOf(asks, now); return [...f, ...asks.filter((p) => !f.includes(p)).sort((a, b) => Number(toSign(b)) - Number(toSign(a))
+// #1272: 剛剛談到的 first (talkOf), then 剛來的 (freshOf, #564), then 要你簽 (toSign, the newest first), 擋住上線, the oldest
+export const guideOrder = (asks, now = Date.now()) => { const f = [...talkOf(asks, now), ...freshOf(asks, now)]; return [...f, ...asks.filter((p) => !f.includes(p)).sort((a, b) => Number(toSign(b)) - Number(toSign(a))
   || Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) || (toSign(a) ? -1 : 1) * ((a.since ?? now) - (b.since ?? now)))]; };
 // #564 剛來的: once more than a screen's 5 wait, the ones asked in the last 2 hours (not to sign: those are on top already), the newest 3
-export const freshOf = (asks, now = Date.now()) => (asks.length <= 5 ? [] : asks.filter((p) => !toSign(p) && p.since && now - p.since < 2 * 3600000).sort((a, b) => b.since - a.since).slice(0, 3));
+export const freshOf = (asks, now = Date.now()) => (asks.length <= 5 ? [] : asks.filter((p) => !toSign(p) && !talkOf(asks, now).includes(p) && p.since && now - p.since < 2 * 3600000).sort((a, b) => b.since - a.since).slice(0, 3));
+// #1272 (jay 12/27: the question he had just talked about, asked in the morning, was 25th): the questions of the cell you
+// last sent a message to (kit's talked, within 2 hours), however old, the newest 5; the ones to sign stay in 要你簽
+export const talkOf = (asks, now = Date.now()) => {
+  const l = asks.filter((p) => p.talked && now - p.talked < 2 * 3600000), at = Math.max(0, ...l.map((p) => p.talked)), c = l.find((p) => p.talked === at);
+  return c ? l.filter((p) => !toSign(p) && p.asker === c.asker && (p.host ?? null) === (c.host ?? null)).sort((a, b) => b.since - a.since).slice(0, 5) : [];
+};
 // #564: a cell that asked 3 or more (Natasha's 12), not to sign: [[who, [asks]]]; they are one row on 等你, a click opens them
 export const lotsOf = (asks) => { const m = new Map(); for (const p of asks) if (!toSign(p) && !p.blocking && p.asker) {   // one holding up a release stays in sight (t1h)
     const k = `${p.host ?? ""}|${p.asker}`; m.set(k, [...(m.get(k) ?? []), p]); } return [...m].filter(([, l]) => l.length >= 3); };
@@ -2657,7 +2664,7 @@ export function openGuide(key = null, f = null) {
 export class Guide extends Office {
   init(_p, cx) {
     this.overlay = props()?.overlay ?? null; guided.id = this.overlay;
-    this.g = { cur: shared(GUIDE_AT)?.key ?? null, prev: [], seen: [] }; this.goAt = 0; this.savedCur = this.g.cur; this.now = null; this.f = null; this.bornAt = Date.now();
+    this.g = { cur: shared(GUIDE_AT)?.key ?? null, prev: [], seen: [] }; this.goAt = 0; this.leftAt = shared(GUIDE_AT)?.at ?? 0; this.savedCur = this.g.cur; this.now = null; this.f = null; this.bornAt = Date.now();
     this.step(cx);
     cx.timer.every(400, (cx) => this.step(cx));
   }
@@ -2669,8 +2676,10 @@ export class Guide extends Office {
     this.askShots(cx);
     if (go?.at && go.at !== this.goAt) { this.goAt = go.at; this.f = go.f ?? null; if (go.key) this.g.cur = go.key; }
     if (!D.d?.at) { if (!this.lateShown && late(this.bornAt)) { this.lateShown = true; cx.notify(); } return; }   // kit mod 1.114: its spinner after a second
+    // #1272: opened after you talked to a cell, later than what it showed last: its question first, not on where you were
+    if (this.leftAt != null) { const p = go?.key ? null : talkOf(D.asks, D.now)[0]; if (p && p.talked > this.leftAt) this.g.cur = askKey(p); this.leftAt = null; this.savedCur = null; }
     this.now = guideStep(this.g, D.asks, D.now);
-    if (this.g.cur !== this.savedCur) { this.savedCur = this.g.cur; setShared(GUIDE_AT, { key: this.g.cur }); }
+    if (this.g.cur !== this.savedCur) { this.savedCur = this.g.cur; setShared(GUIDE_AT, { key: this.g.cur, at: Date.now() }); }
     // kit mod 1.113: drawn again only when what it shows changed (or the minute turned: 「N 分鐘前」), not every 400 ms
     // kit mod 1.114: or the snackbar came or went; 都答完了 stays (its 回首頁), no closing by itself
     const k = JSON.stringify([this.now, Math.floor(D.now / 60000), this.snackKey()]);

@@ -2630,10 +2630,10 @@ export const guideOrder = (asks, now = Date.now()) => { const f = [...talkOf(ask
 // #564 剛來的: once more than a screen's 5 wait, the ones asked in the last 2 hours (not to sign: those are on top already), the newest 3
 export const freshOf = (asks, now = Date.now()) => (asks.length <= 5 ? [] : asks.filter((p) => !toSign(p) && !talkOf(asks, now).includes(p) && p.since && now - p.since < 2 * 3600000).sort((a, b) => b.since - a.since).slice(0, 3));
 // #1272 (jay 12/27: the question he had just talked about, asked in the morning, was 25th): the questions of the cell you
-// last sent a message to (kit's talked, within 2 hours), however old, the newest 5; the ones to sign stay in 要你簽
+// last sent a message to (machines.js pendingRows' talked, within 2 hours), however old, the newest 5; the ones to sign stay in 要你簽
 export const talkOf = (asks, now = Date.now()) => {
   const l = asks.filter((p) => p.talked && now - p.talked < 2 * 3600000), at = Math.max(0, ...l.map((p) => p.talked)), c = l.find((p) => p.talked === at);
-  return c ? l.filter((p) => !toSign(p) && p.asker === c.asker && (p.host ?? null) === (c.host ?? null)).sort((a, b) => b.since - a.since).slice(0, 5) : [];
+  return c ? l.filter((p) => !toSign(p) && p.cell === c.cell).sort((a, b) => b.since - a.since).slice(0, 5) : [];
 };
 // #564: a cell that asked 3 or more (Natasha's 12), not to sign: [[who, [asks]]]; they are one row on 等你, a click opens them
 export const lotsOf = (asks) => { const m = new Map(); for (const p of asks) if (!toSign(p) && !p.blocking && p.asker) {   // one holding up a release stays in sight (t1h)

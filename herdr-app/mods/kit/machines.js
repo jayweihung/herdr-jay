@@ -96,7 +96,7 @@ const windowOf = (w) => (w && Number.isFinite(w.pct) ? { pct: Math.max(0, Math.m
 // kit api 1.72 (#601): its Claude accounts (slots 1-3: stored, days kept; never a token) and each Claude tab's account
 // (auto: the office's current one) and model; null: an older kit
 export function claudeOf(j) {
-  const tabs = j?.claude_tabs;
+  const tabs = j?.claude_tabs;   // talked (#1272): when you last typed to that cell yourself (ms); never, or an older kit: not there
   if (!Array.isArray(j?.claude_accounts) || !tabs || typeof tabs !== "object" || Array.isArray(tabs)) return null;
   const accounts = j.claude_accounts.slice(0, 3).filter((a) => a && [1, 2, 3].includes(a.slot))
     .map((a) => ({ slot: a.slot, has: a.has === true, days: Number.isInteger(a.days) && a.days >= 0 ? a.days : null,
@@ -112,7 +112,7 @@ export function claudeOf(j) {
   // kit says is not stopped (cut false: at work, moved when it is done) is no trouble, left out
   const left = (Array.isArray(j.claude_left) ? j.claude_left : []).slice(0, 100).filter((x) => typeof x?.tab === "string" && typeof x.why === "string" && x.cut !== false && /^[A-Za-z0-9_.-]{1,64}$/.test(x.tab))
     .map((x) => ({ tab: x.tab, why: x.why.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300) }));
-  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model, ...onOf(x.on) }])) };
+  return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model, ...onOf(x.on), ...(ms(x.talked) ? { talked: x.talked } : {}) }])) };
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
 // from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)
@@ -227,7 +227,7 @@ export function pendingOf(list) {
     sign: p.sign === true, fyi: p.fyi === true,   // kit api 1.46: 看就好 (a notice, nothing to press)
     say: str(p.say, 300), in: str(p.in, 100), blocking: p.blocking === true, pages: pagesOf(p.pages),
     steps: stepsOf(p.steps), check: str(p.check, 200), check_result: checkOf(p.check_result),   // #198
-    talked: Number.isFinite(p.talked) && p.talked > 0 ? p.talked : null,   // kit mod 1.275 (#1272): when you last sent the cell that asked a message yourself (ms); an older kit: none
+    tab: /^([\w.-]{1,64}\/)?[\w.-]{1,64}$/.test(p.tab ?? "") ? p.tab : null,   // the cell that asked, as its kit says it: t1, or srv/t1 on another machine (kit mod 1.276, #1272)
     asker: str(p.agent, 64) ?? str(p.tab, 64),   // #564: the agent or cell that asked (home/natasha): 3 or more from one are one row on 等你
     then: str(p.then, 300),   // kit 0.32.34 (kit mod 1.106, #256): what happens once answered (帶我走 says 按了之後：…); older: none
     how: str(p.how, 600),   // kit mod 1.180 (#703): a 驗收's 身分／在哪／跑了 (kit pending add --how); older kit or other questions: none
@@ -617,10 +617,14 @@ function withMoves(x, ags, now) {
 // the Herdr machine it is on (host: null is this computer), for finding the agent that waits (its pid); answer: its kit
 // takes kit pending answer (api 1.27; not a report file's, that is another account's kit). One just answered here (kit
 // mod 1.100, common.js ANSWERED) is left out before kit's next read says so
+// cell: who asked, addressed from here; talked: when you last typed to it, which only its own machine's kit knows (#1272)
 export function pendingRows(rows) {
-  const gone = answeredNow();
+  const gone = answeredNow(), ok = (rows ?? []).filter((r) => r.state === "ok" && !r.reported), at = (r, tab) => (r.here || !r.machine ? tab : `${r.machine}/${tab}`);
+  const talked = new Map(ok.flatMap((r) => Object.entries(r.claude?.tabs ?? {}).filter(([, x]) => x.talked).map(([id, x]) => [at(r, id), x.talked])));
+  // machine/tab with a machine not listed here is this computer, as another machine's kit calls it
+  const cellOf = (r, tab) => { if (!tab || r.reported) return null; const [host, id] = tab.split("/"); return !id ? at(r, tab) : rows.some((x) => x.machine === host) ? tab : id; };
   return (rows ?? []).filter((r) => r.state === "ok")
-    .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here),
+    .flatMap((r) => (r.pending ?? []).map((p) => ({ ...p, cell: cellOf(r, p.tab), talked: talked.get(cellOf(r, p.tab)) ?? null, where: rowLabel(r), host: r.here ? null : r.machine ?? null, here: Boolean(r.here),
       answer: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 27]) >= 0,
       // kit api 1.46: an answer says where it came from (--from) and can be taken back for a few seconds (kit pending undo)
       from: !r.reported && apiCmp(apiOf(r.api) ?? [0, 0], [1, 46]) >= 0 })))

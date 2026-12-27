@@ -84,7 +84,7 @@ globalThis.__stubs = {
   TextareaState: { new: inputState }, Textarea: { new: () => el },
   // a scroll area's place (H.scroll: offset y, content and viewport heights a test sets); scroll_to_item recorded in H.scrolledTo
   ScrollHandle: { new: () => ({ offset: () => ({ x: 0, y: H.scroll?.y ?? 0 }), content_size: () => ({ width: 0, height: H.scroll?.content ?? 0 }),
-    viewport_size: () => ({ width: 0, height: H.scroll?.view ?? 0 }), scroll_to_item: (i) => (H.scrolledTo ??= []).push(i), release: () => true }) },
+    viewport_size: () => ({ width: 0, height: H.scroll?.view ?? 0 }), scroll_to_item: (i) => (H.scrolledTo ??= []).push(i), set_offset: (o) => (H.scrollSet ??= []).push(o), release: () => true }) },
   // in H.strings, so its words keep their place among the rest (kit mod 1.202 put a question's words in one); **…** is its bold
   TextView: { markdown: (id, md) => { H.strings.push(unescape(md.replace(/(?<!\\)\*\*/g, ""))); return { selectable: () => el }; } },
   // H.theme: a test's own (kit mod 1.112's tests name each color "#<its name>" to see which one a part takes)
@@ -9156,9 +9156,10 @@ test("kit mod 1.290 (#1300): the board over her box: no button without it in the
   const sheet = made[0], e = (x, y, o = {}) => ({ local_position: { x, y }, bounds: { x: 0, y: 0, width: 380, height: 280 }, pressed_button: "left", ...o });
   const drawnNow = () => { pathOps.length = 0; sheet.render(); return pathOps.map((ops) => ops.filter((o) => o[0] === "add_polygon").map((o) => o[1].map((p) => p.slice(0, 2)))); };
   assert.deepEqual(sent(() => { sheet.down(e(10, 10)); sheet.move(e(20.04, 10)); assert.equal(sheet.move(e(20.4, 10.2)), false, "less than a point away"); skew += 9; sheet.move(e(500, -20)); }), []);
-  assert.deepEqual(drawnNow(), [[[[10, 10], [20, 10], [380, 0]]]], "the one being written");
+  const goes = (from, to) => { const l = drawnNow().flat(); return l.some((x) => String(x[0]) === String(from)) && l.some((x) => String(x.at(-1)) === String(to)); };
+  assert.ok(goes([10, 10], [380, 0]), "the one being written, to where the pen is");
   const [[name, args]] = sent(() => sheet.up()); assert.equal(name, "natasha.pad-stroke"); assert.deepEqual(args.pts.map((p) => p.slice(0, 2)), [[10, 10], [20, 10], [380, 0]]); assert.equal(args.w, 380); assert.ok(args.pts[2][2] >= 9);
-  assert.equal(drawnNow().length, 1, "still there until the App gives it back");
+  assert.ok(goes([10, 10], [380, 0]), "still there until the App gives it back");
   // as given: hers in her color; it says once that it is here, and at the next look the waiting one goes
   const draw = [{ line: [[[10, 10], [380, 0]], [[50, 50]]], width: 2, her: false }, { fill: [[[1, 1], [9, 1], [9, 9]]], her: true }, { text: "再加", x: 40, y: 90, size: 20, her: true }];
   const got = pad({ rev: "1.1.380", undo: true, empty: false, got: args.n, w: 380, h: 210, draw });
@@ -9191,6 +9192,46 @@ test("kit mod 1.291 (#1300): the interface at 1.2 times its size: a line is unde
   const [pad, stroke] = H.runs.filter((r) => r[0].startsWith("natasha.pad"));
   assert.deepEqual(pad[1], { w: 380, have: null }); assert.equal(stroke[1].w, 380); assert.deepEqual(stroke[1].pts.map((p) => p.slice(0, 2)), [[100, 50], [200, 100], [380, 280]]);
   await v.close(cx); H.settings = null; H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.292 (#1300): the board goes with a line only while the page says so; 這句不帶 is for one line; what she writes is come to", async (M) => {
+  timers.length = 0; H.store["kit.natasha.fake"] = null; const v = view(M, { role: "natasha" }), c = { ...cx, new: () => ({ set_props() {}, release() {} }) };
+  const P = { rev: "1.1.380", undo: true, empty: false, full: false, got: 1, hers: 0, w: 380, h: 700, draw: [] };
+  const show = (p, o = {}) => { H.store["kit.natasha.fake"] = { ...TALK, board: true, paper: "b 0", pad: { ...P, ...p }, ...o }; H.clicks = {}; H.ids = []; return render(v); }, tick = () => timers.forEach((f) => f(c));
+  const say = () => { v.part.input.set_value("看這題"); H.runs = []; v.part.say(c); return H.runs.find((r) => r[0] === "natasha.say")[1]; }, GOES = /跟著下一句帶給 Natasha/;
+  assert.doesNotMatch(show({ empty: true }), GOES); assert.deepEqual(say(), { text: "看這題" }, "nothing on it");
+  // put away with something on it: it goes, and it says so; pressed, it is there again
+  assert.match(show(), GOES); assert.deepEqual(say(), { text: "看這題", board: true });
+  H.clicks["kit-natasha-pad-small"]({}, c); assert.match(show(), GOES); assert.ok(H.ids.includes("kit-natasha-pad"));
+  H.clicks["kit-natasha-pad-way"]({}, c); let out = show(); assert.doesNotMatch(out, GOES); assert.match(out, /這句不帶，只有你看得到/); assert.deepEqual(say(), { text: "看這題" });
+  assert.match(show(), GOES, "for that line only"); assert.deepEqual(say(), { text: "看這題", board: true });
+  out = show({ empty: true }); assert.match(out, /寫了會跟著下一句帶給 Natasha/); assert.equal(H.clicks["kit-natasha-pad-way"], undefined); assert.deepEqual(say(), { text: "看這題" });
+  // her draft waits: small, and it still says so
+  out = show({}, { draft: DRAFT }); assert.ok(H.ids.includes("kit-natasha-pad-small")); assert.match(out, GOES); assert.deepEqual(say(), { text: "看這題", board: true });
+  H.clicks["kit-natasha-pad-way"]({}, c); assert.doesNotMatch(show({}, { draft: DRAFT }), GOES); assert.deepEqual(say(), { text: "看這題" });
+  // her program from before doesn't take it along: said, and not asked for
+  assert.match(show({}, { board: undefined }), /現在還不會帶給 Natasha/); assert.deepEqual(say(), { text: "看這題" });
+  // what went is told by its line
+  out = show({}, { turns: [{ id: 1, who: "me", text: "一", board: true }, { id: 3, who: "me", text: "二" }] }); assert.equal(out.match(/附手寫板/g).length, 1);
+  // she wrote: gone to once, when it is drawn and out of sight, at any size of the interface
+  H.settings = { zoom: 1.2 }; H.scroll = { y: 0, view: 336, content: 840 }; H.scrollSet = []; show(); tick(); tick(); assert.deepEqual(H.scrollSet, []);
+  const hers = { rev: "1.2.380", hers: 424 }, o = { paper: "b 1" };
+  show(hers, o); tick(); tick(); show(hers, o); tick(); assert.deepEqual(H.scrollSet, [{ y: 480 }]);
+  H.scroll = { y: 480, view: 336, content: 840 }; show({ rev: "1.3.380", hers: 500 }, { paper: "b 2" }); tick(); show({ rev: "1.3.380", hers: 500 }, { paper: "b 2" }); tick(); assert.equal(H.scrollSet.length, 1, "in sight already");
+  H.clicks["kit-natasha-pen"]({}, c); show(hers, { paper: "b 3" }); tick(); assert.match(show(hers, { paper: "b 3" }), /Natasha 寫了，按一下看/); assert.equal(H.scrollSet.length, 1);
+  H.clicks["kit-natasha-pad-small"]({}, c); H.scroll.y = 0; show(hers, { paper: "b 3" }); tick(); assert.equal(H.scrollSet.length, 2);
+  // 登出 with 這句不帶 pressed: nothing of it stays
+  H.clicks["kit-natasha-pad-way"]({}, c); show({}, { linked: false, pad: undefined }); tick(); assert.match(show(), GOES);
+  await v.close(cx); H.settings = null; H.scroll = null; H.scrollSet = null; H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.292 (#1300): a line is as thick while it is written as when it is given back", async (M) => {
+  for (const one of JSON.parse(readFileSync(new URL("./pad-nib.json", import.meta.url), "utf8"))) {
+    const pen = M.pad.nib(one.w); for (let i = 0; i < one.at.length; i += 3) pen.add(one.at.slice(i, i + 3));
+    const runs = pen.all(); assert.equal(runs.length, one.runs.length, one.what);
+    runs.forEach((r, i) => { const [w, to] = one.runs[i], e = r.pts.at(-1); assert.ok(Math.abs(r.w - w) < 1e-6 && Math.hypot(e[0] - to[0], e[1] - to[1]) < 0.1, `${one.what} ${i}`); });
+  }
+  // a slow one that never ends: none of its paths too long for Herdr, and those behind the pen are the same ones again
+  const pen = M.pad.nib(380); for (let i = 0; i < 1800; i++) pen.add([(i * 2) % 380, 40 + Math.floor(i / 190) * 8, i * 200]);
+  const a = pen.lines(), b = pen.lines(); assert.ok(a.length > 20 && a.every((p) => p.ops.filter((o) => o[0] === "add_polygon").every((o) => o[1].length <= 301))); assert.ok(a.slice(0, 20).every((p, i) => p === b[i]));
 });
 test("kit mod 1.290 (#1300): many strokes go into a few paths, none with more corners than Herdr draws; half a state draws nothing and breaks nothing", async (M) => {
   const line = (n) => Array.from({ length: n }, (_, i) => [i, i % 50]);

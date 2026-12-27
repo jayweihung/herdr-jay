@@ -32,11 +32,12 @@ export function stateOf(j) {
     linked: j.linked === true, mic: MIC.includes(j.mic) ? j.mic : "off", phase: PHASE.includes(j.phase) ? j.phase : "idle",
     level: Math.min(1, Math.max(0, Number(j.level) || 0)), since: Number(j.since) || 0, heard: str(j.heard, 2000), word: str(j.word, 80), note: str(j.note, 200), error: str(j.error, 200),
     turns: (Array.isArray(j.turns) ? j.turns : []).slice(-200).filter((x) => x && typeof x === "object").map((x, i) => ({
-      id: String(x.id ?? i), me: x.who === "me", text: str(x.text, 20000), cut: x.cut === true, error: str(x.error, 200) })),
+      id: String(x.id ?? i), me: x.who === "me", text: str(x.text, 20000), cut: x.cut === true, board: x.board === true, error: str(x.error, 200) })),
     // never cut short: what is pressed is what is read (#1278, the security scope's 16)
     draft: d && { id: d.id, rev: d.rev ?? null, title: str(d.title), goal: str(d.goal), bounds: str(d.bounds), check: str(d.check),
       to: d.to && typeof d.to === "object" ? { address: str(d.to.address, 200), name: str(d.to.name, 200) } : null },
-    pad: padOf(j.pad),
+    // carry: her program takes the board along with a line; paper: another word when she wrote on it
+    pad: padOf(j.pad), carry: j.board === true, paper: str(j.paper, 200),
     result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, host: str(r.host, 200) || null, why: str(r.why, 300).trim(), task: Number.isInteger(r.task) && r.task > 0 ? r.task : null } : null,
   };
 }
@@ -131,7 +132,7 @@ export class Natasha {
       this.tell();
       if (this.leaving && Date.now() - this.leaving > 5000) { this.leaving = 0; cx.notify(); }
       this.follow(s, cx);
-      this.board.tick(this.pad(s));
+      this.board.tick(this.pad(s), s?.paper, cx);
       if (s?.phase === "thinking") cx.notify();   // its seconds
     });
   }
@@ -172,7 +173,8 @@ export class Natasha {
     if (!text) return this.input.focus();
     if ([...text].length > SAY_MAX) { this.long = [...text].length; return cx.notify(); }
     this.tell();   // what is in front now, not half a second ago
-    if (send("say", { text })) this.input.set_value("");   // not taken: the words stay
+    const s = state(), b = this.board;
+    if (send("say", b.goes(this.pad(s), s?.carry) ? { text, board: true } : { text })) { this.input.set_value(""); b.off = false; }   // not taken: the words stay
     cx.notify();
   }
 
@@ -233,8 +235,9 @@ export class Natasha {
   talk(t, z, S, s) {
     const box = v_flex().id("kit-natasha-talk").flex_1().min_h(0).overflow_y_scroll().px(S.pad).gap(16).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll));
     box.child(div().flex_1());   // a short talk stands at the bottom, by the box
-    const mine = (id, text, soft) => h_flex().id(id).flex_none().justify_end().child(div().max_w("85%").px(12).py(8).rounded(12).bg(t.raised)
-      .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text));
+    const mine = (id, text, soft, board) => v_flex().id(id).flex_none().items_end().gap(4).child(div().max_w("85%").px(12).py(8).rounded(12).bg(t.raised)
+      .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text))
+      .when(Boolean(board), (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("附手寫板")));
     // The draft is the last thing there, with its buttons, but never between what you just said and her answer to it: one from
     // before stays above what you said while she answers, and one that is settled stays there. A new version is at the end.
     const d = s.draft, key = d && JSON.stringify([d.id, d.rev]);
@@ -243,7 +246,7 @@ export class Natasha {
     const done = d && s.result?.draft === d.id && SETTLED.includes(s.result.state);
     const from = s.turns.findIndex((x) => x.id === this.seat.after?.id), up = d && (done || BUSY.includes(s.phase)) ? s.turns.find((x, i) => i > from && x.me)?.id ?? null : null;
     const put = () => box.child(this.draft(t, z, S, s, up));
-    for (const x of s.turns) { if (up != null && x.id === up) put(); box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
+    for (const x of s.turns) { if (up != null && x.id === up) put(); box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text, false, x.board) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
       .child(div().line_height(1.5).child(x.text))
       .when(x.cut, (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("你讓她停在這裡")))
       .when(Boolean(x.error), (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child(x.error)))); }
@@ -283,6 +286,7 @@ export class Natasha {
     // her draft came, or another one: the board is put small until he takes it up again, so 要做 is there to be seen
     const d = s.draft && !(s.result?.draft === s.draft.id && SETTLED.includes(s.result.state)) ? String(s.draft.id) : null;
     const on = p && b.open, small = on && d !== null && this.wrote !== d;
+    const away = p && !p.empty && (small || (!on && s.carry && (b.goes(p, true) || b.look)));   // what goes with the next line is never out of sight
     return v_flex().flex_none().px(S.pad).pt(8).pb(S.pad).gap(8)
       .when(this.long > 0, (el) => el.child(div().id("kit-natasha-long").text_size(S.small).text_color(t.ansi1).child(`太長了，還沒送：一次最多 ${SAY_MAX} 字，現在 ${this.long} 字`)))
       .when(Boolean(s.error), (el) => el.child(h_flex().gap(8).items_center().text_size(S.small).child(div().flex_1().min_w(0).text_color(t.ansi1).child(s.error)).child(link(t, S, "kit-natasha-again", "再試一次", () => send("retry")))))
@@ -290,7 +294,7 @@ export class Natasha {
       .child(h_flex().h(20).gap(12).items_center().text_size(S.small).children(m.wave ? [wave(t, m.wave, s.level)] : [])
         .child(div().flex_1().min_w(0).truncate().child(m.text))
         .children(m.act ? [link(t, S, `kit-natasha-${m.act[1]}`, m.act[0], () => send(m.act[1], m.act[2]))] : []))
-      .children(!on ? [] : !small ? [b.view(t, S, p)] : p.empty ? [] : [b.small(t, S, () => { this.wrote = d; })])
+      .children(on && !small ? [b.view(t, S, p, s.carry)] : away ? [b.small(t, S, p, s.carry, (cx) => { this.wrote = d; if (!b.open) b.press(cx); })] : [])
       .child(h_flex().gap(8).items_center()
         .child(Input.new(this.input).flex_1().min_w(0).h(40).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground))
         .children(!p ? [] : [div().id("kit-natasha-pen").size(40).flex_none().flex().items_center().justify_center().rounded(8).cursor_pointer()

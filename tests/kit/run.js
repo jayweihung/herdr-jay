@@ -7085,6 +7085,8 @@ test("kit mod 1.110 (#264): the channel reads like a chat app: the newest at the
   // 1. kit mod 1.120 (#295 §4 站長: 開在最舊): opened at the newest line, 以下是新訊息 still a line above what is new. Kept
   // at the newest after it; the last line seen kept for 以下是新訊息
   await tick(); assert.equal(H.scrolledTo.at(-1), w.part.talkLast); assert.ok(w.part.talkLast > 5);
+  // 1.289: to the empty line under the rows, not to the last row (taller than the area, Herdr would show it from its top)
+  { render(w); const rows = H.ids.filter((x) => /^kit-office-talk-(row-\d+|end)$/.test(x)); assert.equal(rows.at(-1), "kit-office-talk-end"); assert.equal(rows.length - 1, H.scrolledTo.at(-1)); }
   await tick();
   assert.equal(JSON.parse(localStorage.getItem("kit.office.seen")).herdr, 9);
   // reading higher up: a new line counts in ↓ 1 則新訊息, pressed: to the bottom
@@ -7134,7 +7136,7 @@ test("kit mod 1.131 (#295 行動 11, as the phone's): scrolled past the talk's f
   H.scroll = { y: 0, content: 2000, view: 300 }; H.handlers = {};
   const w = view(M, { role: "office", page: "channel" }); await settle();
   let out = render(w);
-  const days = w.part.talkDays, n = w.part.talkLast + 1;
+  const days = w.part.talkDays, n = w.part.talkLast;
   assert.deepEqual(days.map((d) => d.words.replace(/^\d+\/\d+$/, "N/N")), ["N/N", "昨天", "今天"], "the talk's day lines, each at its row");
   // Herdr lays the rows out: 40 px each at zoom 1.5 (window px: 60)
   H.settings = { zoom: 1.5 }; render(w);
@@ -9123,14 +9125,16 @@ test("kit mod 1.288 (#1278): her column keeps to its end as her words and the dr
   const turns = [{ id: 1, who: "me", text: "問" }, { id: 2, who: "her", text: "答" }], v = view(M, { role: "natasha" });
   const next = async (o, y) => { H.store["kit.natasha.fake"] = { ...TALK, turns, ...o }; if (y != null) H.scroll.y = y; const n = H.scrolledTo.length; render(v); await tick(); return H.scrolledTo.slice(n); };
   const more = (text) => ({ phase: "writing", turns: [turns[0], { ...turns[1], text }] });
-  assert.deepEqual(await next({}), [2]); assert.deepEqual(await next({}), [], "nothing new");
-  H.scroll.content = 1200; assert.deepEqual(await next(more("答長一點")), [2]); assert.deepEqual(await next(more("答長一點點")), [2], "her words grew, nothing else");
-  assert.deepEqual(await next({ ...more("答長一點"), draft: DRAFT }, 700), [3]);
-  H.scroll.content = 1500; assert.deepEqual(await next({ ...more("答長一點"), draft: { ...DRAFT, rev: 3 } }), [3], "another version");
+  assert.deepEqual(await next({}), [3], "1.289: the empty line under the two, not her words: taller than the column, Herdr would show them from their top");
+  assert.equal(H.ids.filter((x) => /^kit-natasha-(t-|draft$|end$)/.test(x)).at(-1), "kit-natasha-end"); assert.deepEqual(await next({}), [], "nothing new");
+  H.scroll.content = 1200; assert.deepEqual(await next(more("答長一點")), [3]); assert.deepEqual(await next(more("答長一點點")), [3], "her words grew, nothing else");
+  assert.deepEqual(await next({ ...more("答長一點"), draft: DRAFT }, 700), [4]);
+  assert.deepEqual(H.ids.filter((x) => /^kit-natasha-(draft|end)$/.test(x)), ["kit-natasha-draft", "kit-natasha-end"]);
+  H.scroll.content = 1500; assert.deepEqual(await next({ ...more("答長一點"), draft: { ...DRAFT, rev: 3 } }), [4], "another version");
   await next({ ...more("答長一點"), draft: { ...DRAFT, rev: 3 } }, 1000);
   assert.deepEqual(await next(more("答長一點又一點"), 300), [], "scrolled up: not moved"); assert.deepEqual(await next(more("答長一點又一點又一點")), []);
-  assert.deepEqual(await next({ turns: [...turns, { id: "going", who: "me", text: "再問" }] }), [3], "said something: to the end");
-  H.scroll.y = 1000; await next({}); await next({}, 200); await next({}, 1000); assert.deepEqual(await next(more("又長")), [2], "back at the end: it follows again");
+  assert.deepEqual(await next({ turns: [...turns, { id: "going", who: "me", text: "再問" }] }), [4], "said something: to the end");
+  H.scroll.y = 1000; await next({}); await next({}, 200); await next({}, 1000); assert.deepEqual(await next(more("又長")), [3], "back at the end: it follows again");
   await v.close(cx); H.scroll = null; H.store["kit.natasha.fake"] = null;
 });
 test("#1278: a root cell tells her nothing, not its name; what is heard goes only to her, never into a cell", async (M) => {

@@ -146,7 +146,7 @@ export class Natasha {
     const sig = JSON.stringify([n, s?.turns.at(-1)?.text.length, s?.heard.length, s?.draft?.id, s?.draft?.rev, r?.state, s && BUSY.includes(s.phase)]);
     if (sig === this.count) return;
     this.count = sig;
-    if (!this.reading) try { h?.scroll_to_item(n); } catch {}
+    if (!this.reading) try { h?.scroll_to_item(n + 1); } catch {}   // the line under it all (talk): words taller than the column would be shown from its top
     cx.notify();
   }
 
@@ -224,7 +224,7 @@ export class Natasha {
   }
 
   talk(t, z, S, s) {
-    const box = v_flex().id("kit-natasha-talk").flex_1().min_h(0).overflow_y_scroll().px(S.pad).pb(12).gap(16).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll));
+    const box = v_flex().id("kit-natasha-talk").flex_1().min_h(0).overflow_y_scroll().px(S.pad).gap(16).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll));
     box.child(div().flex_1());   // a short talk stands at the bottom, by the box
     const mine = (id, text, soft) => h_flex().id(id).flex_none().justify_end().child(div().max_w("85%").px(12).py(8).rounded(12).bg(t.raised)
       .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text));
@@ -242,7 +242,7 @@ export class Natasha {
       .when(Boolean(x.error), (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child(x.error)))); }
     if (s.heard) box.child(mine("kit-natasha-heard", s.heard, true));
     if (d && up == null) put();
-    return box;
+    return box.child(div().id("kit-natasha-end").flex_none().h(1));   // what follow() scrolls to
   }
 
   draft(t, z, S, s, up) {

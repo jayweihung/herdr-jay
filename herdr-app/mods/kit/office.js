@@ -2227,7 +2227,8 @@ export class Office extends Agents {
   // run (a click opens them); a line on a card one row 「#N 標題 · N 則回覆」 (a click opens the card); a question with
   // its answers under it (indented); lines by one within 5 minutes one group (the name and face once). One not answered
   // yet says whom it waits for; one that became a task (開成任務 #N) opens that card. Each row is a child of the scroll
-  // area (talkLast: the last one's index, for ScrollHandle.scroll_to_item)
+  // area; talkLast is the index of the empty line under them all, for scroll_to_item: a row taller than the area would be
+  // shown from its top
   talkBox(t, S, D, v, box) {
     const tk = this.talk?.ch === v.ch ? this.talk : null, lead = leadOf(D, v.ch), leadName = lead ? D.names[lead] ?? nameOf(lead) : null;
     const msgs = tk?.list ?? [];
@@ -2334,8 +2335,8 @@ export class Office extends Agents {
     }
     const typing = this.typing(t, S, D, v.ch);
     if (typing) add(typing);
-    this.talkLast = n - 1; this.talkDrawn = v.ch;
-    return box;
+    this.talkLast = n; this.talkDrawn = v.ch;
+    return box.child(div().id("kit-office-talk-end").flex_none().h(1));
   }
   // talkItems for this channel, worked out again only when the talk or 以下是新訊息's place changes
   talkModel(ch, list) {

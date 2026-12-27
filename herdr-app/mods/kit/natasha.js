@@ -34,8 +34,10 @@ export function stateOf(j) {
     result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, task: Number.isInteger(r.task) && r.task > 0 ? r.task : null } : null,
   };
 }
-const state = () => { try { return stateOf(typeof host.natasha === "function" ? host.natasha() : shared(FAKE)); } catch { return null; } };
-export const hasNatasha = () => state() != null;
+const raw = () => { try { return (typeof host.natasha === "function" ? host.natasha() : shared(FAKE)) ?? null; } catch { return null; } };
+const state = () => stateOf(raw());
+export const mayNatasha = () => typeof host.natasha === "function" || shared(FAKE) !== undefined;   // an App that can have her (now or later)
+export const hasNatasha = () => raw() != null;   // (every pane header asks at each draw: the talk isn't gone through for it)
 const send = (action, args = {}) => { try { host.run(`natasha.${action}`, args); return true; } catch { return false; } };
 
 export const FIELDS = [["goal", "目標"], ["bounds", "邊界"], ["check", "驗收方式"]];
@@ -225,6 +227,15 @@ export class Natasha {
 
 // the button, a pane header's, a task's and the key kit.natasha: open her column (and listen), or put it away. In a narrow
 // window the other panels beside the work area are put away first, so the terminal keeps its place; 收起 leaves them so.
+const natashaOpen = () => { const n = find(layout(), NODES.natasha); return Boolean(n && !n.hidden); };
+// from a pane's header: that pane is what she sees; pressed again there, she is put away. null: no such button
+export function natashaPane(pane, focused) {
+  if (!hasNatasha() || !find(layout(), NODES.natasha)) return null;
+  const on = natashaOpen() && focused;
+  return { on, click: () => { if (!focused) host.run("pane.focus", { pane }); if (on || !natashaOpen()) pressNatasha(); } };
+}
+// from a task's page: null while she is open already (she sees the page by herself), or without her
+export const natashaTask = () => (hasNatasha() && find(layout(), NODES.natasha) && !natashaOpen() ? pressNatasha : null);
 const KEEP = 470, LEAST = 320;
 export function pressNatasha() {
   const tree = layout(), node = find(tree, NODES.natasha);

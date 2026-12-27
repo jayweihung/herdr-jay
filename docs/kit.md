@@ -114,6 +114,8 @@ hand, these are the blocks:
 | its tab-bar button / Kit 按鈕 | `{ "mod": "kit", "props": { "role": "repo-toggle" } }` |
 | Agents panel | `{ "mod": "kit", "props": { "role": "agents" } }` |
 | its tab-bar button / Agents 按鈕 | `{ "mod": "kit", "props": { "role": "agents-toggle" } }` |
+| Natasha's column / 跟 Natasha 談 | `{ "mod": "kit", "props": { "role": "natasha" } }` in a column with the id `kit-natasha-panel`; only in a Herdr App that has a backend for her: without one the mod puts nothing in and shows nothing |
+| its tab-bar button / Natasha 按鈕 | `{ "mod": "kit", "props": { "role": "natasha-toggle" } }` with the id `kit-natasha-toggle` |
 | 辦公室's left column / 辦公室左欄 | `{ "mod": "kit", "props": { "role": "office-nav" } }` (in the sidebar, in place of Herdr's `spaces` and `agents` lists; 等你, 任務, 頻道 with each one's cells, then 沒在頻道的格: the cells under no channel, when there are any) |
 | every pane's header / 每個窗格的標題列 | in the tab block: `"pane": { "header": { "content": { "mod": "kit", "props": { "role": "header" } } } }` |
 
@@ -721,7 +723,7 @@ mod 只用這些欄位，每個都先檢查：`kit`（版本）、`api`（`major
 
 `herdr-app/mods/kit/`: `main.js` picks the part by `props.role`; `repo.js` (repo, repo-toggle, editor), `agent.js`
 (agent), `agents.js` (agents, agents-toggle), `place.js` (an agent put in a space: the drag payload, the drop loop,
-`tab.new` running `kit open`, kit 0.17 there; a closed tab's `kit tab rm`), `header.js` (header, context), `layout.js` (where kit sits in a
+`tab.new` running `kit open`, kit 0.17 there; a closed tab's `kit tab rm`), `header.js` (header, context), `natasha.js` (natasha, natasha-toggle: draws the state the App gives and sends presses, no key, microphone or network here), `layout.js` (where kit sits in a
 layout: 放進上排 / 更新版面), `machines.js` (the repository's 各機器 tab: every machine's kit, what it lacks by
 `FEATURES`, the self-reported accounts of `kit-machines.json`, the sources against the approved commits), `context.js` (what the context window and chip compute, from plain values), `versions.js` (an item's version in words and why an agent's copy is old, from plain values), `common.js`
 (running kit, `kit api`, the shared state keys, the layout's node ids, one kit action at a time, the shared UI

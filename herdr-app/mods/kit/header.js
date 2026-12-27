@@ -43,6 +43,7 @@ import { answerable, answerRow } from "./graph.js";
 import { statusMark } from "./components.js";
 import { whoOf, answerPending, WHO } from "./agents.js";
 import { openSay, asksTick, claudeTabs } from "./office.js";
+import { natashaPane } from "./natasha.js";
 
 // kit mod 1.115: Herdr's lists and shared keys read once per render or tick (common.js held): each call copies the whole
 // answer into the script. A write forgets what was read of that key
@@ -622,6 +623,14 @@ export class Header {
       .on_click((_e, cx) => { cx.stop_propagation(); run(command, args); });
   }
 
+  // talk with Natasha about this cell (#1278): only with a backend for her, never on a root cell; seen on hover, or while she is open on it
+  talkButton(t, p, nat, live) {
+    const b = div().id(`kit-head-t-${p.pane}-${nat.on ? "on" : "off"}`).flex_none().p(3).rounded(4).text_color(nat.on ? t.accent : t.dim).child(svg("mods/kit/icons/talk.svg").size(14));
+    if (!live && !nat.on) return b.invisible();
+    return b.tooltip(nat.on ? "收起 Natasha" : "跟 Natasha 談這一格").hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); nat.click(); });
+  }
+
   // agent-page beside this agent: shown while it's open (in the accent color) or while it has a page not seen here (a red
   // dot), else on hover like the others
   pageButton(t, p, live) {
@@ -792,7 +801,9 @@ export class Header {
         .text_size(10).font_bold().text_color(t.background).tooltip("Needs you：在等你回答").child("!")))
       .when(st === "done", (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.done)));
     // split / zoom / close: always laid out (nothing moves; not over the chips, which a hover must reach), seen on hover
+    const nat = agent ? natashaPane(pane, Boolean(p.focused)) : null;
     const buttons = h_flex().flex_none().gap(2).items_center()
+      .when(Boolean(nat), (el) => el.child(this.talkButton(t, p, nat, live)))
       .when(pageFor(p), (el) => el.child(this.pageButton(t, p, live)))
       .child(this.button(t, `kit-head-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }, live))
       .child(this.button(t, `kit-head-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }, live))

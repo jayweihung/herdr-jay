@@ -16,7 +16,7 @@ import { whenText } from "./context.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, headChips, segChips, canMenu, menuChip, faceCard, cardUp, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
 import { SHIPPED, natashaTree } from "./layout.js";
-import { pressNatasha, hasNatasha } from "./natasha.js";
+import { pressNatasha, hasNatasha, mayNatasha, natashaTask } from "./natasha.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange } from "./names.js";
 import { notesByAddr } from "./events.js";
@@ -57,9 +57,15 @@ export function oneScreen(cx, tries = 20) {
   const step = (cx) => {
     let done = false;
     try { done = oneScreenStep(); } catch { done = false; }
-    if (!done && --tries > 0) cx.timer.after(1000, step);
+    if (!done && --tries > 0) cx.timer.after(1000, step); else if (mayNatasha()) cx.timer.after(3000, natashaLate);   // (never beside a step: each sets the whole layout)
   };
   step(cx);
+}
+// #1278: the App may say it has Natasha only after this copy placed its blocks (her key read, a link made): hers put in then, once
+function natashaLate(cx) {
+  if (find(layout(), NODES.natasha)) return;
+  const name = shared("layout"), tree = hasNatasha() && name !== OFFICE && !SHIPPED.includes(name) && !Object.values(liveEditors()).some((e) => e.dirty) ? natashaTree(layout()) : null;
+  if (tree) run("layout.set", { layout: tree }); else cx.timer.after(3000, natashaLate);
 }
 export function oneScreenStep() {
   if (!(spaces() ?? []).length) return false;   // Herdr's lists not read yet
@@ -1477,11 +1483,14 @@ export class Office extends Agents {
     }
     return v_flex().size_full().child(head).child(body);
   }
+  // #1278: talk with Natasha about the task open here (only where natashaTask() says she is there to be opened)
+  talkAbout(S, id) { return btn(theme(), S.small, id, "跟 Natasha 談", { small: true, kind: "outline", on: () => natashaTask()?.() }); }
   // a task open in the right column: 「‹ 回到 #頻道」 over it (back: the list where it was), the task with its own 討論串
   chanTask(t, z, S, D, v, x) {
     return v_flex().size_full()
-      .child(h_flex().id("kit-office-chan-back-bar").flex_none().min_h(42).px(14).items_center().border_b(1).border_color(t.border)
-        .child(backLink(t, S, "kit-office-chan-back", `回到 #${v.ch}`, (cx) => this.closeCard(cx), "回到頻道（Esc）")))
+      .child(h_flex().id("kit-office-chan-back-bar").flex_none().min_h(42).px(14).gap(8).items_center().justify_between().border_b(1).border_color(t.border)
+        .child(backLink(t, S, "kit-office-chan-back", `回到 #${v.ch}`, (cx) => this.closeCard(cx), "回到頻道（Esc）"))
+        .children(natashaTask() ? [this.talkAbout(S, "kit-office-chan-natasha")] : []))
       .child(this.cardColumn(t, z, S, D, x, this.width > 0 && this.width < CHAN_NARROW ? this.width : chanSideW(this.width), true));
   }
   doneOf(D, ch) { return DONE.get(D.chanHost ?? "")?.byCh.get(ch) ?? { n: 0, list: [] }; }
@@ -1581,6 +1590,7 @@ export class Office extends Agents {
       if (a) side().child(div().flex_none().text_size(S.small).text_color(t.muted).child(`${a.restarting ? "重開中" : a.silent ? "在跑，沒回報狀態" : SHOWN[a.status] ?? a.status} · ${a.address}`))
         .child(btn(t, S.small, "kit-office-role-open", "打開那格", { small: true, kind: "outline", on: () => focusCell(a.address) }));
     }
+    if (back && natashaTask()) side().child(this.talkAbout(S, "kit-office-natasha"));
     if (!this.hasNav)   // a layout with no left column: 等你 / 任務 here
       side().child(btn(t, S.small, "kit-office-go-home", "等你", { small: true, kind: "outline", on: () => goView({ v: "home" }) }))
         .child(btn(t, S.small, "kit-office-go-tasks", "任務", { small: true, kind: "outline", on: () => goView({ v: "tasks", ch: null }) }));

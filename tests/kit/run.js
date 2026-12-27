@@ -6904,6 +6904,9 @@ test("kit mod 1.108 (#253): an open card picks up its state on the next 5 s read
   wh.part.openTask(M.machines.taskRows(H.store["kit.machines.v1"].rows)[0], cx); await settle();
   out = render(wh);
   assert.equal(wh.part.taskOpen, "here#240"); assert.match(out, /‹ 等你/); assert.doesNotMatch(out, /沒有要你做的了/);
+  { const was = H.layout; assert.doesNotMatch(out, /跟 Natasha 談/); H.layout = M.layout.natashaTree(M.layout.placed(userLayout(), false)); H.store["kit.natasha.fake"] = { linked: true };   // #1278
+    assert.match(render(wh), /跟 Natasha 談/); H.runs = []; H.clicks["kit-office-natasha"]({}, cx); assert.deepEqual(H.runs.map((r) => r[0]), ["layout.toggle", "natasha.open"]);
+    M.common.find(H.layout, "kit-natasha-panel").hidden = false; assert.doesNotMatch(render(wh), /跟 Natasha 談/, "open: she sees this page by herself"); H.layout = was; H.store["kit.natasha.fake"] = null; render(wh); }
   H.clicks["kit-office-back-home"]({}, cx); out = render(wh);
   assert.equal(wh.part.taskOpen, null); assert.match(out, /沒有要你做的了 ✓/); assert.doesNotMatch(out, /‹ 等你/);
   // kit mod 1.219 (#1064): Herdr opened again shows the card that was open, 任務 too; the keyboard stays where it was
@@ -8995,6 +8998,33 @@ test("#1278: a narrow window puts Kit and Agents away before Natasha opens, and 
   assert.deepEqual(H.runs.map((r) => r[1].id ?? r[0]), ["kit-natasha-panel", "natasha.open"], "wide: nothing else moves");
   globalThis.window.viewport_size = was; H.layout = kept; H.store["kit.natasha.fake"] = null;
 });
+test("#1278: from a cell's header she opens on that cell; pressed again there she is put away; not on root's, not without a backend", async (M) => {
+  const kept = H.layout, terms = H.terminals; fresh(); fakeKit();
+  H.spaces = [{ id: "s1", tabs: [{ id: "tab1278" }] }];
+  const pane = (o = {}) => { H.panes = [{ pane: "p1278", terminal: "t1278", tab: "tab1278", cwd: "/work/site", status: "idle", focused: false, program: { agent: true, name: "Claude Code" }, ...o }]; };
+  const tree = M.layout.natashaTree(M.layout.placed(userLayout(), false)), col = M.common.find(tree, "kit-natasha-panel"); H.layout = tree; pane();
+  const v = view(M, { role: "header", pane: "p1278", terminal: "t1278" }); await settle();
+  const ids = () => { H.ids = []; H.clicks = {}; render(v); return H.ids.filter((x) => String(x).startsWith("kit-head-t-")); };
+  H.store["kit.natasha.fake"] = null; assert.deepEqual(ids(), [], "no backend: no button");
+  H.store["kit.natasha.fake"] = TALK; v.part.hovered = true; assert.deepEqual(ids(), ["kit-head-t-p1278-off"]);
+  H.runs = []; H.clicks["kit-head-t-p1278-off"]({}, cx); assert.deepEqual(H.runs.map((r) => r[0]), ["pane.focus", "layout.toggle", "natasha.open"]);
+  col.hidden = false; assert.deepEqual(ids(), ["kit-head-t-p1278-off"], "open on another cell: this one can be taken");
+  H.runs = []; H.clicks["kit-head-t-p1278-off"]({}, cx); assert.deepEqual(H.runs, [["pane.focus", { pane: "p1278" }]], "she stays open and sees this one");
+  pane({ focused: true }); assert.deepEqual(ids(), ["kit-head-t-p1278-on"]);
+  H.runs = []; H.clicks["kit-head-t-p1278-on"]({}, cx); assert.deepEqual(H.runs.map((r) => r[0]), ["natasha.close", "layout.toggle"]);
+  H.terminals = [{ address: "t1278", state: "live", argv: [M.common.rootProgram(), "root/t26"], labels: {} }]; assert.deepEqual(ids(), [], "a tab that types to root's cell");
+  await v.close(cx); H.terminals = terms; H.layout = kept; H.panes = []; H.spaces = []; H.store["kit.natasha.fake"] = null;
+});
+test("#1278: the App has her only later: her button and column are put in then, once", async (M) => {
+  const kept = H.layout, sp = H.spaces, name = H.store.layout, queue = [], c = { ...cx, timer: { ...cx.timer, after: (ms, f) => queue.push(f) } };
+  const next = () => { const q = queue.splice(0); for (const f of q) f(c); };
+  H.spaces = [{ id: "s1", tabs: [] }]; H.store.layout = "jay"; H.layout = M.layout.placed(userLayout(), false); H.store["kit.natasha.fake"] = null;
+  M.office.oneScreen(c); for (let i = 0; i < 4; i++) next();
+  const sets = () => H.runs.filter((r) => r[0] === "layout.set" && M.common.find(r[1].layout, "kit-natasha-panel"));
+  assert.equal(sets().length, 0); assert.equal(queue.length, 1, "still looking");
+  H.store["kit.natasha.fake"] = TALK; H.runs = []; next(); assert.equal(sets().length, 1); assert.equal(queue.length, 0, "then no more");
+  H.layout = kept; H.spaces = sp; H.store.layout = name; H.store["kit.natasha.fake"] = null;
+});
 test("#1278: 要做 sends the draft and the version drawn; one with a field missing can't be pressed; a changed one is shown again", async (M) => {
   H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT }; H.runs = []; H.clicks = {};
   const v = view(M, { role: "natasha" }); let out = render(v);
@@ -9016,7 +9046,7 @@ test("#1278: a root cell tells her nothing, not its name; what is heard goes onl
   const kept = H.terminals, cell = (address, o = {}) => ({ address, state: "live", argv: ["zsh"], labels: {}, ...o });
   H.terminals = [cell("t90"), cell("t91", { argv: [M.common.rootProgram(), "root/t26"] }), cell("studio/t92", { argv: ["/Users/x/.local/bin/root-open", "root/t26"] })];
   const at = (terminal) => { H.focused = { terminal }; return M.natasha.seeingNow(); };
-  assert.equal(at("t90").cell, "t90"); assert.equal(at("t1278"), null, "not listed yet: nothing");
+  assert.equal(at("t90").cell, "t90"); assert.equal(at("t1277"), null, "not listed yet: nothing");
   for (const a of ["root/t26", "studio/t92", "t91"]) assert.deepEqual(at(a), { root: true }, `${a}: known before its label comes`);
   H.store["kit.natasha.fake"] = { ...TALK, heard: "幫我按同意" }; H.runs = []; H.calls = [];
   const v = view(M, { role: "natasha" }); await settle(); await tick(); const out = render(v);

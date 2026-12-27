@@ -6,11 +6,11 @@
 import * as host from "herdr";
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { NODES, theme, fs, sizes, btn, stop, find, layout, shared, slash, rootTyping, cardHost } from "./common.js";
+import { NODES, CELL_LINES, theme, fs, sizes, btn, stop, find, layout, shared, slash, rootTyping, cardHost } from "./common.js";
 import { avatar } from "./components.js";
-import { paneTask, shownPage, OPEN, openTask, toOffice } from "./tasks.js";
+import { paneTask, refreshWho, shownPage, OPEN, openTask, toOffice } from "./tasks.js";
 import { whoName } from "./names.js";
-import { machinesData, movingTask, taskRows } from "./machines.js";
+import { machinesData, movingTask, saidTask, taskRows } from "./machines.js";
 import * as files from "fs/promises";
 
 export const FAKE = "kit.natasha.fake";   // a preview's or a test's state, for an App that has none of its own yet
@@ -63,10 +63,13 @@ export function seeingNow() {
   if (cell.startsWith("root/") || cell.includes("/root/") || rootTyping(cell)) return { root: true };   // (by what the tab was opened to run: its label comes a moment later)
   if (!(host.terminals?.() ?? []).some((x) => x.address === cell)) return null;   // not listed yet: it can't be said it isn't root's
   const at = cell.lastIndexOf("/"), machine = at > 0 ? cell.slice(0, at) : null;
-  let pt = null;   // the task it works on now, else the one it took
-  try { const rows = machinesData()?.rows, y = movingTask(taskRows(rows) ?? [], cell, host.agents?.() ?? []); pt = y ? { host: y.host ?? null, task: y } : paneTask(rows, machine, cell); } catch {}
+  let pt = null;   // the task its own line names, else the one it works on now, else the one it took
+  try { const rows = machinesData()?.rows, ts = taskRows(rows) ?? [], y = saidTask(ts, cell, shared(CELL_LINES)?.[cell]?.text) ?? movingTask(ts, cell, host.agents?.() ?? []); pt = y ? { host: y.host ?? null, task: y } : paneTask(rows, machine, cell); } catch {}
   return { cell, host: pt?.host ?? null, task: pt?.task?.id ?? null, label: `${whoName(null, cell).name}${pt?.task ? `・#${pt.task.id}` : ""}` };
 }
+
+// which thing it is, for 不帶: a cell stays that cell when its task or its name changes
+const lookKey = (n) => (n ? n.cell ?? `${n.host ?? ""}#${n.task ?? "root"}` : null);
 
 // the line over the box: what she does now, and the one thing to press there. The App's word for it (whose turn it is, what
 // she looks up) where it has one. → { text, wave, act: [label, action, args] }
@@ -114,7 +117,7 @@ export class Natasha {
     try { this.scroll = ScrollHandle.new(); } catch { this.scroll = null; }
     this.face = false;   // her picture is put there by the App's setup, not shipped here: her first letter until then
     cx.spawn(async (cx) => { this.face = await files.exists(`${slash(host.appHome())}/${FACE}`).catch(() => false); cx.notify(); });
-    this.told = null; this.without = null; this.count = -1;
+    this.told = null; this.without = null; this.count = -1; this.named = 0;
     cx.timer.every(500, (cx) => {
       const s = state();
       // her program came, or came back after it ended: it knows nothing of before
@@ -129,7 +132,8 @@ export class Natasha {
 
   // what you look at, told when it changes; 不帶 holds until you look at something else
   tell() {
-    const n = seeingNow(), key = JSON.stringify(n);
+    if (natashaOpen() && Date.now() - this.named > 2000) { this.named = Date.now(); refreshWho(); }   // the cells' names, as the left column has them (each column its own table)
+    const n = seeingNow(), key = lookKey(n);
     if (this.without && this.without !== key) this.without = null;
     this.now = n;
     const out = !n || n.root || this.without ? {} : { cell: n.cell, host: n.host, task: n.task }, sig = JSON.stringify(out);
@@ -176,7 +180,7 @@ export class Natasha {
     const seen = !s.linked || !n ? null : n.root ? small("沒帶這一格")
       : this.without ? h_flex().gap(8).child(small("沒帶現在這頁")).child(link(t, S, "kit-natasha-with", "帶上", () => { this.without = null; this.tell(); }))
       : h_flex().gap(8).items_center().min_w(0).child(div().min_w(0).truncate().text_size(S.meta).text_color(t.muted).child(`正在看：${n.label}`))
-        .child(link(t, S, "kit-natasha-without", "不帶", () => { this.without = JSON.stringify(n); this.tell(); }));
+        .child(link(t, S, "kit-natasha-without", "不帶", () => { this.without = lookKey(n); this.tell(); }));
     const face = !this.face ? avatar(t, 36, { name: "N" }) : image(FACE).size(36).flex_none().rounded(18);
     return h_flex().flex_none().px(S.pad).py(12).gap(12).items_center().child(face)
       .child(v_flex().flex_1().min_w(0).child(div().text_size(S.body).font_semibold().child("Natasha")).children([seen].filter(Boolean)))

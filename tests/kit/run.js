@@ -9114,6 +9114,24 @@ test("#1278: a root cell tells her nothing, not its name; what is heard goes onl
   H.runs = []; await v.close(cx); assert.deepEqual(H.runs, [["natasha.close", {}]], "closed: the microphone too");
   H.terminals = kept; H.focused = null; H.store["kit.natasha.fake"] = null;
 });
+test("kit mod 1.286 (#1278): 正在看 says the cell's name and the task its own line names; 不帶 holds while you stay on that cell, whatever its task", async (M) => {
+  const kept = { lay: H.layout, terms: H.terminals, ags: H.agents, rows: H.store["kit.machines.v1"], data: H.store["kit.agents.v1.data"] }, tree = M.layout.natashaTree(M.layout.placed(userLayout(), false));
+  M.common.find(tree, "kit-natasha-panel").hidden = false; H.layout = tree; M.names.setWho({ names: {}, agents: {} });
+  H.terminals = [{ address: "t92", state: "live", argv: ["zsh"], labels: {} }, { address: "t93", state: "live", argv: ["zsh"], labels: {} }]; H.focused = { terminal: "t92" };
+  H.agents = [{ address: "t92", status: "idle", title: "畫面組", program: { agent: true, name: "Claude Code" } }];
+  const task = (id, o = {}) => ({ id, title: `T${id}`, state: "doing", tabs: ["t92"], agents: ["dev"], acts: [], ...o });
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), rows: [{ key: "local", here: true, machine: null, state: "ok", api: "1.76", tasks: [task(961), task(1278), task(7, { tabs: ["t93"] })] }] };
+  const say = (text) => { H.store["kit.cell-lines.v1"] = { t92: { k: "do", text } }; };
+  say("在做：改面板（#1278）；上線（#961）"); H.store["kit.natasha.fake"] = TALK; H.runs = []; timers.length = 0;
+  const v = view(M, { role: "natasha" }), told = () => H.runs.filter((r) => r[0] === "natasha.seeing").at(-1)?.[1]; await settle(); await tick();
+  assert.match(render(v), /正在看：畫面組・#1278/); assert.equal(told().task, 1278);
+  say("在做：合併 #7063"); assert.equal(M.natasha.seeingNow().task, 961, "a PR's number: the first task, as before");
+  say("在做：幫忙 #7"); assert.equal(M.natasha.seeingNow().task, 961, "a task it isn't on");
+  say("在做：改面板（#1278）"); await tick(); render(v); H.clicks["kit-natasha-without"]({}, cx); assert.deepEqual(told(), {});
+  say("在做：上線（#961）"); await tick(); assert.deepEqual(told(), {}, "another task, the same cell: still 不帶"); assert.match(render(v), /沒帶現在這頁/);
+  H.focused = { terminal: "t93" }; await tick(); assert.equal(told().cell, "t93", "another cell: told again");
+  await v.close(cx); H.layout = kept.lay; H.terminals = kept.terms; H.agents = kept.ags; H.focused = null; H.store["kit.machines.v1"] = kept.rows; H.store["kit.cell-lines.v1"] = {}; H.store["kit.natasha.fake"] = null;
+});
 test("#1278: why it wasn't opened is kit's own line, 打開任務 goes to the computer it was opened on; a word to him (note) has nothing to press, an error has", async (M) => {
   const v = view(M, { role: "natasha" }), st = (o) => { H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, ...o }; return render(v); };
   assert.match(st({ result: { draft: "d1", state: "failed", why: "沒有這個角色" } }), /沒開成，沒有這個角色/); assert.match(st({ result: { draft: "d1", state: "failed" } }), /沒開成，沒有開任何任務/);

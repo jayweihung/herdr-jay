@@ -1,0 +1,322 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 04:55:16 +0800
+Subject: [PATCH 132/132] natasha.pad-give: what was written by hand, into a
+ terminal, the way a pasted image goes
+
+The terminal is picked when it is pressed and kept by the window; the picture
+comes from her program a moment later, goes to that one only, once, and no mod
+is given it. The path is typed in, never sent.
+
+Task: 1278
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/herdr.d.ts      |   7 ++-
+ defaults/herdr.d.ts |   7 ++-
+ src/mods.rs         |  10 ++++
+ src/natasha.rs      |  17 +++++-
+ src/terminal.rs     |  10 ++++
+ src/window.rs       | 141 ++++++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 187 insertions(+), 5 deletions(-)
+
+diff --git a/api/herdr.d.ts b/api/herdr.d.ts
+index 7ac24afe..aff615af 100644
+--- a/api/herdr.d.ts
++++ b/api/herdr.d.ts
+@@ -352,8 +352,11 @@ export function window(): {
+  *  not signed with this app's own certificate, or isn't on macOS. Live.
+  *
+  *  Ask it with `run("natasha.<action>", args)`: open, close, seeing, say, interrupt, retry, listen,
+- *  stop, do, decline, link, logout, pad, pad-stroke, pad-erase, pad-undo or pad-clear. That throws
+- *  when nobody is there to take it. Only mods can: these are no commands, so neither keys nor
++ *  stop, do, decline, link, logout, pad, pad-stroke, pad-erase, pad-undo, pad-clear or pad-give.
++ *  That throws when nobody is there to take it. `pad-give { terminal }` puts what the person wrote by
++ *  hand into that terminal the way a pasted image goes: a file on its machine and its path typed in,
++ *  no Enter. The terminal has to be shown in the window, and no mod is given the picture. Only mods
++ *  can ask: these are no commands, so neither keys nor
+  *  `herdr-app do` run them. */
+ export function natasha(): Record<string, any> | null;
+ 
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index 7ac24afe..aff615af 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -352,8 +352,11 @@ export function window(): {
+  *  not signed with this app's own certificate, or isn't on macOS. Live.
+  *
+  *  Ask it with `run("natasha.<action>", args)`: open, close, seeing, say, interrupt, retry, listen,
+- *  stop, do, decline, link, logout, pad, pad-stroke, pad-erase, pad-undo or pad-clear. That throws
+- *  when nobody is there to take it. Only mods can: these are no commands, so neither keys nor
++ *  stop, do, decline, link, logout, pad, pad-stroke, pad-erase, pad-undo, pad-clear or pad-give.
++ *  That throws when nobody is there to take it. `pad-give { terminal }` puts what the person wrote by
++ *  hand into that terminal the way a pasted image goes: a file on its machine and its path typed in,
++ *  no Enter. The terminal has to be shown in the window, and no mod is given the picture. Only mods
++ *  can ask: these are no commands, so neither keys nor
+  *  `herdr-app do` run them. */
+ export function natasha(): Record<string, any> | null;
+ 
+diff --git a/src/mods.rs b/src/mods.rs
+index 3ee7b877..3c6703fb 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -560,6 +560,8 @@ pub enum Request {
+     WebFocus,
+     /// What her program last said (natasha.rs); null when it isn't here.
+     Natasha(Value),
++    /// The board he wrote on, to this terminal.
++    Give(String),
+ }
+ 
+ static REQUESTS: OnceLock<async_channel::Sender<Request>> = OnceLock::new();
+@@ -1574,6 +1576,14 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+             let name = a.string(0)?.to_owned();
+             let args = a.get(1).map(from_host).unwrap_or(Value::Null);
+             if let Some(action) = crate::natasha::action(&name) {
++                if action == crate::natasha::GIVE {
++                    let terminal = args["terminal"].as_str().ok_or_else(|| HostError::new("natasha.pad-give: which terminal?"))?;
++                    if !crate::natasha::here() {
++                        return Err(HostError::new("natasha.pad-give: she isn't here"));
++                    }
++                    request(Request::Give(terminal.to_owned()));
++                    return Ok(HostValue::Null);
++                }
+                 crate::natasha::send(action, args).map_err(HostError::new)?;
+                 return Ok(HostValue::Null);
+             }
+diff --git a/src/natasha.rs b/src/natasha.rs
+index 1f9d6228..990c4c28 100644
+--- a/src/natasha.rs
++++ b/src/natasha.rs
+@@ -20,7 +20,9 @@ use serde_json::{Value, json};
+ 
+ use crate::mods::Request;
+ 
+-pub const ACTIONS: [&str; 17] = ["open", "close", "seeing", "say", "interrupt", "retry", "listen", "stop", "do", "decline", "link", "logout", "pad", "pad-stroke", "pad-erase", "pad-undo", "pad-clear"];
++pub const ACTIONS: [&str; 18] = ["open", "close", "seeing", "say", "interrupt", "retry", "listen", "stop", "do", "decline", "link", "logout", "pad", "pad-stroke", "pad-erase", "pad-undo", "pad-clear", GIVE];
++/// What he wrote by hand, for a terminal: the window keeps which one (window.rs `Gives`) and the picture never reaches a mod.
++pub const GIVE: &str = "pad-give";
+ /// One line in, one line out.
+ const MOST_IN: usize = 64 * 1024;
+ const MOST_OUT: u64 = 1024 * 1024;
+@@ -46,6 +48,19 @@ pub fn send(action: &str, args: Value) -> Result<(), String> {
+     to.as_ref().and_then(|to| to.try_send(line).ok()).ok_or_else(|| format!("natasha.{action}: she isn't here"))
+ }
+ 
++/// Whether her program is there to take what is pressed.
++pub fn here() -> bool {
++    TO.lock().unwrap_or_else(|e| e.into_inner()).is_some()
++}
++
++/// In place of her program, for a test: what it would be told.
++#[cfg(test)]
++pub fn someone() -> Receiver<String> {
++    let (to, lines) = sync_channel(64);
++    *TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(to);
++    lines
++}
++
+ /// Keeps the program running for as long as the app does.
+ pub fn start(tx: async_channel::Sender<Request>) {
+     if !cfg!(target_os = "macos") || crate::offscreen() {
+diff --git a/src/terminal.rs b/src/terminal.rs
+index 8289bddb..fe7178c2 100644
+--- a/src/terminal.rs
++++ b/src/terminal.rs
+@@ -1051,6 +1051,16 @@ impl TerminalView {
+         true
+     }
+ 
++    /// A drawing for the program here: a file on its machine, and the path pasted, never Enter (as a pasted image).
++    pub fn put_png(&mut self, png: &[u8], cx: &mut Context<Self>) {
++        let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else { return };
++        let path = std::env::temp_dir().join(format!("board-{}.png", now.as_millis()));
++        match std::fs::write(&path, png) {
++            Ok(()) => self.put_there(vec![path], true, cx),
++            Err(e) => cx.emit(TerminalEvent::Notice { title: "Couldn't send the drawing".into(), body: e.to_string() }),
++        }
++    }
++
+     /// Copies the selection to the clipboard (and the primary selection on Linux).
+     /// Returns whether anything was copied. Does not clear the selection: mouse
+     /// copy-on-select uses this and keeps the highlight.
+diff --git a/src/window.rs b/src/window.rs
+index 985a11a5..ce488ffb 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -338,6 +338,34 @@ fn clone_layout(home: &std::path::Path, name: &str, to: &str) -> std::io::Result
+     result
+ }
+ 
++/// The terminals a drawing was asked for, each picked when it was pressed: the picture comes a moment
++/// later, and another pane may be in front by then.
++#[derive(Default)]
++struct Gives {
++    last: u64,
++    waiting: Vec<(u64, gpui::WeakEntity<TerminalView>)>,
++}
++
++impl Gives {
++    fn add(&mut self, view: &Entity<TerminalView>) -> u64 {
++        self.last += 1;
++        if self.waiting.len() >= 8 {
++            self.waiting.remove(0);
++        }
++        self.waiting.push((self.last, view.downgrade()));
++        self.last
++    }
++
++    /// `{ give: n, png: "<base64>" }`, once each. Without a picture (nothing on the board, or no board any more) it is only let go.
++    fn take(&mut self, answer: &Value) -> Option<(gpui::WeakEntity<TerminalView>, Vec<u8>)> {
++        use base64::Engine;
++        let n = answer["give"].as_u64()?;
++        let (_, view) = self.waiting.remove(self.waiting.iter().position(|(m, _)| *m == n)?);
++        let png = base64::engine::general_purpose::STANDARD.decode(answer["png"].as_str()?).ok()?;
++        png.starts_with(b"\x89PNG\r\n\x1a\n").then_some((view, png))
++    }
++}
++
+ struct Term {
+     view: Entity<TerminalView>,
+     address: String,
+@@ -562,6 +590,7 @@ pub struct AppWindow {
+     titlebar_applied: Option<(crate::layout::Titlebar, Option<[f32; 2]>)>,
+     blur_applied: bool,
+     focused_pane: Option<String>,
++    gives: Gives,
+     /// The mod block holding the keyboard for directional navigation.
+     focused_block: Option<String>,
+     synced_model_pane: Option<String>,
+@@ -690,6 +719,7 @@ impl AppWindow {
+             // Windows open opaque: leave the platform alone until a layout asks for blur.
+             blur_applied: false,
+             focused_pane: None,
++            gives: Gives::default(),
+             focused_block: None,
+             synced_model_pane: None,
+             window_terminal: None,
+@@ -4746,7 +4776,22 @@ impl AppWindow {
+             Request::Control { cmd, reply } => {
+                 let _ = reply.send(self.control(cmd, window, cx));
+             }
++            Request::Give(terminal) => {
++                let asked = self.shown_terminal_view(&terminal, window, cx).and_then(|view| crate::natasha::send(crate::natasha::GIVE, json!({ "n": self.gives.add(&view) })));
++                if let Err(why) = asked {
++                    self.error_notice("Couldn't send the drawing", &why, window, cx);
++                }
++            }
++            // The picture he asked for, for that terminal only: no mod is given it.
++            Request::Natasha(answer) if answer.get("give").is_some() => {
++                if let Some((view, png)) = self.gives.take(&answer) {
++                    let _ = view.update(cx, |view, cx| view.put_png(&png, cx));
++                }
++            }
+             Request::Natasha(state) => {
++                if state.is_null() {
++                    self.gives.waiting.clear();
++                }
+                 if mods::publish_natasha(state) {
+                     self.refresh_snapshot_mods(cx);
+                 }
+@@ -10428,6 +10473,102 @@ export default class Fixture extends View {
+         assert_eq!(shown(cx), Some(json!("refused idle")));
+     }
+ 
++    /// The terminal is the one in front when it was pressed, not when the picture comes; no mod sees the picture.
++    #[cfg(unix)]
++    #[test]
++    fn a_drawing_goes_to_the_terminal_it_was_pressed_for() {
++        in_own_process("drawing_given");
++    }
++
++    #[cfg(unix)]
++    #[gpui::test]
++    fn drawing_given(cx: &mut gpui::TestAppContext) {
++        use base64::Engine;
++        use serde_json::json;
++        use std::os::unix::fs::PermissionsExt;
++        if !running_alone("drawing_given") {
++            return;
++        }
++        let home = crate::mods::app_dir();
++        std::fs::create_dir_all(&home).unwrap();
++        let (hc, sent) = (home.join("hc"), home.join("sent"));
++        std::fs::write(&hc, format!("#!/bin/sh\necho \"$1 $3 ${{4##*/}} $(cat \"$4\" | tail -c 4)\" >> '{}'\necho '{{\"path\":\"/there/board.png\"}}'\n", sent.display())).unwrap();
++        std::fs::set_permissions(&hc, std::fs::Permissions::from_mode(0o755)).unwrap();
++        let fixture = r#"import { View, div } from "gpui-kit";
++import { natasha, run, setShared } from "herdr";
++export default class Fixture extends View {
++  render() {
++    let told = "taken";
++    try { run("natasha.pad-give", { terminal: "t1" }); } catch (e) { told = "refused"; }
++    try { run("natasha.pad-give", {}); told += " any"; } catch (e) {}
++    setShared("seen", `${told} ${JSON.stringify(natasha())}`);
++    return div();
++  }
++}
++"#;
++        let layout = json!({ "id": "root", "type": "row", "children": [{ "id": "a", "type": "block", "content": { "mod": "give-fixture" } }] });
++        let (view, cx) = open_window(cx, "give-fixture", fixture, layout);
++        crate::core_bin::use_core(hc);
++        cx.run_until_parked();
++        assert_eq!(crate::mods::shared("seen"), Some(json!("refused null")), "nobody there");
++        let told = crate::natasha::someone();
++        view.update_in(cx, |this, window, cx| {
++            for (tab, pane, address) in [("tab1", "p1", "t1"), ("tab2", "p2", "t2")] {
++                this.model.add_space_unshown(tab, "s", "/", super::Tab::new(tab, "one", pane, address));
++                this.live.insert(address.into(), Default::default());
++            }
++            this.sync(window, cx);
++            assert_eq!(this.terms.len(), 2);
++            assert!(this.control(json!({ "do": "natasha.pad-give", "args": { "terminal": "t1" } }), window, cx)["error"].is_string(), "no command");
++        });
++        let png = |end: &str| base64::engine::general_purpose::STANDARD.encode([b"\x89PNG\r\n\x1a\n", end.as_bytes()].concat());
++        let press = |cx: &mut gpui::VisualTestContext, terminal: &str| {
++            view.update_in(cx, |this, window, cx| this.handle(super::Request::Give(terminal.into()), window, cx));
++            told.try_recv().ok().map(|line| serde_json::from_str::<serde_json::Value>(&line).unwrap())
++        };
++        let answer = |cx: &mut gpui::VisualTestContext, v: serde_json::Value| {
++            view.update_in(cx, |this, window, cx| this.handle(super::Request::Natasha(v), window, cx));
++            cx.run_until_parked();
++        };
++        let sent = || std::fs::read_to_string(&sent).unwrap_or_default().lines().map(|l| {
++            let w: Vec<&str> = l.split(' ').collect();
++            assert!(w[0] == "put" && w[2].starts_with("board-") && w[2].ends_with(".png"), "{l}");
++            format!("{} {}", w[1], w[3])
++        }).collect::<Vec<_>>();
++
++        // two pressed, one after the other; the second one's picture comes first, with the other pane in front
++        assert_eq!(press(cx, "t1"), Some(json!({ "action": "pad-give", "args": { "n": 1 } })));
++        assert_eq!(press(cx, "t2"), Some(json!({ "action": "pad-give", "args": { "n": 2 } })));
++        view.update(cx, |this, _| this.focused_pane = Some("p2".into()));
++        answer(cx, json!({ "give": 2, "png": png("two2") }));
++        answer(cx, json!({ "give": 1, "png": png("one1") }));
++        assert_eq!(sent(), ["t2 two2", "t1 one1"]);
++        // again, one nobody asked for, not a picture, none: nothing goes
++        for v in [json!({ "give": 1, "png": png("no") }), json!({ "give": 9, "png": png("no") }), json!({ "give": "1", "png": png("no") })] {
++            answer(cx, v);
++        }
++        for v in [json!("bm90IG9uZQ=="), json!("?"), json!(null)] {
++            let n = press(cx, "t1").unwrap()["args"]["n"].clone();
++            answer(cx, json!({ "give": n, "png": v }));
++        }
++        // her program ended meanwhile: its numbers mean nothing to the next one
++        let n = press(cx, "t1").unwrap()["args"]["n"].clone();
++        answer(cx, json!(null));
++        answer(cx, json!({ "give": n, "png": png("no") }));
++        // the terminal closed meanwhile, or not in the window
++        let n = press(cx, "t1").unwrap()["args"]["n"].clone();
++        view.update(cx, |this, _| this.terms.retain(|_, t| t.address != "t1"));
++        cx.run_until_parked();
++        answer(cx, json!({ "give": n, "png": png("no") }));
++        assert_eq!(press(cx, "t1"), None);
++        assert_eq!(press(cx, "t7"), None);
++        assert_eq!(sent(), ["t2 two2", "t1 one1"]);
++        answer(cx, json!({ "linked": true }));
++        cx.update(|window, cx| window.draw(cx).clear(cx));
++        cx.run_until_parked();
++        assert_eq!(crate::mods::shared("seen"), Some(json!("taken {\"linked\":true}")), "no mod is given any of it");
++    }
++
+     #[test]
+     fn a_layout_change_refused_is_said_once_and_is_no_other_screen_s() {
+         in_own_process("layout_refused");

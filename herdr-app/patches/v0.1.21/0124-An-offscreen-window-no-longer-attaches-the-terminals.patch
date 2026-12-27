@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 10:21:08 +0800
-Subject: [PATCH 124/131] An offscreen window no longer attaches the terminals
+Subject: [PATCH 124/132] An offscreen window no longer attaches the terminals
  of tabs it doesn't show
 
 Every window attaches the terminals of every tab, and attaching tells each program that window's colors. A light picture

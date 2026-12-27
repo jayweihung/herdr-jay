@@ -1,5 +1,7 @@
 // Roles "natasha" and "natasha-toggle" of the kit mod (see main.js): talk with Natasha beside what you are looking at, by
 // voice or typing; when it is settled she writes a draft, and only pressing 要做 opens a task (#1278).
+// #1303: a draft goes one way: a task to open, or words for the cell you were looking at when you asked (way "tell"). Under it
+// what goes along, each of it yours to leave out and a document readable whole. As the phone's web/natasha.js draws it.
 // This file draws and sends presses, nothing else: Herdr's App holds the key, the microphone and the talk (common's chat
 // and voice), kit reads the card and opens the task. What the App gives is natasha() (stateOf below); what is pressed goes
 // to its commands natasha.<action>. An App without them, or with no backend set: null, and nothing of this shows.
@@ -12,17 +14,22 @@ import { Board, padOf, padHere } from "./pad.js";
 import { paneTask, refreshWho, shownPage, OPEN, openTask, toOffice } from "./tasks.js";
 import { whoName } from "./names.js";
 import { machinesData, movingTask, saidTask, taskRows } from "./machines.js";
+import { clockText } from "./office.js";
 import * as files from "fs/promises";
 
 export const FAKE = "kit.natasha.fake";   // a preview's or a test's state, for an App that has none of its own yet
 const FACE = "data/kit/natasha.png";
 const MIC = ["none", "denied", "busy", "off", "on"], PHASE = ["idle", "thinking", "writing", "speaking"];
-const RESULT = ["opening", "opened", "declined", "unsure", "changed", "failed"];
-const SETTLED = ["opening", "opened", "declined"];   // nothing left to press on the draft: one line in its place. The rest: all of it stays to be read
+const RESULT = ["opening", "opened", "declined", "unsure", "changed", "failed", "sent"];
+const SETTLED = ["opening", "opened", "declined", "sent"];   // nothing left to press on the draft: one line in its place. The rest: all of it stays to be read
 const BUSY = ["thinking", "writing"];
 const lastMine = (s) => s?.turns.findLast((x) => x.me) ?? null;
 const kept = (x) => /^\d+$/.test(x.id);   // a line just said has a word for its number until it is kept there: then its text says which it is
 const str = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
+const count = (n) => (Number.isInteger(n) && n > 0 ? n : null);
+const KIND = ["doc", "card", "image"], KIT = { reply: "回你", done: "做完了", returned: "退回來了" };
+const attached = (l) => (Array.isArray(l) ? l : []).filter((x) => x && typeof x === "object" && typeof x.id === "string" && KIND.includes(x.kind)).map((x) => ({
+  id: x.id, kind: x.kind, title: str(x.title), text: str(x.text), size: count(x.size), no: count(x.no), image: count(x.image), on: x.on === true }));
 
 // the App's state, checked: a field that is missing or of another kind is its quiet value, so half a state still draws
 export function stateOf(j) {
@@ -32,13 +39,13 @@ export function stateOf(j) {
     linked: j.linked === true, mic: MIC.includes(j.mic) ? j.mic : "off", phase: PHASE.includes(j.phase) ? j.phase : "idle",
     level: Math.min(1, Math.max(0, Number(j.level) || 0)), since: Number(j.since) || 0, heard: str(j.heard, 2000), word: str(j.word, 80), note: str(j.note, 200), error: str(j.error, 200),
     turns: (Array.isArray(j.turns) ? j.turns : []).slice(-200).filter((x) => x && typeof x === "object").map((x, i) => ({
-      id: String(x.id ?? i), me: x.who === "me", text: str(x.text, 20000), cut: x.cut === true, board: x.board === true, error: str(x.error, 200) })),
+      id: String(x.id ?? i), me: x.who === "me", kit: x.who === "kit", from: str(x.from, 200), state: KIT[x.state] ? x.state : "reply", task: count(x.task), text: str(x.text, 20000), cut: x.cut === true, board: x.board === true, error: str(x.error, 200) })),
     // never cut short: what is pressed is what is read (#1278, the security scope's 16)
-    draft: d && { id: d.id, rev: d.rev ?? null, title: str(d.title), goal: str(d.goal), bounds: str(d.bounds), check: str(d.check),
+    draft: d && { id: d.id, rev: d.rev ?? null, way: d.way === "tell" ? "tell" : "task", say: str(d.say), can: d.can_press !== false, why: str(d.why, 300).trim(), attach: attached(d.attach), title: str(d.title), goal: str(d.goal), bounds: str(d.bounds), check: str(d.check),
       to: d.to && typeof d.to === "object" ? { address: str(d.to.address, 200), name: str(d.to.name, 200) } : null },
     // carry: her program takes the board along with a line; paper: another word when she wrote on it
     pad: padOf(j.pad), carry: j.board === true, paper: str(j.paper, 200),
-    result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, host: str(r.host, 200) || null, why: str(r.why, 300).trim(), task: Number.isInteger(r.task) && r.task > 0 ? r.task : null } : null,
+    result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, host: str(r.host, 200) || null, why: str(r.why, 300).trim(), final: r.final === true, at: Number(r.at) || 0, task: count(r.task) } : null,
   };
 }
 const raw = () => { try { return (typeof host.natasha === "function" ? host.natasha() : shared(FAKE)) ?? null; } catch { return null; } };
@@ -55,7 +62,7 @@ function showTask(at, id) {
 
 export const FIELDS = [["goal", "目標"], ["bounds", "邊界"], ["check", "驗收方式"]];
 // a field nobody has talked about yet: 要做 waits for all of them, and for who does it
-export const missing = (d) => [...(d.title.trim() ? [] : ["標題"]), ...FIELDS.filter(([k]) => !d[k].trim()).map(([, l]) => l), ...(d.to?.address ? [] : ["派給"])];
+export const missing = (d) => d.way === "tell" ? [...(d.say.trim() ? [] : ["要傳的話"]), ...(d.to?.address ? [] : ["傳給誰"])] : [...(d.title.trim() ? [] : ["標題"]), ...FIELDS.filter(([k]) => !d[k].trim()).map(([, l]) => l), ...(d.to?.address ? [] : ["派給"])];
 
 // what she is told you look at: the task open on 辦公室's page, else the cell in front with the task it does. Only the
 // address and the number go; kit reads the card. A root cell: nothing, not its title either.
@@ -95,13 +102,21 @@ export function micLine(s, now = Date.now()) {
 }
 
 // the draft's answer: [bold, small, what to press]; SETTLED in the draft's place, else a line in it and the word on 要做
-export function resultWords(r, to) {
+export function resultWords(r, to, way = "task") {
   const n = r.task ? `#${r.task} ` : "";
+  if (way === "tell") return { opening: ["傳過去中…", null], sent: [`已傳給 ${to || "那一格"}`, r.at ? clockText(r.at) : null],
+    declined: ["先不傳", "沒有傳任何字。這段對話留著，下次可以接著談"], changed: ["草稿剛剛更新了", "還沒傳。看一下新的這一版再按"],
+    unsure: ["不確定有沒有傳到", "先去那一格看有沒有收到。怕傳兩次，這張不再傳"],
+    failed: ["沒傳", r.why || "那一格沒有收到任何字", "再傳一次"] }[r.state] ?? ["按過了", null];
   return { opening: ["開任務中…", null], opened: [`${n}開好了`, to ? `派給 ${to}` : null, "打開任務 ›"],
     declined: ["先不做", "沒有開任務。這段對話留著，下次可以接著談"],
     unsure: ["還不確定有沒有開成", "kit 沒回應。再按會先查，同一張草稿只會開一張", "再查一次"],
-    changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", r.why || "沒有開任何任務", "再試一次"] }[r.state];
+    changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", r.why || "沒有開任何任務", "再試一次"] }[r.state] ?? ["按過了", null];
 }
+
+// what goes along: which it is from one version of the draft to the next; how many show before the rest folds (one that goes never does)
+const whichOf = (d, a) => JSON.stringify([d.id, a.kind, a.image ?? a.no ?? a.id]), ALL = 4;
+const sized = (a) => `${String(a.size ?? [...a.text].length).replace(/\B(?=(\d{3})+$)/g, ",")} 字`;
 
 const BARS = [2, 3, 5, 8, 12, 9, 14, 10, 13, 7, 9, 5, 7, 3, 2];
 function wave(t, kind, level) {
@@ -124,6 +139,7 @@ export class Natasha {
     this.face = false;   // her picture is put there by the App's setup, not shipped here: her first letter until then
     cx.spawn(async (cx) => { this.face = await files.exists(`${slash(host.appHome())}/${FACE}`).catch(() => false); cx.notify(); });
     this.board = new Board(send);
+    this.picks = new Map(); this.more = this.reads = null;   // his choice of what goes along, by what it is, so a new version of the draft doesn't turn it back; the draft whose list is open; the document open whole
     this.told = null; this.without = null; this.count = -1; this.named = 0;
     cx.timer.every(500, (cx) => {
       const s = state();
@@ -193,7 +209,7 @@ export class Natasha {
       .child(link(t, S, "kit-natasha-close", "收起", (cx) => this.shut(cx))));
     root.child(this.head(t, S, s));
     if (!s.linked) return root.child(this.linkCard(t, z, S, s));
-    return root.child(this.talk(t, z, S, s)).child(this.foot(t, S, s));
+    return root.child(this.reader(t, S, s) ?? this.talk(t, z, S, s)).child(this.foot(t, S, s));
   }
 
   toggle(t, s) {
@@ -248,7 +264,7 @@ export class Natasha {
     const done = d && s.result?.draft === d.id && SETTLED.includes(s.result.state);
     const from = s.turns.findIndex((x) => x.id === this.seat.after?.id), up = d && (done || BUSY.includes(s.phase)) ? s.turns.find((x, i) => i > from && x.me)?.id ?? null : null;
     const put = () => box.child(this.draft(t, z, S, s, up));
-    for (const x of s.turns) { if (up != null && x.id === up) put(); box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text, false, x.board) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
+    for (const x of s.turns) { if (up != null && x.id === up) put(); box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text, false, x.board) : x.kit ? this.fromKit(t, S, s, x) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
       .child(div().line_height(1.5).child(x.text))
       .when(x.cut, (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("你讓她停在這裡")))
       .when(Boolean(x.error), (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child(x.error)))); }
@@ -257,13 +273,49 @@ export class Natasha {
     return box.child(div().id("kit-natasha-end").flex_none().h(1));   // what follow() scrolls to
   }
 
+  // a cell's own words, or what became of a task, brought back by kit: neither yours nor hers
+  fromKit(t, S, s, x) {
+    return v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4).pl(12).border_l(2).border_color(t.border)
+      .child(h_flex().gap(6).text_size(S.small).child(div().font_semibold().child(x.from || "那一格")).child(div().text_color(t.muted).child(KIT[x.state])))
+      .child(div().line_height(1.5).child(x.text))
+      .children(x.task ? [h_flex().child(link(t, S, `kit-natasha-t-${x.id}-open`, `打開 #${x.task} ›`, () => showTask(s.result?.task === x.task ? s.result.host : null, x.task), t.accent))] : []);
+  }
+
+  // What goes along (#1303). A picture can't be shown here, so it isn't ticked here either: that is the phone's
+  goes(d, a) { return a.kind !== "image" && (this.picks.get(whichOf(d, a)) ?? a.on); }
+  along(t, S, d) {
+    if (!d.attach.length) return [];
+    const all = this.more === d.id || d.attach.length <= ALL + 1, shown = all ? d.attach : d.attach.filter((a, i) => i < ALL || this.goes(d, a)), rest = d.attach.length - shown.length;
+    const row = (a, i) => {
+      const on = this.goes(d, a), id = `kit-natasha-a-${a.id}`, pic = a.kind === "image";
+      const small = pic ? "不附。電腦上看不到圖，要附請在手機上按" : !on ? "不附" : a.kind === "doc" ? `${sized(a)}，按一下看全文` : "正在看的任務";
+      const words = v_flex().id(id).flex_1().min_w(0).child(div().truncate().text_color(on ? t.foreground : t.dim).child(a.title || (pic ? "圖" : a.no ? `#${a.no}` : "文件")))
+        .child(div().text_size(S.small).text_color(t.muted).line_height(1.4).child(small));
+      return h_flex().py(8).gap(12).items_center().when(i > 0, (el) => el.border_t(1).border_color(t.border))
+        .child(a.kind !== "doc" ? words : words.cursor_pointer().on_mouse_down("left", stop).on_click((_e, cx) => { this.reads = a.id; cx.notify(); }))
+        .children(pic ? [] : [link(t, S, `${id}-pick`, on ? "拿掉" : "放回", () => this.picks.set(whichOf(d, a), !on), t.accent)]);
+    };
+    return [v_flex().id("kit-natasha-along").pt(4).child(div().text_size(S.small).text_color(t.dim).child("附上什麼")).children(shown.map(row))
+      .children(rest ? [h_flex().py(8).border_t(1).border_color(t.border).child(link(t, S, "kit-natasha-more", `還有 ${rest} 樣沒附`, () => { this.more = d.id; }))] : [])];
+  }
+
+  // one document whole, in the talk's place: its own letters, as the cell will read them (nothing of it set, so nothing hidden)
+  reader(t, S, s) {
+    const a = this.reads && s.draft?.attach.find((x) => x.id === this.reads && x.kind === "doc");
+    if (!a) { this.reads = null; return null; }
+    return v_flex().id("kit-natasha-read").flex_1().min_h(0)
+      .child(h_flex().flex_none().px(S.pad).pb(8).gap(12).items_center().child(v_flex().flex_1().min_w(0).child(div().truncate().font_semibold().child(a.title || "文件"))
+        .child(div().text_size(S.small).text_color(t.muted).child(`${sized(a)}，接的那格讀到的就是這些字`))).child(link(t, S, "kit-natasha-unread", "回去", () => { this.reads = null; })))
+      .child(v_flex().id("kit-natasha-read-text").flex_1().min_h(0).overflow_y_scroll().px(S.pad).pb(S.pad).child(div().flex_none().line_height(1.6).child(a.text)));
+  }
+
   draft(t, z, S, s, up) {
-    const d = s.draft, r = s.result && s.result.draft === d.id ? s.result : null, card = v_flex().id("kit-natasha-draft").flex_none().p(S.pad).gap(12).rounded(12).bg(t.raised);
+    const d = s.draft, tell = d.way === "tell", name = d.to?.name || d.to?.address || "", r = s.result && s.result.draft === d.id ? s.result : null, card = v_flex().id("kit-natasha-draft").flex_none().p(S.pad).gap(12).rounded(12).bg(t.raised);
     // what goes is the version on the screen; one that came under the pointer just now is read first (the scope's 16)
     const key = JSON.stringify([d.id, d.rev, up]); if (this.drew?.key !== key) this.drew = { key, at: Date.now() };
-    const pick = (action) => () => (Date.now() - this.drew.at < 700 ? null : send(action, { draft: d.id, rev: d.rev }));
+    const pick = (action) => () => (Date.now() - this.drew.at < 700 ? null : send(action, { draft: d.id, rev: d.rev, ...(action === "do" && (tell || d.attach.length) ? { keep: d.attach.filter((a) => this.goes(d, a)).map((a) => a.id) } : {}) }));
     if (r && SETTLED.includes(r.state)) {
-      const [bold, small, label] = resultWords(r, d.to?.name);
+      const [bold, small, label] = resultWords(r, tell ? name : d.to?.name, d.way);
       return card.child(h_flex().gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).child(div().font_semibold().child(bold)).children(small ? [div().text_size(S.small).text_color(t.muted).line_height(1.5).child(small)] : []))
         .when(Boolean(label) && r.task != null, (el) => el.child(div().id("kit-natasha-result").flex_none().cursor_pointer().text_color(t.accent)
@@ -271,15 +323,23 @@ export class Natasha {
     }
     const row = (label, text) => h_flex().gap(12).items_start().line_height(1.5).child(div().w(64).flex_none().text_size(S.small).text_color(t.dim).child(label))
       .child(div().flex_1().min_w(0).text_color(text.trim() ? t.foreground : t.working).child(text.trim() || "還沒談到"));
-    const no = missing(d), [said, more, again] = r ? resultWords(r) : [];
-    card.child(div().font_semibold().line_height(1.4).text_color(d.title.trim() ? t.foreground : t.working).child(d.title.trim() || "標題還沒談到"));
-    for (const [k, label] of FIELDS) card.child(row(label, d[k]));
-    card.child(row("派給", d.to?.name || d.to?.address || ""));
+    const no = missing(d), [said, more, again] = r ? resultWords(r, name, d.way) : [], go = again ?? (tell ? `傳給 ${name || "那一格"}` : "要做"), unsure = r?.state === "unsure";
+    const dead = tell && (unsure || (r?.state === "failed" && r.final));   // it may be there already, or that cell is another one now: these words aren't sent again
+    if (tell) card.child(div().font_semibold().line_height(1.4).text_color(name ? t.foreground : t.working).child(name ? `傳給 ${name}` : "要傳給誰還沒談到"))
+      .child(div().id("kit-natasha-say").line_height(1.5).text_color(d.say.trim() ? t.foreground : t.working).child(d.say.trim() || (d.why ? "沒有要傳的話" : "還沒談到要傳什麼")));
+    else {
+      card.child(div().font_semibold().line_height(1.4).text_color(d.title.trim() ? t.foreground : t.working).child(d.title.trim() || "標題還沒談到"));
+      for (const [k, label] of FIELDS) card.child(row(label, d[k]));
+      card.child(row("派給", name));
+    }
+    card.children(this.along(t, S, d));
     if (r) card.child(div().text_size(S.small).text_color(t.working).line_height(1.5).child(`${said}，${more}`));
-    if (no.length) card.child(div().text_size(S.small).text_color(t.muted).line_height(1.5).child(`還差${no.join("、")}，談到了才能按「${again ?? "要做"}」`));
+    const wait = dead ? "" : !d.can && d.why ? d.why : no.length ? `還差${no.join("、")}，談到了才能按「${go}」` : d.can ? "" : "現在還不能按";
+    if (wait) card.child(div().text_size(S.small).text_color(t.muted).line_height(1.5).child(wait));
+    const able = d.can && !no.length && !dead;
     return card.child(h_flex().pt(4).gap(8).items_center()
-      .children(no.length ? [] : [btn(t, z, "kit-natasha-do", again ?? "要做", { kind: "primary", on: pick("do") })])
-      .children(r?.state === "unsure" ? [] : [btn(t, z, "kit-natasha-no", "先不要", { kind: "outline", on: pick("decline") })]));   // (it may be open already: 先不要 would say it isn't)
+      .children(!able ? [] : [btn(t, z, "kit-natasha-do", go, { kind: "primary", on: pick("do") })])
+      .children(unsure ? [] : [btn(t, z, "kit-natasha-no", "先不要", { kind: "outline", on: pick("decline") })]));   // (it may be open already: 先不要 would say it isn't)
   }
 
   foot(t, S, s) {

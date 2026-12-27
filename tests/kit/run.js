@@ -9117,6 +9117,48 @@ test("#1278: 要做 sends the draft and the version drawn; one with a field miss
   }
   await v.close(cx); H.store["kit.natasha.fake"] = null;
 });
+const ALONG = [{ id: "doc", kind: "doc", title: "談好的", text: "# 第三欄\n\\phantom{藏的} %% 註", size: 1234, on: true }, { id: "s1", kind: "card", title: "報表太寬", no: 12, on: true }, { id: "i1", kind: "image", title: "手寫板", image: 71, on: true }];
+test("kit mod 1.295 (#1303): what goes along is on the draft; what he takes off stays off in its next version; a document is read whole; no picture goes from here", async (M) => {
+  const v = view(M, { role: "natasha" }), show = (o = {}, more = {}) => { H.store["kit.natasha.fake"] = { ...TALK, draft: { ...DRAFT, attach: ALONG, ...o }, ...more }; return render(v); };
+  const goes = () => { skew += 1000; H.runs = []; H.clicks["kit-natasha-do"]({}, cx); return H.runs.find((r) => r[0] === "natasha.do")?.[1]; };
+  let out = show(); for (const w of ["附上什麼", "談好的", "1,234 字，按一下看全文", "報表太寬", "正在看的任務", "手寫板", "電腦上看不到圖"]) assert.ok(out.includes(w), w);
+  assert.equal(H.clicks["kit-natasha-a-i1-pick"], undefined, "not seen here, so not ticked here"); assert.deepEqual(goes(), { draft: "d1", rev: 2, keep: ["doc", "s1"] });
+  H.clicks["kit-natasha-a-doc-pick"]({}, cx); out = show({ rev: 3, attach: [{ ...ALONG[0], text: "改過", size: 2 }, ALONG[1]] }); assert.match(out, /不附/);
+  assert.deepEqual(goes(), { draft: "d1", rev: 3, keep: ["s1"] }); H.clicks["kit-natasha-a-doc-pick"]({}, cx); render(v); assert.deepEqual(goes().keep, ["doc", "s1"], "put back");
+  show(); H.clicks["kit-natasha-a-doc"]({}, cx); out = render(v); assert.ok(out.includes(ALONG[0].text), "its own letters, none of it set"); assert.equal(H.clicks["kit-natasha-do"], undefined);
+  H.clicks["kit-natasha-unread"]({}, cx); render(v); assert.ok(H.clicks["kit-natasha-do"]);
+  H.clicks["kit-natasha-a-doc"]({}, cx); show({ attach: [] }); assert.ok(H.clicks["kit-natasha-do"], "it is gone from the draft: the talk again"); assert.deepEqual(goes(), { draft: "d1", rev: 2 }, "nothing along: as before");
+  // many: what goes is never folded away
+  const many = Array.from({ length: 9 }, (_, i) => ({ id: `n${i}`, kind: "card", title: `第${i}樣`, no: 100 + i, on: i === 0 || i === 8 }));
+  out = show({ attach: many }); assert.match(out, /還有 4 樣沒附/); assert.ok(out.includes("第8樣") && !out.includes("第5樣")); assert.deepEqual(goes().keep, ["n0", "n8"]);
+  H.clicks["kit-natasha-more"]({}, cx); out = render(v); assert.ok(out.includes("第5樣")); assert.doesNotMatch(out, /樣沒附/);
+  // the site says it can't be pressed: why, in its words
+  out = show({ can_press: false, why: "太長，請她說短一點" }); assert.match(out, /太長，請她說短一點/); assert.equal(H.clicks["kit-natasha-do"], undefined); assert.ok(H.clicks["kit-natasha-no"]);
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.295 (#1303): words for the cell beside: all of them on the card, 傳給 and its name to press; once, and never again when they may have arrived", async (M) => {
+  const v = view(M, { role: "natasha" }), SAY = { id: "d1", rev: 1, way: "tell", title: "", goal: "", bounds: "", check: "", say: "先看第三欄，\n別動別的", to: { address: "cell-a", name: "報表工程" }, attach: [], can_press: true, why: "" };
+  const show = (result, o = {}) => { H.store["kit.natasha.fake"] = { ...TALK, draft: { ...SAY, ...o }, ...(result ? { result: { draft: "d1", ...result } } : {}) }; const out = render(v); skew += 1000; return out; };
+  const can = () => ["do", "no"].filter((k) => H.clicks[`kit-natasha-${k}`]);
+  let out = show(); assert.ok(out.includes(SAY.say) && out.includes("傳給 報表工程")); assert.doesNotMatch(out, /目標|驗收方式|還差/); assert.deepEqual(can(), ["do", "no"]);
+  H.runs = []; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [["natasha.do", { draft: "d1", rev: 1, keep: [] }]]);
+  out = show(null, { say: "", to: null }); assert.match(out, /還差要傳的話、傳給誰/); assert.deepEqual(can(), ["no"]);
+  out = show({ state: "opening" }); assert.match(out, /傳過去中/); assert.deepEqual(can(), []);
+  out = show({ state: "sent", at: new Date(2026, 11, 28, 9, 5).getTime() }); assert.match(out, /已傳給 報表工程/); assert.match(out, /09:05/); assert.deepEqual(can(), []);
+  out = show({ state: "unsure" }); assert.match(out, /不確定有沒有傳到/); assert.ok(out.includes(SAY.say)); assert.deepEqual(can(), [], "it may be there: neither again nor 先不要");
+  out = show({ state: "failed", why: "那一格已經換了 agent", final: true }); assert.match(out, /那一格已經換了 agent/); assert.deepEqual(can(), ["no"]);
+  out = show({ state: "failed", why: "那一格正在問問題" }); assert.match(out, /再傳一次/); assert.deepEqual(can(), ["do", "no"]);
+  assert.match(show({ state: "declined" }), /沒有傳任何字/);
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.295 (#1303): a cell's word back is under its own name, not hers; the task it is of can be opened", async (M) => {
+  const v = view(M, { role: "natasha" });
+  H.store["kit.natasha.fake"] = { ...TALK, turns: [...TALK.turns, { id: 3, who: "kit", from: "報表工程", state: "done", task: 1290, text: "欄位都看得到了" }, { id: 4, who: "kit", from: "", state: "x", text: "收到" }] };
+  const out = render(v); for (const w of ["報表工程", "做完了", "欄位都看得到了", "打開 #1290 ›", "那一格", "回你"]) assert.ok(out.includes(w), w);
+  H.overlays = []; H.clicks["kit-natasha-t-3-open"]({}, cx); assert.equal(H.overlays.length, 1); assert.equal(H.clicks["kit-natasha-t-4-open"], undefined);
+  assert.deepEqual(M.natasha.stateOf({ turns: [{ who: "kit" }, { who: "her" }] }).turns.map((x) => [x.me, x.kit]), [[false, true], [false, false]]);
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
 test("kit mod 1.288 (#1278): the draft never stands between what he just said and her answer; settled it stays where it was; a new version, or she is done, and it is last", async (M) => {
   const said = (...a) => a.map(([who, text, id], i) => ({ id: id ?? i + 1, who, text })), first = [["me", "甲問"], ["her", "甲答"]], v = view(M, { role: "natasha" });
   const at = (turns, o = {}) => { H.store["kit.natasha.fake"] = { ...TALK, turns: said(...turns), draft: DRAFT, ...o }; const out = render(v); return ["甲問", "甲答", "乙問", "乙答", "丙問", "點成員就能交代", "先不做"].filter((w) => out.includes(w)).sort((a, b) => out.indexOf(a) - out.indexOf(b)); };

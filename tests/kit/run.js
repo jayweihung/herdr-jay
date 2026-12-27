@@ -9099,10 +9099,31 @@ test("#1278: a root cell tells her nothing, not its name; what is heard goes onl
 test("#1278: why it wasn't opened is kit's own line, 打開任務 goes to the computer it was opened on; a word to him (note) has nothing to press, an error has", async (M) => {
   const v = view(M, { role: "natasha" }), st = (o) => { H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, ...o }; return render(v); };
   assert.match(st({ result: { draft: "d1", state: "failed", why: "沒有這個角色" } }), /沒開成，沒有這個角色/); assert.match(st({ result: { draft: "d1", state: "failed" } }), /沒開成，沒有開任何任務/);
-  st({ result: { draft: "d1", state: "opened", task: 1290, host: "srv" } }); H.runs = []; H.clicks["kit-natasha-result"]({}, cx); assert.deepEqual(H.runs, [["natasha.task", { task: 1290, host: "srv" }]]);
+  st({ result: { draft: "d1", state: "opened", task: 1290, host: "srv" } }); H.runs = []; H.overlays = []; H.clicks["kit-natasha-result"]({}, cx); assert.deepEqual(H.runs.filter((r) => r[0].startsWith("natasha.")), [], "the mod opens it, not she");
+  assert.deepEqual([H.overlays[0].props.host, H.overlays[0].props.id], [null, 1290], "a machine not known here: this computer's own");
+  { const was = H.store["kit.machines.v1"], lay = H.layout; H.layout = M.layout.placed(userLayout(), false);
+    H.store["kit.machines.v1"] = { rows: [{ key: "srv", state: "ok", here: false, machine: "srv", tasks: [] }] }; H.overlays = []; H.clicks["kit-natasha-result"]({}, cx);
+    assert.deepEqual([H.overlays[0].props.host, H.overlays[0].props.id], ["srv", 1290], "not listed yet: its window, on that computer");
+    H.store["kit.machines.v1"] = was; H.layout = lay; }
   assert.match(st({ note: "麥克風停了" }), /麥克風停了/); assert.equal(H.clicks["kit-natasha-again"], undefined);
   assert.doesNotMatch(st({ note: "麥克風停了", error: "連不上她" }), /麥克風停了/); assert.ok(H.clicks["kit-natasha-again"]);
   await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
+test("#1278: her program back after it ended is told again what is in front, and opened when her column is; too long a line stays in the box; 登出 takes two presses; why linking failed is there", async (M) => {
+  const lay = H.layout, terms = H.terminals, tree = M.layout.natashaTree(M.layout.placed(userLayout(), false)); M.common.find(tree, "kit-natasha-panel").hidden = false;
+  assert.equal(M.common.find(tree, "kit-natasha-panel").toasts_beside, true, "Herdr's toasts never over 要做");
+  H.layout = tree; H.terminals = [{ address: "t90", state: "live", argv: ["zsh"], labels: {} }]; H.focused = { terminal: "t90" };
+  timers.length = 0; H.store["kit.natasha.fake"] = TALK; const v = view(M, { role: "natasha" }); await settle(); await tick();
+  H.runs = []; await tick(); assert.deepEqual(H.runs, [], "nothing new: nothing said");
+  H.store["kit.natasha.fake"] = null; await tick(); H.store["kit.natasha.fake"] = TALK; H.runs = []; await tick();
+  assert.deepEqual(H.runs.map((r) => r[0]), ["natasha.open", "natasha.seeing"]); assert.equal(H.runs[1][1].cell, "t90");
+  H.runs = []; v.part.input.set_value("長".repeat(2001)); v.part.say(cx);
+  assert.deepEqual(H.runs, []); assert.equal(v.part.input.value().length, 2001); assert.match(render(v), /太長了，還沒送：一次最多 2000 字，現在 2001 字/);
+  v.part.input.set_value("短一點"); v.part.say(cx); assert.deepEqual(H.runs.filter((r) => r[0] === "natasha.say"), [["natasha.say", { text: "短一點" }]]);
+  H.runs = []; render(v); H.clicks["kit-natasha-logout"]({}, cx); assert.deepEqual(H.runs, []); assert.match(render(v), /真的登出/);
+  H.clicks["kit-natasha-logout"]({}, cx); assert.deepEqual(H.runs, [["natasha.logout", {}]]);
+  H.clicks = {}; H.store["kit.natasha.fake"] = { linked: false, error: "等太久了，再按一次連結" }; assert.match(render(v), /等太久了/); assert.equal(H.clicks["kit-natasha-logout"], undefined);
+  await v.close(cx); H.layout = lay; H.terminals = terms; H.focused = null; H.store["kit.natasha.fake"] = null;
 });
 test("#1278: the line over the box says why she doesn't listen, with one thing to press", async (M) => {
   const L = (o) => { const m = M.natasha.micLine(M.natasha.stateOf({ ...TALK, ...o }), 10000); return [m.text, m.act?.[1] ?? null]; };

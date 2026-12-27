@@ -6,9 +6,9 @@
 import * as host from "herdr";
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { NODES, theme, fs, sizes, btn, stop, find, layout, shared, slash, rootTyping } from "./common.js";
+import { NODES, theme, fs, sizes, btn, stop, find, layout, shared, slash, rootTyping, cardHost } from "./common.js";
 import { avatar } from "./components.js";
-import { paneTask, shownPage, OPEN } from "./tasks.js";
+import { paneTask, shownPage, OPEN, openTask, toOffice } from "./tasks.js";
 import { whoName } from "./names.js";
 import { machinesData, movingTask, taskRows } from "./machines.js";
 import * as files from "fs/promises";
@@ -40,6 +40,12 @@ const state = () => stateOf(raw());
 export const mayNatasha = () => typeof host.natasha === "function" || shared(FAKE) !== undefined;   // an App that can have her (now or later)
 export const hasNatasha = () => raw() != null;   // (every pane header asks at each draw: the talk isn't gone through for it)
 const send = (action, args = {}) => { try { host.run(`natasha.${action}`, args); return true; } catch { return false; } };
+const SAY_MAX = 2000;   // what she takes in one go (common's chat); longer stays in the box
+// 打開任務: AT, the machine kit opened it on. Listed here already: 任務 with it open; opened a moment ago, not listed yet: its window
+function showTask(at, id) {
+  const rows = machinesData()?.rows ?? [], h = cardHost(rows.some((r) => !r.here && r.machine === at) ? at : null);
+  if (!((taskRows(rows) ?? []).some((x) => x.host === h && x.id === id) && toOffice({ host: h, id }))) openTask(h, id);
+}
 
 export const FIELDS = [["goal", "目標"], ["bounds", "邊界"], ["check", "驗收方式"]];
 // a field nobody has talked about yet: 要做 waits for all of them, and for who does it
@@ -72,17 +78,17 @@ export function micLine(s, now = Date.now()) {
   }
   if (s.phase === "writing") return { text: s.word || "她在寫", wave: wave("flat"), act: ["停下", "interrupt"] };
   if (s.phase === "speaking") return { text: s.word || (s.mic === "on" ? "開口就能插話" : "她在念"), wave: wave("on"), act: ["停下", "interrupt"] };
-  if (s.mic === "none") return { text: "這台沒有麥克風，要用說的可以用手機" };
+  if (s.mic === "none") return { text: "電腦版先用打字，要用說的可以用手機" };
   if (s.mic === "denied") return { text: "沒有給 Herdr 用麥克風的權限" };
   if (s.mic === "busy") return { text: "別的 App 正在用麥克風", act: ["照樣開始聽", "listen", { force: true }] };
   if (s.mic === "off") return { text: "沒在聽", act: ["開始聽", "listen"] };
   return { text: s.word && s.word !== "換你說" ? s.word : s.draft && !s.result ? "開口就能改" : "換你說", wave: "live", act: ["結束", "stop"] };
 }
 
-// the draft's answer: [bold, small, what to press, its action]; SETTLED in the draft's place, else a line in it and the word on 要做
+// the draft's answer: [bold, small, what to press]; SETTLED in the draft's place, else a line in it and the word on 要做
 export function resultWords(r, to) {
   const n = r.task ? `#${r.task} ` : "";
-  return { opening: ["開任務中…", null], opened: [`${n}開好了`, to ? `派給 ${to}` : null, "打開任務 ›", "task"],
+  return { opening: ["開任務中…", null], opened: [`${n}開好了`, to ? `派給 ${to}` : null, "打開任務 ›"],
     declined: ["先不做", "沒有開任務。這段對話留著，下次可以接著談"],
     unsure: ["還不確定有沒有開成", "kit 沒回應。再按會先查，同一張草稿只會開一張", "再查一次"],
     changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", r.why || "沒有開任何任務", "再試一次"] }[r.state];
@@ -104,12 +110,15 @@ export class Natasha {
     if (this.role === "natasha-toggle") return;
     this.input = InputState.new({ placeholder: "跟 Natasha 說" });
     this.input.on("submit", (_e, cx) => this.say(cx));
+    this.input.on("change", (_e, cx) => { if (this.long) { this.long = 0; cx.notify(); } });
     try { this.scroll = ScrollHandle.new(); } catch { this.scroll = null; }
     this.face = false;   // her picture is put there by the App's setup, not shipped here: her first letter until then
     cx.spawn(async (cx) => { this.face = await files.exists(`${slash(host.appHome())}/${FACE}`).catch(() => false); cx.notify(); });
     this.told = null; this.without = null; this.count = -1;
     cx.timer.every(500, (cx) => {
       const s = state();
+      // her program came, or came back after it ended: it knows nothing of before
+      if (Boolean(s) !== this.here) { this.here = Boolean(s); this.told = null; if (s && natashaOpen()) send("open"); cx.notify(); }
       this.tell();
       const n = s ? s.turns.length + (s.draft ? 1 : 0) + (s.heard ? 1 : 0) : 0;
       if (n !== this.count) { this.count = n; try { this.scroll?.scroll_to_item(n); } catch {} cx.notify(); }
@@ -129,6 +138,7 @@ export class Natasha {
   say(cx) {
     const text = this.input.value().trim();
     if (!text) return this.input.focus();
+    if ([...text].length > SAY_MAX) { this.long = [...text].length; return cx.notify(); }
     this.tell();   // what is in front now, not half a second ago
     if (send("say", { text })) this.input.set_value("");   // not taken: the words stay
     cx.notify();
@@ -146,7 +156,7 @@ export class Natasha {
     const root = v_flex().id("kit-natasha").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground);
     if (!s) return root.child(div().p(S.pad).text_size(S.small).text_color(t.muted).child("這台還沒設定 Natasha"));
     root.child(this.head(t, S, s));
-    if (!s.linked) return root.child(this.linkCard(t, z, S));
+    if (!s.linked) return root.child(this.linkCard(t, z, S, s));
     return root.child(this.talk(t, z, S, s)).child(this.foot(t, S, s));
   }
 
@@ -168,14 +178,16 @@ export class Natasha {
     const face = !this.face ? avatar(t, 36, { name: "N" }) : image(FACE).size(36).flex_none().rounded(18);
     return h_flex().flex_none().px(S.pad).py(12).gap(12).items_center().child(face)
       .child(v_flex().flex_1().min_w(0).child(div().text_size(S.body).font_semibold().child("Natasha")).children([seen].filter(Boolean)))
-      .child(link(t, S, "kit-natasha-close", "收起", (cx) => this.shut(cx)));
+      .children(s.linked ? [link(t, S, "kit-natasha-logout", this.leaving ? "真的登出？" : "登出", () => { this.leaving = !this.leaving; if (!this.leaving) send("logout"); })] : [])
+      .child(link(t, S, "kit-natasha-close", "收起", (cx) => { this.leaving = false; this.shut(cx); }));
   }
 
-  linkCard(t, z, S) {
+  linkCard(t, z, S, s) {
     return v_flex().px(S.pad).py(12).gap(12).items_start()
       .child(div().font_semibold().child("第一次用，先連結 Natasha"))
       .child(div().text_color(t.muted).line_height(1.5).child("連結後她看得到你正在看的那張任務，看不到格子裡的內容。"))
-      .child(btn(t, z, "kit-natasha-link", "連結", { kind: "primary", on: () => send("link") }));
+      .child(btn(t, z, "kit-natasha-link", "連結", { kind: "primary", on: () => send("link") }))
+      .children([s.error, s.note].filter(Boolean).slice(0, 1).map((x) => div().text_size(S.small).text_color(s.error ? t.ansi1 : t.muted).line_height(1.5).child(x)));
   }
 
   talk(t, z, S, s) {
@@ -198,11 +210,11 @@ export class Natasha {
     const key = JSON.stringify([d.id, d.rev]); if (this.drew?.key !== key) this.drew = { key, at: Date.now() };
     const pick = (action) => () => (Date.now() - this.drew.at < 700 ? null : send(action, { draft: d.id, rev: d.rev }));
     if (r && SETTLED.includes(r.state)) {
-      const [bold, small, label, act] = resultWords(r, d.to?.name);
+      const [bold, small, label] = resultWords(r, d.to?.name);
       return card.child(h_flex().gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).child(div().font_semibold().child(bold)).children(small ? [div().text_size(S.small).text_color(t.muted).line_height(1.5).child(small)] : []))
         .when(Boolean(label) && r.task != null, (el) => el.child(div().id("kit-natasha-result").flex_none().cursor_pointer().text_color(t.accent)
-          .on_mouse_down("left", stop).on_click(() => send(act, { task: r.task, host: r.host })).child(label))));
+          .on_mouse_down("left", stop).on_click(() => showTask(r.host, r.task)).child(label))));
     }
     const row = (label, text) => h_flex().gap(12).items_start().line_height(1.5).child(div().w(64).flex_none().text_size(S.small).text_color(t.dim).child(label))
       .child(div().flex_1().min_w(0).text_color(text.trim() ? t.foreground : t.working).child(text.trim() || "還沒談到"));
@@ -220,6 +232,7 @@ export class Natasha {
   foot(t, S, s) {
     const m = micLine(s);
     return v_flex().flex_none().px(S.pad).pt(8).pb(S.pad).gap(8)
+      .when(this.long > 0, (el) => el.child(div().id("kit-natasha-long").text_size(S.small).text_color(t.ansi1).child(`太長了，還沒送：一次最多 ${SAY_MAX} 字，現在 ${this.long} 字`)))
       .when(Boolean(s.error), (el) => el.child(h_flex().gap(8).items_center().text_size(S.small).child(div().flex_1().min_w(0).text_color(t.ansi1).child(s.error)).child(link(t, S, "kit-natasha-again", "再試一次", () => send("retry")))))
       .when(Boolean(s.note) && !s.error, (el) => el.child(div().text_size(S.small).text_color(t.muted).line_height(1.5).child(s.note)))
       .child(h_flex().h(20).gap(12).items_center().text_size(S.small).children(m.wave ? [wave(t, m.wave, s.level)] : [])

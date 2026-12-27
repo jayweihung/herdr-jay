@@ -16,7 +16,7 @@ const AGENTS_NODE = { id: NODES.agents, type: "column", children: [{ id: NODES.a
 // Natasha (#1278) is before Agents, her column after every other; put in only when the App has a backend for her
 const NATASHA_TOGGLE = { id: NODES.natashaToggle, type: "block", content: { mod: "kit", props: { role: "natasha-toggle" } }, size: { px: 74 } };
 const NATASHA_NODE = { id: NODES.natasha, type: "column", children: [{ id: "kit-natasha", type: "block", content: { mod: "kit", props: { role: "natasha" } } }],
-  size: { px: 400 }, min: 320, max: 560, hidden: true };
+  size: { px: 400 }, min: 320, max: 560, hidden: true, toasts_beside: true };   // (Herdr's toasts stand beside it, not on 要做)
 // a layout that has kit's Agents button and not hers -> the same with hers; null: nothing to add (or no place for it)
 export function natashaTree(root) {
   if (find(root, NODES.natashaToggle)) return null;

@@ -8621,6 +8621,37 @@ test("kit mod 1.246 (#1184): a cell whose role this computer's list lacks: the l
   assert.doesNotMatch(out, /沒在頻道的格/); assert.equal(H.tips["kit-office-nav-in-herdr-srv/t4"], undefined);
   M.common.TABS.delete("srv");
 });
+test("kit mod 1.280 (#1280): a role only the channels' machine has yet: asked there, the cell under its channel with its title and its own logo; the machine not answering, as before; the file here since, this computer's", async (M) => {
+  fresh(); H.props = {};
+  const role = (name, title, channels) => ({ name, title, channels, path: `/k/${name}.md` });
+  const here = { kit: "0.3.0", tools: ["claude"], available: {}, agents: [role("ci", "測試", ["herdr"])] };
+  let there = null;
+  fakeKit({ agents: here });
+  const local = H.answer;
+  H.answer = (argv) => (argv.includes("agents") && argv[0] === "sh" ? (there ? { code: 0, stdout: JSON.stringify(there), stderr: "" } : { code: 1, stdout: "", stderr: "not allowed" }) : local(argv));   // (sh: another machine's)
+  H.store["kit.api.v1"] = { "": { ok: true, kind: "ok", api: "1.76", title: "", text: "", busy: false, started: Date.now(), at: Date.now() } };
+  M.common.setShared("kit.agents.data.v1", { ...here, at: Date.now() }); H.store["kit.agents.load"] = null;
+  H.store["kit.machines.v1"] = { done: true, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now(), rows: [{ key: "srv", machine: "srv", here: false, state: "ok", api: "1.76", hasStatus: true, pending: [], office: null, tasks: [],
+    channels: M.machines.channelsOf([{ name: "herdr", agents: ["t99"], repos: [], configured: true, tasks: {}, lead: null }]) }] };
+  H.agents = [{ address: "srv/t4", tab: "b4", title: "exam plan", status: "working" }];
+  H.terminals = [{ address: "srv/t4", cwd: "/p", labels: { "kit.role": "away-role", "herdr.icon": "data/kit/bots/v2/bear-mint.icon.svg" } }];
+  H.panes = [{ id: "p4", terminal: "srv/t4", tab: "b4" }]; H.spaces = [{ id: "srv/s1", name: "主機", machine: "srv", tabs: [{ id: "b4", name: "分頁名", named: true }] }];
+  M.common.TABS.set("srv", [{ tab: "t4", agent: "away-role", live: true }]);
+  view(M, { role: "agents-toggle" }); await settle(); await tick(); await settle();
+  const nav = view(M, { role: "office-nav" }); await settle();
+  assert.match(render(nav), /沒在頻道的格/, "that machine doesn't answer: as before");
+  there = { ...here, agents: [role("away-role", "老師", ["herdr"]), role("other", "別的", ["herdr"])] };
+  const real = Date.now, at = (min, f) => { Date.now = () => real() + min * 60000; const m = H.store["kit.machines.v1"]; H.store["kit.machines.v1"] = { ...m, at: Date.now(), pendAt: Date.now(), pendHereAt: Date.now() }; return f().finally(() => { Date.now = real; }); };
+  await at(11, async () => { await tick(); await settle(); });
+  let out = render(nav);
+  assert.ok(H.clicks["kit-office-nav-in-herdr-srv/t4"], "under its channel"); assert.match(out, /srv\/t4\n老師\n/); assert.doesNotMatch(out, /沒在頻道的格|別的/);
+  assert.deepEqual(M.common.shared("kit.agents.data.v1").away, [{ name: "away-role", title: "老師", channels: ["herdr"], bot: { animal: "bear", color: "mint" } }]);
+  // here at last: this computer's own, nothing kept from there
+  fakeKit({ agents: { ...here, agents: [...here.agents, role("away-role", "新老師", ["herdr"])] } });
+  await at(22, async () => { await tick(); await settle(); });
+  assert.match(render(nav), /srv\/t4\n新老師\n/); assert.equal(M.common.shared("kit.agents.data.v1").away, undefined);
+  M.common.TABS.delete("srv");
+});
 test("kit mod 1.247 (#1159): a channel's cells of different roles with one title are one row, the busiest's status on it, opened to each; two cells of one role stay two", async (M) => {
   fresh(); H.props = {};
   const role = (name, title) => ({ name, title, channels: ["nook"], path: `/k/${name}.md` });

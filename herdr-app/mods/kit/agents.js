@@ -28,7 +28,7 @@ import { v_flex, h_flex, Editor, InputState, Input } from "gpui-base";
 import { run, readTextFile, writeTextFile, closeOverlay, openOverlay, props, spaces, focused, terminals as hostTerminals, hc } from "herdr";
 import { AGENTS_DATA, NOTE, CELL_LINES, AGENTS_SHOW, AGENTS_LOAD, AGENTS_MSG, NODES, fs, stop, isWindows, shortDir, spin, waiting, find, textBlock, copyOnRight, mono, btn, busyNow, dropStaleBusy, giveBusy, markRepoStale, kit, kitJson, localKit, apiState, apiKnown, checkApi, apiCard, messageBox, problemCard, newEditor, localGet, localSet, kitAction, loadNewest, loadingNow, DATA, loadChanges, versionLabel, changesOpen, changesBox, apiAtLeast, tabList, ROLES_READ, signAnswer, sendWord, SIGN_WAIT, readShared, writeShared, markAnswered, unmarkAnswered, askKey, takeAnswer, signedAnswer, giveAnswer, setFailed, clean, held, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, agents } from "./common.js";
 import { ANIMALS, COLORS } from "./bot-models.js";
-import { readBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } from "./bots.js";
+import { readBot, parseBot, withBot, pickBot, botIcon, botStatus, botProblem, LiveBot } from "./bots.js";
 import { canDrag, draggable, dropLoop, requestPlace, takeAsks, placeClosed, liveNow, openArgv } from "./place.js";
 import { LONG_WAIT } from "./graph.js";
 import { accountCells, whenText, ago } from "./context.js";
@@ -62,8 +62,26 @@ async function askAgents() {
 // #1256: the panel's own, as Herdr opened again, put the error in its place: every cell under no channel, by its code)
 const loadAgents = async () => {
   const d = await askAgents().catch((e) => ({ error: `讀不到：${e?.message ?? e}`, at: Date.now() })), old = readShared(AGENTS_DATA);
-  return d.agents || !old?.agents ? d : { ...old, at: Date.now() - ROLES_AGE + 60000, failed: { at: d.at, got: old.failed?.got ?? old.at, error: d.error } };
+  if (!d.agents && old?.agents) return { ...old, at: Date.now() - ROLES_AGE + 60000, failed: { at: d.at, got: old.failed?.got ?? old.at, error: d.error } };
+  const away = await awayRoles(d.agents, old?.away).catch(() => []);
+  return away.length ? { ...d, away } : d;
 };
+// #1280 (jay 12/27, twice in a day: a cell of a role just made, under 沒在頻道的格 with no logo): this computer has a new role
+// only once its sources are updated. The machine the channels are kept on is asked for the ones lacking: title, channels; the
+// logo from the cell's own tab icon (herdr.icon: <animal>[-<color>].icon.svg). Not answered: as read before
+async function awayRoles(defs, was) {
+  const lacks = new Set((agents() ?? []).map((a) => roleAt(a.address)).filter((r) => strange(r, defs)));
+  const host = lacks.size ? (machinesData()?.rows ?? []).find((r) => Array.isArray(r.channels) && r.channels.length)?.machine : null;
+  if (!host) return [];
+  const { data } = kitJson(await kit(["agents", "--json"], SHORT, host), "kit agents --json");
+  if (!data) return (was ?? []).filter((x) => lacks.has(x.name));
+  const logo = (role) => {
+    const icon = (terminals() ?? []).find((x) => roleAt(x.address) === role && x.labels?.["herdr.icon"])?.labels["herdr.icon"];
+    const m = /([a-z]+)(?:-([a-z]+))?\.icon\.svg$/.exec(String(icon ?? ""));
+    return m ? parseBot([m[1], m[2]].filter(Boolean).join(" ")) : null;
+  };
+  return (data.agents ?? []).filter((a) => lacks.has(a?.name)).map((a) => ({ name: a.name, title: a.title, channels: a.channels, bot: logo(a.name) }));
+}
 // #1184 (jay 12/25: teacher-music under 沒在頻道的格): or a cell runs a role the list doesn't have: at once, then not again
 // for that role for 10 minutes (its file isn't on this computer yet)
 const ASKED = new Map();   // role -> when the list was read again for it

@@ -97,6 +97,9 @@ let WHO = { names: {}, agents: {} };
 // read as its conversation's title, a new one every time). names (Herdr's) stay what a kit name is matched by.
 // #1184: a role this computer's list (kit agents, read) doesn't have: a new one, its sources here not updated yet
 export const strange = (role, defs) => Boolean(role && defs && !defs.some((d) => d?.name === role));
+// #1280: the roles as shown: this computer's, then the ones it lacks as the channels' machine has them (away: agents.js
+// awayRoles). What is opened, edited or said to be 沒開 here goes by .agents alone
+export const roleDefs = (d) => (d?.away?.length ? [...(d.agents ?? []), ...d.away] : d?.agents);
 // roleAt(address, Herdr's name) -> its role or null (not read yet: a tab named as a role is that role, as askerFace has it); defs: kit agents -> { shown: address -> name, titles: role -> title }
 export function roleNames(names, roleAt, defs) {
   const titles = Object.fromEntries((defs ?? []).filter((d) => d?.name && d.title).map((d) => [d.name, d.title]));

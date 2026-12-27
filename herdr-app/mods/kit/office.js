@@ -18,7 +18,7 @@ export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js 
 import { SHIPPED, natashaTree } from "./layout.js";
 import { pressNatasha, hasNatasha, mayNatasha, natashaTask } from "./natasha.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
-import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange } from "./names.js";
+import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange, roleDefs } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { noticeStrip, noticeTick, noticeKey } from "./notice.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
@@ -175,7 +175,7 @@ export function askerFace(t, S, who, D, role0 = null) {
   const tabNames = D.tabNames ?? D.names, a = who ? D.ags.find((g) => g.address === who) : null, role = a?.as ?? (who ? roleOf(who, tabNames[who]) : null) ?? role0;
   // kit mod 1.204 (#876): kit's tab list not read yet (Herdr just started, a machine slow to answer): a tab named as a role
   // (the Agents panel names it so) is that role, so a task row's face is the same animal as its questions' on 等你
-  const defs = shared(AGENTS_DATA)?.agents ?? [], def = defs.find((x) => x?.name === role) ?? (who && tabNames[who] ? defs.find((x) => x?.name === tabNames[who]) : null), bot = def && (def.bot ?? pickBot(def.name));
+  const defs = roleDefs(shared(AGENTS_DATA)) ?? [], def = defs.find((x) => x?.name === role) ?? (who && tabNames[who] ? defs.find((x) => x?.name === tabNames[who]) : null), bot = def && (def.bot ?? pickBot(def.name));
   if (bot && botStatus(bot, true) === "ready") return div().size(S.avatar).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().child(botIcon(t, bot, S.face, true));
   return avatar(t, S.avatar, { program: a?.program, name: (who && D.names[who]) ?? who ?? role0 });
 }
@@ -300,7 +300,7 @@ export function officeData(now = Date.now()) {
   try { const ts = terminals(), silent = silentClaudes(ags, ts, pn, sp);
     for (const s of [...silent, ...restartingCells([...ags, ...silent], ts, now)]) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
   let tabNames = {}, names = {};   // Herdr's (what a kit name is matched by), and as shown: a role's title (names.js roleNames)
-  try { names = tabNames = shortNames(sidebarNames(ags, pn, sp)); names = roleNames(tabNames, roleOf, shared(AGENTS_DATA)?.agents).shown; } catch {}
+  try { names = tabNames = shortNames(sidebarNames(ags, pn, sp)); names = roleNames(tabNames, roleOf, roleDefs(shared(AGENTS_DATA))).shown; } catch {}
   const stuck = (office?.stuck ?? []).filter((s) => s.why !== "ask");
   const all = pendingRows(rows);   // kit api 1.46's 看就好 (fyi) are notices: not counted, not answered
   // cards: what the lists show; related: how many are yours (null: no kit says, all shown, no toggle). A card from an
@@ -482,7 +482,7 @@ async function rootScreen(address) {
 }
 const openRootTab = (a) => openRoot(a, titleOf("server-root") ?? a);
 // an agent's name for people (its file's title:), else the agent's own; null: none
-const titleOf = (role) => (role ? (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role)?.title || role : null);
+const titleOf = (role) => (role ? (roleDefs(shared(AGENTS_DATA)) ?? []).find((d) => d?.name === role)?.title || role : null);
 const roleOf = (address, name = null) => {
   const [m, tab] = splitAddr(address), tabs = TABS.get(m) ?? tabsWas[m];
   return tabs?.find((x) => x.tab === tab)?.agent || (name && tabs?.find((x) => x.tab === name && x.live)?.agent) || LABELED.get(address) || null;
@@ -560,7 +560,7 @@ export async function keepRoleCells() {
     if (!x.agent || !x.live || shown.has(addr) || !alive.has(addr) || kept.has(addr)) continue;
     kept.add(addr); localSet(KEPT, JSON.stringify([...kept].slice(-200)));   // before the awaits: another copy's tick skips it
     try { run("terminal.keep", { terminal: addr }); } catch { continue; }
-    const def = (shared(AGENTS_DATA)?.agents ?? []).find((y) => y?.name === x.agent), icon = await botFile(def?.bot ?? pickBot(x.agent));
+    const def = (roleDefs(shared(AGENTS_DATA)) ?? []).find((y) => y?.name === x.agent), icon = await botFile(def?.bot ?? pickBot(x.agent));
     if (icon) try { run("terminal.icon", { terminal: addr, icon }); } catch { /* an older Herdr: the program's icon */ }
     got.push(`${x.agent}（${addr}）`);
   }
@@ -659,7 +659,7 @@ const movedNow = (group, known) => {
 // the left column this narrow or less is the sidebar's rail: icons only
 const RAIL = 100;
 const BUSY = ["idle", "done", undefined, null, "working", "blocked"];   // a cell's status, the least busy first
-const roleDef = (role) => (shared(AGENTS_DATA)?.agents ?? []).find((d) => d?.name === role);
+const roleDef = (role) => (roleDefs(shared(AGENTS_DATA)) ?? []).find((d) => d?.name === role);
 const NAV_FOLD = "kit.nav.fold", NAV_Y = "kit.nav.y";
 export class OfficeNav {
   init(_p, cx) {
@@ -811,7 +811,7 @@ export class OfficeNav {
     const cell = (id, a, tail = null, as = null) => {
       // Herdr has no name for it and shows the program's title, a line handed to it ([#qt-app #294] …): its address
       const role = a.as ?? roleOf(a.address, D.tabNames[a.address]);
-      const defs = shared(AGENTS_DATA)?.agents, def = (defs ?? []).find((x) => x?.name === role), lost = strange(role, defs), bot = def && (def.bot ?? pickBot(def.name));
+      const defs = roleDefs(shared(AGENTS_DATA)), def = (defs ?? []).find((x) => x?.name === role), lost = strange(role, defs), bot = def && (def.bot ?? pickBot(def.name));
       const name = as || def?.title || (lost ? null : role) || (D.names[a.address] ?? a.title), label = !name || /\[#\S+ #\d+\]/.test(name) ? a.address : name;
       // its role's logo, as the Agents panel and a tab opened from it show it (one opened by kit run or put back has only
       // its program's icon); no role, the Agents list not read yet, or its logo not written yet: the program's icon
@@ -860,7 +860,7 @@ export class OfficeNav {
     // once. A role with no cell open: under its file's first channels: entry the column shows. Fixed by the files and the
     // channel order, not by which cards are open now
     const order = chs.filter((c) => !parentOf.has(c)).flatMap((c) => [c, ...chs.filter((x) => parentOf.get(x) === c)]);
-    const roleHome = new Map((shared(AGENTS_DATA)?.agents ?? []).map((d) => [d?.name, (d?.channels ?? []).find((c) => c !== NONE && order.includes(c))]));
+    const roleHome = new Map((roleDefs(shared(AGENTS_DATA)) ?? []).map((d) => [d?.name, (d?.channels ?? []).find((c) => c !== NONE && order.includes(c))]));
     const roleOfA = (a) => a.as ?? roleOf(a.address, D.tabNames[a.address]), anyRole = new Set(D.ags.map(roleOfA));
     // a cell: its role's channel when it's in that one, else the first it's in (reviewer t2j sits in #nook, not #infra), else
     // (in none) its role's
@@ -1219,7 +1219,7 @@ export class Office extends Agents {
     if (!C.talk) return `在 #${v.ch} 說一句（交給主管，開成這個頻道的任務）…`;
     let names = {};
     try { names = shortNames(sidebarNames(agents() ?? [], panes(), spaces())); } catch {}
-    const who = leadAddr(lead, agents() ?? [], names), shown = roleNames(names, roleOf, shared(AGENTS_DATA)?.agents).shown;
+    const who = leadAddr(lead, agents() ?? [], names), shown = roleNames(names, roleOf, roleDefs(shared(AGENTS_DATA))).shown;
     return lead ? `在 #${v.ch} 問一句，${shown[who] ?? nameOf(who)} 會回…` : `在 #${v.ch} 問一句…`;
   }
   // the channel's talk (kit api 1.44): read when its page shows a channel, again every 15 s, at once after you say one

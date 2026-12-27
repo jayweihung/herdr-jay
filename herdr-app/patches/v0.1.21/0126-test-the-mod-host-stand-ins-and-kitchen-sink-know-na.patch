@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 18:51:08 +0800
+Subject: [PATCH 126/127] test: the mod host stand-ins and kitchen-sink know
+ natasha()
+
+Task: 1278
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mods/render_tests.rs            | 2 +-
+ tests/fixtures/kitchen-sink/main.js | 2 ++
+ tests/kitchen_sink.rs               | 1 +
+ 3 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/mods/render_tests.rs b/src/mods/render_tests.rs
+index 59740b1c..0bf95d0d 100644
+--- a/src/mods/render_tests.rs
++++ b/src/mods/render_tests.rs
+@@ -157,7 +157,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
+         ("props".into(), props),
+         ("checking".into(), json!(false)),
+         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
+-        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null),
++        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null), ("natasha".into(), Value::Null),
+         ("layout".into(), serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap()),
+         ("layoutOptions".into(), json!({})),
+         ("layouts".into(), json!(crate::window::shipped_layouts())),
+diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
+index f4677026..4596fe3d 100644
+--- a/tests/fixtures/kitchen-sink/main.js
++++ b/tests/fixtures/kitchen-sink/main.js
+@@ -121,6 +121,7 @@ import {
+   setWindowTitle,
+   setBadge,
+   placement,
++  natasha,
+   theme as herdrTheme,
+   themes,
+   fonts,
+@@ -454,6 +455,7 @@ export default class KitchenSink extends View {
+     setWindowTitle("Kitchen Sink");
+     setBadge("1");
+     void placement();
++    void natasha();
+     void herdrTheme();
+     void themes();
+     void fonts();
+diff --git a/tests/kitchen_sink.rs b/tests/kitchen_sink.rs
+index c0332897..9974da90 100644
+--- a/tests/kitchen_sink.rs
++++ b/tests/kitchen_sink.rs
+@@ -262,6 +262,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
+             }),
+         ),
+         ("placement", Value::Null),
++        ("natasha", Value::Null),
+         ("theme", json!({ "background": "#111827", "foreground": "#f8fafc" })),
+         ("themes", json!([{ "name": "graphite", "light": false, "colors": { "background": "#111827" } }])),
+         ("fonts", json!(["Monospace", "Sans"])),

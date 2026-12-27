@@ -1,0 +1,579 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 18:39:41 +0800
+Subject: [PATCH 125/127] Natasha: the app starts her program and passes on
+ what a mod asks
+
+natasha() gives mods the state a signed program of the person's own last said; run("natasha.<action>") passes on what was
+pressed. The app holds no key, address or conversation. Only ~/.local/libexec/herdr-natasha is started, and only when its
+signature is this app's own certificate with the name dev.herdr.natasha (macOS; elsewhere natasha() is null). Without it
+nothing shows and nothing fails. Her actions are no commands: herdr-app do and keys can't press "do it" for the person.
+
+"toasts_beside": true on a panel: notifications stand left of it while it shows, not over its buttons.
+
+Task: 1278
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/herdr.d.ts      |   9 ++
+ defaults/AGENTS.md  |   1 +
+ defaults/herdr.d.ts |   9 ++
+ src/layout.rs       |  17 ++++
+ src/main.rs         |   2 +
+ src/mods.rs         |  13 ++-
+ src/natasha.rs      | 213 ++++++++++++++++++++++++++++++++++++++++++++
+ src/window.rs       | 120 ++++++++++++++++++++++++-
+ 8 files changed, 382 insertions(+), 2 deletions(-)
+ create mode 100644 src/natasha.rs
+
+diff --git a/api/herdr.d.ts b/api/herdr.d.ts
+index 4ee8945b..b8c1163a 100644
+--- a/api/herdr.d.ts
++++ b/api/herdr.d.ts
+@@ -347,6 +347,15 @@ export function window(): {
+   visible: boolean;
+ } | null;
+ 
++/** What the person's own assistant program (`~/.local/libexec/herdr-natasha`) last said, one object
++ *  for a mod to draw: the app adds nothing and keeps nothing. Null when the program isn't there, is
++ *  not signed with this app's own certificate, or isn't on macOS. Live.
++ *
++ *  Ask it with `run("natasha.<action>", args)`: open, close, seeing, say, interrupt, retry, listen,
++ *  stop, do, decline, link or logout. That throws when nobody is there to take it. Only mods can:
++ *  these are no commands, so neither keys nor `herdr-app do` run them. */
++export function natasha(): Record<string, any> | null;
++
+ /** Sets the OS window's title, which window switchers, taskbars and time trackers read. The last
+  *  call wins, whichever mod made it; null restores "Herdr". It doesn't outlive the app, so set it
+  *  again when your mod starts. Call it when the title changes, not on every render. */
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 566919f5..43329863 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -347,6 +347,7 @@ Properties any node can have:
+   on top-edge hover, regardless of the header's position or presence. Only the grip
+   starts dragging; header mods don't need drag handlers. `panes()` exposes `movable`.
+ - `floating`: blocks over this node (below).
++- `toasts_beside: true`: while the node shows, notifications stand left of it, not over it.
+ - `window_drag: true`: dragging the node moves the window, a double-click
+   maximizes it. A mod's own control inside opts out by stopping the press:
+   `.on_mouse_down("left", (_e, cx) => cx.stop_propagation())`.
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index 4ee8945b..b8c1163a 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -347,6 +347,15 @@ export function window(): {
+   visible: boolean;
+ } | null;
+ 
++/** What the person's own assistant program (`~/.local/libexec/herdr-natasha`) last said, one object
++ *  for a mod to draw: the app adds nothing and keeps nothing. Null when the program isn't there, is
++ *  not signed with this app's own certificate, or isn't on macOS. Live.
++ *
++ *  Ask it with `run("natasha.<action>", args)`: open, close, seeing, say, interrupt, retry, listen,
++ *  stop, do, decline, link or logout. That throws when nobody is there to take it. Only mods can:
++ *  these are no commands, so neither keys nor `herdr-app do` run them. */
++export function natasha(): Record<string, any> | null;
++
+ /** Sets the OS window's title, which window switchers, taskbars and time trackers read. The last
+  *  call wins, whichever mod made it; null restores "Herdr". It doesn't outlive the app, so set it
+  *  again when your mod starts. Call it when the title changes, not on every render. */
+diff --git a/src/layout.rs b/src/layout.rs
+index a23600b3..f2328dff 100644
+--- a/src/layout.rs
++++ b/src/layout.rs
+@@ -589,6 +589,9 @@ pub struct Node {
+     /// Dragging this node moves the window; a double-click maximizes it.
+     #[serde(default, skip_serializing_if = "is_false")]
+     pub window_drag: bool,
++    /// While this node shows, notifications stand left of it.
++    #[serde(default, skip_serializing_if = "is_false")]
++    pub toasts_beside: bool,
+     /// Root only: blur what's behind the window where the system can, so
+     /// colors with alpha show the desktop through frosted glass.
+     #[serde(default, skip_serializing_if = "is_false")]
+@@ -654,6 +657,7 @@ impl Node {
+             link_handlers: Vec::new(),
+             toast: None,
+             window_drag: false,
++            toasts_beside: false,
+             window_blur: false,
+         }
+     }
+@@ -810,6 +814,19 @@ impl Node {
+         self.walk().into_iter().filter(|n| n.is_pane()).collect()
+     }
+ 
++    /// Every node that shows: none under a hidden one, nor a stack's tabs behind the active one.
++    pub fn shown(&self) -> Vec<&Node> {
++        if self.hidden {
++            return vec![];
++        }
++        let mut out = vec![self];
++        match &self.kind {
++            Kind::Stack { children, active, .. } => out.extend(active_child(children, active.as_deref()).into_iter().flat_map(Node::shown)),
++            _ => out.extend(self.children().iter().flat_map(Node::shown)),
++        }
++        out
++    }
++
+     /// Visible blocks (hidden nodes and inactive stack children skipped).
+     pub fn visible_blocks(&self) -> Vec<&Node> {
+         if self.hidden {
+diff --git a/src/main.rs b/src/main.rs
+index c4b30a2e..a3ca117a 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -23,6 +23,7 @@ mod macos;
+ #[cfg(target_os = "macos")]
+ mod macos_check;
+ mod mods;
++mod natasha;
+ mod mod_files;
+ mod process_cwd;
+ mod programs;
+@@ -255,6 +256,7 @@ fn main() {
+             }
+             let requests = mods::install_policy();
+             if let Some(tx) = mods::request_sender() {
++                natasha::start(tx.clone());
+                 control::listen(tx);
+             }
+             match core {
+diff --git a/src/mods.rs b/src/mods.rs
+index 06e21fa9..6b6496ec 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -558,6 +558,8 @@ pub enum Request {
+     Control { cmd: Value, reply: std::sync::mpsc::Sender<Value> },
+     /// A click went into a web element's page (web.rs): GPUI's focus steps aside.
+     WebFocus,
++    /// What her program last said (natasha.rs); null when it isn't here.
++    Natasha(Value),
+ }
+ 
+ static REQUESTS: OnceLock<async_channel::Sender<Request>> = OnceLock::new();
+@@ -757,12 +759,13 @@ pub struct Snapshot {
+     pub floats: Value,
+     /// { platform, titlebar, buttons, maximized, fullscreen, active, visible }.
+     pub window: Value,
++    pub natasha: Value,
+ }
+ 
+ impl Default for Snapshot {
+     /// Lists start empty, never null, so mods can map over them right away.
+     fn default() -> Self {
+-        Snapshot { layout: Value::Null, layout_options: json!({}), unavailable_layout_options: json!({}), spaces: json!([]), machines: json!([]), agents: json!([]), panes: json!([]), program_backgrounds: HashMap::new(), terminals: json!([]), focused: Value::Null, floats: json!({}), window: Value::Null }
++        Snapshot { layout: Value::Null, layout_options: json!({}), unavailable_layout_options: json!({}), spaces: json!([]), machines: json!([]), agents: json!([]), panes: json!([]), program_backgrounds: HashMap::new(), terminals: json!([]), focused: Value::Null, floats: json!({}), window: Value::Null, natasha: Value::Null }
+     }
+ }
+ 
+@@ -820,6 +823,9 @@ pub fn publish_machines(v: Value) -> bool {
+ pub fn publish_spaces(v: Value) -> bool {
+     publish("spaces", |s| (std::mem::replace(&mut s.spaces, v.clone()), v))
+ }
++pub fn publish_natasha(v: Value) -> bool {
++    publish("natasha", |s| (std::mem::replace(&mut s.natasha, v.clone()), v))
++}
+ pub fn publish_agents(v: Value) -> bool {
+     publish("agents", |s| (std::mem::replace(&mut s.agents, v.clone()), v))
+ }
+@@ -1567,6 +1573,10 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+         .function("run", |a| {
+             let name = a.string(0)?.to_owned();
+             let args = a.get(1).map(from_host).unwrap_or(Value::Null);
++            if let Some(action) = crate::natasha::action(&name) {
++                crate::natasha::send(action, args).map_err(HostError::new)?;
++                return Ok(HostValue::Null);
++            }
+             if let Some(command) = crate::commands::find(&name) {
+                 crate::commands::validate_args(command, &args).map_err(HostError::new)?;
+             }
+@@ -1621,6 +1631,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+             Ok(to_host(&Value::Array(list)))
+         })
+         .function("window", reader(reads.clone(), "window", |s| &s.window))
++        .function("natasha", reader(reads.clone(), "natasha", |s| &s.natasha))
+         .function("theme", |_| Ok(to_host(&serde_json::to_value(&*crate::settings::theme()).unwrap_or(Value::Null))))
+         .function("settings", |_| Ok(to_host(&serde_json::to_value(&*crate::settings::get()).unwrap_or(Value::Null))))
+         .function("keys", |_| {
+diff --git a/src/natasha.rs b/src/natasha.rs
+new file mode 100644
+index 00000000..461d4a5a
+--- /dev/null
++++ b/src/natasha.rs
+@@ -0,0 +1,213 @@
++//! Natasha: a program of the person's own that talks with an assistant for a mod to draw.
++//!
++//! The app holds none of it (no key, no address, no conversation on disk): it starts the
++//! program, gives mods what it last said as `natasha()`, and passes on what a mod asks with
++//! `run("natasha.<action>")`. Without the program there is nothing to see: `natasha()` is null.
++//!
++//! Only a program signed with this app's own certificate, under its own name, at one fixed
++//! place is started. That is checked on macOS only, so it runs on macOS only for now.
++//!
++//! Its actions are not in commands.rs on purpose: `herdr-app do` and keys can't press for the person.
++
++use std::io::{BufRead, BufReader, Read, Write};
++use std::path::{Path, PathBuf};
++use std::process::Stdio;
++use std::sync::Mutex;
++use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
++use std::time::{Duration, Instant};
++
++use serde_json::{Value, json};
++
++use crate::mods::Request;
++
++const ACTIONS: [&str; 12] = ["open", "close", "seeing", "say", "interrupt", "retry", "listen", "stop", "do", "decline", "link", "logout"];
++/// One line in, one line out.
++const MOST_IN: usize = 64 * 1024;
++const MOST_OUT: u64 = 1024 * 1024;
++const LOOK_AGAIN: Duration = Duration::from_secs(60);
++const FIRST_WAIT: Duration = Duration::from_secs(5);
++const LAST_WAIT: Duration = Duration::from_secs(300);
++
++static TO: Mutex<Option<SyncSender<String>>> = Mutex::new(None);
++
++/// The action of a `run()` name, when it is hers.
++pub fn action(name: &str) -> Option<&str> {
++    name.strip_prefix("natasha.").filter(|a| ACTIONS.contains(a))
++}
++
++/// Passes on what a mod asked; an error when nobody is there to take it.
++pub fn send(action: &str, args: Value) -> Result<(), String> {
++    let args = if args.is_object() { args } else { json!({}) };
++    let line = json!({ "action": action, "args": args }).to_string();
++    if line.len() > MOST_IN {
++        return Err(format!("natasha.{action}: too long"));
++    }
++    let to = TO.lock().unwrap_or_else(|e| e.into_inner());
++    to.as_ref().and_then(|to| to.try_send(line).ok()).ok_or_else(|| format!("natasha.{action}: she isn't here"))
++}
++
++/// Keeps the program running for as long as the app does.
++pub fn start(tx: async_channel::Sender<Request>) {
++    if !cfg!(target_os = "macos") || crate::offscreen() {
++        return;
++    }
++    std::thread::spawn(move || {
++        let path = place();
++        let mut wait = FIRST_WAIT;
++        loop {
++            if !path.is_file() {
++                std::thread::sleep(LOOK_AGAIN);
++                continue;
++            }
++            let began = Instant::now();
++            match requirement().and_then(|r| signed(&path, &r)) {
++                Ok(()) => talk(&path, |state| tx.send_blocking(Request::Natasha(state)).is_ok()),
++                Err(why) => tracing::warn!("{}: not started: {why}", path.display()),
++            }
++            if tx.send_blocking(Request::Natasha(Value::Null)).is_err() {
++                return;
++            }
++            wait = if began.elapsed() > LOOK_AGAIN { FIRST_WAIT } else { (wait * 2).min(LAST_WAIT) };
++            std::thread::sleep(wait);
++        }
++    });
++}
++
++/// Not a setting, not from PATH, and not in the app's folder, which mods can write.
++fn place() -> PathBuf {
++    crate::mods::home().join(".local/libexec/herdr-natasha")
++}
++
++/// What her program's signature has to be: this app's own, with her name in place of the app's.
++fn requirement() -> Result<String, String> {
++    let app = std::env::current_exe().map_err(|e| e.to_string())?;
++    let out = crate::spawn::command("/usr/bin/codesign").args(["-d", "-r-"]).arg(app).output().map_err(|e| e.to_string())?;
++    hers(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| "this app isn't signed with a certificate".into())
++}
++
++fn hers(codesign: &str) -> Option<String> {
++    const APP: &str = r#"identifier "dev.herdr.app""#;
++    let own = codesign.lines().find_map(|l| l.trim_start_matches("# ").strip_prefix("designated => "))?;
++    (own.contains(APP) && own.contains("certificate leaf")).then(|| own.replace(APP, r#"identifier "dev.herdr.natasha""#))
++}
++
++fn signed(path: &Path, requirement: &str) -> Result<(), String> {
++    let out = crate::spawn::command("/usr/bin/codesign")
++        .args(["--verify", "--strict", "-R"])
++        .arg(format!("={requirement}"))
++        .arg(path)
++        .output()
++        .map_err(|e| e.to_string())?;
++    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) }
++}
++
++/// Runs the program until it ends, `show` says stop, or it breaks a rule. Its environment is
++/// the app's, untouched: kit tells a person's press from a terminal's by it.
++fn talk(path: &Path, mut show: impl FnMut(Value) -> bool) {
++    let mut child = match crate::spawn::command(path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
++        Ok(child) => child,
++        Err(e) => return tracing::warn!("{}: {e}", path.display()),
++    };
++    if let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
++        let (to, lines) = sync_channel(64);
++        *TO.lock().unwrap_or_else(|e| e.into_inner()) = Some(to);
++        std::thread::spawn(move || pass(lines, stdin));
++        let mut from = BufReader::new(stdout);
++        while let Some(line) = next_line(&mut from) {
++            // A line that isn't a state is skipped; what it says is never logged.
++            if let Some(state) = serde_json::from_slice::<Value>(&line).ok().filter(Value::is_object)
++                && !show(state)
++            {
++                break;
++            }
++        }
++        *TO.lock().unwrap_or_else(|e| e.into_inner()) = None;
++    }
++    let _ = child.kill();
++    let _ = child.wait();
++}
++
++fn pass(lines: Receiver<String>, mut stdin: impl Write) {
++    for line in lines {
++        if stdin.write_all(line.as_bytes()).and_then(|()| stdin.write_all(b"\n")).and_then(|()| stdin.flush()).is_err() {
++            return;
++        }
++    }
++}
++
++/// None at the end, or at a line longer than any state is.
++fn next_line(from: &mut impl BufRead) -> Option<Vec<u8>> {
++    let mut line = Vec::new();
++    let n = from.by_ref().take(MOST_OUT).read_until(b'\n', &mut line).ok()?;
++    (n > 0 && line.ends_with(b"\n")).then_some(line)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn her_signature_is_the_apps_with_her_name() {
++        assert_eq!(
++            hers("Executable=/x\ndesignated => identifier \"dev.herdr.app\" and certificate leaf = H\"ab12\"\n").as_deref(),
++            Some("identifier \"dev.herdr.natasha\" and certificate leaf = H\"ab12\"")
++        );
++        // Signed by nobody (a build of one's own), or not the app: nothing to compare with.
++        assert_eq!(hers("# designated => cdhash H\"ab12\"\n"), None);
++        assert_eq!(hers("designated => identifier \"dev.herdr.app\"\n"), None);
++        assert_eq!(hers("designated => identifier \"dev.herdr.core\" and certificate leaf = H\"ab12\"\n"), None);
++    }
++
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn a_program_signed_as_something_else_is_refused() {
++        let dir = std::env::temp_dir().join(format!("herdr-natasha-sign-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let program = dir.join("program");
++        std::fs::copy("/bin/cat", &program).unwrap();
++        let sign = |id: &str| {
++            let done = crate::spawn::command("/usr/bin/codesign").args(["--force", "--sign", "-", "--identifier", id]).arg(&program).output().unwrap();
++            assert!(done.status.success());
++        };
++        let hers = r#"identifier "dev.herdr.natasha""#;
++        sign("dev.herdr.natasha");
++        assert_eq!(signed(&program, hers), Ok(()));
++        assert!(signed(&program, &format!("{hers} and certificate leaf = H\"0123456789abcdef0123456789abcdef01234567\"")).is_err(), "nobody's certificate");
++        sign("dev.herdr.app");
++        assert!(signed(&program, hers).is_err(), "another name");
++        std::fs::write(&program, "#!/bin/sh\n").unwrap();
++        assert!(signed(&program, hers).is_err(), "not signed");
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn a_line_too_long_ends_it() {
++        let mut from = std::io::Cursor::new([b"{}\n".to_vec(), vec![b'x'; MOST_OUT as usize + 5], b"\n{}\n".to_vec()].concat());
++        assert_eq!(next_line(&mut from).as_deref(), Some(&b"{}\n"[..]));
++        assert_eq!(next_line(&mut from), None);
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn it_says_what_it_shows_and_is_told_what_is_pressed() {
++        use std::os::unix::fs::PermissionsExt;
++        assert!(send("say", json!({ "text": "hi" })).is_err(), "nobody there yet");
++        let dir = std::env::temp_dir().join(format!("herdr-natasha-talk-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let program = dir.join("program");
++        std::fs::write(&program, "#!/bin/sh\necho 'not a state'\necho '7'\necho '{\"linked\":true}'\nread line\nprintf '{\"got\":%s}\\n' \"$line\"\n").unwrap();
++        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
++        let mut seen = Vec::new();
++        talk(&program, |state| {
++            if state == json!({ "linked": true }) {
++                assert!(send("say", json!({ "text": "x".repeat(MOST_IN) })).is_err(), "too long");
++                assert_eq!(send("do", json!({ "draft": "d1", "rev": 2 })), Ok(()));
++            }
++            seen.push(state);
++            true
++        });
++        assert_eq!(seen, [json!({ "linked": true }), json!({ "got": { "action": "do", "args": { "draft": "d1", "rev": 2 } } })]);
++        assert!(send("close", Value::Null).is_err(), "gone again");
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++}
+diff --git a/src/window.rs b/src/window.rs
+index c7b129a4..89f103bb 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -4031,6 +4031,10 @@ impl AppWindow {
+                 }
+                 if hidden { self.opened.retain(|x| x != id); }
+                 if !hidden { self.just_opened = Some(id.to_owned()); }
++                // Where notifications stand is known once the panel has been laid out (`toasts_beside`).
++                if self.overlays.iter().any(|o| o.kind == OverlayKind::Toast) {
++                    cx.on_next_frame(window, |_, _, cx| cx.notify());
++                }
+             }
+             // A node alone in its row or column, like pane.zoom; again (or another id) shows the rest.
+             "layout.zoom" => {
+@@ -4732,6 +4736,11 @@ impl AppWindow {
+             Request::Control { cmd, reply } => {
+                 let _ = reply.send(self.control(cmd, window, cx));
+             }
++            Request::Natasha(state) => {
++                if mods::publish_natasha(state) {
++                    self.refresh_snapshot_mods(cx);
++                }
++            }
+             Request::WebFocus => {
+                 // The page types; GPUI keeps only the window's own keys.
+                 self.focus.focus(window, cx);
+@@ -5891,10 +5900,16 @@ impl AppWindow {
+         let (update_pill_slot, update_pill) = self.render_update_pill(cx).map(|body| OverlaySlot::new(body, None)).unzip();
+         // Above the bottom row, where a panel's input and its Send are.
+         let lift = settings::z(72.0).min(viewport.height * 0.15);
++        // Left of the panels that keep them off (`toasts_beside`), while a card still fits there.
++        let beside = {
++            let bounds = self.bounds.borrow();
++            let left = self.shown_chrome().shown().into_iter().filter(|n| n.toasts_beside).filter_map(|n| bounds.get(&n.id)).map(|b| b.left()).reduce(Pixels::min);
++            left.filter(|left| *left >= settings::z(TOAST_ROOM)).map_or(px(0.0), |left| viewport.width - left)
++        };
+         // The padding gives the cards' shadows room while keeping their positions.
+         let shadow = px(16.0);
+         windows.push(
+-            div().absolute().right(inset).bottom(inset + lift)
++            div().absolute().right(inset + beside).bottom(inset + lift)
+                 .max_h((viewport.height - inset * 2.0 - lift).max(px(0.0)))
+                 .flex().flex_col().items_end().gap(gap)
+                 .children(update_error_slot)
+@@ -5916,6 +5931,8 @@ impl AppWindow {
+ }
+ 
+ const TOAST_STACK_ID: &str = "toast-stack";
++/// What a notification and its margins need beside a panel that keeps it off.
++const TOAST_ROOM: f32 = 400.0;
+ /// The most toasts shown at once.
+ const MAX_TOASTS: usize = 2;
+ 
+@@ -10300,6 +10317,107 @@ export default class Fixture extends View {
+         assert!(!left_after(570.0), "the note is just above it");
+     }
+ 
++    /// A note covered the "do it" button of the assistant's column.
++    #[test]
++    fn a_toast_stands_left_of_a_panel_that_keeps_it_off() {
++        in_own_process("toast_beside_panel");
++    }
++
++    #[gpui::test]
++    fn toast_beside_panel(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("toast_beside_panel") {
++            return;
++        }
++        let fixture = r#"import { View, div } from "gpui-kit";
++import { closeOverlay, props } from "herdr";
++export default class Fixture extends View {
++  render() {
++    return div().id("fixture").size_full().on_click(() => closeOverlay(props().overlay));
++  }
++}
++"#;
++        let layout = json!({ "id": "root", "type": "row", "toast": "note-fixture", "children": [
++            { "id": "main", "type": "column", "children": [] },
++            { "id": "side", "type": "column", "children": [], "size": { "px": 400 }, "toasts_beside": true, "hidden": true },
++        ] });
++        let (view, cx) = open_window(cx, "note-fixture", fixture, layout);
++        cx.simulate_resize(gpui::size(gpui::px(1100.0), gpui::px(700.0)));
++        view.update_in(cx, |this, window, cx| {
++            this.open_overlay("note".into(), json!({ "kind": "toast", "notification": { "title": "Saved" } }), window, cx);
++        });
++        cx.run_until_parked();
++        let draw = |cx: &mut gpui::VisualTestContext| {
++            for _ in 0..2 {
++                cx.update(|window, cx| {
++                    window.simulate_next_frame(cx);
++                    window.draw(cx).clear(cx);
++                });
++                cx.run_until_parked();
++            }
++        };
++        let left_after = |x: f32, cx: &mut gpui::VisualTestContext| {
++            draw(cx);
++            let at = gpui::point(gpui::px(x), gpui::px(570.0));
++            cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
++            cx.simulate_click(at, gpui::Modifiers::default());
++            cx.run_until_parked();
++            view.update(cx, |this, _| this.overlays.iter().any(|o| o.id == "note"))
++        };
++        draw(cx);
++        view.update_in(cx, |this, window, cx| this.run("layout.toggle", json!({ "id": "side" }), window, cx));
++        assert!(left_after(1000.0, cx), "a click on the open panel is not the note's");
++        assert!(!left_after(600.0, cx), "the note is left of it");
++        view.update_in(cx, |this, window, cx| {
++            this.run("layout.toggle", json!({ "id": "side" }), window, cx);
++            this.open_overlay("note".into(), json!({ "kind": "toast", "notification": { "title": "Saved" } }), window, cx);
++        });
++        assert!(!left_after(1000.0, cx), "back in the corner once it is closed");
++    }
++
++    /// `herdr-app do natasha.do` would let any terminal press "do it" for the person.
++    #[test]
++    fn only_a_mod_asks_natasha() {
++        in_own_process("natasha_is_no_command");
++    }
++
++    #[gpui::test]
++    fn natasha_is_no_command(cx: &mut gpui::TestAppContext) {
++        use serde_json::json;
++        if !running_alone("natasha_is_no_command") {
++            return;
++        }
++        let fixture = r#"import { View, div } from "gpui-kit";
++import { natasha, run, setShared } from "herdr";
++export default class Fixture extends View {
++  render() {
++    let told = "taken";
++    try { run("natasha.do", { draft: "d1", rev: 1 }); } catch (e) { told = "refused"; }
++    setShared("seen", `${told} ${natasha()?.phase ?? "nobody"}`);
++    return div();
++  }
++}
++"#;
++        let layout = json!({ "id": "root", "type": "row", "children": [{ "id": "a", "type": "block", "content": { "mod": "ask-fixture" } }] });
++        let (view, cx) = open_window(cx, "ask-fixture", fixture, layout);
++        cx.run_until_parked();
++        view.update_in(cx, |this, window, cx| {
++            for name in ["natasha.do", "natasha.say"] {
++                let answer = this.control(json!({ "do": name, "args": { "draft": "d1", "rev": 1 } }), window, cx);
++                assert!(answer["error"].as_str().is_some_and(|e| e.contains("unknown command")), "{answer}");
++            }
++        });
++        let shown = |cx: &mut gpui::VisualTestContext| {
++            cx.update(|window, cx| window.draw(cx).clear(cx));
++            cx.run_until_parked();
++            crate::mods::shared("seen")
++        };
++        assert_eq!(shown(cx), Some(json!("refused nobody")));
++        view.update_in(cx, |this, window, cx| this.handle(super::Request::Natasha(json!({ "phase": "idle" })), window, cx));
++        cx.run_until_parked();
++        assert_eq!(shown(cx), Some(json!("refused idle")));
++    }
++
+     #[test]
+     fn overlapping_toasts_and_dialogs_route_input_in_opening_order() {
+         in_own_process("toast_dialog_order");

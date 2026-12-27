@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 19:26:48 +0800
+Subject: [PATCH 127/127] Natasha: the signature check and the start are one
+ function, a test sees that a program not signed never runs; opened from a
+ terminal in Herdr, the app is not that terminal to kit either
+
+Task: 1278
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/main.rs    |  5 +++--
+ src/natasha.rs | 44 +++++++++++++++++++++++++++++++++++++-------
+ 2 files changed, 40 insertions(+), 9 deletions(-)
+
+diff --git a/src/main.rs b/src/main.rs
+index a3ca117a..f22e6b02 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -108,8 +108,9 @@ fn prepare_wsl_check() -> Result<(), String> {
+ fn main() {
+     // Started from a terminal in Herdr (`open` there): its hc identity would come along, and every hc a mod runs would
+     // be sent as that terminal (an Agents menu's /compact then arrives as a message from it, not typed in). The app is
+-    // no terminal: drop it. HC_SESSION stays (it picks which core on purpose). main has not started any threads yet.
+-    for var in ["HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SCOPE"] {
++    // no terminal: drop it, and kit's name for it (KIT_TAB): a press here is the person's. HC_SESSION stays (it picks
++    // which core on purpose). main has not started any threads yet.
++    for var in ["HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "HC_SCOPE", "KIT_TAB"] {
+         unsafe { std::env::remove_var(var) };
+     }
+     let args: Vec<String> = std::env::args().collect();
+diff --git a/src/natasha.rs b/src/natasha.rs
+index 461d4a5a..7986d70d 100644
+--- a/src/natasha.rs
++++ b/src/natasha.rs
+@@ -60,9 +60,8 @@ pub fn start(tx: async_channel::Sender<Request>) {
+                 continue;
+             }
+             let began = Instant::now();
+-            match requirement().and_then(|r| signed(&path, &r)) {
+-                Ok(()) => talk(&path, |state| tx.send_blocking(Request::Natasha(state)).is_ok()),
+-                Err(why) => tracing::warn!("{}: not started: {why}", path.display()),
++            if let Err(why) = requirement().and_then(|r| talk_if_signed(&path, &r, |state| tx.send_blocking(Request::Natasha(state)).is_ok())) {
++                tracing::warn!("{}: not started: {why}", path.display());
+             }
+             if tx.send_blocking(Request::Natasha(Value::Null)).is_err() {
+                 return;
+@@ -101,8 +100,15 @@ fn signed(path: &Path, requirement: &str) -> Result<(), String> {
+     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) }
+ }
+ 
++/// The one way her program is started.
++fn talk_if_signed(path: &Path, requirement: &str, show: impl FnMut(Value) -> bool) -> Result<(), String> {
++    signed(path, requirement)?;
++    talk(path, show);
++    Ok(())
++}
++
+ /// Runs the program until it ends, `show` says stop, or it breaks a rule. Its environment is
+-/// the app's, untouched: kit tells a person's press from a terminal's by it.
++/// the app's (main.rs drops the terminal that started the app: a press here is the person's).
+ fn talk(path: &Path, mut show: impl FnMut(Value) -> bool) {
+     let mut child = match crate::spawn::command(path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+         Ok(child) => child,
+@@ -180,6 +186,30 @@ mod tests {
+         std::fs::remove_dir_all(dir).unwrap();
+     }
+ 
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn a_program_not_signed_never_runs() {
++        use std::os::unix::fs::PermissionsExt;
++        let dir = std::env::temp_dir().join(format!("herdr-natasha-ran-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let (program, ran) = (dir.join("program"), dir.join("ran"));
++        std::fs::write(&program, "#!/bin/sh\n: > \"${0%/*}/ran\"\necho '{}'\n").unwrap();
++        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
++        assert!(talk_if_signed(&program, r#"identifier "dev.herdr.natasha""#, |_| panic!("it said something")).is_err());
++        assert!(!ran.exists());
++        // The same program does leave its mark when it is started (not by talk: only one at a time has the way in).
++        assert!(crate::spawn::command(&program).output().unwrap().status.success());
++        assert!(ran.exists());
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn only_her_actions_are_passed_on() {
++        assert_eq!(action("natasha.say"), Some("say"));
++        assert_eq!(action("natasha.kill"), None);
++        assert_eq!(action("say"), None);
++    }
++
+     #[test]
+     fn a_line_too_long_ends_it() {
+         let mut from = std::io::Cursor::new([b"{}\n".to_vec(), vec![b'x'; MOST_OUT as usize + 5], b"\n{}\n".to_vec()].concat());
+@@ -195,18 +225,18 @@ mod tests {
+         let dir = std::env::temp_dir().join(format!("herdr-natasha-talk-{}", std::process::id()));
+         std::fs::create_dir_all(&dir).unwrap();
+         let program = dir.join("program");
+-        std::fs::write(&program, "#!/bin/sh\necho 'not a state'\necho '7'\necho '{\"linked\":true}'\nread line\nprintf '{\"got\":%s}\\n' \"$line\"\n").unwrap();
++        std::fs::write(&program, "#!/bin/sh\necho 'not a state'\necho '7'\nprintf '{\"linked\":true,\"home\":\"%s\"}\\n' \"$HOME\"\nread line\nprintf '{\"got\":%s}\\n' \"$line\"\n").unwrap();
+         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+         let mut seen = Vec::new();
+         talk(&program, |state| {
+-            if state == json!({ "linked": true }) {
++            if state["linked"] == true {
+                 assert!(send("say", json!({ "text": "x".repeat(MOST_IN) })).is_err(), "too long");
+                 assert_eq!(send("do", json!({ "draft": "d1", "rev": 2 })), Ok(()));
+             }
+             seen.push(state);
+             true
+         });
+-        assert_eq!(seen, [json!({ "linked": true }), json!({ "got": { "action": "do", "args": { "draft": "d1", "rev": 2 } } })]);
++        assert_eq!(seen, [json!({ "linked": true, "home": std::env::var("HOME").unwrap() }), json!({ "got": { "action": "do", "args": { "draft": "d1", "rev": 2 } } })]);
+         assert!(send("close", Value::Null).is_err(), "gone again");
+         std::fs::remove_dir_all(dir).unwrap();
+     }

@@ -224,7 +224,7 @@ export class Board {
       .child(div().relative().w(72).h(44).flex_none().overflow_hidden().rounded(4).bg(t.background).children(drawn(t, this.mini?.all ?? [])))
       .child(v_flex().flex_1().min_w(0).gap(2).text_size(S.small)
         .child(div().text_color(this.look ? t.foreground : t.muted).child(this.look ? "Natasha 寫了，按一下看" : "手寫板還在，按一下接著寫"))
-        .children(goes ? [div().text_size(S.meta).text_color(t.foreground).child("跟著下一句帶給 Natasha")] : []))
-      .children(goes ? [div().text_size(S.meta).child(this.way(t, "kit-natasha-pad-way", true))] : []);
+        .children(carry ? [div().text_size(S.meta).text_color(goes ? t.foreground : t.dim).child(goes ? "跟著下一句帶給 Natasha" : "這句不帶，只有你看得到")] : []))
+      .children(carry ? [div().text_size(S.meta).child(this.way(t, "kit-natasha-pad-way", goes))] : []);
   }
 }

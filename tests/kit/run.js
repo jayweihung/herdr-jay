@@ -9208,6 +9208,17 @@ test("kit mod 1.291 (#1300): the interface at 1.2 times its size: a line is unde
   assert.deepEqual(pad[1], { w: 380, have: null }); assert.equal(stroke[1].w, 380); assert.deepEqual(stroke[1].pts.map((p) => p.slice(0, 2)), [[100, 50], [200, 100], [380, 280]]);
   await v.close(cx); H.settings = null; H.store["kit.natasha.fake"] = null;
 });
+test("kit mod 1.294 (#1300): the board opened under the talk: its end is still in sight, at once; 這句不帶 pressed on the strip leaves the strip", async (M) => {
+  timers.length = 0; H.scrolledTo = []; H.scroll = { y: 100, content: 800, view: 700 };
+  const P = { rev: "1.1.380", undo: true, empty: false, full: false, got: 1, hers: 0, w: 380, h: 700, draw: [] }, v = view(M, { role: "natasha" }), c = { ...cx, new: () => ({ set_props() {}, release() {} }) };
+  const show = () => { H.store["kit.natasha.fake"] = { ...TALK, board: true, paper: "b 0", pad: P, turns: [{ id: 1, who: "me", text: "問" }, { id: 2, who: "her", text: "答" }] }; H.clicks = {}; H.ids = []; return render(v); };
+  const room = (view, y) => { H.scroll.view = view; if (y != null) H.scroll.y = y; const n = H.scrolledTo.length; H.handlers.on_size_change["kit-natasha-talk"]({ width: 456, height: view }, c); return H.scrolledTo.slice(n); };
+  show(); await tick(); assert.deepEqual(room(300), [3]); H.scroll.y = 500; assert.deepEqual(room(700, 100), [3], "put away again");
+  room(700, 40); H.scroll.y = 20; await tick(); assert.deepEqual(room(300), [], "scrolled up to read: left there");
+  show(); H.clicks["kit-natasha-pad-way"]({}, c); const out = show(); assert.ok(H.ids.includes("kit-natasha-pad-small")); assert.match(out, /手寫板還在，按一下接著寫/); assert.doesNotMatch(out, /跟著下一句帶給 Natasha/);
+  H.clicks["kit-natasha-pad-way"]({}, c); assert.match(show(), /跟著下一句帶給 Natasha/);
+  await v.close(cx); H.scroll = null; H.store["kit.natasha.fake"] = null;
+});
 test("kit mod 1.292 (#1300): the board goes with a line only while the page says so; 這句不帶 is for one line; what she writes is come to", async (M) => {
   timers.length = 0; H.store["kit.natasha.fake"] = null; const v = view(M, { role: "natasha" }), c = { ...cx, new: () => ({ set_props() {}, release() {} }) };
   const P = { rev: "1.1.380", undo: true, empty: false, full: false, got: 1, hers: 0, w: 380, h: 700, draw: [] };

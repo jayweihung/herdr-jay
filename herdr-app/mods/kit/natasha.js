@@ -141,14 +141,15 @@ export class Natasha {
   // you read, until you are at the end again or say something. (y smaller than half a second ago is you: what is added below
   // never moves it.)
   follow(s, cx) {
-    const h = this.scroll, n = s ? s.turns.length + (s.draft ? 1 : 0) + (s.heard ? 1 : 0) : 0, me = `${s?.turns.filter((x) => x.me).length} ${lastMine(s)?.text}`, r = s?.result;
+    const h = this.scroll, n = s ? s.turns.length + (s.draft ? 1 : 0) + (s.heard ? 1 : 0) : 0, me = `${s?.turns.filter((x) => x.me).length} ${lastMine(s)?.text}`, r = s?.result; let high = "";
     try {
-      const y = h.offset().y, end = y + h.viewport_size().height >= h.content_size().height - 24;
+      const y = h.offset().y, view = h.viewport_size().height, all = h.content_size().height, end = y + view >= all - 24;
+      high = `${Math.round(view)} ${Math.round(all)}`;   // the board opened under the talk: less of it is seen, its end is kept in sight
       if (end) this.reading = false; else if (y < (this.y ?? 0) - 2) this.reading = true;
       this.y = y;
     } catch {}
     if (me !== this.mine) { this.mine = me; this.reading = false; }
-    const sig = JSON.stringify([n, s?.turns.at(-1)?.text.length, s?.heard.length, s?.draft?.id, s?.draft?.rev, r?.state, s && BUSY.includes(s.phase)]);
+    const sig = JSON.stringify([n, s?.turns.at(-1)?.text.length, s?.heard.length, s?.draft?.id, s?.draft?.rev, r?.state, s && BUSY.includes(s.phase), high]);
     if (sig === this.count) return;
     this.count = sig;
     if (!this.reading) try { h?.scroll_to_item(n + 1); } catch {}   // the line under it all (talk): words taller than the column would be shown from its top
@@ -233,7 +234,8 @@ export class Natasha {
   }
 
   talk(t, z, S, s) {
-    const box = v_flex().id("kit-natasha-talk").flex_1().min_h(0).overflow_y_scroll().px(S.pad).gap(16).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll));
+    const box = v_flex().id("kit-natasha-talk").flex_1().min_h(0).overflow_y_scroll().px(S.pad).gap(16).when(Boolean(this.scroll), (el) => el.track_scroll(this.scroll))
+      .on_size_change((_size, cx) => this.follow(state(), cx));   // at once, not at the next half second
     box.child(div().flex_1());   // a short talk stands at the bottom, by the box
     const mine = (id, text, soft, board) => v_flex().id(id).flex_none().items_end().gap(4).child(div().max_w("85%").px(12).py(8).rounded(12).bg(t.raised)
       .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text))
@@ -286,7 +288,7 @@ export class Natasha {
     // her draft came, or another one: the board is put small until he takes it up again, so 要做 is there to be seen
     const d = s.draft && !(s.result?.draft === s.draft.id && SETTLED.includes(s.result.state)) ? String(s.draft.id) : null;
     const on = p && b.open, small = on && d !== null && this.wrote !== d;
-    const away = p && !p.empty && (small || (!on && s.carry && (b.goes(p, true) || b.look)));   // what goes with the next line is never out of sight
+    const away = p && !p.empty && (small || (!on && s.carry));
     return v_flex().flex_none().px(S.pad).pt(8).pb(S.pad).gap(8)
       .when(this.long > 0, (el) => el.child(div().id("kit-natasha-long").text_size(S.small).text_color(t.ansi1).child(`太長了，還沒送：一次最多 ${SAY_MAX} 字，現在 ${this.long} 字`)))
       .when(Boolean(s.error), (el) => el.child(h_flex().gap(8).items_center().text_size(S.small).child(div().flex_1().min_w(0).text_color(t.ansi1).child(s.error)).child(link(t, S, "kit-natasha-again", "再試一次", () => send("retry")))))

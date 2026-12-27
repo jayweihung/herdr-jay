@@ -11,6 +11,8 @@ import { theme, stop } from "./common.js";
 
 const num = (x) => (Number.isFinite(x) ? x : 0);
 export const penWidth = (w) => Math.min(4, Math.max(2, w * 0.005));
+// where the pointer is and how large a thing came out are in the window's px; what is drawn and laid out is before zoom
+const zoomed = () => Number(host.settings()?.zoom) || 1;
 const RUBBER = 24;   // across, as her program erases
 const POINTS = 1800, RUBBED = 450;   // in one go: her program takes a little more
 
@@ -62,12 +64,12 @@ export class Sheet extends View {
     this.p = p;
   }
   at(e) {
-    const { x, y } = e.local_position, tenth = (n, most) => Math.round(Math.min(most, Math.max(0, n)) * 10) / 10;
+    const { x, y } = e.local_position, tenth = (n, most) => Math.round((Math.min(most, Math.max(0, n)) / this.k) * 10) / 10;
     return [tenth(x, e.bounds.width), tenth(y, e.bounds.height), Date.now() - this.since];
   }
   down(e) {
     if (!e.local_position || !(e.bounds?.width > 0)) return;
-    this.since = Date.now(); this.w = e.bounds.width; this.tool = this.p.tool; this.pts = [this.at(e)];
+    this.since = Date.now(); this.k = zoomed(); this.w = e.bounds.width / this.k; this.tool = this.p.tool; this.pts = [this.at(e)];
   }
   move(e) {
     if (!this.pts) return false;
@@ -148,7 +150,7 @@ export class Board {
         .child(tool("clear", "trash", { off: p.empty, click: () => this.back("pad-clear") })))
       .child(div().id("kit-natasha-pad").h(HIGH).flex_none().overflow_y_scroll()
         .child(div().id("kit-natasha-paper").relative().w_full().h(h).flex_none().overflow_hidden()
-          .on_size_change((size, cx) => { const w = Math.round(size.width); if (w > 0 && w !== this.w) { this.w = w; this.ask(null); cx.notify(); } })
+          .on_size_change((size, cx) => { const w = Math.round(size.width / zoomed()); if (w > 0 && w !== this.w) { this.w = w; this.ask(null); cx.notify(); } })
           .children(drawn(t, this.now?.all ?? []))
           .when(Boolean(this.sheet), (el) => el.child(this.sheet))))
       .child(div().px(12).py(6).text_size(S.meta).text_color(p.full ? t.ansi1 : t.dim)

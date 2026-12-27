@@ -9182,6 +9182,16 @@ test("kit mod 1.290 (#1300): the board over her box: no button without it in the
   H.clicks["kit-natasha-pen"]({}, c); show(pad({ rev: "2.0.0" })); assert.ok(has("kit-natasha-pad")); assert.equal(pathOps.length, 0, "linked again and opened: nothing of before");
   await v.close(cx); H.store["kit.natasha.fake"] = null;
 });
+test("kit mod 1.291 (#1300): the interface at 1.2 times its size: a line is under the pointer, and the board's width is what it is laid out in", async (M) => {
+  H.settings = { zoom: 1.2 }; H.store["kit.natasha.fake"] = { ...TALK, pad: { rev: "1.0.0", undo: false, empty: true, full: false, got: 0 } };
+  let sheet; const v = view(M, { role: "natasha" }), c = { ...cx, new: (Class, p) => { sheet = new Class(); sheet.init(p); return { set_props() {}, release() {} }; } };
+  render(v); H.clicks["kit-natasha-pen"]({}, c); render(v); H.runs = []; H.handlers.on_size_change["kit-natasha-paper"]({ width: 456, height: 336 }, c);
+  const e = (x, y) => ({ local_position: { x, y }, bounds: { x: 0, y: 0, width: 456, height: 336 }, pressed_button: "left" });
+  sheet.down(e(120, 60)); sheet.move(e(240, 120)); sheet.move(e(900, 900)); sheet.up();
+  const [pad, stroke] = H.runs.filter((r) => r[0].startsWith("natasha.pad"));
+  assert.deepEqual(pad[1], { w: 380, have: null }); assert.equal(stroke[1].w, 380); assert.deepEqual(stroke[1].pts.map((p) => p.slice(0, 2)), [[100, 50], [200, 100], [380, 280]]);
+  await v.close(cx); H.settings = null; H.store["kit.natasha.fake"] = null;
+});
 test("kit mod 1.290 (#1300): many strokes go into a few paths, none with more corners than Herdr draws; half a state draws nothing and breaks nothing", async (M) => {
   const line = (n) => Array.from({ length: n }, (_, i) => [i, i % 50]);
   pathOps.length = 0; const all = M.pad.strokePaths(Array.from({ length: 300 }, () => line(40)), 2); assert.equal(all.length, 4);

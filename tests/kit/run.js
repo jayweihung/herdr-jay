@@ -9100,6 +9100,39 @@ test("#1278: 要做 sends the draft and the version drawn; one with a field miss
   }
   await v.close(cx); H.store["kit.natasha.fake"] = null;
 });
+test("kit mod 1.288 (#1278): the draft never stands between what he just said and her answer; settled it stays where it was; a new version, or she is done, and it is last", async (M) => {
+  const said = (...a) => a.map(([who, text, id], i) => ({ id: id ?? i + 1, who, text })), first = [["me", "甲問"], ["her", "甲答"]], v = view(M, { role: "natasha" });
+  const at = (turns, o = {}) => { H.store["kit.natasha.fake"] = { ...TALK, turns: said(...turns), draft: DRAFT, ...o }; const out = render(v); return ["甲問", "甲答", "乙問", "乙答", "丙問", "點成員就能交代", "先不做"].filter((w) => out.includes(w)).sort((a, b) => out.indexOf(a) - out.indexOf(b)); };
+  // she wrote it while his line was still on its way there (no number yet), then the line got its number
+  assert.deepEqual(at([["me", "甲問", "going"]], { phase: "writing" }), ["甲問", "點成員就能交代"]);
+  assert.deepEqual(at(first, { phase: "writing" }), ["甲問", "甲答", "點成員就能交代"]);
+  const second = [...first, ["me", "乙問", "going"]], third = [...first, ["me", "乙問"], ["her", "乙答"]];
+  assert.deepEqual(at(second, { phase: "thinking" }), ["甲問", "甲答", "點成員就能交代", "乙問"]);
+  assert.deepEqual(at(third, { phase: "writing" }), ["甲問", "甲答", "點成員就能交代", "乙問", "乙答"]);
+  skew += 1000; H.clicks = {}; assert.deepEqual(at(third), ["甲問", "甲答", "乙問", "乙答", "點成員就能交代"], "she is done: it is what to press next");
+  H.runs = []; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [], "it came under the pointer just now");
+  skew += 1000; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [["natasha.do", { draft: "d1", rev: 2 }]]);
+  const no = { result: { draft: "d1", state: "declined" } };
+  assert.deepEqual(at(third, no), ["甲問", "甲答", "先不做", "乙問", "乙答"], "settled: with the words it came from");
+  assert.deepEqual(at(third, { phase: "writing", draft: { ...DRAFT, rev: 3 } }), ["甲問", "甲答", "乙問", "乙答", "點成員就能交代"], "a new version: hers of now");
+  assert.deepEqual(at([...third, ["me", "丙問"]], { phase: "thinking", draft: { ...DRAFT, rev: 3 } }), ["甲問", "甲答", "乙問", "乙答", "點成員就能交代", "丙問"]);
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.288 (#1278): her column keeps to its end as her words and the draft grow; scrolled up it stays, until the end again or something said", async (M) => {
+  timers.length = 0; H.scrolledTo = []; H.scroll = { y: 500, content: 1000, view: 500 };
+  const turns = [{ id: 1, who: "me", text: "問" }, { id: 2, who: "her", text: "答" }], v = view(M, { role: "natasha" });
+  const next = async (o, y) => { H.store["kit.natasha.fake"] = { ...TALK, turns, ...o }; if (y != null) H.scroll.y = y; const n = H.scrolledTo.length; render(v); await tick(); return H.scrolledTo.slice(n); };
+  const more = (text) => ({ phase: "writing", turns: [turns[0], { ...turns[1], text }] });
+  assert.deepEqual(await next({}), [2]); assert.deepEqual(await next({}), [], "nothing new");
+  H.scroll.content = 1200; assert.deepEqual(await next(more("答長一點")), [2]); assert.deepEqual(await next(more("答長一點點")), [2], "her words grew, nothing else");
+  assert.deepEqual(await next({ ...more("答長一點"), draft: DRAFT }, 700), [3]);
+  H.scroll.content = 1500; assert.deepEqual(await next({ ...more("答長一點"), draft: { ...DRAFT, rev: 3 } }), [3], "another version");
+  await next({ ...more("答長一點"), draft: { ...DRAFT, rev: 3 } }, 1000);
+  assert.deepEqual(await next(more("答長一點又一點"), 300), [], "scrolled up: not moved"); assert.deepEqual(await next(more("答長一點又一點又一點")), []);
+  assert.deepEqual(await next({ turns: [...turns, { id: "going", who: "me", text: "再問" }] }), [3], "said something: to the end");
+  H.scroll.y = 1000; await next({}); await next({}, 200); await next({}, 1000); assert.deepEqual(await next(more("又長")), [2], "back at the end: it follows again");
+  await v.close(cx); H.scroll = null; H.store["kit.natasha.fake"] = null;
+});
 test("#1278: a root cell tells her nothing, not its name; what is heard goes only to her, never into a cell", async (M) => {
   const kept = H.terminals, cell = (address, o = {}) => ({ address, state: "live", argv: ["zsh"], labels: {}, ...o });
   H.terminals = [cell("t90"), cell("t91", { argv: [M.common.rootProgram(), "root/t26"] }), cell("studio/t92", { argv: ["/Users/x/.local/bin/root-open", "root/t26"] })];

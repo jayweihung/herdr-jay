@@ -18,6 +18,9 @@ const FACE = "data/kit/natasha.png";
 const MIC = ["none", "denied", "busy", "off", "on"], PHASE = ["idle", "thinking", "writing", "speaking"];
 const RESULT = ["opening", "opened", "declined", "unsure", "changed", "failed"];
 const SETTLED = ["opening", "opened", "declined"];   // nothing left to press on the draft: one line in its place. The rest: all of it stays to be read
+const BUSY = ["thinking", "writing"];
+const lastMine = (s) => s?.turns.findLast((x) => x.me) ?? null;
+const kept = (x) => /^\d+$/.test(x.id);   // a line just said has a word for its number until it is kept there: then its text says which it is
 const str = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
 
 // the App's state, checked: a field that is missing or of another kind is its quiet value, so half a state still draws
@@ -124,10 +127,27 @@ export class Natasha {
       if (Boolean(s) !== this.here) { this.here = Boolean(s); this.told = null; if (s && natashaOpen()) send("open"); cx.notify(); }
       this.tell();
       if (this.leaving && Date.now() - this.leaving > 5000) { this.leaving = 0; cx.notify(); }
-      const n = s ? s.turns.length + (s.draft ? 1 : 0) + (s.heard ? 1 : 0) : 0;
-      if (n !== this.count) { this.count = n; try { this.scroll?.scroll_to_item(n); } catch {} cx.notify(); }
+      this.follow(s, cx);
       if (s?.phase === "thinking") cx.notify();   // its seconds
     });
+  }
+
+  // The talk keeps to its end: a line more, her words growing, the draft another or another size. Scrolled up, it stays where
+  // you read, until you are at the end again or say something. (y smaller than half a second ago is you: what is added below
+  // never moves it.)
+  follow(s, cx) {
+    const h = this.scroll, n = s ? s.turns.length + (s.draft ? 1 : 0) + (s.heard ? 1 : 0) : 0, me = `${s?.turns.filter((x) => x.me).length} ${lastMine(s)?.text}`, r = s?.result;
+    try {
+      const y = h.offset().y, end = y + h.viewport_size().height >= h.content_size().height - 24;
+      if (end) this.reading = false; else if (y < (this.y ?? 0) - 2) this.reading = true;
+      this.y = y;
+    } catch {}
+    if (me !== this.mine) { this.mine = me; this.reading = false; }
+    const sig = JSON.stringify([n, s?.turns.at(-1)?.text.length, s?.heard.length, s?.draft?.id, s?.draft?.rev, r?.state, s && BUSY.includes(s.phase)]);
+    if (sig === this.count) return;
+    this.count = sig;
+    if (!this.reading) try { h?.scroll_to_item(n); } catch {}
+    cx.notify();
   }
 
   // what you look at, told when it changes; 不帶 holds until you look at something else
@@ -208,19 +228,27 @@ export class Natasha {
     box.child(div().flex_1());   // a short talk stands at the bottom, by the box
     const mine = (id, text, soft) => h_flex().id(id).flex_none().justify_end().child(div().max_w("85%").px(12).py(8).rounded(12).bg(t.raised)
       .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text));
-    for (const x of s.turns) box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
+    // The draft is the last thing there, with its buttons, but never between what you just said and her answer to it: one from
+    // before stays above what you said while she answers, and one that is settled stays there. A new version is at the end.
+    const d = s.draft, key = d && JSON.stringify([d.id, d.rev]);
+    if (this.seat?.key !== key) this.seat = { key, after: lastMine(s) };
+    if (this.seat.after && !kept(this.seat.after)) this.seat.after = s.turns.findLast((x) => x.me && kept(x) && x.text === this.seat.after.text) ?? this.seat.after;
+    const done = d && s.result?.draft === d.id && SETTLED.includes(s.result.state);
+    const from = s.turns.findIndex((x) => x.id === this.seat.after?.id), up = d && (done || BUSY.includes(s.phase)) ? s.turns.find((x, i) => i > from && x.me)?.id ?? null : null;
+    const put = () => box.child(this.draft(t, z, S, s, up));
+    for (const x of s.turns) { if (up != null && x.id === up) put(); box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
       .child(div().line_height(1.5).child(x.text))
       .when(x.cut, (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("你讓她停在這裡")))
-      .when(Boolean(x.error), (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child(x.error))));
+      .when(Boolean(x.error), (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child(x.error)))); }
     if (s.heard) box.child(mine("kit-natasha-heard", s.heard, true));
-    if (s.draft) box.child(this.draft(t, z, S, s));
+    if (d && up == null) put();
     return box;
   }
 
-  draft(t, z, S, s) {
+  draft(t, z, S, s, up) {
     const d = s.draft, r = s.result && s.result.draft === d.id ? s.result : null, card = v_flex().id("kit-natasha-draft").flex_none().p(S.pad).gap(12).rounded(12).bg(t.raised);
     // what goes is the version on the screen; one that came under the pointer just now is read first (the scope's 16)
-    const key = JSON.stringify([d.id, d.rev]); if (this.drew?.key !== key) this.drew = { key, at: Date.now() };
+    const key = JSON.stringify([d.id, d.rev, up]); if (this.drew?.key !== key) this.drew = { key, at: Date.now() };
     const pick = (action) => () => (Date.now() - this.drew.at < 700 ? null : send(action, { draft: d.id, rev: d.rev }));
     if (r && SETTLED.includes(r.state)) {
       const [bold, small, label] = resultWords(r, d.to?.name);

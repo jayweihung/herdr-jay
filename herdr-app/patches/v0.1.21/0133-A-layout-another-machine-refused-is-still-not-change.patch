@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 06:24:22 +0800
+Subject: [PATCH 133/133] A layout another machine refused is still not
+ "changed elsewhere" when it connects again
+
+The reconnect cleared the refusal before the first read, so that read took what
+was on the screen for a change another screen had overwritten. It now stands
+until that read, and the next refusal on a new connection is said again.
+
+Task: 253
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mirror_sync.rs | 16 +++++++++++++---
+ src/window.rs      | 15 +++++++++++++++
+ 2 files changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/mirror_sync.rs b/src/mirror_sync.rs
+index abf6696f..84680e1c 100644
+--- a/src/mirror_sync.rs
++++ b/src/mirror_sync.rs
+@@ -19,7 +19,7 @@ pub struct Slot {
+     pub dirty: bool,
+     pub blocked: bool,
+     /// That machine lets this one look, not change its layout: nothing is
+-    /// written to it until it is connected again.
++    /// written to it until it is connected again and read.
+     pub refused: bool,
+     pub told_refused: bool,
+     pub error: Option<String>,
+@@ -42,10 +42,15 @@ impl Slot {
+         self.available && !self.refused && self.document.as_ref() != Some(document)
+     }
+ 
++    /// Read afresh: whether it still refuses is for the next change to find out.
++    pub fn read_again(&mut self) {
++        if !self.available { self.refused = false; }
++    }
++
+     pub fn connection(&mut self, connected: bool, since: Option<u64>, reason: Option<String>) {
+         if connected && (!self.connected || self.connected_since != since) {
+             self.blocked = false;
+-            self.refused = false;
++            self.told_refused = false;
+             self.dirty = true;
+             self.available = false;
+             self.read_attempted = false;
+@@ -213,8 +218,13 @@ mod tests {
+         assert!(slot.ready(), "still read");
+         slot.connection(true, Some(1), None);
+         assert!(slot.refused);
++        slot.read_again();
++        assert!(slot.refused, "the same connection");
+         slot.connection(true, Some(2), None);
+-        assert!(!slot.refused);
++        assert!(slot.refused, "what is on the screen is still what it refused");
++        slot.read_again();
++        slot.available = true;
++        assert!(slot.unsaved(&Document::default()));
+     }
+ 
+     #[test]
+diff --git a/src/window.rs b/src/window.rs
+index ce488ffb..df9307bd 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2480,6 +2480,7 @@ impl AppWindow {
+                     let unsent = slot.document.as_ref().is_some_and(|old| old != &projection);
+                     // What was refused was never going to be kept: not another screen's doing.
+                     let conflict = replace && unsent && !slot.refused && projection != d;
++                    slot.read_again();
+                     (d, v, replace, conflict)
+                 }
+                 Outcome::Written(d, v) => (d, v, false, false),
+@@ -10606,6 +10607,20 @@ export default class Fixture extends View { render() { return div(); } }
+             tell(this, Outcome::Read(theirs("changed there"), 2));
+             assert_eq!(name(this), "changed there");
+             assert_eq!(said(this), ["Layout not saved"], "nothing of his was lost to another screen");
++            let mine = |this: &mut super::AppWindow| this.model.spaces.iter_mut().find(|s| s.machine.as_deref() == Some("far")).unwrap().tabs[0].name = "mine".into();
++            mine(this);
++            tell(this, Outcome::Refused("denied".into()));
++            this.documents.get_mut("far").unwrap().connection(true, Some(2), None);
++            tell(this, Outcome::Read(theirs("changed there"), 2));
++            assert_eq!(said(this), ["Layout not saved"], "connected again: still not another screen's doing");
++            mine(this);
++            tell(this, Outcome::Refused("denied".into()));
++            assert_eq!(said(this), ["Layout not saved", "Layout not saved"], "a new connection says it again");
++            this.documents.get_mut("far").unwrap().connection(true, Some(3), None);
++            tell(this, Outcome::Read(theirs("changed there"), 2));
++            mine(this);
++            tell(this, Outcome::Read(theirs("changed again"), 3));
++            assert_eq!(said(this).last().unwrap(), "Layout changed elsewhere", "one it no longer refuses is told as before");
+         });
+     }
+ 

@@ -155,7 +155,8 @@ export class Natasha {
     const s = state(), t = theme(), z = fs(), S = sizes(z);
     if (this.role === "natasha-toggle") return this.toggle(t, s);
     const root = v_flex().id("kit-natasha").size_full().bg(t.surface).text_size(S.body).text_color(t.foreground);
-    if (!s) return root.child(div().p(S.pad).text_size(S.small).text_color(t.muted).child("這台還沒設定 Natasha"));
+    if (!s) return root.child(h_flex().p(S.pad).gap(12).items_center().child(div().flex_1().min_w(0).text_size(S.small).text_color(t.muted).child("這台還沒設定 Natasha"))
+      .child(link(t, S, "kit-natasha-close", "收起", (cx) => this.shut(cx))));
     root.child(this.head(t, S, s));
     if (!s.linked) return root.child(this.linkCard(t, z, S, s));
     return root.child(this.talk(t, z, S, s)).child(this.foot(t, S, s));

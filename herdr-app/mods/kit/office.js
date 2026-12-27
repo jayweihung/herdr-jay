@@ -15,7 +15,7 @@ import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, ref
 import { whenText } from "./context.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, headChips, segChips, canMenu, menuChip, faceCard, cardUp, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
-import { SHIPPED, natashaTree } from "./layout.js";
+import { SHIPPED, natashaTree, withoutNatasha } from "./layout.js";
 import { pressNatasha, hasNatasha, mayNatasha, natashaTask } from "./natasha.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange, roleDefs } from "./names.js";
@@ -62,9 +62,13 @@ export function oneScreen(cx, tries = 20) {
   step(cx);
 }
 // #1278: the App may say it has Natasha only after this copy placed its blocks (her key read, a link made), and 更新版面
-// builds the layout without her: hers put in then
+// builds the layout without her: hers put in then. No backend for a minute (her program starting again takes seconds): hers
+// taken out, or an empty column and a gap among the buttons stay in a layout that had her
+let away = 0;   // since when there is none
 function natashaLate(cx) {
-  const name = shared("layout"), tree = hasNatasha() && name !== OFFICE && !SHIPPED.includes(name) && !Object.values(liveEditors()).some((e) => e.dirty) ? natashaTree(layout()) : null;
+  const has = hasNatasha(), name = shared("layout"); away = has ? 0 : away || Date.now();
+  const free = name !== OFFICE && !SHIPPED.includes(name) && !Object.values(liveEditors()).some((e) => e.dirty);
+  const tree = !free ? null : has ? natashaTree(layout()) : Date.now() - away > 60000 ? withoutNatasha(layout()) : null;
   if (tree) run("layout.set", { layout: tree });
   cx.timer.after(3000, natashaLate);
 }
@@ -74,7 +78,8 @@ export function oneScreenStep() {
   if (name === OFFICE) { const to = gridName(); if (to) run("layout.switch", { name: to }); return !to; }
   if (Object.values(liveEditors()).some((e) => e.dirty)) return false;
   const turned = SHIPPED.includes(name) ? null : officeTree(layout());
-  const tree = (hasNatasha() && !SHIPPED.includes(name) ? natashaTree(turned ?? layout()) : null) ?? turned;
+  const put = SHIPPED.includes(name) ? null : hasNatasha() ? natashaTree : mayNatasha() ? null : withoutNatasha;   // (an App that can't have her, a layout that had)
+  const tree = put?.(turned ?? layout()) ?? turned;
   if (tree) run("layout.set", { layout: tree });
   // 等你 when the office is there (its left column); done: this load asks no more, so a tab Herdr hasn't listed yet isn't
   // made twice. kit mod 1.119: a Kit tab there already named for a page that is gone (首頁, 找我的) renamed once

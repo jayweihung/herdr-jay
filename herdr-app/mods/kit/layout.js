@@ -27,6 +27,12 @@ export function natashaTree(root) {
   body.children.push(JSON.parse(JSON.stringify(NATASHA_NODE)));
   return tree;
 }
+// an App with no backend for her (gone, or the layout came from another computer) -> the layout without hers; null: nothing of hers there
+export function withoutNatasha(root) {
+  const hers = (c) => c.id === NODES.natashaToggle || c.id === NODES.natasha;
+  const cut = (n) => (n.children ? { ...n, children: n.children.filter((c) => !hers(c)).map(cut) } : n);
+  return find(root, NODES.natashaToggle) || find(root, NODES.natasha) ? cut(JSON.parse(JSON.stringify(root))) : null;
+}
 export const HEADER = { mod: "kit", props: { role: "header" } };
 // the mods an older kit had (before they became roles of this one), and the pane headers kit's header replaces:
 // Herdr's own ("pane") and the older kit's ("kit-pane")

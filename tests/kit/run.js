@@ -3422,7 +3422,7 @@ test("#839: each agent's header says what it waits for or does (kit status's cel
   // kit mod 1.283 (#1278): narrower still, the badge doesn't shrink and Kit was drawn over it: the program's name (its icon stays) and the word context go too
   const has = () => { const o = render(v); return [/Claude Code/, /context/, /有題等你/, /15%/].map((r) => r.test(o)); };
   H.panes[0].program.icon = "c.svg"; wide(600); assert.deepEqual(has(), [true, true, true, true]);
-  wide(412); assert.deepEqual(has(), [false, false, true, true]); assert.match(H.tips["kit-wait-p839"], /Claude Code：在做：改面板/);
+  wide(412); assert.deepEqual(has(), [false, false, true, true]); assert.equal(H.tips["kit-head-i-p839"], "Claude Code");
   H.store["kit.cell-lines.v1"] = {}; assert.deepEqual(wide(600), [true, true, true, true], "its folder there: as it was");
   wide(412); assert.match(render(v), /Claude Code/);
 });
@@ -9061,6 +9061,13 @@ test("#1278: the App has her only later: her button and column are put in then, 
   H.store["kit.natasha.fake"] = TALK; H.runs = []; next(); assert.equal(sets().length, 1);
   H.layout = sets()[0][1].layout; H.runs = []; next(); next(); assert.equal(H.runs.length, 0, "there: left alone");
   H.layout = M.layout.placed(userLayout(), false); next(); assert.equal(sets().length, 1, "更新版面: put in again");
+  // no backend (her program gone, the layout from another computer): seconds are a restart; a minute, and hers go, nothing else
+  const hers = H.layout = sets()[0][1].layout, left = () => H.runs.filter((r) => r[0] === "layout.set").map((r) => JSON.stringify(r[1].layout));
+  H.store["kit.natasha.fake"] = null; H.runs = []; next(); skew += 30000; next(); assert.deepEqual(left(), [], "starting again: her column stays");
+  H.runs = []; H.clicks = {}; assert.match(render(view(M, { role: "natasha" })), /還沒設定 Natasha/); H.clicks["kit-natasha-close"]({}, cx); assert.deepEqual(H.runs.map((r) => r[0]), ["natasha.close", "layout.toggle"], "her empty column can be put away");
+  H.runs = []; skew += 31000; next(); assert.deepEqual(left(), [JSON.stringify(M.layout.placed(userLayout(), false))]); H.layout = JSON.parse(left()[0]); H.runs = []; next(); assert.deepEqual(left(), [], "once");
+  // an App that can't have her: as the mod loads
+  queue.length = 0; H.layout = hers; delete H.store["kit.natasha.fake"]; H.runs = []; M.office.oneScreen(c); assert.equal(left().length, 1); assert.doesNotMatch(left()[0], /natasha/); assert.equal(queue.length, 0);
   H.layout = kept; H.spaces = sp; H.store.layout = name; H.store["kit.natasha.fake"] = null;
 });
 test("#1278: 要做 sends the draft and the version drawn; one with a field missing can't be pressed; a changed one is shown again", async (M) => {

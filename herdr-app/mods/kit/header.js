@@ -739,7 +739,7 @@ export class Header {
 
   // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines
   waitLine(t, p, line) {   // (never over what stands after it: 有題等你 doesn't shrink)
-    return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).overflow_hidden().gap(6).items_center().tooltip(`${p.program?.name ?? ""}：${line.text}\n${shortDir(p.cwd)}`)
+    return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).overflow_hidden().gap(6).items_center().tooltip(`${line.text}\n${shortDir(p.cwd)}`)
       .when(Boolean(line.you), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.blocked).text_size(10.5).font_semibold().text_color(t.background).child("有題等你")))
       .child(div().flex_1().min_w(0).truncate().text_color(line.k === "you" ? t.blocked : t.dim).child(line.text));
   }
@@ -815,7 +815,7 @@ export class Header {
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .on_click(() => run("pane.focus", { pane }))
-      .when(Boolean(pic), (el) => el.child(pic))
+      .when(Boolean(pic), (el) => el.child(tight < 4 ? pic : div().id(`kit-head-i-${pane}`).flex_none().tooltip(name).child(pic)))
       .when(tight < 4 || !pic, (el) => el.child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name)))
       .child(asking ? this.askBar(t, p, asks, said) : root ? this.rootBar(t, p, root) : line ? this.waitLine(t, p, line) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
       .when(Boolean(back), (el) => el.child(h_flex().id(`kit-back-${pane}`).flex_none().h(22).px(6).items_center().rounded(6).bg(t.accent)

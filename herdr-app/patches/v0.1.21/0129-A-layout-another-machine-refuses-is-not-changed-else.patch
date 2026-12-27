@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 04:19:36 +0800
+Subject: [PATCH 129/131] A layout another machine refuses is not "changed
+ elsewhere": said once, not written again, and it stays on this screen
+
+A machine that only lets this one look answers a layout write with "denied".
+That was taken for being out of reach: the next read put its layout back and
+said another screen had changed it, on every click that touched one of its
+tabs.
+
+Task: 253
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/mirror_sync.rs | 39 +++++++++++++++++++++++++++++++-
+ src/window.rs      | 56 +++++++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 91 insertions(+), 4 deletions(-)
+
+diff --git a/src/mirror_sync.rs b/src/mirror_sync.rs
+index 305c4557..abf6696f 100644
+--- a/src/mirror_sync.rs
++++ b/src/mirror_sync.rs
+@@ -18,6 +18,10 @@ pub struct Slot {
+     pub pending: Option<mpsc::Receiver<Outcome>>,
+     pub dirty: bool,
+     pub blocked: bool,
++    /// That machine lets this one look, not change its layout: nothing is
++    /// written to it until it is connected again.
++    pub refused: bool,
++    pub told_refused: bool,
+     pub error: Option<String>,
+     pub notified_error: Option<String>,
+ }
+@@ -33,9 +37,15 @@ impl Slot {
+         self.connected && self.pending.is_none() && (!self.blocked || self.dirty)
+     }
+ 
++    /// Whether this screen's `document` is to be written there.
++    pub fn unsaved(&self, document: &Document) -> bool {
++        self.available && !self.refused && self.document.as_ref() != Some(document)
++    }
++
+     pub fn connection(&mut self, connected: bool, since: Option<u64>, reason: Option<String>) {
+         if connected && (!self.connected || self.connected_since != since) {
+             self.blocked = false;
++            self.refused = false;
+             self.dirty = true;
+             self.available = false;
+             self.read_attempted = false;
+@@ -59,6 +69,8 @@ pub enum Outcome {
+     Read(Document, u64),
+     Written(Document, u64),
+     Conflict(Document, u64),
++    /// The machine does not let this one write its layout.
++    Refused(String),
+     Undecodable(String),
+     Blocked(String),
+     Unavailable(String),
+@@ -72,6 +84,13 @@ fn rpc_error(error: anyhow::Error) -> Outcome {
+     }
+ }
+ 
++fn write_error(error: anyhow::Error) -> Outcome {
++    match hc::error_kind(&error) {
++        Some("denied") => Outcome::Refused(format!("{error:#}")),
++        _ => rpc_error(error),
++    }
++}
++
+ fn read(core: &Core, machine: &str, timeout: Duration) -> Result<(Document, u64), Outcome> {
+     let on = (!machine.is_empty()).then_some(machine);
+     let result = core.call_timeout("doc.get", json!({"name":"herdr-app", "on":on}), timeout).map_err(rpc_error)?;
+@@ -101,7 +120,7 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
+                 Ok((d, v)) => Outcome::Conflict(d, v),
+                 Err(e) => e,
+             },
+-            Err(e) => rpc_error(e),
++            Err(e) => write_error(e),
+         },
+         None => match read(core, &work.machine, timeout) {
+             Ok((d, v)) => Outcome::Read(d, v),
+@@ -180,6 +199,24 @@ mod tests {
+         assert!(slot.ready());
+     }
+ 
++    #[test]
++    fn a_layout_it_may_not_change_is_not_written_again_until_it_reconnects() {
++        let error = |kind| anyhow::Error::new(hc::RpcError(json!({"message":"no", "data":{"kind":kind}})));
++        assert!(matches!(write_error(error("denied")), Outcome::Refused(_)));
++        assert!(matches!(write_error(error("unreachable")), Outcome::Unavailable(_)));
++        let mut slot = Slot::default();
++        slot.connection(true, Some(1), None);
++        slot.available = true;
++        assert!(slot.unsaved(&Document::default()));
++        slot.refused = true;
++        assert!(!slot.unsaved(&Document::default()));
++        assert!(slot.ready(), "still read");
++        slot.connection(true, Some(1), None);
++        assert!(slot.refused);
++        slot.connection(true, Some(2), None);
++        assert!(!slot.refused);
++    }
++
+     #[test]
+     fn login_and_update_errors_keep_the_real_reason_and_hint() {
+         for kind in ["needs_login", "needs_update"] {
+diff --git a/src/window.rs b/src/window.rs
+index 89f103bb..985a11a5 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2359,7 +2359,7 @@ impl AppWindow {
+             slot.dirty |= refresh;
+             if !slot.ready() { continue; }
+             let doc = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+-            let write = (self.drag.is_none() && slot.available && slot.document.as_ref() != Some(&doc)).then_some(doc);
++            let write = (self.drag.is_none() && slot.unsaved(&doc)).then_some(doc);
+             if write.is_none() && slot.available && !slot.dirty { continue; }
+             let (tx, rx) = std::sync::mpsc::channel();
+             slot.pending = Some(rx);
+@@ -2417,7 +2417,7 @@ impl AppWindow {
+             }
+             let slot = &self.documents[&machine];
+             let doc = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+-            if slot.document.as_ref() == Some(&doc) { continue; }
++            if slot.refused || slot.document.as_ref() == Some(&doc) { continue; }
+             if !slot.available {
+                 tracing::error!("layout on {machine:?} could not save before quit: {}", slot.error.as_deref().unwrap_or("machine unavailable"));
+                 continue;
+@@ -2448,7 +2448,8 @@ impl AppWindow {
+                     let replace = !slot.available || slot.version != v || slot.document.is_none();
+                     let projection = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+                     let unsent = slot.document.as_ref().is_some_and(|old| old != &projection);
+-                    let conflict = replace && unsent && projection != d;
++                    // What was refused was never going to be kept: not another screen's doing.
++                    let conflict = replace && unsent && !slot.refused && projection != d;
+                     (d, v, replace, conflict)
+                 }
+                 Outcome::Written(d, v) => (d, v, false, false),
+@@ -2457,6 +2458,15 @@ impl AppWindow {
+                     let conflict = projection != d;
+                     (d, v, true, conflict)
+                 }
++                // What he changed stays on this screen; said once, not on every change.
++                Outcome::Refused(error) => {
++                    slot.refused = true;
++                    if !std::mem::replace(&mut slot.told_refused, true) {
++                        tracing::warn!("layout on {machine:?} not saved: {error}");
++                        self.layout_notice("Layout not saved", &format!("{machine} does not let this computer change its layout. What you change here stays on this screen."), window, cx);
++                    }
++                    continue;
++                }
+                 error @ (Outcome::Unavailable(_) | Outcome::Undecodable(_) | Outcome::Blocked(_)) => {
+                     let blocked = !matches!(&error, Outcome::Unavailable(_));
+                     let error = match error {
+@@ -10418,6 +10428,46 @@ export default class Fixture extends View {
+         assert_eq!(shown(cx), Some(json!("refused idle")));
+     }
+ 
++    #[test]
++    fn a_layout_change_refused_is_said_once_and_is_no_other_screen_s() {
++        in_own_process("layout_refused");
++    }
++
++    #[gpui::test]
++    fn layout_refused(cx: &mut gpui::TestAppContext) {
++        use crate::{mirror::Document, mirror_sync::Outcome};
++        use serde_json::json;
++        if !running_alone("layout_refused") {
++            return;
++        }
++        let fixture = r#"import { View, div } from "gpui-kit";
++export default class Fixture extends View { render() { return div(); } }
++"#;
++        let (view, cx) = open_window(cx, "refused-fixture", fixture, json!({ "id": "root", "type": "row", "toast": "refused-fixture", "children": [] }));
++        view.update_in(cx, |this, window, cx| {
++            let theirs = |name: &str| -> Document {
++                serde_json::from_value(json!({ "spaces": [{ "id": "s1", "name": "one", "folder": "", "tabs": [{ "id": "b1", "name": name, "root": { "id": "p1", "type": "block", "content": { "mod": "refused-fixture" } } }] }] })).unwrap()
++            };
++            let mut slot = crate::mirror_sync::Slot::default();
++            slot.connection(true, Some(1), None);
++            this.documents.insert("far".into(), slot);
++            let said = |this: &super::AppWindow| this.overlays.iter().map(|o| this.copies[&o.slot].inst.props["title"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
++            let name = |this: &super::AppWindow| this.model.spaces.iter().find(|s| s.machine.as_deref() == Some("far")).unwrap().tabs[0].name.clone();
++            let mut tell = |this: &mut super::AppWindow, o: Outcome| { this.documents_updated(None, vec![("far".into(), o)], window, cx); };
++            tell(this, Outcome::Read(theirs("theirs"), 1));
++            for i in 0..3 {
++                this.model.spaces.iter_mut().find(|s| s.machine.as_deref() == Some("far")).unwrap().tabs[0].name = format!("mine {i}");
++                tell(this, Outcome::Refused("denied".into()));
++                tell(this, Outcome::Read(theirs("theirs"), 1));
++                assert_eq!(name(this), format!("mine {i}"), "it stays on this screen");
++            }
++            assert_eq!(said(this), ["Layout not saved"]);
++            tell(this, Outcome::Read(theirs("changed there"), 2));
++            assert_eq!(name(this), "changed there");
++            assert_eq!(said(this), ["Layout not saved"], "nothing of his was lost to another screen");
++        });
++    }
++
+     #[test]
+     fn overlapping_toasts_and_dialogs_route_input_in_opening_order() {
+         in_own_process("toast_dialog_order");

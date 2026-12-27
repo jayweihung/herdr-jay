@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 04:30:50 +0800
+Subject: [PATCH 131/131] notices: the raised ecdsa, elliptic-curve and p521
+ (same licenses, same texts)
+
+Task: 1308
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ THIRD-PARTY-NOTICES | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/THIRD-PARTY-NOTICES b/THIRD-PARTY-NOTICES
+index 27b3f14b..0cf7dc9a 100644
+--- a/THIRD-PARTY-NOTICES
++++ b/THIRD-PARTY-NOTICES
+@@ -2,7 +2,7 @@ Herdr third-party notices
+ =========================
+ Regenerate with just notices. See licenses/README.md.
+ 
+-Input-SHA256: 5bbea366e1c0f0586e15f2b15c2f87d92e8a227adecac3aeefcd0c24f9469581 Cargo.lock
++Input-SHA256: 83142f75e2813931458df67da5e547d267311a59b2c54aba540f005f7a262b60 Cargo.lock
+ Input-SHA256: 8dd349ba0aa5ffb81f50732c029eaddc99073e5f925bde9b207c760289769c88 Cargo.toml
+ Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
+ Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
+@@ -5896,7 +5896,7 @@ limitations under the License.
+ 
+ ----------------------------------------------------------------------
+ Apache License 2.0 (Apache-2.0)
+-  ecdsa 0.17.0 — https://github.com/RustCrypto/signatures
++  ecdsa 0.17.1 — https://github.com/RustCrypto/signatures
+   ed25519 3.0.0 — https://github.com/RustCrypto/signatures
+   rfc6979 0.6.0 — https://github.com/RustCrypto/signatures
+ 
+@@ -8625,7 +8625,7 @@ Apache License 2.0 (Apache-2.0)
+   der_derive 0.8.0 — https://github.com/RustCrypto/formats
+   digest 0.10.7 — https://github.com/RustCrypto/traits
+   digest 0.11.3 — https://github.com/RustCrypto/traits
+-  elliptic-curve 0.14.1 — https://github.com/RustCrypto/traits
++  elliptic-curve 0.14.3 — https://github.com/RustCrypto/traits
+   ghash 0.6.0 — https://github.com/RustCrypto/universal-hashes
+   hmac 0.12.1 — https://github.com/RustCrypto/MACs
+   hmac 0.13.0 — https://github.com/RustCrypto/MACs
+@@ -8636,7 +8636,7 @@ Apache License 2.0 (Apache-2.0)
+   md-5 0.11.0 — https://github.com/RustCrypto/hashes
+   p256 0.14.0 — https://github.com/RustCrypto/elliptic-curves
+   p384 0.14.0 — https://github.com/RustCrypto/elliptic-curves
+-  p521 0.14.0 — https://github.com/RustCrypto/elliptic-curves
++  p521 0.14.1 — https://github.com/RustCrypto/elliptic-curves
+   pbkdf2 0.12.2 — https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2
+   pbkdf2 0.13.0 — https://github.com/RustCrypto/password-hashes
+   pem-rfc7468 1.0.0 — https://github.com/RustCrypto/formats

@@ -167,6 +167,8 @@ export const NODES = {
   agentsToggle: "kit-agents-toggle",  // the tab-bar button of Agents (role agents-toggle)
   agents: "kit-agents-panel",         // the column that holds Agents (role agents), hidden until its button is pressed
   agentsBlock: "kit-agents",          // the block in it
+  natashaToggle: "kit-natasha-toggle",   // the tab-bar button of Natasha (role natasha-toggle), only with a backend set (#1278)
+  natasha: "kit-natasha-panel",       // the column that holds her (role natasha), hidden until pressed
   officeToggle: "kit-office-toggle",  // an older kit's 格子｜辦公室 switch in the tab bar: taken out (tasks.js officeTree)
   tabsRow: "kit-tabs-row",            // a row put around a tab bar that stood in a column, so the buttons fit beside it
 };

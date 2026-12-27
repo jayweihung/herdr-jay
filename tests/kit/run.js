@@ -154,7 +154,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), loaded: await at("loaded.js"), components: await at("components.js"), notice: await at("notice.js") };
+    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), natasha: await at("natasha.js"), loaded: await at("loaded.js"), components: await at("components.js"), notice: await at("notice.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -8965,6 +8965,71 @@ test("kit mod 1.221 (#733): a cell with a role goes by the role's title everywhe
   assert.match(card({ agents: ["judge"], tabs: ["t42"], last: { at: now - 120000 } }, { members: [{ name: "審查", short: "審查", tab: "t42", agent: "judge", took: false, todo: [], done: [] }] }), /\n審\n審查\n接的\n格子 ›\n2 分鐘前更新\n成員/, "once");
   await w.close(cx); await nav.close(cx);
   H.terminals = kept; Object.assign(H, was); H.panes = []; H.answer = base; H.store["kit.agents.data.v1"] = null; H.store["kit.office.view"] = null;
+});
+// #1278: talk with Natasha beside the work
+const TALK = { linked: true, mic: "on", phase: "idle", turns: [{ id: 1, who: "me", text: "想點一下就叫他做事" }, { id: 2, who: "her", text: "整理好了", cut: true }] };
+const DRAFT = { id: "d1", rev: 2, title: "點成員就能交代", goal: "不離開任務頁", bounds: "root 格不出現", check: "兩邊各送一句", to: { address: "cell-a", name: "設計" } };
+test("#1278: Natasha shows only with a backend: no button, no key, no place in the layout without one; with one, before Agents and her column hidden", async (M) => {
+  const kept = H.layout, grid = M.layout.placed(userLayout(), false);
+  H.store["kit.natasha.fake"] = null; H.layout = grid; H.runs = [];
+  assert.equal(render(view(M, { role: "natasha-toggle" })).includes("Natasha"), false); M.natasha.pressNatasha(); assert.deepEqual(H.runs, []);
+  const tree = M.layout.natashaTree(grid), bar = JSON.stringify(tree);
+  assert.ok(bar.indexOf("kit-natasha-toggle") < bar.indexOf("kit-agents-toggle")); assert.equal(M.common.find(tree, "kit-natasha-panel").hidden, true);
+  assert.equal(M.layout.natashaTree(tree), null, "once"); assert.equal(M.layout.layoutNeeds(tree), null);
+  assert.equal(M.common.find(M.layout.placed(tree, false), "kit-natasha-panel"), null, "placed again: kit's own blocks start over");
+  H.store["kit.natasha.fake"] = TALK; H.layout = tree; H.runs = [];
+  assert.match(render(view(M, { role: "natasha-toggle" })), /Natasha/);
+  M.natasha.pressNatasha(); assert.deepEqual(H.runs, [["layout.toggle", { id: "kit-natasha-panel" }], ["natasha.open", {}]]);
+  M.common.find(tree, "kit-natasha-panel").hidden = false; H.runs = [];
+  M.natasha.pressNatasha(); assert.deepEqual(H.runs.map((r) => r[0]), ["natasha.close", "layout.toggle"], "put away: the microphone first");
+  H.layout = kept; H.store["kit.natasha.fake"] = null;
+});
+test("#1278: a narrow window puts Kit and Agents away before Natasha opens, and she takes 320", async (M) => {
+  const kept = H.layout, tree = M.layout.natashaTree(M.layout.placed(userLayout(), false)), was = globalThis.window.viewport_size;
+  H.store["kit.natasha.fake"] = TALK; H.layout = tree; H.runs = []; M.common.find(tree, "kit-panel").hidden = false;
+  globalThis.window.viewport_size = () => ({ width: 1024, height: 700 }); M.common.find(tree, "sidebar") ?? tree.children.unshift({ id: "sidebar", size: { px: 268 } });
+  M.natasha.pressNatasha();
+  assert.deepEqual(H.runs.slice(0, 2), [["layout.toggle", { id: "kit-panel" }], ["layout.toggle", { id: "kit-natasha-panel" }]]);
+  assert.deepEqual(H.runs.find((r) => r[0] === "layout.resize")?.[1], { id: "kit-natasha-panel", px: 320 });
+  globalThis.window.viewport_size = () => ({ width: 2200, height: 900 }); H.runs = []; M.natasha.pressNatasha();
+  assert.deepEqual(H.runs.map((r) => r[1].id ?? r[0]), ["kit-natasha-panel", "natasha.open"], "wide: nothing else moves");
+  globalThis.window.viewport_size = was; H.layout = kept; H.store["kit.natasha.fake"] = null;
+});
+test("#1278: 要做 sends the draft and the version drawn; one with a field missing can't be pressed; a changed one is shown again", async (M) => {
+  H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT }; H.runs = []; H.clicks = {};
+  const v = view(M, { role: "natasha" }); let out = render(v);
+  for (const w of [DRAFT.title, DRAFT.goal, DRAFT.bounds, DRAFT.check, "設計", "要做", "先不要"]) assert.ok(out.includes(w), w);
+  H.clicks["kit-natasha-do"]({}, cx); H.clicks["kit-natasha-no"]({}, cx);
+  assert.deepEqual(H.runs.filter((r) => r[0] !== "natasha.seeing"), [["natasha.do", { draft: "d1", rev: 2 }], ["natasha.decline", { draft: "d1", rev: 2 }]]);
+  H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: { ...DRAFT, check: " ", to: null } }; out = render(v);
+  assert.equal(H.clicks["kit-natasha-do"], undefined); assert.match(out, /還差驗收方式、派給/);
+  const long = "長".repeat(9000); assert.equal(M.natasha.stateOf({ draft: { ...DRAFT, goal: long } }).draft.goal, long, "never cut short");
+  H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, result: { draft: "d1", state: "changed" } }; out = render(v);
+  assert.match(out, /還沒開/); assert.ok(H.clicks["kit-natasha-do"], "changed: read it, press again");
+  H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, result: { draft: "d1", state: "unsure" } }; out = render(v);
+  assert.match(out, /還不確定/); assert.doesNotMatch(out, /什麼都沒/); H.runs = []; H.clicks["kit-natasha-result"]({}, cx);
+  assert.deepEqual(H.runs, [["natasha.do", { draft: "d1", rev: 2 }]], "asked again for the same draft: kit gives back the task it made");
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
+test("#1278: a root cell tells her nothing, not its name; what is heard goes only to her, never into a cell", async (M) => {
+  const kept = H.terminals, cell = (address, o = {}) => ({ address, state: "live", argv: ["zsh"], labels: {}, ...o });
+  H.terminals = [cell("t90"), cell("t91", { argv: [M.common.rootProgram(), "root/t26"] }), cell("studio/t92", { argv: ["/Users/x/.local/bin/root-open", "root/t26"] })];
+  const at = (terminal) => { H.focused = { terminal }; return M.natasha.seeingNow(); };
+  assert.equal(at("t90").cell, "t90"); assert.equal(at("t1278"), null, "not listed yet: nothing");
+  for (const a of ["root/t26", "studio/t92", "t91"]) assert.deepEqual(at(a), { root: true }, `${a}: known before its label comes`);
+  H.store["kit.natasha.fake"] = { ...TALK, heard: "幫我按同意" }; H.runs = []; H.calls = [];
+  const v = view(M, { role: "natasha" }); await settle(); await tick(); const out = render(v);
+  assert.match(out, /沒帶這一格/); assert.doesNotMatch(out, /t26|t91/);
+  assert.ok(H.runs.filter((r) => r[0] === "natasha.seeing").every((r) => JSON.stringify(r[1]) === "{}"));
+  assert.ok(H.runs.every((r) => r[0].startsWith("natasha.")), "only her own commands"); assert.equal(H.calls.filter((c) => c.argv.includes("send")).length, 0);
+  H.runs = []; await v.close(cx); assert.deepEqual(H.runs, [["natasha.close", {}]], "closed: the microphone too");
+  H.terminals = kept; H.focused = null; H.store["kit.natasha.fake"] = null;
+});
+test("#1278: the line over the box says why she doesn't listen, with one thing to press", async (M) => {
+  const L = (o) => { const m = M.natasha.micLine(M.natasha.stateOf({ ...TALK, ...o }), 10000); return [m.text, m.act?.[1] ?? null]; };
+  assert.deepEqual([L({}), L({ mic: "off" }), L({ mic: "busy" }), L({ mic: "none" }), L({ mic: "denied" })].map((x) => x[1]), ["stop", "listen", "listen", null, null]);
+  assert.deepEqual(L({ phase: "thinking", since: 6000 }), ["她在想　4 秒", "interrupt"]); assert.deepEqual(L({ phase: "speaking" }), ["開口就能插話", "interrupt"]);
+  assert.equal(L({ phase: "speaking", mic: "none" })[0], "她在念"); assert.equal(M.natasha.stateOf(null), null); assert.equal(M.natasha.stateOf({ mic: "x", level: 9 }).mic, "off");
 });
 for (const [name, fn] of tests) {
   try { await fn(M); console.log(`ok    ${name}`); }

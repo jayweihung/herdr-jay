@@ -13,6 +13,20 @@ const REPO_NODE = { id: NODES.repo, type: "column", children: [{ id: NODES.repoB
 const AGENTS_TOGGLE = { id: NODES.agentsToggle, type: "block", content: { mod: "kit", props: { role: "agents-toggle" } }, size: { px: 66 } };
 const AGENTS_NODE = { id: NODES.agents, type: "column", children: [{ id: NODES.agentsBlock, type: "block", content: { mod: "kit", props: { role: "agents" } } }],
   size: { px: 420 }, min: 320, max: 800, hidden: true };
+// Natasha (#1278) is before Agents, her column after every other; put in only when the App has a backend for her
+const NATASHA_TOGGLE = { id: NODES.natashaToggle, type: "block", content: { mod: "kit", props: { role: "natasha-toggle" } }, size: { px: 74 } };
+const NATASHA_NODE = { id: NODES.natasha, type: "column", children: [{ id: "kit-natasha", type: "block", content: { mod: "kit", props: { role: "natasha" } } }],
+  size: { px: 400 }, min: 320, max: 560, hidden: true };
+// a layout that has kit's Agents button and not hers -> the same with hers; null: nothing to add (or no place for it)
+export function natashaTree(root) {
+  if (find(root, NODES.natashaToggle)) return null;
+  const tree = JSON.parse(JSON.stringify(root ?? {}));
+  const bar = parentOf(tree, (c) => c.id === NODES.agentsToggle), body = parentOf(tree, (c) => c.content?.tab != null);
+  if (!bar || !body || body.type !== "row") return null;
+  bar.children.splice(bar.children.findIndex((c) => c.id === NODES.agentsToggle), 0, JSON.parse(JSON.stringify(NATASHA_TOGGLE)));
+  body.children.push(JSON.parse(JSON.stringify(NATASHA_NODE)));
+  return tree;
+}
 export const HEADER = { mod: "kit", props: { role: "header" } };
 // the mods an older kit had (before they became roles of this one), and the pane headers kit's header replaces:
 // Herdr's own ("pane") and the older kit's ("kit-pane")
@@ -59,7 +73,7 @@ export function layoutNeeds(root) {
 // (Windows, Linux) kit's go before it so the close button stays in the corner; on a Mac after it. null: no tab bar.
 export function placed(root, buttons = Boolean(window()?.buttons)) {
   // kit's blocks (and an older kit's) out; a column or row that held only those goes too (null)
-  const ours = (c) => (["kit", ...OLD_MODS].includes(c.content?.mod) && c.id !== NAV.id) || c.id === NODES.repo || c.id === NODES.agents;   // (辦公室's left column stays)
+  const ours = (c) => (["kit", ...OLD_MODS].includes(c.content?.mod) && c.id !== NAV.id) || c.id === NODES.repo || c.id === NODES.agents || c.id === NODES.natasha;   // (辦公室's left column stays)
   const strip = (n) => {
     if (!n.children) return { ...n };
     const kids = n.children.filter((c) => !ours(c)).map(strip).filter(Boolean);

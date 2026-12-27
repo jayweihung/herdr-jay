@@ -15,7 +15,8 @@ import { machinesData, pendingRows, taskRows, officeRow, mineAgain, agoText, ref
 import { whenText } from "./context.js";
 import { CHAN_HUES, chanHue, chanColor, chanDot, statusMark, pageHead, headTitle, headNote, filterChips, headChips, segChips, canMenu, menuChip, faceCard, cardUp, backLink, emptyState, failState, loadingState, stepDots, whereLine, taskRow as taskRowEl, itemRow, questionCard, questionHead, leadLine, labeled, avatar, msgRow, dateLine } from "./components.js";
 export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js now)
-import { SHIPPED } from "./layout.js";
+import { SHIPPED, natashaTree } from "./layout.js";
+import { pressNatasha, hasNatasha } from "./natasha.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
 import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange } from "./names.js";
 import { notesByAddr } from "./events.js";
@@ -38,7 +39,8 @@ export function officeKeys(cx) {
       let c;
       try { c = await nextCommand(); } catch { return; }   // this copy closed
       try {
-        if (c === "office") openSay();   // (an older keys.json's kit.office-window, ⌘⇧O: nothing now)
+        if (c === "natasha") pressNatasha();   // ⌘J (#1278)
+        else if (c === "office") openSay();   // (an older keys.json's kit.office-window, ⌘⇧O: nothing now)
         else if (c === "guide" || c.startsWith("guide:")) openGuide(c.slice(6) || null);   // 帶我走, from the toast (kit mod 1.106)
       } catch { /* one that failed must not end the keys for good */ }
       cx.notify();
@@ -64,7 +66,8 @@ export function oneScreenStep() {
   const name = shared("layout");
   if (name === OFFICE) { const to = gridName(); if (to) run("layout.switch", { name: to }); return !to; }
   if (Object.values(liveEditors()).some((e) => e.dirty)) return false;
-  const tree = SHIPPED.includes(name) ? null : officeTree(layout());
+  const turned = SHIPPED.includes(name) ? null : officeTree(layout());
+  const tree = (hasNatasha() && !SHIPPED.includes(name) ? natashaTree(turned ?? layout()) : null) ?? turned;
   if (tree) run("layout.set", { layout: tree });
   // 等你 when the office is there (its left column); done: this load asks no more, so a tab Herdr hasn't listed yet isn't
   // made twice. kit mod 1.119: a Kit tab there already named for a page that is gone (首頁, 找我的) renamed once

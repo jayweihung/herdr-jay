@@ -3419,7 +3419,12 @@ test("#839: each agent's header says what it waits for or does (kit status's cel
   assert.deepEqual(wide(1100), [false, true, true, true]); assert.match(H.tips["kit-btn-p839"], /規則 17 · 技能 3/);
   assert.deepEqual(wide(1000), [false, false, true, true]); assert.match(H.tips["kit-ctx-p839"], /151k\/1M/);
   assert.deepEqual(wide(600), [false, false, false, true]); assert.match(H.tips["kit-btn-p839"], /設計格 · 規則 17/);
+  // kit mod 1.283 (#1278): narrower still, the badge doesn't shrink and Kit was drawn over it: the program's name (its icon stays) and the word context go too
+  const has = () => { const o = render(v); return [/Claude Code/, /context/, /有題等你/, /15%/].map((r) => r.test(o)); };
+  H.panes[0].program.icon = "c.svg"; wide(600); assert.deepEqual(has(), [true, true, true, true]);
+  wide(412); assert.deepEqual(has(), [false, false, true, true]); assert.match(H.tips["kit-wait-p839"], /Claude Code：在做：改面板/);
   H.store["kit.cell-lines.v1"] = {}; assert.deepEqual(wide(600), [true, true, true, true], "its folder there: as it was");
+  wide(412); assert.match(render(v), /Claude Code/);
 });
 test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits for the owner's OK, and who waits for you too long", async (M) => {
   const MIN = 60000, now = 100 * MIN, { waitingNow } = M.agents;

@@ -555,24 +555,24 @@ export class Header {
   tick(cx) { headerTick(this.paneId, cx); }
 
   // what gives way to the words (what it waits for, does or asks) as the header gets narrow, the folder's place did not need it:
-  // 1 the Kit chip's counts, 2 also the context's numbers (the % stays), 3 also the agent's role; each moves to its tooltip
-  tight(words) { const w = this.width ?? 0; return !words || !w || w >= 1240 ? 0 : w >= 1080 ? 1 : w >= 720 ? 2 : 3; }
+  // 1 the Kit chip's counts, 2 also the context's numbers (the % stays), 3 also the agent's role, 4 also the program's name (its icon stays) and the word context; each moves to its tooltip
+  tight(words) { const w = this.width ?? 0; return !words || !w || w >= 1240 ? 0 : w >= 1080 ? 1 : w >= 720 ? 2 : w >= 560 ? 3 : 4; }
 
   // [context 35% 139k/400k]: like the Kit chip, one width whatever it says (the header never moves); yellow from
   // 70 %, red from 90 %; a click opens where the tokens go, a right-click copies the numbers
-  contextChip(t, p, short = false) {
+  contextChip(t, p, short = false, bare = false) {
     const c = (shared(CTX) ?? {})[placeOf(p).key], lim = limitOf(c);
-    if (lim) return this.limitChip(t, p, lim);
+    if (lim) return this.limitChip(t, p, lim, bare);
     const { has, pct, nums: n, copy, loading } = chipNumbers(c);
     const nums = c?.user && !has ? `${c.user} · 看不到` : n;   // run as another user: kit can't read it
     const cw = this.compactText(p);
     const color = pct == null ? t.dim : levelColor(t, pct);
-    const chip = h_flex().id(`kit-ctx-${p.pane}`).flex_none().when(!short || pct == null, (el) => el.w(CTX_FULL)).h(22).pl(2).pr(6).gap(5).items_center().rounded(6)
+    const chip = h_flex().id(`kit-ctx-${p.pane}`).flex_none().when(!bare && (!short || pct == null), (el) => el.w(CTX_FULL)).h(22).pl(bare ? 6 : 2).pr(6).gap(5).items_center().rounded(6)
       .bg(t.surface).border_1().border_color(pct != null && pct >= 90 ? t.blocked : t.border).text_size(11).cursor_pointer()
       .hover((st) => st.bg(t.hover).border_color(t.accent))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); this.openContext(p); }).tooltip(short && pct != null ? `context 用了 ${nums}，按一下看細項` : "context 用了多少，按一下看細項")
-      .child(div().h(16).px(5).flex().flex_none().items_center().rounded(4).bg(t.raised).font_semibold().text_color(t.foreground).child("context"))
+      .when(!bare, (el) => el.child(div().h(16).px(5).flex().flex_none().items_center().rounded(4).bg(t.raised).font_semibold().text_color(t.foreground).child("context")))
       .when(pct != null, (el) => el.child(div().flex_none().font_semibold().text_color(color).child(`${pct}%`)))
       // no number yet: "讀取中", breathing like a card at work
       .when(pct == null, (el) => el.child(div().id(`kit-ctx-wait-${p.pane}`).flex_none().min_w(0).truncate().text_color(t.dim)
@@ -594,18 +594,18 @@ export class Header {
 
   // [上限 00:10 恢復]: in the context chip's place while the agent is stopped at its plan's usage limit (red); once it
   // has reset and 繼續 is about to be typed: [上限 已恢復]. A click opens the context window (the usage is there)
-  limitChip(t, p, lim) {
+  limitChip(t, p, lim, bare = false) {
     const when = whenText(lim.until), auto = autoContinue();
     const text = lim.back ? (auto ? "已恢復，馬上繼續" : "已恢復") : `${when} 恢復`;
     const tip = lim.back ? `${lim.name}上限已經恢復${auto ? `，會替它打「${CONTINUE_TEXT}」` : `；自動繼續關著，要自己叫它繼續`}`
       : `撞到${lim.name}上限，${when} 恢復${auto ? `；到時替它打「${CONTINUE_TEXT}」` : ""}。按一下看用量`;
-    return h_flex().id(`kit-ctx-${p.pane}`).flex_none().w(CTX_FULL).h(22).pl(2).pr(6).gap(5).items_center().rounded(6)
+    return h_flex().id(`kit-ctx-${p.pane}`).flex_none().when(!bare, (el) => el.w(CTX_FULL)).h(22).pl(2).pr(bare ? 2 : 6).gap(5).items_center().rounded(6)
       .bg(t.surface).border_1().border_color(lim.back ? t.working : t.blocked).text_size(11).cursor_pointer()
       .hover((st) => st.bg(t.hover).border_color(t.accent))
       .on_mouse_down("left", stop)
       .on_click((_e, cx) => { cx.stop_propagation(); this.openContext(p); }).tooltip(tip)
       .child(div().h(16).px(5).flex().flex_none().items_center().rounded(4).bg(lim.back ? t.working : t.blocked).font_semibold().text_color(t.background).child("上限"))
-      .child(div().min_w(0).truncate().text_color(lim.back ? t.working : t.blocked).child(text));
+      .when(!bare, (el) => el.child(div().min_w(0).truncate().text_color(lim.back ? t.working : t.blocked).child(text)));
   }
 
   openContext(p) {
@@ -738,8 +738,8 @@ export class Header {
   }
 
   // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines
-  waitLine(t, p, line) {
-    return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).gap(6).items_center().tooltip(`${line.text}\n${shortDir(p.cwd)}`)
+  waitLine(t, p, line) {   // (never over what stands after it: 有題等你 doesn't shrink)
+    return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).overflow_hidden().gap(6).items_center().tooltip(`${p.program?.name ?? ""}：${line.text}\n${shortDir(p.cwd)}`)
       .when(Boolean(line.you), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.blocked).text_size(10.5).font_semibold().text_color(t.background).child("有題等你")))
       .child(div().flex_1().min_w(0).truncate().text_color(line.k === "you" ? t.blocked : t.dim).child(line.text));
   }
@@ -816,7 +816,7 @@ export class Header {
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name))
+      .when(tight < 4 || !pic, (el) => el.child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name)))
       .child(asking ? this.askBar(t, p, asks, said) : root ? this.rootBar(t, p, root) : line ? this.waitLine(t, p, line) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
       .when(Boolean(back), (el) => el.child(h_flex().id(`kit-back-${pane}`).flex_none().h(22).px(6).items_center().rounded(6).bg(t.accent)
         .text_size(11).font_semibold().text_color(t.background).cursor_pointer().on_mouse_down("left", stop).tooltip("回到剛才開著的那張卡")
@@ -827,7 +827,7 @@ export class Header {
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again
       .when(Boolean(rl && p.terminal), (el) => el.child(this.relaunchLabel(t, p, rl)))
-      .when(agent, (el) => el.child(this.kitButton(t, p, tight))).when(agent && ctxOn, (el) => el.child(this.contextChip(t, p, tight > 1)))   // the Kit badge also while it asks
+      .when(agent, (el) => el.child(this.kitButton(t, p, tight))).when(agent && ctxOn, (el) => el.child(this.contextChip(t, p, tight > 1, tight > 3)))   // the Kit badge also while it asks
       .child(status)
       .child(buttons);
   }

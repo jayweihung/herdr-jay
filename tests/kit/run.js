@@ -2299,6 +2299,22 @@ test("辦公室 is the one screen: the sidebar's lists become its left column, t
   H.spaces[1].tabs.push({ id: "tab9", name: "首頁" }, { id: "tab8", name: "找我的" });
   view(M, { role: "agents-toggle" });
   assert.deepEqual(H.runs, [["tab.rename", { id: "tab9", name: "等你" }], ["tab.close", { id: "tab8" }]]);
+  // kit mod 1.297 (#253): the only Kit tab another computer's: not renamed, not closed, none made at load; a page pressed
+  // makes this computer's own; with both there, only this one's is turned
+  { const was = [H.spaces, H.panes, H.store["kit.office.page"]];
+    H.store["kit.office.page"] = "tasks";
+    H.spaces = [{ id: "box/s9", machine: "box", active: true, tabs: [{ id: "box/k", name: "頻道", active: true }, { id: "box/k2", name: "任務" }] }, { id: "s1", machine: null, tabs: [{ id: "tab1", name: "zsh" }] }];
+    H.panes = [{ pane: "box/p", mod: "kit", tab: "box/k", terminal: null }, { pane: "box/p2", mod: "kit", tab: "box/k2", terminal: null }];
+    H.runs = []; view(M, { role: "agents-toggle" });
+    assert.deepEqual(H.runs, [], "another computer's Kit tabs are left as they are");
+    const nav = view(M, { role: "office-nav" }); render(nav); M.tasks.nameOfficePanes(); assert.deepEqual(H.runs, [], "nor its pane named");
+    assert.equal(H.colors["kit-office-nav-tasks"]?.bg != null, true, "it is the tab shown: its page lit");
+    H.clicks["kit-office-nav-tasks"]({}, cx);
+    assert.deepEqual(H.runs, [["tab.new", { name: "任務", space: "s1", mod: "kit", props: { role: "office", page: "tasks" } }]]);
+    H.spaces[1].tabs.push({ id: "own", name: "任務" }); H.panes.push({ pane: "po", mod: "kit", tab: "own", terminal: null });
+    H.runs = []; render(nav); H.clicks["kit-office-nav-home"]({}, cx);
+    assert.deepEqual(H.runs.filter(([n]) => n.startsWith("tab.")), [["tab.rename", { id: "own", name: "等你" }], ["tab.select", { id: "own" }]], "only this computer's");
+    [H.spaces, H.panes, H.store["kit.office.page"]] = was; }
   // done already (the layout turned, 等你 there): nothing
   H.runs = []; H.spaces[1].tabs = H.spaces[1].tabs.filter((tb) => tb.id !== "tab8").map((tb) => (tb.id === "tab9" ? { ...tb, name: "等你" } : tb)); H.panes = H.panes.slice(0, 1);
   view(M, { role: "agents-toggle" });

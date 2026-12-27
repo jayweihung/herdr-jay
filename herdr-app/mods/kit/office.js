@@ -83,7 +83,8 @@ export function oneScreenStep() {
   if (tree) run("layout.set", { layout: tree });
   // 等你 when the office is there (its left column); done: this load asks no more, so a tab Herdr hasn't listed yet isn't
   // made twice. kit mod 1.119: a Kit tab there already named for a page that is gone (首頁, 找我的) renamed once
-  if (find(tree ?? layout(), NAV.id)) { if (!officeTab()) openPage("home"); else tidyTabs(); }
+  // (only another computer's: this one's own is made when a page is pressed, not in front of what he looks at now)
+  if (find(tree ?? layout(), NAV.id)) { if (!officeTab(true)) openPage("home"); else tidyTabs(); }
   return true;
 }
 

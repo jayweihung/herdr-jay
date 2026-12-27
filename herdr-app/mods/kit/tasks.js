@@ -843,13 +843,17 @@ const pageName = (name) => Object.keys(PAGES).find((k) => PAGES[k] === name || (
 export const kindOf = (k) => OLD_KINDS[k] ?? k;
 // the page the Kit tab shows: PAGE, else the page its own name says (a tab made by an older kit mod), else fallback
 export const pageNow = (fallback = "home") => { const p = kindOf(shared(PAGE)); return typeof p === "string" && Object.hasOwn(PAGES, p) ? p : kindOf(fallback); };
-// the Kit tabs (a tab with a kit mod pane, named as a page), the shown one first; an older kit mod made one per page
-function officeTabs() {
+// the Kit tabs (a tab with a kit mod pane, named as a page), the shown one first; an older kit mod made one per page.
+// Kit mod 1.297 (#253): this computer's own; another computer's is in this window too (its spaces are), and is that
+// computer's to name and close: turned from here, both went by one name, and one that takes no layout from this one said
+// "Layout not saved" at every start. any: another computer's too (this one with no space of its own: always)
+function officeTabs(any = false) {
   const ours = new Set((panes() ?? []).filter((p) => p.mod === "kit" && !p.terminal).map((p) => p.tab));
-  const tabs = (spaces() ?? []).flatMap((s) => (s.tabs ?? []).map((tb) => ({ ...tb, shown: Boolean(s.active && tb.active) }))).filter((tb) => ours.has(tb.id) && pageName(tb.name));
+  const all = spaces() ?? [], own = all.filter((s) => !s.machine);
+  const tabs = (any || !own.length ? all : own).flatMap((s) => (s.tabs ?? []).map((tb) => ({ ...tb, shown: Boolean(s.active && tb.active) }))).filter((tb) => ours.has(tb.id) && pageName(tb.name));
   return tabs.sort((a, b) => Number(b.shown) - Number(a.shown));
 }
-export const officeTab = () => officeTabs()[0]?.id ?? null;
+export const officeTab = (any = false) => officeTabs(any)[0]?.id ?? null;
 // the tab showing that page now: the Kit tab while it shows it; null: not shown there (or no Kit tab yet)
 export function pageTab(kind) {
   const tb = officeTabs()[0];
@@ -857,14 +861,14 @@ export function pageTab(kind) {
 }
 // the page the Kit tab shows while it is the tab shown; null: another tab is (kit mod 1.113: one look, not one a page)
 export function shownPage() {
-  const tb = officeTabs()[0];
+  const tb = officeTabs(true)[0];
   return tb?.shown ? pageNow(pageName(tb.name)) : null;
 }
 // Herdr's bar over a mod's pane shows the pane's name, which is the mod's ("kit") until renamed: an office page's pane
 // (kit, no terminal, in a tab named for a page) is named 辦公室 once; one the user renamed is left as it is
 const named = new Set();
 export function nameOfficePanes() {
-  const tabs = new Map((spaces() ?? []).flatMap((s) => (s.tabs ?? []).map((tb) => [tb.id, tb.name])));
+  const tabs = new Map((spaces() ?? []).filter((s) => !s.machine).flatMap((s) => (s.tabs ?? []).map((tb) => [tb.id, tb.name])));
   const pages = new Set([...Object.values(PAGES), ...Object.values(OLD_NAMES).flat()]);
   for (const p of panes() ?? []) {
     if (p.mod !== "kit" || p.terminal || named.has(p.pane) || (p.name != null && p.name !== "kit") || !pages.has(tabs.get(p.tab))) continue;

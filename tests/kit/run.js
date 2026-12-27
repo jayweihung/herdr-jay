@@ -9261,6 +9261,27 @@ test("kit mod 1.294 (#1300): the board opened under the talk: its end is still i
   H.clicks["kit-natasha-pad-way"]({}, c); assert.match(show(), /跟著下一句帶給 Natasha/);
   await v.close(cx); H.scroll = null; H.store["kit.natasha.fake"] = null;
 });
+test("kit mod 1.296 (#1300): the board into the cell in front: named, asked for once, only where an agent waits at its box", async (M) => {
+  timers.length = 0; const v = view(M, { role: "natasha" }), c = { ...cx, new: () => ({ set_props() {}, release() {} }) }, was = [H.terminals, H.agents, H.focused, H.panes];
+  const P = { rev: "1.1.380", undo: true, empty: false, full: false, got: 1, hers: 0, give: true, w: 380, h: 200, draw: [] }, agent = { app: "claude-code", status: "idle", program: { agent: true, name: "Claude Code" } };
+  const show = (p = {}) => { H.store["kit.natasha.fake"] = { ...TALK, board: true, paper: "b 0", pad: { ...P, ...p } }; H.clicks = {}; H.ids = []; return render(v); };
+  const front = (address, o = {}) => { H.focused = { terminal: address, shown: address }; H.terminals = [{ address, argv: ["zsh"] }]; H.agents = o === null ? [] : [{ address, ...agent, ...o }]; };
+  const gives = (f) => { H.runs = []; f(); return H.runs.filter((r) => r[0] === "natasha.pad-give").map((r) => r[1]); }, there = () => Boolean(H.clicks["kit-natasha-pad-give"]);
+  __stubs.natasha = () => H.store["kit.natasha.fake"]; __stubs.natashaActions = () => ["say", "pad", "pad-give"];
+  front("t3"); show(); H.clicks["kit-natasha-pen"]({}, c);
+  assert.match(show(), /放進「[^」]*t3」的輸入框.*不會自己送出。圖會存在這台，關掉那格才刪；那格的對話紀錄也會留一份/s);
+  assert.deepEqual(gives(() => { H.clicks["kit-natasha-pad-give"]({}, c); H.clicks["kit-natasha-pad-give"]({}, c); }), [{ terminal: "t3" }], "a double click is one");
+  // another cell in front: that one is named, and asked for
+  front("srv/t9"); skew += 1000; assert.match(show(), /t9」的輸入框.*圖會存在 srv，/s); assert.deepEqual(gives(() => H.clicks["kit-natasha-pad-give"]({}, c)), [{ terminal: "srv/t9" }]);
+  assert.ok(H.ids.includes("kit-natasha-pad"), "still on the board");
+  for (const [why, set, p] of [["a shell", () => front("t3", null)], ["its program is no agent", () => front("t3", { program: { agent: false } })], ["it asks something", () => front("t3", { status: "blocked" })],
+    ["root", () => front("root/t1")], ["nothing written", () => front("t3"), { empty: true }], ["her program from before", () => front("t3"), { give: undefined }]]) {
+    set(); show(p); assert.equal(there(), false, why); assert.ok(H.ids.includes("kit-natasha-pad"), why);
+  }
+  front("t3"); __stubs.natashaActions = () => ["say", "pad"]; show(); assert.equal(there(), false, "an App from before"); __stubs.natashaActions = () => ["say", "pad", "pad-give"]; show(); assert.ok(there());
+  delete __stubs.natasha; delete __stubs.natashaActions; [H.terminals, H.agents, H.focused, H.panes] = was;
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
 test("kit mod 1.292 (#1300): the board goes with a line only while the page says so; 這句不帶 is for one line; what she writes is come to", async (M) => {
   timers.length = 0; H.store["kit.natasha.fake"] = null; const v = view(M, { role: "natasha" }), c = { ...cx, new: () => ({ set_props() {}, release() {} }) };
   const P = { rev: "1.1.380", undo: true, empty: false, full: false, got: 1, hers: 0, w: 380, h: 700, draw: [] };

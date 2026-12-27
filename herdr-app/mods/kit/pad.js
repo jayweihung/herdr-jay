@@ -3,7 +3,7 @@
 // is drawn here until it is there.
 // What the App gives, in the state's `pad`: { rev, undo, empty, full, got, w, h, draw }; draw (with w and h) only until it
 // was told that rev is drawn here; hers, how far down what she wrote last begins (0: nothing). What is sent: pad { w, have }, pad-stroke and pad-erase { w, n, pts: [[x, y, ms]] },
-// pad-undo, pad-clear; and, with a line that is said, that the board goes too: only while it says so here (goes()).
+// pad-undo, pad-clear, pad-give { terminal }; and, with a line that is said, that the board goes too: only while it says so here (goes()).
 import * as host from "herdr";
 import { View, div, svg, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
@@ -18,7 +18,7 @@ const POINTS = 1800, RUBBED = 450;   // in one go: her program takes a little mo
 // checked as the rest of the state is: null when there is no board
 export function padOf(j) {
   if (!j || typeof j !== "object" || typeof j.rev !== "string") return null;
-  return { rev: j.rev, undo: j.undo === true, empty: j.empty !== false, full: j.full === true, got: num(j.got), hers: num(j.hers),
+  return { rev: j.rev, undo: j.undo === true, empty: j.empty !== false, full: j.full === true, give: j.give === true, got: num(j.got), hers: num(j.hers),
     draw: Array.isArray(j.draw) && j.w > 0 ? { w: j.w, h: num(j.h), items: j.draw.filter((x) => x && typeof x === "object") } : null };
 }
 // an App from before the board would say an error for each press: it says which ones it passes on
@@ -186,7 +186,14 @@ export class Board {
       .on_click((_e, cx) => { this.off = on; cx.notify(); }).child(on ? "這句不帶" : "帶給 Natasha");
   }
 
-  view(t, S, p, carry) {
+  // 放進: the board as it is now, a picture for the cell in front, its path in that cell's box and not sent (the App does it,
+  // and keeps which cell it was). to: { cell, name, where }; it stays on the board
+  give(to) {
+    if (Date.now() - (this.gave ?? 0) < 1000) return;   // a double click is one
+    if (this.send("pad-give", { terminal: to.cell })) this.gave = Date.now();
+  }
+
+  view(t, S, p, carry, to = null) {
     this.laid = this.now?.rev;
     const goes = this.goes(p, carry);
     const tool = (id, icon, { on = false, off = false, click }) => div().id(`kit-natasha-pad-${id}`).size(44).flex_none().flex().items_center().justify_center()
@@ -210,7 +217,11 @@ export class Board {
       .when(p.full, (el) => el.child(div().px(12).pt(6).text_size(S.meta).text_color(t.ansi1).child("寫滿了，那一筆沒寫上去，先清掉一些")))
       .child(h_flex().px(12).py(6).gap(12).items_center().text_size(S.meta).text_color(goes ? t.foreground : t.dim)
         .child(div().flex_1().min_w(0).child(!carry ? "只有你看得到，現在還不會帶給 Natasha" : goes ? "跟著下一句帶給 Natasha" : p.empty ? "寫了會跟著下一句帶給 Natasha" : "這句不帶，只有你看得到"))
-        .children(!carry || p.empty ? [] : [this.way(t, "kit-natasha-pad-way", goes)]));
+        .children(!carry || p.empty ? [] : [this.way(t, "kit-natasha-pad-way", goes)]))
+      .children(!to || !p.give || p.empty ? [] : [v_flex().px(12).py(8).gap(4).border_t(1).border_color(t.border).items_start().text_size(S.meta)
+        .child(div().id("kit-natasha-pad-give").max_w_full().truncate().cursor_pointer().text_size(S.small).text_color(t.foreground).hover((s) => s.text_color(t.accent))
+          .on_mouse_down("left", stop).on_click(() => this.give(to)).child(`放進「${to.name}」的輸入框`))
+        .child(div().text_color(t.dim).line_height(1.4).child(`不會自己送出。圖會存在${to.where}，關掉那格才刪；那格的對話紀錄也會留一份`))]);
   }
 
   // put away, or while her draft waits (so 要做 keeps its place): a line over the box

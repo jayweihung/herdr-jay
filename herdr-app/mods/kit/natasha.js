@@ -81,6 +81,16 @@ export function seeingNow() {
   return { cell, host: pt?.host ?? null, task: pt?.task?.id ?? null, label: `${whoName(null, cell).name}${pt?.task ? `・#${pt.task.id}` : ""}` };
 }
 
+// the cell the board can be put into: the one in front, while an agent is at its box there. At a shell a path is a command, and
+// one that asks something takes what is typed as its answer. Root's take none. An App from before has no way for it.
+export function giveTo(n) {
+  if (!n?.cell || !host.natashaActions?.()?.includes?.("pad-give")) return null;
+  const a = (host.agents?.() ?? []).find((x) => x.address === n.cell);
+  if (!a?.program?.agent || a.status === "blocked") return null;
+  const at = n.cell.lastIndexOf("/");
+  return { cell: n.cell, name: whoName(null, n.cell).name, where: at > 0 ? ` ${n.cell.slice(0, at)}` : "這台" };
+}
+
 // which thing it is, for 不帶: a cell stays that cell when its task or its name changes
 const lookKey = (n) => (n ? n.cell ?? `${n.host ?? ""}#${n.task ?? "root"}` : null);
 
@@ -356,7 +366,7 @@ export class Natasha {
       .child(h_flex().h(20).gap(12).items_center().text_size(S.small).children(m.wave ? [wave(t, m.wave, s.level)] : [])
         .child(div().flex_1().min_w(0).truncate().child(m.text))
         .children(m.act ? [link(t, S, `kit-natasha-${m.act[1]}`, m.act[0], () => send(m.act[1], m.act[2]))] : []))
-      .children(on && !small ? [b.view(t, S, p, s.carry)] : away ? [b.small(t, S, p, s.carry, (cx) => { this.wrote = d; if (!b.open) b.press(cx); })] : [])
+      .children(on && !small ? [b.view(t, S, p, s.carry, giveTo(seeingNow()))] : away ? [b.small(t, S, p, s.carry, (cx) => { this.wrote = d; if (!b.open) b.press(cx); })] : [])
       .child(h_flex().gap(8).items_center()
         .child(Input.new(this.input).flex_1().min_w(0).h(40).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground))
         .children(!p ? [] : [div().id("kit-natasha-pen").size(40).flex_none().flex().items_center().justify_center().rounded(8).cursor_pointer()

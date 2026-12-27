@@ -61,11 +61,12 @@ export function oneScreen(cx, tries = 20) {
   };
   step(cx);
 }
-// #1278: the App may say it has Natasha only after this copy placed its blocks (her key read, a link made): hers put in then, once
+// #1278: the App may say it has Natasha only after this copy placed its blocks (her key read, a link made), and 更新版面
+// builds the layout without her: hers put in then
 function natashaLate(cx) {
-  if (find(layout(), NODES.natasha)) return;
   const name = shared("layout"), tree = hasNatasha() && name !== OFFICE && !SHIPPED.includes(name) && !Object.values(liveEditors()).some((e) => e.dirty) ? natashaTree(layout()) : null;
-  if (tree) run("layout.set", { layout: tree }); else cx.timer.after(3000, natashaLate);
+  if (tree) run("layout.set", { layout: tree });
+  cx.timer.after(3000, natashaLate);
 }
 export function oneScreenStep() {
   if (!(spaces() ?? []).length) return false;   // Herdr's lists not read yet

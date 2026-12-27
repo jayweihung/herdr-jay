@@ -9015,14 +9015,16 @@ test("#1278: from a cell's header she opens on that cell; pressed again there sh
   H.terminals = [{ address: "t1278", state: "live", argv: [M.common.rootProgram(), "root/t26"], labels: {} }]; assert.deepEqual(ids(), [], "a tab that types to root's cell");
   await v.close(cx); H.terminals = terms; H.layout = kept; H.panes = []; H.spaces = []; H.store["kit.natasha.fake"] = null;
 });
-test("#1278: the App has her only later: her button and column are put in then, once", async (M) => {
+test("#1278: the App has her only later: her button and column are put in then, and again after 更新版面 built the layout without her", async (M) => {
   const kept = H.layout, sp = H.spaces, name = H.store.layout, queue = [], c = { ...cx, timer: { ...cx.timer, after: (ms, f) => queue.push(f) } };
   const next = () => { const q = queue.splice(0); for (const f of q) f(c); };
   H.spaces = [{ id: "s1", tabs: [] }]; H.store.layout = "jay"; H.layout = M.layout.placed(userLayout(), false); H.store["kit.natasha.fake"] = null;
   M.office.oneScreen(c); for (let i = 0; i < 4; i++) next();
   const sets = () => H.runs.filter((r) => r[0] === "layout.set" && M.common.find(r[1].layout, "kit-natasha-panel"));
   assert.equal(sets().length, 0); assert.equal(queue.length, 1, "still looking");
-  H.store["kit.natasha.fake"] = TALK; H.runs = []; next(); assert.equal(sets().length, 1); assert.equal(queue.length, 0, "then no more");
+  H.store["kit.natasha.fake"] = TALK; H.runs = []; next(); assert.equal(sets().length, 1);
+  H.layout = sets()[0][1].layout; H.runs = []; next(); next(); assert.equal(H.runs.length, 0, "there: left alone");
+  H.layout = M.layout.placed(userLayout(), false); next(); assert.equal(sets().length, 1, "更新版面: put in again");
   H.layout = kept; H.spaces = sp; H.store.layout = name; H.store["kit.natasha.fake"] = null;
 });
 test("#1278: 要做 sends the draft and the version drawn; one with a field missing can't be pressed; a changed one is shown again", async (M) => {
@@ -9037,9 +9039,16 @@ test("#1278: 要做 sends the draft and the version drawn; one with a field miss
   const long = "長".repeat(9000); assert.equal(M.natasha.stateOf({ draft: { ...DRAFT, goal: long } }).draft.goal, long, "never cut short");
   H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, result: { draft: "d1", state: "changed" } }; out = render(v);
   assert.match(out, /還沒開/); assert.ok(H.clicks["kit-natasha-do"], "changed: read it, press again");
-  H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, result: { draft: "d1", state: "unsure" } }; out = render(v);
-  assert.match(out, /還不確定/); assert.doesNotMatch(out, /什麼都沒/); H.runs = []; H.clicks["kit-natasha-result"]({}, cx);
-  assert.deepEqual(H.runs, [["natasha.do", { draft: "d1", rev: 2 }]], "asked again for the same draft: kit gives back the task it made");
+  // not opened, or not known: what 再試一次／再查一次 sends is on the screen whole, the version of now
+  for (const [state, said, again] of [["failed", /沒開成/, "再試一次"], ["unsure", /還不確定/, "再查一次"]]) {
+    const now = { ...DRAFT, rev: 3, title: "換過的標題", goal: "換過的目標" }, st = (draft) => { H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft, result: { draft: "d1", state } }; return render(v); };
+    out = st(now); for (const w of [now.title, now.goal, now.bounds, now.check, again]) assert.ok(out.includes(w), `${state}: ${w}`);
+    assert.match(out, said); assert.equal(Boolean(H.clicks["kit-natasha-no"]), state === "failed", "it may be open already: 先不要 isn't offered");
+    H.runs = []; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [], `${state}: another version, read first`);
+    skew += 1000; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [["natasha.do", { draft: "d1", rev: 3 }]]);
+    st({ ...now, check: "" }); assert.equal(H.clicks["kit-natasha-do"], undefined, `${state}: a field missing`);
+    render(v); st({ ...now, rev: 4 });
+  }
   await v.close(cx); H.store["kit.natasha.fake"] = null;
 });
 test("#1278: a root cell tells her nothing, not its name; what is heard goes only to her, never into a cell", async (M) => {

@@ -17,6 +17,7 @@ export const FAKE = "kit.natasha.fake";   // a preview's or a test's state, for 
 const FACE = "data/kit/natasha.png";
 const MIC = ["none", "denied", "busy", "off", "on"], PHASE = ["idle", "thinking", "speaking"];
 const RESULT = ["opening", "opened", "declined", "unsure", "changed", "failed"];
+const SETTLED = ["opening", "opened", "declined"];   // nothing left to press on the draft: one line in its place. The rest: all of it stays to be read
 const str = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
 
 // the App's state, checked: a field that is missing or of another kind is its quiet value, so half a state still draws
@@ -75,13 +76,13 @@ export function micLine(s, now = Date.now()) {
   return { text: s.draft && !s.result ? "開口就能改" : "換你說", wave: "live", act: ["結束", "stop"] };
 }
 
-// the draft's answer in its place: [bold, small, link, action]
+// the draft's answer: [bold, small, what to press, its action]; SETTLED in the draft's place, else a line in it and the word on 要做
 export function resultWords(r, to) {
   const n = r.task ? `#${r.task} ` : "";
   return { opening: ["開任務中…", null], opened: [`${n}開好了`, to ? `派給 ${to}` : null, "打開任務 ›", "task"],
     declined: ["先不做", "沒有開任務。這段對話留著，下次可以接著談"],
-    unsure: ["還不確定有沒有開成", "kit 沒回應。再按會先查，同一張草稿只會開一張", "再查一次", "do"],
-    changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", "草稿還在，沒有開任何任務", "再試一次", "do"] }[r.state];
+    unsure: ["還不確定有沒有開成", "kit 沒回應。再按會先查，同一張草稿只會開一張", "再查一次"],
+    changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", "沒有開任何任務", "再試一次"] }[r.state];
 }
 
 const BARS = [2, 3, 5, 8, 12, 9, 14, 10, 13, 7, 9, 5, 7, 3, 2];
@@ -125,6 +126,7 @@ export class Natasha {
   say(cx) {
     const text = this.input.value().trim();
     if (!text) return this.input.focus();
+    this.tell();   // what is in front now, not half a second ago
     if (send("say", { text })) this.input.set_value("");   // not taken: the words stay
     cx.notify();
   }
@@ -192,24 +194,24 @@ export class Natasha {
     // what goes is the version on the screen; one that came under the pointer just now is read first (the scope's 16)
     const key = JSON.stringify([d.id, d.rev]); if (this.drew?.key !== key) this.drew = { key, at: Date.now() };
     const pick = (action) => () => (Date.now() - this.drew.at < 700 ? null : send(action, { draft: d.id, rev: d.rev }));
-    if (r && r.state !== "changed") {
+    if (r && SETTLED.includes(r.state)) {
       const [bold, small, label, act] = resultWords(r, d.to?.name);
       return card.child(h_flex().gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).child(div().font_semibold().child(bold)).children(small ? [div().text_size(S.small).text_color(t.muted).line_height(1.5).child(small)] : []))
-        .when(Boolean(label) && (act !== "task" || r.task != null), (el) => el.child(div().id("kit-natasha-result").flex_none().cursor_pointer().text_color(t.accent)
-          .on_mouse_down("left", stop).on_click(() => (act === "task" ? send("task", { task: r.task }) : pick(act)())).child(label))));
+        .when(Boolean(label) && r.task != null, (el) => el.child(div().id("kit-natasha-result").flex_none().cursor_pointer().text_color(t.accent)
+          .on_mouse_down("left", stop).on_click(() => send(act, { task: r.task })).child(label))));
     }
     const row = (label, text) => h_flex().gap(12).items_start().line_height(1.5).child(div().w(64).flex_none().text_size(S.small).text_color(t.dim).child(label))
       .child(div().flex_1().min_w(0).text_color(text.trim() ? t.foreground : t.working).child(text.trim() || "還沒談到"));
-    const no = missing(d);
+    const no = missing(d), [said, more, again] = r ? resultWords(r) : [];
     card.child(div().font_semibold().line_height(1.4).text_color(d.title.trim() ? t.foreground : t.working).child(d.title.trim() || "標題還沒談到"));
     for (const [k, label] of FIELDS) card.child(row(label, d[k]));
     card.child(row("派給", d.to?.name || d.to?.address || ""));
-    if (r) card.child(div().text_size(S.small).text_color(t.working).child(resultWords(r).slice(0, 2).join("，")));
-    if (no.length) card.child(div().text_size(S.small).text_color(t.muted).line_height(1.5).child(`還差${no.join("、")}，談到了才能按「要做」`));
+    if (r) card.child(div().text_size(S.small).text_color(t.working).line_height(1.5).child(`${said}，${more}`));
+    if (no.length) card.child(div().text_size(S.small).text_color(t.muted).line_height(1.5).child(`還差${no.join("、")}，談到了才能按「${again ?? "要做"}」`));
     return card.child(h_flex().pt(4).gap(8).items_center()
-      .children(no.length ? [] : [btn(t, z, "kit-natasha-do", "要做", { kind: "primary", on: pick("do") })])
-      .child(btn(t, z, "kit-natasha-no", "先不要", { kind: "outline", on: pick("decline") })));
+      .children(no.length ? [] : [btn(t, z, "kit-natasha-do", again ?? "要做", { kind: "primary", on: pick("do") })])
+      .children(r?.state === "unsure" ? [] : [btn(t, z, "kit-natasha-no", "先不要", { kind: "outline", on: pick("decline") })]));   // (it may be open already: 先不要 would say it isn't)
   }
 
   foot(t, S, s) {

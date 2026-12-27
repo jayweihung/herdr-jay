@@ -9173,6 +9173,11 @@ test("kit mod 1.288 (#1278): the draft never stands between what he just said an
   skew += 1000; H.clicks["kit-natasha-do"]({}, cx); assert.deepEqual(H.runs, [["natasha.do", { draft: "d1", rev: 2 }]]);
   const no = { result: { draft: "d1", state: "declined" } };
   assert.deepEqual(at(third, no), ["甲問", "甲答", "先不做", "乙問", "乙答"], "settled: with the words it came from");
+  // kit mod 1.297 (#1303): what a cell answered stands under the settled draft; one from before her answer stays where it was
+  const back = [...first, ["kit", "丙問"]];
+  assert.deepEqual(at(back), ["甲問", "甲答", "丙問", "點成員就能交代"], "still to be pressed: last");
+  assert.deepEqual(at(back, no), ["甲問", "甲答", "先不做", "丙問"]); assert.deepEqual(at([...back, ["me", "乙問", "going"]], no), ["甲問", "甲答", "先不做", "丙問", "乙問"]);
+  assert.deepEqual(at([["me", "甲問"], ["kit", "丙問"], ["her", "甲答"]], no), ["甲問", "丙問", "甲答", "先不做"]);
   assert.deepEqual(at(third, { phase: "writing", draft: { ...DRAFT, rev: 3 } }), ["甲問", "甲答", "乙問", "乙答", "點成員就能交代"], "a new version: hers of now");
   assert.deepEqual(at([...third, ["me", "丙問"]], { phase: "thinking", draft: { ...DRAFT, rev: 3 } }), ["甲問", "甲答", "乙問", "乙答", "點成員就能交代", "丙問"]);
   await v.close(cx); H.store["kit.natasha.fake"] = null;

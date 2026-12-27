@@ -267,12 +267,15 @@ export class Natasha {
       .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text))
       .when(Boolean(board), (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("附手寫板")));
     // The draft is the last thing there, with its buttons, but never between what you just said and her answer to it: one from
-    // before stays above what you said while she answers, and one that is settled stays there. A new version is at the end.
+    // before stays above what you said while she answers, and one that is settled stays there, over what the cells answer to it. A new version is at the end.
     const d = s.draft, key = d && JSON.stringify([d.id, d.rev]);
     if (this.seat?.key !== key) this.seat = { key, after: lastMine(s) };
     if (this.seat.after && !kept(this.seat.after)) this.seat.after = s.turns.findLast((x) => x.me && kept(x) && x.text === this.seat.after.text) ?? this.seat.after;
     const done = d && s.result?.draft === d.id && SETTLED.includes(s.result.state);
-    const from = s.turns.findIndex((x) => x.id === this.seat.after?.id), up = d && (done || BUSY.includes(s.phase)) ? s.turns.find((x, i) => i > from && x.me)?.id ?? null : null;
+    const from = s.turns.findIndex((x) => x.id === this.seat.after?.id), next = s.turns.findIndex((x, i) => i > from && x.me);
+    let spot = next < 0 ? s.turns.length : next;
+    while (done && spot > from + 1 && s.turns[spot - 1].kit) spot--;   // what a cell answered comes after 已傳給, not before it
+    const up = d && (done || BUSY.includes(s.phase)) ? s.turns[spot]?.id ?? null : null;
     const put = () => box.child(this.draft(t, z, S, s, up));
     for (const x of s.turns) { if (up != null && x.id === up) put(); box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text, false, x.board) : x.kit ? this.fromKit(t, S, s, x) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
       .child(div().line_height(1.5).child(x.text))

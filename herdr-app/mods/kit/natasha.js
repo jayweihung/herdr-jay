@@ -100,7 +100,7 @@ function wave(t, kind, level) {
   return h_flex().flex_none().h(16).gap(2).items_center()
     .children(BARS.map((h) => div().w(2).h(Math.max(2, Math.round(h * k))).rounded(1).bg(kind === "flat" ? t.dim : t.accent)));
 }
-const link = (t, S, id, label, click) => div().id(id).flex_none().cursor_pointer().text_size(S.small).text_color(t.muted)
+const link = (t, S, id, label, click, color = t.muted) => div().id(id).flex_none().cursor_pointer().text_size(S.small).text_color(color)
   .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => { click(cx); cx.notify(); }).child(label);
 
 export class Natasha {
@@ -120,6 +120,7 @@ export class Natasha {
       // her program came, or came back after it ended: it knows nothing of before
       if (Boolean(s) !== this.here) { this.here = Boolean(s); this.told = null; if (s && natashaOpen()) send("open"); cx.notify(); }
       this.tell();
+      if (this.leaving && Date.now() - this.leaving > 5000) { this.leaving = 0; cx.notify(); }
       const n = s ? s.turns.length + (s.draft ? 1 : 0) + (s.heard ? 1 : 0) : 0;
       if (n !== this.count) { this.count = n; try { this.scroll?.scroll_to_item(n); } catch {} cx.notify(); }
       if (s?.phase === "thinking") cx.notify();   // its seconds
@@ -178,8 +179,15 @@ export class Natasha {
     const face = !this.face ? avatar(t, 36, { name: "N" }) : image(FACE).size(36).flex_none().rounded(18);
     return h_flex().flex_none().px(S.pad).py(12).gap(12).items_center().child(face)
       .child(v_flex().flex_1().min_w(0).child(div().text_size(S.body).font_semibold().child("Natasha")).children([seen].filter(Boolean)))
-      .children(s.linked ? [link(t, S, "kit-natasha-logout", this.leaving ? "真的登出？" : "登出", () => { this.leaving = !this.leaving; if (!this.leaving) send("logout"); })] : [])
-      .child(link(t, S, "kit-natasha-close", "收起", (cx) => { this.leaving = false; this.shut(cx); }));
+      .children(s.linked ? [link(t, S, "kit-natasha-logout", this.leaving ? "真的登出？" : "登出", () => this.leave(), this.leaving ? t.ansi1 : t.dim)] : [])
+      .child(link(t, S, "kit-natasha-close", "收起", (cx) => { this.leaving = 0; this.shut(cx); }));
+  }
+
+  // seldom wanted, and beside 收起: a double click isn't a yes, and a question nobody answered goes away (the timer)
+  leave() {
+    if (!this.leaving) { this.leaving = Date.now(); return; }
+    if (Date.now() - this.leaving < 700) return;
+    this.leaving = 0; send("logout");
   }
 
   linkCard(t, z, S, s) {

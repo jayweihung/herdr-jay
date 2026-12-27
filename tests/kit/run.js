@@ -9121,7 +9121,10 @@ test("#1278: her program back after it ended is told again what is in front, and
   assert.deepEqual(H.runs, []); assert.equal(v.part.input.value().length, 2001); assert.match(render(v), /太長了，還沒送：一次最多 2000 字，現在 2001 字/);
   v.part.input.set_value("短一點"); v.part.say(cx); assert.deepEqual(H.runs.filter((r) => r[0] === "natasha.say"), [["natasha.say", { text: "短一點" }]]);
   H.runs = []; render(v); H.clicks["kit-natasha-logout"]({}, cx); assert.deepEqual(H.runs, []); assert.match(render(v), /真的登出/);
-  H.clicks["kit-natasha-logout"]({}, cx); assert.deepEqual(H.runs, [["natasha.logout", {}]]);
+  H.clicks["kit-natasha-logout"]({}, cx); assert.deepEqual(H.runs, [], "a double click isn't a yes"); assert.match(render(v), /真的登出/);
+  skew += 6000; await tick(); assert.doesNotMatch(render(v), /真的登出/, "not answered: gone"); H.runs = [];
+  H.clicks["kit-natasha-logout"]({}, cx); render(v); assert.deepEqual(H.runs, [], "asked again from the start");
+  skew += 1000; H.clicks["kit-natasha-logout"]({}, cx); assert.deepEqual(H.runs, [["natasha.logout", {}]]);
   H.clicks = {}; H.store["kit.natasha.fake"] = { linked: false, error: "等太久了，再按一次連結" }; assert.match(render(v), /等太久了/); assert.equal(H.clicks["kit-natasha-logout"], undefined);
   await v.close(cx); H.layout = lay; H.terminals = terms; H.focused = null; H.store["kit.natasha.fake"] = null;
 });

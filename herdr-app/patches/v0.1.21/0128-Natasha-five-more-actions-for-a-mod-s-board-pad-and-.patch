@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:30:57 +0800
+Subject: [PATCH 128/128] =?UTF-8?q?Natasha:=20five=20more=20actions=20for?=
+ =?UTF-8?q?=20a=20mod's=20board=20(pad=E2=80=A6),=20and=20natashaActions()?=
+ =?UTF-8?q?:=20which=20ones=20this=20app=20passes=20on,=20so=20a=20mod=20t?=
+ =?UTF-8?q?hat=20also=20runs=20in=20older=20apps=20can=20look=20first?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Task: 1300
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ api/herdr.d.ts                      | 9 +++++++--
+ defaults/herdr.d.ts                 | 9 +++++++--
+ src/mods.rs                         | 1 +
+ src/mods/render_tests.rs            | 2 +-
+ src/natasha.rs                      | 2 +-
+ tests/fixtures/kitchen-sink/main.js | 2 ++
+ tests/kitchen_sink.rs               | 1 +
+ 7 files changed, 20 insertions(+), 6 deletions(-)
+
+diff --git a/api/herdr.d.ts b/api/herdr.d.ts
+index b8c1163a..7ac24afe 100644
+--- a/api/herdr.d.ts
++++ b/api/herdr.d.ts
+@@ -352,10 +352,15 @@ export function window(): {
+  *  not signed with this app's own certificate, or isn't on macOS. Live.
+  *
+  *  Ask it with `run("natasha.<action>", args)`: open, close, seeing, say, interrupt, retry, listen,
+- *  stop, do, decline, link or logout. That throws when nobody is there to take it. Only mods can:
+- *  these are no commands, so neither keys nor `herdr-app do` run them. */
++ *  stop, do, decline, link, logout, pad, pad-stroke, pad-erase, pad-undo or pad-clear. That throws
++ *  when nobody is there to take it. Only mods can: these are no commands, so neither keys nor
++ *  `herdr-app do` run them. */
+ export function natasha(): Record<string, any> | null;
+ 
++/** The actions this app passes on to her. Another one is an unknown command, shown as an error, so a
++ *  mod that also runs in older apps looks here first (and whether this function is there). */
++export function natashaActions(): string[];
++
+ /** Sets the OS window's title, which window switchers, taskbars and time trackers read. The last
+  *  call wins, whichever mod made it; null restores "Herdr". It doesn't outlive the app, so set it
+  *  again when your mod starts. Call it when the title changes, not on every render. */
+diff --git a/defaults/herdr.d.ts b/defaults/herdr.d.ts
+index b8c1163a..7ac24afe 100644
+--- a/defaults/herdr.d.ts
++++ b/defaults/herdr.d.ts
+@@ -352,10 +352,15 @@ export function window(): {
+  *  not signed with this app's own certificate, or isn't on macOS. Live.
+  *
+  *  Ask it with `run("natasha.<action>", args)`: open, close, seeing, say, interrupt, retry, listen,
+- *  stop, do, decline, link or logout. That throws when nobody is there to take it. Only mods can:
+- *  these are no commands, so neither keys nor `herdr-app do` run them. */
++ *  stop, do, decline, link, logout, pad, pad-stroke, pad-erase, pad-undo or pad-clear. That throws
++ *  when nobody is there to take it. Only mods can: these are no commands, so neither keys nor
++ *  `herdr-app do` run them. */
+ export function natasha(): Record<string, any> | null;
+ 
++/** The actions this app passes on to her. Another one is an unknown command, shown as an error, so a
++ *  mod that also runs in older apps looks here first (and whether this function is there). */
++export function natashaActions(): string[];
++
+ /** Sets the OS window's title, which window switchers, taskbars and time trackers read. The last
+  *  call wins, whichever mod made it; null restores "Herdr". It doesn't outlive the app, so set it
+  *  again when your mod starts. Call it when the title changes, not on every render. */
+diff --git a/src/mods.rs b/src/mods.rs
+index 6b6496ec..3ee7b877 100644
+--- a/src/mods.rs
++++ b/src/mods.rs
+@@ -1632,6 +1632,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
+         })
+         .function("window", reader(reads.clone(), "window", |s| &s.window))
+         .function("natasha", reader(reads.clone(), "natasha", |s| &s.natasha))
++        .function("natashaActions", |_| Ok(to_host(&json!(crate::natasha::ACTIONS))))
+         .function("theme", |_| Ok(to_host(&serde_json::to_value(&*crate::settings::theme()).unwrap_or(Value::Null))))
+         .function("settings", |_| Ok(to_host(&serde_json::to_value(&*crate::settings::get()).unwrap_or(Value::Null))))
+         .function("keys", |_| {
+diff --git a/src/mods/render_tests.rs b/src/mods/render_tests.rs
+index 0bf95d0d..5bb8a874 100644
+--- a/src/mods/render_tests.rs
++++ b/src/mods/render_tests.rs
+@@ -157,7 +157,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
+         ("props".into(), props),
+         ("checking".into(), json!(false)),
+         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
+-        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null), ("natasha".into(), Value::Null),
++        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null), ("natasha".into(), Value::Null), ("natashaActions".into(), json!([])),
+         ("layout".into(), serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap()),
+         ("layoutOptions".into(), json!({})),
+         ("layouts".into(), json!(crate::window::shipped_layouts())),
+diff --git a/src/natasha.rs b/src/natasha.rs
+index 7986d70d..1f9d6228 100644
+--- a/src/natasha.rs
++++ b/src/natasha.rs
+@@ -20,7 +20,7 @@ use serde_json::{Value, json};
+ 
+ use crate::mods::Request;
+ 
+-const ACTIONS: [&str; 12] = ["open", "close", "seeing", "say", "interrupt", "retry", "listen", "stop", "do", "decline", "link", "logout"];
++pub const ACTIONS: [&str; 17] = ["open", "close", "seeing", "say", "interrupt", "retry", "listen", "stop", "do", "decline", "link", "logout", "pad", "pad-stroke", "pad-erase", "pad-undo", "pad-clear"];
+ /// One line in, one line out.
+ const MOST_IN: usize = 64 * 1024;
+ const MOST_OUT: u64 = 1024 * 1024;
+diff --git a/tests/fixtures/kitchen-sink/main.js b/tests/fixtures/kitchen-sink/main.js
+index 4596fe3d..708ba693 100644
+--- a/tests/fixtures/kitchen-sink/main.js
++++ b/tests/fixtures/kitchen-sink/main.js
+@@ -122,6 +122,7 @@ import {
+   setBadge,
+   placement,
+   natasha,
++  natashaActions,
+   theme as herdrTheme,
+   themes,
+   fonts,
+@@ -456,6 +457,7 @@ export default class KitchenSink extends View {
+     setBadge("1");
+     void placement();
+     void natasha();
++    void natashaActions();
+     void herdrTheme();
+     void themes();
+     void fonts();
+diff --git a/tests/kitchen_sink.rs b/tests/kitchen_sink.rs
+index 9974da90..a2fb5eee 100644
+--- a/tests/kitchen_sink.rs
++++ b/tests/kitchen_sink.rs
+@@ -263,6 +263,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
+         ),
+         ("placement", Value::Null),
+         ("natasha", Value::Null),
++        ("natashaActions", json!(["say"])),
+         ("theme", json!({ "background": "#111827", "foreground": "#f8fafc" })),
+         ("themes", json!([{ "name": "graphite", "light": false, "colors": { "background": "#111827" } }])),
+         ("fonts", json!(["Monospace", "Sans"])),

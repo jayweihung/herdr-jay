@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 15:30:21 +0800
-Subject: [PATCH 122/127] .ci/mac: vendor/ghostty is fetched again when GitHub
+Subject: [PATCH 122/128] .ci/mac: vendor/ghostty is fetched again when GitHub
  cuts it off
 
 One fetch ended half way (curl 16, HTTP/2 framing) and the version, all green, was never built for the Mac. Three tries, as

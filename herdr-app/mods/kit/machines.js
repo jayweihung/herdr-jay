@@ -527,10 +527,17 @@ export function movingTask(tasks, addr, ags, now = Date.now()) {
   return null;
 }
 // kit mod 1.286 (#1278): the task a cell's own line names (common.js CELL_LINES, 「在做：…（#1278）」), when that cell is on it: a cell
-// on many tasks is on what it says, not on the first of the list. A PR's number is no task of its; none: null
+// on many tasks is on what it says, not on the first of the list. A PR's number is no task of its; none: null.
+// 1.287: the list is kit's short one (its newest, and yours). The line's last word 「（#N）」 is how kit writes the task: one not
+// in the list is taken as said, not another guessed in its place (kit reads it by its number, and leaves out one it can't)
+const TAIL = /（#(\d+)）(?:（預計[^）]*）)?\s*$/;
 export function saidTask(tasks, addr, text) {
-  const id = Number(/#(\d+)/.exec(text ?? "")?.[1]), at = (y, c) => (c.includes("/") || !y.host ? c : `${y.host}/${c}`);
-  return (id && (tasks ?? []).find((y) => y.id === id && [...(y.tabs ?? []), ...(y.acts ?? []).map(cellOfAct)].some((c) => c && at(y, c) === addr))) || null;
+  const all = tasks ?? [], at = (y, c) => (c.includes("/") || !y.host ? c : `${y.host}/${c}`);
+  for (const [, n] of (text ?? "").matchAll(/#(\d+)/g)) {
+    const y = all.find((y) => y.id === Number(n) && [...(y.tabs ?? []), ...(y.acts ?? []).map(cellOfAct)].some((c) => c && at(y, c) === addr)); if (y) return y;
+  }
+  const id = Number(TAIL.exec(text ?? "")?.[1]);
+  return id && all.length && !all.some((y) => y.id === id) ? { id, host: all.some((y) => !y.host) ? null : all[0].host } : null;
 }
 // a task card's meetings (kit api 1.32): [{ m, topic, with: [agent], open, at, replies }], each checked; none (an older
 // kit, a private card): []

@@ -9127,6 +9127,9 @@ test("kit mod 1.286 (#1278): 正在看 says the cell's name and the task its own
   assert.match(render(v), /正在看：畫面組・#1278/); assert.equal(told().task, 1278);
   say("在做：合併 #7063"); assert.equal(M.natasha.seeingNow().task, 961, "a PR's number: the first task, as before");
   say("在做：幫忙 #7"); assert.equal(M.natasha.seeingNow().task, 961, "a task it isn't on");
+  say("等到 12/28 10:00：領待整理的來源…（#684）"); assert.equal(M.natasha.seeingNow().task, 684, "kit's own （#N） at the end, not in the short list: as said, not another guessed");
+  say("等到 12/28 10:00：行動 #694 試跑…（#1278）（預計 10:20）"); assert.equal(M.natasha.seeingNow().task, 1278, "a step's number before it is not the task");
+  say("等到 12/28 10:00：幫忙…（#7）"); assert.equal(M.natasha.seeingNow().task, 961, "in the list and not its: as before");
   say("在做：改面板（#1278）"); await tick(); render(v); H.clicks["kit-natasha-without"]({}, cx); assert.deepEqual(told(), {});
   say("在做：上線（#961）"); await tick(); assert.deepEqual(told(), {}, "another task, the same cell: still 不帶"); assert.match(render(v), /沒帶現在這頁/);
   H.focused = { terminal: "t93" }; await tick(); assert.equal(told().cell, "t93", "another cell: told again");

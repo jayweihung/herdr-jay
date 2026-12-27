@@ -1,0 +1,107 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 10:21:08 +0800
+Subject: [PATCH 124/124] An offscreen window no longer attaches the terminals
+ of tabs it doesn't show
+
+Every window attaches the terminals of every tab, and attaching tells each program that window's colors. A light picture
+taken with HERDR_APP_OFFSCREEN=1 (d655a66) made every Claude in the person's tabs draw for a light background until a
+dark one was taken. Such a window now attaches only what its layout shows. A window on the screen is as before.
+
+Task: 733
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ defaults/AGENTS.md |  4 +++-
+ src/main.rs        |  7 ++++++-
+ src/window.rs      | 27 +++++++++++++++++++++++++--
+ 3 files changed, 34 insertions(+), 4 deletions(-)
+
+diff --git a/defaults/AGENTS.md b/defaults/AGENTS.md
+index 29e6c2b5..566919f5 100644
+--- a/defaults/AGENTS.md
++++ b/defaults/AGENTS.md
+@@ -79,7 +79,9 @@ On Windows, an app started with `HERDR_APP_OFFSCREEN=1` runs without a desktop
+ 
+ On macOS the same variable opens the window without showing it: nothing comes on
+ the screen or takes the focus, and `herdr-app shot` pictures it. Give it its own
+-`HERDR_APP_HOME`, so it is not the person's window.
++`HERDR_APP_HOME`, so it is not the person's window. An offscreen window attaches
++only the terminals its layout shows: attaching tells a terminal's program the
++window's colors, so the others keep the person's.
+ 
+ ## The files
+ 
+diff --git a/src/main.rs b/src/main.rs
+index f4dbd054..c4b30a2e 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -264,11 +264,16 @@ fn main() {
+         });
+ }
+ 
++/// `HERDR_APP_OFFSCREEN=1`: a window nobody looks at, opened for `herdr-app shot`.
++pub fn offscreen() -> bool {
++    std::env::var_os("HERDR_APP_OFFSCREEN").is_some_and(|v| v == "1")
++}
++
+ /// The main window, on a connected core.
+ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
+             let (window_bounds, display_id) = place::initial(cx);
+             // a Mac's window with HERDR_APP_OFFSCREEN=1 (Windows: gpui's own) is never shown nor in front: herdr-app shot pictures it
+-            let hidden = cfg!(target_os = "macos") && std::env::var_os("HERDR_APP_OFFSCREEN").is_some_and(|v| v == "1");
++            let hidden = cfg!(target_os = "macos") && offscreen();
+             let options = WindowOptions {
+                 show: !hidden,
+                 focus: !hidden,
+diff --git a/src/window.rs b/src/window.rs
+index 28d5c19c..c7b129a4 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -790,7 +790,7 @@ impl AppWindow {
+                             (**cx).update(crate::terminal::flush_output_clock);
+                             // Offscreen, Windows asks for no frames: a shot draws the only ones. This
+                             // first draw starts reading images it meets; the shot's own has them.
+-                            if cfg!(windows) && std::env::var_os("HERDR_APP_OFFSCREEN").is_some_and(|v| v == "1") {
++                            if cfg!(windows) && crate::offscreen() {
+                                 let _ = cx.window_handle().render_current_to_image(cx);
+                                 cx.background_executor().timer(Duration::from_secs(1)).await;
+                             }
+@@ -1814,7 +1814,9 @@ impl AppWindow {
+         }
+         // Every tab's terminals stay attached (only visible ones are drawn): tab
+         // switches are instant and kitty images survive, which a repaint can't bring back.
+-        for c in self.model.tabs() {
++        // Not from an offscreen window: attaching tells each program this window's colors
++        // and size, and a light picture turned every Claude in the person's tabs light.
++        for c in self.model.tabs().filter(|_| !crate::offscreen()) {
+             for n in c.root.terminals() {
+                 if let Some(a) = n.terminal()
+                     && !terms.iter().any(|(id, _)| *id == n.id)
+@@ -8189,6 +8191,27 @@ export default class TestSettings extends Settings {
+         (view, cx)
+     }
+ 
++    #[test]
++    fn an_offscreen_window_leaves_the_tabs_it_does_not_show_alone() {
++        in_own_process_with("tabs_attached_ahead", &[("HERDR_APP_OFFSCREEN", "1")]);
++        in_own_process_with("tabs_attached_ahead", &[("HERDR_APP_OFFSCREEN", "0")]);
++    }
++
++    /// The layout shows no tab: its terminals are attached ahead by a window on the screen only.
++    #[gpui::test]
++    fn tabs_attached_ahead(cx: &mut gpui::TestAppContext) {
++        if !running_alone("tabs_attached_ahead") {
++            return;
++        }
++        let (view, cx) = open_heavy(cx, 0);
++        let attached = view.update_in(cx, |this, window, cx| {
++            this.model.add_space_unshown("s1", "s", "/", super::Tab::new("tab1", "one", "p1", "t1"));
++            this.sync(window, cx);
++            this.terms.len()
++        });
++        assert_eq!(attached, usize::from(!crate::offscreen()));
++    }
++
+     #[test]
+     fn repeated_mod_edits_start_a_new_vm_before_the_old_one_fills() {
+         in_own_process("edits_restart_full_vm");

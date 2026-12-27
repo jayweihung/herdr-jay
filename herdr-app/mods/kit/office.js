@@ -2547,7 +2547,7 @@ export class Office extends Agents {
           { asks: asksOf(x, D).filter(answerable), onAnswer: (p, text, cx) => this.answer(p, text, cx), cells: cellsOf(x, D), onCell: (addr) => { if (!jumpTo(addr, x, back)) focusCell(addr); }, plain: true, back, talk, w,
             onShots: (p) => (this.shotWant ??= new Map()).set(askKey(p), p),   // fetched by the timer, as 等你's (askShots)
             // kit mod 1.119 (#295): a page opens beside this pane with ‹ 回到 任務 #N; 正在做 #M opens that one here
-            from: { id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null, use: this.claudeUse(D, x) })));
+            from: { id: x.id, title: x.title ?? "" }, onTask: (y, cx) => this.openTask(y, cx), flag: flag?.text ?? null, use: this.claudeUse(D, x), face: (a, role, name) => askerFace(t, S, a, D, role ?? name) })));
   }
 
   // 主管早報 (畫面 1-1's right): kit keeps no report the supervisor wrote yet, so this says what the counts above don't:

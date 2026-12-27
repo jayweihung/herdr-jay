@@ -9,7 +9,7 @@ import { v_flex, h_flex, Input, InputState } from "gpui-base";
 import { props, hc, openOverlay, closeOverlay, run, layouts, panes as hostPanes, spaces as hostSpaces, exec, window, terminals as hostTerminals, appHome } from "herdr";
 import * as files from "fs/promises";
 import { AGENTS_DATA, kit, kitJson, btn, waiting, stop, fs, sizes, find, mono, tint, spin, answeredNow, apiAtLeast, frame, clean, late, markEl, clip, once, heldShared as shared, heldSetShared as setShared, theme, layout, watchCards, cardsOn, cardHost, agents } from "./common.js";
-import { forYouOf, agoText, lineOf, actsOf, actsMore, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, whereOf, movingTask, shotsOf, toneRank } from "./machines.js";
+import { forYouOf, agoText, lineOf, actsOf, actsMore, meetsOf, shasOf, waitText, actLine, pagesOf, pageAt, apiOf, apiCmp, machinesData, taskRows, refreshPending, talkOf, actStepsOf, stepText, flowOf, nextOf, moveOf, cellOfAct, isCell, whereOf, movingTask, shotsOf, toneRank } from "./machines.js";
 import { avatar, labeled, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
@@ -259,7 +259,7 @@ function shasBox(t, S, h, key) {
       .child(div().text_color(v ? (bad ? t.ansi1 : t.foreground) : t.dim).child(copied?.sha === v && v && Date.now() - copied.at < 2000 ? "已複製" : v?.slice(0, n) ?? "—"))
       .when(Boolean(mark), (el) => el.child(div().text_color(t.done).child("✓"))));
   const [text, c] = liveBad ? [(h.each && !one ? off.map(who).join("、") + " " : "") + "裝的跟審查看過的不一樣", t.ansi1]
-    : !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.ansi1]
+    : !h.reviewed ? ["送審了，還沒審查", t.muted] : !h.sent ? ["審查看過了，沒記下送審的是哪一個", t.muted] : !h.ok ? ["審查 OK 的不是最新送審的，要重看", t.ansi1]
     : odd.length && !on.length ? [`${odd.map(who).join("、")} 種類不同，沒辦法比`, t.muted]
     : h.each?.length ? [one ? "裝的就是審查看過的" : `${on.length} 台裝的都是審查看過的${odd.length ? `（${odd.map(who).join("、")} 種類不同沒比）` : ""}`, t.done] : live && h.same ? ["裝的就是審查看過的", t.done] : ["審查看過的就是送審的那個，還沒裝", t.done];
   return v_flex().flex_1().min_w(0).gap(4)
@@ -348,14 +348,14 @@ const openDone = new Set();   // cards whose done acts are unfolded (this screen
 // from: the 辦公室 pane (a page opens beside the card, openPageTab); onTask(y, cx): open another task (誰在做's 正在做 #M);
 // use (#927): who sets a member's or an act's Claude model and account (task-claude.js); null: only what is set shows
 // flag: what kit's patrol says it is stuck at (卡住, else 在等: machines.js whereOf)
-export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true, from = null, onTask = null, w = 0, onShots = null, flag = null, use = null } = {}) {
+export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswer = null, cells = null, onCell = null, plain = false, back = null, talk = true, from = null, onTask = null, w = 0, onShots = null, flag = null, use = null, face = null } = {}) {
   const S = sizes(z);
   const v = plain ? v_flex().px(6).pb(12).gap(6) : v_flex().px(4).pb(8).gap(4);
   // kit mod 1.112 (#265, plain: 辦公室): three blocks as the CI panel's, 現在 (what it waits on, who, its goal…), 行動 k/n
   // (a row an act), 討論串 N; elsewhere one column as before (cur and the acts' list are v itself)
   // kit mod 1.274 (#1264 站長: 任務的頁面再精緻點): what is asked of you and what it is for first, its acts once (no 現在 title, the
   // same acts not drawn as a grid over their list), then who and the rest (more)
-  const cur = plain ? v_flex().id(`kit-task-now-${x.key}`).px(8).pt(12).pb(4).gap(8) : v, facts = plain ? v_flex().px(8).pb(4).gap(8) : v;
+  const cur = plain ? v_flex().id(`kit-task-now-${x.key}`).px(8).pt(12).pb(4).gap(8) : v, facts = [];   // facts: what 資料 shows, a row each
   // a labelled row: the label in a narrow column, what it says beside it
   // missing: kit has nothing for it (#731: 還沒寫 in dim, so what is missing shows)
   const field = (label, body, missing = false) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
@@ -389,7 +389,7 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   // (kit mod 1.119, #295: no 跟你的關係 line: the lists' grouping says it)
   if (shown.loading) { if (late(shown.since, now)) cur.child(waiting(t, S.small, "讀取中…")); }   // kit mod 1.114: nothing the first second
   else if (shown.error) cur.child(div().text_size(S.small).text_color(t.muted).child(`${shown.error}：先顯示清單上的，等一下自己再讀`));
-  let actsEl = null, actsN = "", talkEl = null, talkN = 0;
+  let actsEl = null, actsN = "", whoEl = null, whoN = 0, whoAt = null, talkEl = null, talkN = 0;
   {
     // kit mod 1.101 (#250 jay: 正在做，然後呢？): the card's next move on top (kit's own 在等 line below says the same wait)
     // kit mod 1.114 (plain: 辦公室): it is the card's fixed head's one line (office.js cardColumn), not here again
@@ -478,16 +478,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     const chart = flowEl(t, S, x, flow, now, d.members, d.actsMore);
     if (acts.length && plain) actsEl = v_flex().when(Boolean(chart), (el) => el.child(div().px(8).child(chart))).child(list);
     else if (acts.length) { if (chart) v.child(chart); v.child(field(`行動 ${actsN}`, list)); }
-    if ((x.tabs ?? []).length || x.agents?.length || d.owners?.length) facts.child(field("誰在做", whoRow(t, S, x, cells, now, d.said, back, d.owners, d.acts, onTask, d.members)));
-    if (!d.part) {
-      // #731 (jay: 誰有參與、哪些人負責哪個行動): a row a member, who took the card, the acts each owns
-      const ms = d.members ?? membersOf(x, d.acts);
-      if (ms.length) facts.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(ms.flatMap((m) => [h_flex().id(`kit-task-member-${x.key}-${m.tab ?? m.name}`).min_h(24).gap(8).items_center().min_w(0)
-        .when(Boolean(m.tab) && m.tab !== m.name, (el) => el.tooltip(m.tab))
-        .child(div().w(200).flex_none().truncate().text_color(t.foreground).child(d.members ? m.name : nameOf(m.name, x.host ?? null)))
-        .child(div().flex_1().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(memberText(m)))
-        .children([memberChip(t, S, x, m, d.claude, use)].filter(Boolean)), claudeBox(t, S, x, m, null, d.claude, use)].filter(Boolean)))));
-    }
+    // kit mod 1.278 (#1264): who is on it, once: a row each (was 誰在做, 成員 and 格子, the same people three times)
+    const people = peopleOf(x, d, cells);
+    whoN = people.length; whoAt = lastMove(x, d, now);
+    whoEl = membersBlock(t, S, x, people, d, { onCell, now, back, onTask, use, face, tight: !plain || tight });
+    if (!plain) v.child(field("成員", v_flex().flex_1().min_w(0).gap(2).children(whoAt ? [div().text_size(S.small).text_color(t.muted).child(whoAt)] : []).child(whoEl)));
     // a meeting (kit mod 1.46): its own faint block, the open one first in look: #m and its topic, 進行中 / 已結論 as a dot
     // and words, a cell per one asked (filled: answered), n/m, whom it asked
     if (d.meets.length) {
@@ -506,19 +501,15 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${got}/${n}`))
             .child(div().min_w(0).truncate().text_size(S.small).text_color(t.dim).child(`問 ${m.with.map((a) => nameOf(a, x.host ?? null)).join("、")}`)))));
       }
-      facts.child(field("會議", ms));
-    }
-    if (cells) {
-      const cs = h_flex().flex_1().min_w(0).gap(4).flex_wrap().items_center();
-      for (const c of cells) cs.child(onCell ? btn(t, z, `kit-task-cell-${c.address}`, c.name, plain ? { small: true, kind: "outline", on: (cx) => onCell(c.address, cx) } : { tiny: true, on: (cx) => onCell(c.address, cx) }) : div().child(c.name));
-      facts.child(field("格子", cells.length ? cs : none("還沒有格子接")));
+      facts.push(field("會議", ms));
     }
     if (d.part) return finish();
-    if (d.pages?.length) facts.child(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null, from)));
-    if (d.shas) facts.child(field("放行", shasBox(t, S, d.shas, x.key)));
+    if (d.pages?.length) facts.push(field("說明頁", pagesRow(t, z, `kit-task-page-${x.key}`, d.pages, x.host ?? null, from)));
+    if (d.shas) facts.push(field("放行", shasBox(t, S, d.shas, x.key)));
     // kit mod 1.111 (#253): a conclusion kit wrote twice (the meeting's end and its notice) shown once
     const decided = [...new Set(d.thread.filter((l) => l.kind === "meetend").map((l) => String(l.text ?? "").trim()).filter(Boolean))];
-    if (decided.length) facts.child(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l)))));
+    if (decided.length) facts.push(field("決定", v_flex().flex_1().min_w(0).gap(2).children(decided.map((l) => div().text_color(t.foreground).child(l)))));
+    if (!plain) v.children(facts.splice(0));
     if (talk && !plain) talkInto(t, z, x, d, now, v);
     if (talk && plain) { const tv = v_flex().px(8).gap(8); talkInto(t, z, x, d, now, tv, true); talkEl = tv; talkN = talkCount({ data: d }); }
   }
@@ -528,9 +519,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     if (plain) {
       v.child(cur);
       if (actsEl) v.child(frame(t, S, `kit-task-acts-${x.key}`, `行動 ${actsN}`, actsEl));
-      v.child(frame(t, S, `kit-task-more-${x.key}`, "成員和資料", facts));
+      if (whoEl) v.child(frame(t, S, `kit-task-who-${x.key}`, h_flex().gap(8).items_baseline().child(whoN ? `成員 ${whoN}` : "成員").children(whoAt ? [div().text_size(S.small).font_normal().text_color(t.muted).child(whoAt)] : []), whoEl));
+      if (facts.length) v.child(frame(t, S, `kit-task-more-${x.key}`, "資料", v_flex().px(8).pb(4).gap(8).children(facts)));
       if (talkEl) v.child(frame(t, S, `kit-task-talk-${x.key}`, `討論串 ${talkN}`, talkEl));
-    }
+    } else v.children(facts.splice(0));
     return input ? sayBox() : v;
   }
   // the say box: 辦公室's (plain) the same as the page's composer, 44 tall
@@ -648,41 +640,78 @@ export const statusLine = (terms, addr) => { const r = terms.find((y) => y?.addr
 // kit mod 1.104 (#250): Herdr's word on a card's cell now, for moveOf -> (cell) => { on, msg } or null (not in its list)
 const cellNow = (x, ags, terms) => (c) => { const a = cellAddr(x, c), g = ags.find((y) => y.address === a);
   return g ? { on: g.status === "working", msg: g.status === "working" ? statusLine(terms, a) : "" } : null; };
-// 誰在做 (#240): a face per tab (its name); 「X 正在做」 and when the card last moved. kit mod 1.119 (#295 §3 誰在做, the
-// phone's 0.0.219): a cell is 正在做 here only while its current work is this task (Herdr says it works and one of this
-// card's open acts is its and moving: machines.js moveOf), a yellow ring on its face and a line of what it does (Herdr's
-// status line, else its last word here). Working on another task: 「<名> 正在做 #M 標題 ›」 (a click opens that one, onTask),
-// and this card 「這張 N 小時沒動」. A click on a face goes to its terminal (jumpTo); one not in Herdr's list: its
-// address copied. owners: the cells of the acts not done (showTask), a face each too
-function whoRow(t, S, x, cells, now, said = null, back = null, owners = [], acts = [], onTask = null, members = null) {
-  const ags = agents() ?? [], names = new Map((cells ?? []).map((c) => [c.address, c.name])), seen = new Set();
-  const here = (a) => (acts ?? []).some((b) => !b.done && cellOfAct(b) && cellAddr(x, cellOfAct(b)) === a && b.move?.k === "moving");
-  const faces = [...(x.tabs ?? []), ...(owners ?? [])].filter((tb) => !seen.has(cellAddr(x, tb)) && seen.add(cellAddr(x, tb))).map((tb) => {
-    const a = cellAddr(x, tb), g = ags.find((y) => y.address === a), working = g?.status === "working";
-    const mb = memberOf(members, tb) ?? memberOf(members, a);
-    return { tb, a, name: mb?.short ?? names.get(a) ?? tb, agent: mb?.agent ?? null, here: Boolean(g), working, on: working && here(a) }; });
-  const on = faces.filter((f) => f.on), terms = on.length ? terminals() ?? [] : [];
-  const busy = on.length ? null : faces.find((f) => f.working), there = busy ? movingTask((taskRows(machinesData()?.rows) ?? []).filter((y) => y.key !== x.key), busy.a, ags, now) : null;
-  const still = x.last?.at && now - x.last.at > 10 * 60000 ? `這張 ${agoText(x.last.at, now).replace(/前$/, "")}沒動` : null;
-  // who took it with no face for them (no cell, or an older kit's): by the role's title, not its code (kit mod 1.222, t18 on #733)
-  const took = [...new Set((x.agents ?? []).filter((a) => !faces.some((f) => f.agent === a)).map((a) => memberOf(members, a)?.short ?? nameOf(a, x.host ?? null)))].filter((n) => !faces.some((f) => f.name === n));
-  const words = on.length ? [`${on.map((f) => f.name).join("、")} 正在做`, x.last?.at ? agoText(x.last.at, now) : null].filter(Boolean).join(" · ")
-    : busy ? null : [took.join("、"), still ?? (x.last?.at ? agoText(x.last.at, now) : null)].filter(Boolean).join(" · ");
-  const go = (f, id, el) => el.id(id).cursor_pointer().on_mouse_down("left", stop).tooltip(f.here ? `切到 ${f.name}（${f.a}）` : `${f.name}（${f.a}）不在這台的清單上：點一下複製位址`)
-    .on_click((_e, cx) => { if (!jumpTo(f.a, x, back)) cx.write_to_clipboard(f.a); });
-  const doing = (f) => statusLine(terms, f.a) || said?.[f.tb] || said?.[f.a] || "";
-  const lines = on.map((f) => [f, doing(f)]).filter(([, w]) => w);
-  const cut = (s) => (s.length > 24 ? `${s.slice(0, 23)}…` : s);
-  return v_flex().flex_1().min_w(0).gap(2)
-    .child(h_flex().min_w(0).gap(6).items_center().flex_wrap()
-      .children(faces.map((f) => go(f, `kit-task-who-${x.key}-${f.tb}`, div().flex_none().child(faceEl(t, S, f.name, f.on)))))
-      .when(Boolean(words), (el) => el.child(div().min_w(0).truncate().text_size(S.small).text_color(t.muted).child(words)))
-      .when(Boolean(busy), (el) => el.child(div().id(`kit-task-busy-${x.key}`).min_w(0).truncate().text_size(S.small).text_color(t.muted)
-        .when(Boolean(there && onTask), (e2) => e2.cursor_pointer().hover((st) => st.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => onTask(there, cx)))
-        .child(there ? `${busy.name} 正在做 #${there.id} ${cut(there.title ?? "")} ›` : `${busy.name} 在忙別的`))
-        .when(Boolean(still), (e2) => e2.child(div().flex_none().text_size(S.small).text_color(t.muted).child(still)))))
-    .children(lines.map(([f, w]) => go(f, `kit-task-doing-${x.key}-${f.tb}`, div().min_w(0).truncate().rounded(4).hover((st) => st.bg(t.hover))
-      .text_size(S.small).text_color(t.muted).child(`${f.name}：${w}`))));
+// kit mod 1.278 (#1264): everyone on a card once -> [{ m (its member), tab, a (its cell's address, null: none known), name, took }]:
+// kit's members (an older kit: who took it and the acts' owners), then the card's cells and its open acts' ones not among
+// them; who took it first, then who has the most left to do
+function peopleOf(x, d, cells) {
+  const host = x.host ?? null, names = new Map((cells ?? []).map((c) => [c.address, c.name])), tabs = x.tabs ?? [];
+  const l = (d.members ?? membersOf(x, d.acts)).map((m) => { const tab = isCell(m.tab) ? m.tab : isCell(m.name) ? m.name : null;   // 站長 and CI are members too, with no cell
+    return { m, tab, a: tab ? cellAddr(x, tab) : null, name: m.short ?? (tab ? names.get(cellAddr(x, tab)) : null) ?? nameOf(m.name, host), took: m.took }; });
+  // an older kit (and the list's row, before the card is read) says the role that took it and its cell apart: one of each is one agent
+  const took = l.filter((p) => p.took), at = tabs.length === 1 ? cellAddr(x, tabs[0]) : null, dup = l.findIndex((p) => p.a === at);
+  if (at && took.length === 1 && !took[0].a) {
+    const [cell] = dup < 0 ? [] : l.splice(dup, 1), one = took[0];
+    one.tab = tabs[0]; one.a = at;
+    if (cell) one.m = { ...one.m, todo: [...one.m.todo, ...cell.m.todo], done: [...one.m.done, ...cell.m.done], doneN: doneOf(one.m) + doneOf(cell.m) };
+  }
+  for (const tab of [...tabs, ...(d.owners ?? [])]) {
+    const a = cellAddr(x, tab), p = l.find((y) => y.a === a), took = tabs.includes(tab);
+    if (p) p.took ||= took;
+    else l.push({ m: { name: tab, tab, took, todo: [], done: [] }, tab, a, name: names.get(a) ?? nameOf(tab, host), took });
+  }
+  return l.map((p, i) => [p, i]).sort(([p, i], [q, j]) => Number(q.took) - Number(p.took) || q.m.todo.length - p.m.todo.length || i - j).map(([p]) => p);
+}
+const doneOf = (m) => m.doneN ?? m.done.length;
+// a cell is at one of the card's open acts now, as kit has it (Herdr's word that it works is asked beside)
+const atWork = (x, d, a) => (d.acts ?? []).some((b) => !b.done && cellOfAct(b) && cellAddr(x, cellOfAct(b)) === a && b.move?.k === "moving");
+// when the card last moved: 2 分鐘前更新, or 這張 3 小時沒動 while nobody is at it
+function lastMove(x, d, now) {
+  const at = x.last?.at;
+  if (!at) return null;
+  const on = (agents() ?? []).some((g) => g.status === "working" && atWork(x, d, g.address));
+  return !on && now - at > 10 * 60000 ? `這張 ${agoText(at, now).replace(/前$/, "")}沒動` : `${agoText(at, now)}更新`;
+}
+// 成員: a row a person: its face (a press shows its cell), its name, what it is at, its model and account, 格子 ›; a press on the
+// row shows its acts. Who has nothing left to do here is folded into one line once there are more than three (#643: 33 of 35).
+// kit mod 1.119 (#295): 正在做 only while its current work is this task (Herdr says it works and one of this card's open acts
+// is its and moving: machines.js moveOf), a turning mark on its face and a line of what it does (Herdr's status line, else
+// its last word here); at another task: 「正在做 #M 標題 ›」 (a press opens that one, onTask). A cell not in Herdr's list: its
+// address copied
+function membersBlock(t, S, x, people, d, { onCell, now, back, onTask, use, face, tight }) {
+  const ags = agents() ?? [], acts = d.acts ?? [], said = d.said, here = (a) => atWork(x, d, a);
+  const rest = people.filter((p) => !p.took && !p.m.todo.length && !(p.a && here(p.a))), fk = `who:${x.key}`, few = rest.length <= 3, all = few || unfolded.has(fk);
+  const terms = once("terminals", hostTerminals) ?? [];
+  let others = null;   // the other tasks, read once and only when a cell here works on something else
+  const cut = (s) => (s.length > 24 ? `${s.slice(0, 23)}…` : s), quietWords = (el) => el.text_size(S.small).text_color(t.muted);
+  const press = (el, on) => el.cursor_pointer().on_mouse_down("left", stop).on_click(on);
+  const row = (p) => {
+    const { m, a, tab, name } = p, g = a ? ags.find((y) => y.address === a) : null, working = g?.status === "working", on = working && here(a), id = tab ?? m.tab ?? m.name;
+    const there = working && !on ? movingTask(others ??= (taskRows(machinesData()?.rows) ?? []).filter((y) => y.key !== x.key), a, ags, now) : null;
+    const k = `who:${x.key}|${id}`, n = m.todo.length, dn = doneOf(m), can = n + dn > 0, open = can && unfolded.has(k), doing = on ? statusLine(terms, a) || said?.[tab] || said?.[a] || "" : "";
+    const go = (cx) => { if (!jumpTo(a, x, back)) { if (onCell && g) onCell(a, cx); else cx.write_to_clipboard(a); } }, tip = g ? `切到 ${name}（${a}）` : `${name}（${a}）不在這台的清單上：點一下複製位址`;
+    const pic = div().relative().flex_none().child(face?.(a, m.agent ?? null, name) ?? avatar(t, S.avatar, { name })).when(on, (el) => el.child(div().absolute().right(-3).bottom(-3).child(spin(12, t.working))));
+    const words = [p.took ? "接的" : null, on ? "正在做" : working && !there ? "在忙別的" : null, n ? `手上 ${n} 個` : null, dn ? `做完 ${dn} 個` : null].filter(Boolean).join(" · ");
+    const title = div().min_w(0).truncate().text_size(S.name).text_color(t.foreground).when(!tight, (el) => el.w(200).flex_none()).child(name);
+    const state = h_flex().min_w(0).gap(6).items_center().children(words || !there ? [quietWords(div().flex_none().max_w_full().truncate()).when(on, (el) => el.text_color(t.foreground)).child(words || "參與")] : [])
+      .children(there ? [quietWords(div().id(`kit-task-busy-${x.key}-${id}`).min_w(0).truncate()).when(Boolean(onTask), (el) => press(el.hover((s) => s.text_color(t.foreground)), (_e, cx) => onTask(there, cx)))
+        .child(`正在做 #${there.id} ${cut(there.title ?? "")} ›`)] : []);
+    return [h_flex().id(`kit-task-member-${x.key}-${id}`).px(8).py(4).gap(10).items_center().min_w(0).rounded(8).when(open, (el) => el.bg(t.selected))
+      .when(Boolean(m.name && m.name !== name) || Boolean(a), (el) => el.tooltip([m.name !== name ? m.name : null, a].filter(Boolean).join("\n")))
+      .when(can, (el) => press(el.hover((s) => s.bg(t.hover)), (_e, cx) => { if (!unfolded.delete(k)) unfolded.add(k); cx.notify(); }))
+      .child(a ? press(div().id(`kit-task-who-${x.key}-${id}`).flex_none().tooltip(tip), (_e, cx) => go(cx)).child(pic) : pic)
+      .child(tight ? v_flex().flex_1().min_w(0).child(title).child(state) : h_flex().flex_1().min_w(0).gap(8).items_center().child(title).child(state))
+      .children([memberChip(t, S, x, m, d.claude, use)].filter(Boolean))
+      .children(a ? [quietWords(div().id(`kit-task-cell-${a}`).flex_none().px(6).py(4).rounded(6).tooltip(tip)).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", stop)
+        .on_click((_e, cx) => (onCell && g ? onCell(a, cx) : go(cx))).child("格子 ›")] : []),
+    doing ? press(quietWords(div().id(`kit-task-doing-${x.key}-${id}`).ml(S.avatar + 18).mr(8).min_w(0).truncate().tooltip(tip)).hover((s) => s.text_color(t.foreground)), (_e, cx) => go(cx)).child(doing) : null,
+    open ? v_flex().ml(S.avatar + 18).mr(8).pb(8).gap(4).children(acts.filter((b) => m.todo.includes(b.k)).map((b) => div().text_size(S.small).line_height(1.45).text_color(t.foreground).child(`#${b.k} ${clip(b.text, 80)}`)))
+      .children(dn ? [quietWords(div().line_height(1.45)).child(`做完 ${m.done.map((b) => `#${b}`).join("、")}${dn > m.done.length ? `，還有 ${dn - m.done.length} 個` : ""}`)] : []) : null,
+    claudeBox(t, S, x, m, null, d.claude, use)].filter(Boolean);
+  };
+  const line = (words) => quietWords(div().px(8)).child(words);
+  return v_flex().flex_1().min_w(0).gap(2).children(people.filter((p) => all || !rest.includes(p)).flatMap(row))
+    .children(few ? [] : [press(quietWords(div().id(`kit-task-rest-${x.key}`).px(8).py(6).rounded(8)).hover((s) => s.bg(t.hover)), (_e, cx) => { if (!unfolded.delete(fk)) unfolded.add(fk); cx.notify(); }).child(all ? "收起" : `另外 ${rest.length} 位參與過 ›`)])
+    .children(people.some((p) => p.a) ? [] : [line("還沒有格子接")]);
 }
 // #731: a card's members -> [{ name, took, todo: [k], done: [k] }]: kit's (kit task show's members: { tab, agent, took,
 // open, done }); an older kit: who took it, then each act's owner as kit wrote it (not Herdr's pane titles: a far tab
@@ -696,8 +725,8 @@ const s64 = (x) => (typeof x === "string" && x.trim() ? x.trim().slice(0, 64) : 
 // address, as on the other pages (names.js roleNames)
 export function membersIn(l, host = null) {
   if (!Array.isArray(l)) return null;
-  const ms = l.slice(0, 30).map((m) => { const tab = s64(m?.tab), agent = s64(m?.agent), role = s64(m?.title) ?? agent ?? tab;
-    return { name: s64(m?.label) ?? role, short: role, role, tab, agent, took: m?.took === true, todo: ks(m?.open), done: ks(m?.done) }; }).filter((m) => m.name);
+  const ms = l.slice(0, 60).map((m) => { const tab = s64(m?.tab), agent = s64(m?.agent), role = s64(m?.title) ?? agent ?? s64(m?.label) ?? tab;
+    return { name: s64(m?.label) ?? role, short: role, role, tab, agent, took: m?.took === true, todo: ks(m?.open), done: ks(m?.done), doneN: Array.isArray(m?.done) ? m.done.length : 0 }; }).filter((m) => m.name);
   return ms.map((m) => { const at = m.tab && m.tab !== m.role ? `（${host && !m.tab.includes("/") ? `${host}/` : ""}${m.tab}）` : null;
     return at && (ms.some((o) => o !== m && o.role === m.role) || whoName(null, m.tab, host).name.endsWith(at)) ? { ...m, name: m.name + at, short: m.role + at } : m; });
 }
@@ -726,8 +755,6 @@ export function membersOf(x, acts) {
   for (const a of acts ?? []) add(a.agent ?? cellOfAct(a), (e) => (a.done ? e.done : e.todo).push(a.k));
   return [...m.values()];
 }
-export const memberText = (m) => [m.took ? "接的" : null, m.todo.length ? `負責 ${m.todo.map((k) => `#${k}`).join("、")}` : null,
-  m.done.length ? `做完 ${m.done.map((k) => `#${k}`).join("、")}` : null].filter(Boolean).join(" · ") || "參與";
 // a cell's face (誰在做): its name on a round chip, a yellow ring while Herdr says it works now
 // (#731: the Agents panel's name whole, up to 160 wide: 8 letters cut 「herdr-kit-architecture」 to nothing)
 export const faceEl = (t, S, name, on) => div().h(24).min_w(24).max_w(160).px(8).flex_none().rounded(12).flex().items_center().justify_center().bg(t.raised)

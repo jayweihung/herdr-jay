@@ -405,6 +405,7 @@ export function quietOf(n, now = Date.now()) {
 // at). live(cell) -> { on, msg }, null when Herdr doesn't list it (unknown: quiet, never made up). Not doing, or quiet for
 // hours (1.101's N 小時沒動靜): null
 const CELL = /^([\w.-]+\/)?t\w{1,12}$/;
+export const isCell = (a) => CELL.test(a ?? "");
 export const cellOfAct = (a) => [a?.now?.who, a?.agent].find((x) => CELL.test(x ?? "")) ?? null;
 export function moveOf(a, live, now = Date.now()) {
   if (a?.done || a?.now?.state !== "doing" || quietOf(a.now, now)) return null;

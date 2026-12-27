@@ -556,7 +556,13 @@ export class Header {
 
   // what gives way to the words (what it waits for, does or asks) as the header gets narrow, the folder's place did not need it:
   // 1 the Kit chip's counts, 2 also the context's numbers (the % stays), 3 also the agent's role, 4 also the program's name (its icon stays) and the word context; each moves to its tooltip
-  tight(words) { const w = this.width ?? 0; return !words || !w || w >= 1240 ? 0 : w >= 1080 ? 1 : w >= 720 ? 2 : w >= 560 ? 3 : 4; }
+  // narrower yet, only for a 有題等你 (you): 5 the context's %, 6 also the Kit chip, and less room between, 7 also 上限. The buttons keep their
+  // place (up to 130 with both of theirs), so these are what the row's fixed widths add up to
+  tight(words, you = false) {
+    const w = this.width ?? 0;
+    if (!words || !w || w >= 1240) return 0;
+    return w >= 1080 ? 1 : w >= 720 ? 2 : w >= 560 ? 3 : !you || w >= 380 ? 4 : w >= 340 ? 5 : w >= 290 ? 6 : 7;
+  }
 
   // [context 35% 139k/400k]: like the Kit chip, one width whatever it says (the header never moves); yellow from
   // 70 %, red from 90 %; a click opens where the tokens go, a right-click copies the numbers
@@ -809,8 +815,9 @@ export class Header {
       .child(this.button(t, `kit-head-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }, live))
       .child(this.button(t, `kit-head-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }, live))
       .child(this.button(t, `kit-head-x-${pane}`, "close", "pane.close", { pane }, live));
-    const tight = this.tight(asking || Boolean(line));
-    return h_flex().id(`kit-head-${pane}`).size_full().px(10).gap(8).items_center()
+    const tight = this.tight(asking || Boolean(line), Boolean(line?.you) && !asking && !root);
+    const ctx = ctxOn && (tight < 5 || (tight < 7 && Boolean(limitOf((shared(CTX) ?? {})[placeOf(p).key]))));
+    return h_flex().id(`kit-head-${pane}`).size_full().px(tight < 6 ? 10 : 6).gap(tight < 6 ? 8 : 4).items_center()
       .bg(t.background).border_b(1).border_color(t.border).text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
@@ -827,7 +834,7 @@ export class Header {
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again
       .when(Boolean(rl && p.terminal), (el) => el.child(this.relaunchLabel(t, p, rl)))
-      .when(agent, (el) => el.child(this.kitButton(t, p, tight))).when(agent && ctxOn, (el) => el.child(this.contextChip(t, p, tight > 1, tight > 3)))   // the Kit badge also while it asks
+      .when(agent && tight < 6, (el) => el.child(this.kitButton(t, p, tight))).when(ctx, (el) => el.child(this.contextChip(t, p, tight > 1, tight > 3)))   // the Kit badge also while it asks
       .child(status)
       .child(buttons);
   }

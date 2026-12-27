@@ -3423,6 +3423,12 @@ test("#839: each agent's header says what it waits for or does (kit status's cel
   const has = () => { const o = render(v); return [/Claude Code/, /context/, /有題等你/, /15%/].map((r) => r.test(o)); };
   H.panes[0].program.icon = "c.svg"; wide(600); assert.deepEqual(has(), [true, true, true, true]);
   wide(412); assert.deepEqual(has(), [false, false, true, true]); assert.equal(H.tips["kit-head-i-p839"], "Claude Code");
+  // kit mod 1.285: at 310 it lost a letter, at 250 all of it: the context's % gives way, then Kit; 上限 last. Without a 有題等你 they stay
+  const left = (w) => { wide(w); const o = render(v); return [/有題等你/, /15%/, /Kit/].map((r) => r.test(o)); };
+  assert.deepEqual([412, 350, 310, 250].map(left), [[true, true, true], [true, false, true], [true, false, false], [true, false, false]]);
+  const c839 = H.store[M.common.CTX]["|/work/site|t839"]; c839.limit = { until: Date.now() + 3600000, kind: "five_hour" };
+  assert.deepEqual([310, 250].map((w) => { wide(w); return /上限/.test(render(v)); }), [true, false]); delete c839.limit;
+  H.store["kit.cell-lines.v1"] = { t839: { k: "do", text: "在做：改面板" } }; assert.deepEqual(left(250), [false, true, true]);
   H.store["kit.cell-lines.v1"] = {}; assert.deepEqual(wide(600), [true, true, true, true], "its folder there: as it was");
   wide(412); assert.match(render(v), /Claude Code/);
 });

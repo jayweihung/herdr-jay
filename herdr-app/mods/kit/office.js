@@ -1303,7 +1303,9 @@ export class Office extends Agents {
     if (this.taskOpen && (left || Date.now() - (this.touchedAt ?? 0) > IDLE)) this.closeCard(cx);
   }
   showOpen(cx, o = shared(OPEN)) {
-    const x = o && (taskRows(machinesData()?.rows) ?? []).find((y) => y.host === o.host && y.id === o.id);
+    const same = (y) => (y.host ?? null) === (o.host ?? null) && y.id === o.id;
+    // 1.292 (#1264): a done one is on no list but 做完 N 個: ‹ 回到 #N opens it again from there
+    const x = o && ((taskRows(machinesData()?.rows) ?? []).find(same) ?? [...DONE.values()].flatMap((d) => [...d.byCh.values()].flatMap((c) => c.list)).find(same));
     if (x) this.openTask(x, cx);
   }
   // the box talks on the open card (kit mod 1.103); on a channel's page it can talk in the channel instead (kit mod 1.105,
@@ -2523,7 +2525,7 @@ export class Office extends Agents {
   cardColumn(t, z, S, D, x, w, talk = true) {
     const shown = this.taskShown?.key === x.key ? this.taskShown : { loading: true };
     // kit mod 1.108 (#253): the state as the 5 s read says (the list's row may be minutes old, or gone once it is done)
-    const [words, color] = stateLook(t, shown.data?.state ? { ...x, state: shown.data.state } : x, D), gone = this.gone?.key === x.key;
+    const [words, color] = stateLook(t, shown.data?.state ? { ...x, state: shown.data.state } : x, D), over = (shown.data?.state ?? x.state) === "done", overAt = over ? shown.data?.verified?.at ?? null : null, gone = this.gone?.key === x.key;
     // the title on two lines at most (…; the whole one on hover, a click opens it); the acts done as a thin bar, the cells
     // at work now as 誰在做's faces with the yellow ring (kit mod 1.98)
     const title = x.title || "（沒有標題）", cut = clip(title, titleChars(w, S, x.id)), wide = this.titleOpen === x.key;
@@ -2548,13 +2550,13 @@ export class Office extends Agents {
               .when(!wide, (el) => el.max_h(Math.ceil(S.title * 1.3 * 2)).overflow_hidden()).child(wide ? title : cut)))
           .child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.muted)
             .child(dotEl(color)).child(div().flex_none().child(words))
-            .child(div().min_w(0).truncate().child(`· ${[x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
+            .child(div().min_w(0).truncate().child(`· ${[overAt ? agoText(overAt, D.now) : null, x.channel ? `#${x.channel}` : NONE, whoText(x, D), x.where].filter((w) => w && w !== "—").join(" · ")}`)))
           // kit mod 1.114 (ui-feel, as GitHub's merge box): where it is stuck, else what comes next, one line in the fixed head
           .when(Boolean(where), (el) => el.child(div().id("kit-office-card-where-box").min_w(0).tooltip(where.text).child(whereLine(t, S, "kit-office-card-where", { ...where, since: null }, D.now))))
           // kit mod 1.109 (#253): your last answer on it was 通過 (an acceptance), so that is why it closed
           .when(gone, (el) => el.child(div().id("kit-office-card-gone").text_size(S.small).font_semibold().text_color(t.done)
             .child(`${lastOn.get(`${x.host ?? ""}|${x.id}`) === "通過" ? "你驗收通過，這張收了" : "這張已經收了"}，馬上回到${PAGES[this.kind]}`)))
-          .when(acts.length > 0, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
+          .when(acts.length > 0 && !over, (el) => el.child(h_flex().id("kit-office-card-progress").gap(8).items_center()
             .child(doneBar(t, done, all))   // kit mod 1.112: 6 tall on a track in the line color
             .child(div().flex_none().font_family(mono()).text_size(S.meta).text_color(t.muted).child(`${done}/${all} 做完`))
             .children(live.map((c) => div().id(`kit-office-card-live-${c.address}`).flex_none().tooltip(`${c.name} 正在做`).cursor_pointer().on_mouse_down("left", stop).on_click(() => jumpTo(c.address, x, back)).child(faceEl(t, S, c.name, true)))))))

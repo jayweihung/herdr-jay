@@ -56,6 +56,7 @@ Tried as the company would: a clean Windows, only these guides, everything built
 
 | herdr-jay | Herdr app | Herdr core | Built from source / 自己編過 | Used / 用過 |
 |---|---|---|---|---|
+| `9a9848d` | v0.1.21 | v0.1.23 | 2026-12-27 | 2026-12-27 |
 | `1a97b25` | v0.1.21 | v0.1.23 | 2026-12-25 | 2026-12-25 |
 | `4a19145` | v0.1.21 | v0.1.23 | 2026-12-24 | 2026-12-24 |
 | `b483aaa` | v0.1.21 | v0.1.23 | 2026-12-23 | 2026-12-23 |

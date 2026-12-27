@@ -15,7 +15,7 @@ import * as files from "fs/promises";
 
 export const FAKE = "kit.natasha.fake";   // a preview's or a test's state, for an App that has none of its own yet
 const FACE = "data/kit/natasha.png";
-const MIC = ["none", "denied", "busy", "off", "on"], PHASE = ["idle", "thinking", "speaking"];
+const MIC = ["none", "denied", "busy", "off", "on"], PHASE = ["idle", "thinking", "writing", "speaking"];
 const RESULT = ["opening", "opened", "declined", "unsure", "changed", "failed"];
 const SETTLED = ["opening", "opened", "declined"];   // nothing left to press on the draft: one line in its place. The rest: all of it stays to be read
 const str = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
@@ -26,13 +26,13 @@ export function stateOf(j) {
   const d = j.draft && typeof j.draft === "object" && j.draft.id != null ? j.draft : null, r = j.result;
   return {
     linked: j.linked === true, mic: MIC.includes(j.mic) ? j.mic : "off", phase: PHASE.includes(j.phase) ? j.phase : "idle",
-    level: Math.min(1, Math.max(0, Number(j.level) || 0)), since: Number(j.since) || 0, heard: str(j.heard, 2000), error: str(j.error, 200),
+    level: Math.min(1, Math.max(0, Number(j.level) || 0)), since: Number(j.since) || 0, heard: str(j.heard, 2000), word: str(j.word, 80), note: str(j.note, 200), error: str(j.error, 200),
     turns: (Array.isArray(j.turns) ? j.turns : []).slice(-200).filter((x) => x && typeof x === "object").map((x, i) => ({
       id: String(x.id ?? i), me: x.who === "me", text: str(x.text, 20000), cut: x.cut === true, error: str(x.error, 200) })),
     // never cut short: what is pressed is what is read (#1278, the security scope's 16)
     draft: d && { id: d.id, rev: d.rev ?? null, title: str(d.title), goal: str(d.goal), bounds: str(d.bounds), check: str(d.check),
       to: d.to && typeof d.to === "object" ? { address: str(d.to.address, 200), name: str(d.to.name, 200) } : null },
-    result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, task: Number.isInteger(r.task) && r.task > 0 ? r.task : null } : null,
+    result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, host: str(r.host, 200) || null, why: str(r.why, 300).trim(), task: Number.isInteger(r.task) && r.task > 0 ? r.task : null } : null,
   };
 }
 const raw = () => { try { return (typeof host.natasha === "function" ? host.natasha() : shared(FAKE)) ?? null; } catch { return null; } };
@@ -62,18 +62,21 @@ export function seeingNow() {
   return { cell, host: pt?.host ?? null, task: pt?.task?.id ?? null, label: `${whoName(null, cell).name}${pt?.task ? `・#${pt.task.id}` : ""}` };
 }
 
-// the line over the box: what she does now, and the one thing to press there. → { text, wave, act: [label, action, args] }
+// the line over the box: what she does now, and the one thing to press there. The App's word for it (whose turn it is, what
+// she looks up) where it has one. → { text, wave, act: [label, action, args] }
 export function micLine(s, now = Date.now()) {
+  const wave = (quiet) => (s.word === "在聽你說" ? "live" : quiet);
   if (s.phase === "thinking") {
     const sec = s.since ? Math.floor((now - s.since) / 1000) : 0;
-    return { text: sec >= 3 ? `她在想　${sec} 秒` : "她在想", wave: "flat", act: ["停下", "interrupt"] };
+    return { text: s.word || (sec >= 3 ? `她在想　${sec} 秒` : "她在想"), wave: wave("flat"), act: ["停下", "interrupt"] };
   }
-  if (s.phase === "speaking") return { text: s.mic === "on" ? "開口就能插話" : "她在念", wave: "on", act: ["停下", "interrupt"] };
+  if (s.phase === "writing") return { text: s.word || "她在寫", wave: wave("flat"), act: ["停下", "interrupt"] };
+  if (s.phase === "speaking") return { text: s.word || (s.mic === "on" ? "開口就能插話" : "她在念"), wave: wave("on"), act: ["停下", "interrupt"] };
   if (s.mic === "none") return { text: "這台沒有麥克風，要用說的可以用手機" };
   if (s.mic === "denied") return { text: "沒有給 Herdr 用麥克風的權限" };
   if (s.mic === "busy") return { text: "別的 App 正在用麥克風", act: ["照樣開始聽", "listen", { force: true }] };
   if (s.mic === "off") return { text: "沒在聽", act: ["開始聽", "listen"] };
-  return { text: s.draft && !s.result ? "開口就能改" : "換你說", wave: "live", act: ["結束", "stop"] };
+  return { text: s.word && s.word !== "換你說" ? s.word : s.draft && !s.result ? "開口就能改" : "換你說", wave: "live", act: ["結束", "stop"] };
 }
 
 // the draft's answer: [bold, small, what to press, its action]; SETTLED in the draft's place, else a line in it and the word on 要做
@@ -82,7 +85,7 @@ export function resultWords(r, to) {
   return { opening: ["開任務中…", null], opened: [`${n}開好了`, to ? `派給 ${to}` : null, "打開任務 ›", "task"],
     declined: ["先不做", "沒有開任務。這段對話留著，下次可以接著談"],
     unsure: ["還不確定有沒有開成", "kit 沒回應。再按會先查，同一張草稿只會開一張", "再查一次"],
-    changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", "沒有開任何任務", "再試一次"] }[r.state];
+    changed: ["草稿剛剛更新了", "還沒開。看一下新的這一版再按"], failed: ["沒開成", r.why || "沒有開任何任務", "再試一次"] }[r.state];
 }
 
 const BARS = [2, 3, 5, 8, 12, 9, 14, 10, 13, 7, 9, 5, 7, 3, 2];
@@ -171,7 +174,7 @@ export class Natasha {
   linkCard(t, z, S) {
     return v_flex().px(S.pad).py(12).gap(12).items_start()
       .child(div().font_semibold().child("第一次用，先連結 Natasha"))
-      .child(div().text_color(t.muted).line_height(1.5).child("連結後她看得到你正在看的那張任務和你選的字，看不到格子裡的內容。"))
+      .child(div().text_color(t.muted).line_height(1.5).child("連結後她看得到你正在看的那張任務，看不到格子裡的內容。"))
       .child(btn(t, z, "kit-natasha-link", "連結", { kind: "primary", on: () => send("link") }));
   }
 
@@ -182,7 +185,7 @@ export class Natasha {
       .line_height(1.5).text_color(soft ? t.muted : t.foreground).child(text));
     for (const x of s.turns) box.child(x.me ? mine(`kit-natasha-t-${x.id}`, x.text) : v_flex().id(`kit-natasha-t-${x.id}`).flex_none().gap(4)
       .child(div().line_height(1.5).child(x.text))
-      .when(x.cut, (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("你插話了，她停在這裡")))
+      .when(x.cut, (el) => el.child(div().text_size(S.meta).text_color(t.dim).child("你讓她停在這裡")))
       .when(Boolean(x.error), (el) => el.child(div().text_size(S.small).text_color(t.ansi1).child(x.error))));
     if (s.heard) box.child(mine("kit-natasha-heard", s.heard, true));
     if (s.draft) box.child(this.draft(t, z, S, s));
@@ -199,7 +202,7 @@ export class Natasha {
       return card.child(h_flex().gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).child(div().font_semibold().child(bold)).children(small ? [div().text_size(S.small).text_color(t.muted).line_height(1.5).child(small)] : []))
         .when(Boolean(label) && r.task != null, (el) => el.child(div().id("kit-natasha-result").flex_none().cursor_pointer().text_color(t.accent)
-          .on_mouse_down("left", stop).on_click(() => send(act, { task: r.task })).child(label))));
+          .on_mouse_down("left", stop).on_click(() => send(act, { task: r.task, host: r.host })).child(label))));
     }
     const row = (label, text) => h_flex().gap(12).items_start().line_height(1.5).child(div().w(64).flex_none().text_size(S.small).text_color(t.dim).child(label))
       .child(div().flex_1().min_w(0).text_color(text.trim() ? t.foreground : t.working).child(text.trim() || "還沒談到"));
@@ -218,6 +221,7 @@ export class Natasha {
     const m = micLine(s);
     return v_flex().flex_none().px(S.pad).pt(8).pb(S.pad).gap(8)
       .when(Boolean(s.error), (el) => el.child(h_flex().gap(8).items_center().text_size(S.small).child(div().flex_1().min_w(0).text_color(t.ansi1).child(s.error)).child(link(t, S, "kit-natasha-again", "再試一次", () => send("retry")))))
+      .when(Boolean(s.note) && !s.error, (el) => el.child(div().text_size(S.small).text_color(t.muted).line_height(1.5).child(s.note)))
       .child(h_flex().h(20).gap(12).items_center().text_size(S.small).children(m.wave ? [wave(t, m.wave, s.level)] : [])
         .child(div().flex_1().min_w(0).truncate().child(m.text))
         .children(m.act ? [link(t, S, `kit-natasha-${m.act[1]}`, m.act[0], () => send(m.act[1], m.act[2]))] : []))

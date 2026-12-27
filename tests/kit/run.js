@@ -9096,10 +9096,20 @@ test("#1278: a root cell tells her nothing, not its name; what is heard goes onl
   H.runs = []; await v.close(cx); assert.deepEqual(H.runs, [["natasha.close", {}]], "closed: the microphone too");
   H.terminals = kept; H.focused = null; H.store["kit.natasha.fake"] = null;
 });
+test("#1278: why it wasn't opened is kit's own line, 打開任務 goes to the computer it was opened on; a word to him (note) has nothing to press, an error has", async (M) => {
+  const v = view(M, { role: "natasha" }), st = (o) => { H.clicks = {}; H.store["kit.natasha.fake"] = { ...TALK, draft: DRAFT, ...o }; return render(v); };
+  assert.match(st({ result: { draft: "d1", state: "failed", why: "沒有這個角色" } }), /沒開成，沒有這個角色/); assert.match(st({ result: { draft: "d1", state: "failed" } }), /沒開成，沒有開任何任務/);
+  st({ result: { draft: "d1", state: "opened", task: 1290, host: "srv" } }); H.runs = []; H.clicks["kit-natasha-result"]({}, cx); assert.deepEqual(H.runs, [["natasha.task", { task: 1290, host: "srv" }]]);
+  assert.match(st({ note: "麥克風停了" }), /麥克風停了/); assert.equal(H.clicks["kit-natasha-again"], undefined);
+  assert.doesNotMatch(st({ note: "麥克風停了", error: "連不上她" }), /麥克風停了/); assert.ok(H.clicks["kit-natasha-again"]);
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
 test("#1278: the line over the box says why she doesn't listen, with one thing to press", async (M) => {
   const L = (o) => { const m = M.natasha.micLine(M.natasha.stateOf({ ...TALK, ...o }), 10000); return [m.text, m.act?.[1] ?? null]; };
   assert.deepEqual([L({}), L({ mic: "off" }), L({ mic: "busy" }), L({ mic: "none" }), L({ mic: "denied" })].map((x) => x[1]), ["stop", "listen", "listen", null, null]);
   assert.deepEqual(L({ phase: "thinking", since: 6000 }), ["她在想　4 秒", "interrupt"]); assert.deepEqual(L({ phase: "speaking" }), ["開口就能插話", "interrupt"]);
+  assert.deepEqual(L({ phase: "writing" }), ["她在寫", "interrupt"]); assert.deepEqual(L({ phase: "speaking", word: "她講完再聽你說" }), ["她講完再聽你說", "interrupt"], "the App's word first");
+  assert.equal(M.natasha.micLine({ mic: "on", phase: "thinking", word: "在聽你說" }).wave, "live");
   assert.equal(L({ phase: "speaking", mic: "none" })[0], "她在念"); assert.equal(M.natasha.stateOf(null), null); assert.equal(M.natasha.stateOf({ mic: "x", level: 9 }).mic, "off");
 });
 for (const [name, fn] of tests) {

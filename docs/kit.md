@@ -723,7 +723,7 @@ mod 只用這些欄位，每個都先檢查：`kit`（版本）、`api`（`major
 
 `herdr-app/mods/kit/`: `main.js` picks the part by `props.role`; `repo.js` (repo, repo-toggle, editor), `agent.js`
 (agent), `agents.js` (agents, agents-toggle), `place.js` (an agent put in a space: the drag payload, the drop loop,
-`tab.new` running `kit open`, kit 0.17 there; a closed tab's `kit tab rm`), `header.js` (header, context), `natasha.js` (natasha, natasha-toggle: draws the state the App gives and sends presses, no key, microphone or network here), `layout.js` (where kit sits in a
+`tab.new` running `kit open`, kit 0.17 there; a closed tab's `kit tab rm`), `header.js` (header, context), `natasha.js` (natasha, natasha-toggle: draws the state the App gives and sends presses, no key, microphone or network here), `pad.js` (the board over her box: draws the lines the App gives, sends each stroke once it is let go; the strokes themselves are never kept here), `layout.js` (where kit sits in a
 layout: 放進上排 / 更新版面), `machines.js` (the repository's 各機器 tab: every machine's kit, what it lacks by
 `FEATURES`, the self-reported accounts of `kit-machines.json`, the sources against the approved commits), `context.js` (what the context window and chip compute, from plain values), `versions.js` (an item's version in words and why an agent's copy is old, from plain values), `common.js`
 (running kit, `kit api`, the shared state keys, the layout's node ids, one kit action at a time, the shared UI

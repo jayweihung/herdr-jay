@@ -4,10 +4,11 @@
 // and voice), kit reads the card and opens the task. What the App gives is natasha() (stateOf below); what is pressed goes
 // to its commands natasha.<action>. An App without them, or with no backend set: null, and nothing of this shows.
 import * as host from "herdr";
-import { div, image } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { NODES, CELL_LINES, theme, fs, sizes, btn, stop, find, layout, shared, slash, rootTyping, cardHost } from "./common.js";
 import { avatar } from "./components.js";
+import { Board, padOf, padHere } from "./pad.js";
 import { paneTask, refreshWho, shownPage, OPEN, openTask, toOffice } from "./tasks.js";
 import { whoName } from "./names.js";
 import { machinesData, movingTask, saidTask, taskRows } from "./machines.js";
@@ -35,6 +36,7 @@ export function stateOf(j) {
     // never cut short: what is pressed is what is read (#1278, the security scope's 16)
     draft: d && { id: d.id, rev: d.rev ?? null, title: str(d.title), goal: str(d.goal), bounds: str(d.bounds), check: str(d.check),
       to: d.to && typeof d.to === "object" ? { address: str(d.to.address, 200), name: str(d.to.name, 200) } : null },
+    pad: padOf(j.pad),
     result: r && RESULT.includes(r.state) ? { draft: r.draft, state: r.state, host: str(r.host, 200) || null, why: str(r.why, 300).trim(), task: Number.isInteger(r.task) && r.task > 0 ? r.task : null } : null,
   };
 }
@@ -120,6 +122,7 @@ export class Natasha {
     try { this.scroll = ScrollHandle.new(); } catch { this.scroll = null; }
     this.face = false;   // her picture is put there by the App's setup, not shipped here: her first letter until then
     cx.spawn(async (cx) => { this.face = await files.exists(`${slash(host.appHome())}/${FACE}`).catch(() => false); cx.notify(); });
+    this.board = new Board(send);
     this.told = null; this.without = null; this.count = -1; this.named = 0;
     cx.timer.every(500, (cx) => {
       const s = state();
@@ -128,6 +131,7 @@ export class Natasha {
       this.tell();
       if (this.leaving && Date.now() - this.leaving > 5000) { this.leaving = 0; cx.notify(); }
       this.follow(s, cx);
+      this.board.tick(this.pad(s));
       if (s?.phase === "thinking") cx.notify();   // its seconds
     });
   }
@@ -149,6 +153,9 @@ export class Natasha {
     if (!this.reading) try { h?.scroll_to_item(n + 1); } catch {}   // the line under it all (talk): words taller than the column would be shown from its top
     cx.notify();
   }
+
+  // the board he writes on (pad.js); null: this App or her program has none, or not linked
+  pad(s) { return s?.linked && s.pad && padHere() ? s.pad : null; }
 
   // what you look at, told when it changes; 不帶 holds until you look at something else
   tell() {
@@ -271,7 +278,11 @@ export class Natasha {
   }
 
   foot(t, S, s) {
-    const m = micLine(s);
+    const m = micLine(s), p = this.pad(s), b = this.board;
+    b.take(p);
+    // her draft came, or another one: the board is put small until he takes it up again, so 要做 is there to be seen
+    const d = s.draft && !(s.result?.draft === s.draft.id && SETTLED.includes(s.result.state)) ? String(s.draft.id) : null;
+    const on = p && b.open, small = on && d !== null && this.wrote !== d;
     return v_flex().flex_none().px(S.pad).pt(8).pb(S.pad).gap(8)
       .when(this.long > 0, (el) => el.child(div().id("kit-natasha-long").text_size(S.small).text_color(t.ansi1).child(`太長了，還沒送：一次最多 ${SAY_MAX} 字，現在 ${this.long} 字`)))
       .when(Boolean(s.error), (el) => el.child(h_flex().gap(8).items_center().text_size(S.small).child(div().flex_1().min_w(0).text_color(t.ansi1).child(s.error)).child(link(t, S, "kit-natasha-again", "再試一次", () => send("retry")))))
@@ -279,7 +290,13 @@ export class Natasha {
       .child(h_flex().h(20).gap(12).items_center().text_size(S.small).children(m.wave ? [wave(t, m.wave, s.level)] : [])
         .child(div().flex_1().min_w(0).truncate().child(m.text))
         .children(m.act ? [link(t, S, `kit-natasha-${m.act[1]}`, m.act[0], () => send(m.act[1], m.act[2]))] : []))
-      .child(Input.new(this.input).h(40).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground));
+      .children(!on ? [] : !small ? [b.view(t, S, p)] : p.empty ? [] : [b.small(t, S, () => { this.wrote = d; })])
+      .child(h_flex().gap(8).items_center()
+        .child(Input.new(this.input).flex_1().min_w(0).h(40).px(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(S.body).text_color(t.foreground))
+        .children(!p ? [] : [div().id("kit-natasha-pen").size(40).flex_none().flex().items_center().justify_center().rounded(8).cursor_pointer()
+          .bg(on && !small ? t.selected : t.surface).text_color(on && !small ? t.foreground : t.muted).hover((st) => st.bg(t.hover)).on_mouse_down("left", stop)
+          .on_click((_e, cx) => { if (small) this.wrote = d; else { b.press(cx); if (b.open) this.wrote = d; } cx.notify(); })
+          .child(svg("mods/kit/icons/pen.svg").size(20))]));
   }
 
   async close() { if (this.role === "natasha") send("close"); }   // a mod loaded again or the window closed: the microphone too

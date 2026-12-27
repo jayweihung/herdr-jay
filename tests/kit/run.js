@@ -154,7 +154,7 @@ async function loadMod() {
   const m = { main: await at("main.js"), common: await at("common.js"), layout: await at("layout.js"), context: await at("context.js"), bots: await at("bots.js"),
     machines: await at("machines.js"), place: await at("place.js"), repo: await at("repo.js"), graph: await at("graph.js"),
     events: await at("events.js"), said: await at("said.js"), header: await at("header.js"), agents: await at("agents.js"), versions: await at("versions.js"),
-    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), natasha: await at("natasha.js"), loaded: await at("loaded.js"), components: await at("components.js"), notice: await at("notice.js") };
+    relaunch: await at("relaunch.js"), taskClaude: await at("task-claude.js"), tasks: await at("tasks.js"), office: await at("office.js"), names: await at("names.js"), natasha: await at("natasha.js"), pad: await at("pad.js"), loaded: await at("loaded.js"), components: await at("components.js"), notice: await at("notice.js") };
   rmSync(dir, { recursive: true, force: true });
   return m;
 }
@@ -9136,6 +9136,59 @@ test("kit mod 1.288 (#1278): her column keeps to its end as her words and the dr
   assert.deepEqual(await next({ turns: [...turns, { id: "going", who: "me", text: "再問" }] }), [4], "said something: to the end");
   H.scroll.y = 1000; await next({}); await next({}, 200); await next({}, 1000); assert.deepEqual(await next(more("又長")), [3], "back at the end: it follows again");
   await v.close(cx); H.scroll = null; H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.290 (#1300): the board over her box: no button without it in the App and in her program; a stroke goes whole when it is let go; its lines are drawn as given and told they are here", async (M) => {
+  timers.length = 0; const pad = (o = {}) => ({ rev: "1.0.0", undo: false, empty: true, full: false, got: 0, ...o }), v = view(M, { role: "natasha" }), made = [];
+  const c = { ...cx, new: (Class, p) => { const e = new Class(); e.init(p); made.push(e); return { set_props: (x) => e.update(x), release: () => made.splice(0) }; } };
+  const show = (p, o = {}) => { H.store["kit.natasha.fake"] = { ...TALK, ...(p ? { pad: p } : {}), ...o }; H.clicks = {}; H.ids = []; pathOps.length = 0; return render(v); };
+  const has = (id) => H.ids.includes(id), sent = (f) => { H.runs = []; f(); return H.runs.filter((r) => r[0] !== "natasha.seeing"); };
+  show(null); assert.equal(has("kit-natasha-pen"), false, "her program is an older one");
+  show(pad(), { linked: false }); assert.equal(has("kit-natasha-pen"), false, "not linked");
+  __stubs.natasha = () => H.store["kit.natasha.fake"]; show(pad()); assert.equal(has("kit-natasha-pen"), false, "an App that doesn't pass it on: a press there would be an error on the screen");
+  __stubs.natashaActions = () => ["say"]; show(pad()); assert.equal(has("kit-natasha-pen"), false, "it says which it passes on, and not this");
+  __stubs.natashaActions = () => ["say", "pad"]; show(pad()); assert.equal(has("kit-natasha-pen"), true); delete __stubs.natasha; delete __stubs.natashaActions;
+  const quiet = show(pad()); assert.equal(has("kit-natasha-sheet") || has("kit-natasha-pad"), false, "closed at first"); assert.doesNotMatch(quiet, /只有你看得到/);
+  assert.deepEqual(sent(() => H.clicks["kit-natasha-pen"]({}, c)), []);
+  assert.match(show(pad()), /只有你看得到，現在還不會帶給 Natasha/); assert.ok(has("kit-natasha-pad")); assert.equal(H.clicks["kit-natasha-pad-undo"], undefined, "nothing to take back"); assert.equal(H.clicks["kit-natasha-pad-clear"], undefined);
+  const size = H.handlers.on_size_change["kit-natasha-paper"];
+  assert.deepEqual(sent(() => size({ width: 380.4, height: 280 }, c)), [["natasha.pad", { w: 380, have: null }]]); assert.deepEqual(sent(() => size({ width: 380.4, height: 400 }, c)), []);
+  // the pen: one stroke, nothing sent before it is let go; out of the board it stays at its edge
+  const sheet = made[0], e = (x, y, o = {}) => ({ local_position: { x, y }, bounds: { x: 0, y: 0, width: 380, height: 280 }, pressed_button: "left", ...o });
+  const drawnNow = () => { pathOps.length = 0; sheet.render(); return pathOps.map((ops) => ops.filter((o) => o[0] === "add_polygon").map((o) => o[1].map((p) => p.slice(0, 2)))); };
+  assert.deepEqual(sent(() => { sheet.down(e(10, 10)); sheet.move(e(20.04, 10)); assert.equal(sheet.move(e(20.4, 10.2)), false, "less than a point away"); skew += 9; sheet.move(e(500, -20)); }), []);
+  assert.deepEqual(drawnNow(), [[[[10, 10], [20, 10], [380, 0]]]], "the one being written");
+  const [[name, args]] = sent(() => sheet.up()); assert.equal(name, "natasha.pad-stroke"); assert.deepEqual(args.pts.map((p) => p.slice(0, 2)), [[10, 10], [20, 10], [380, 0]]); assert.equal(args.w, 380); assert.ok(args.pts[2][2] >= 9);
+  assert.equal(drawnNow().length, 1, "still there until the App gives it back");
+  // as given: hers in her color; it says once that it is here, and at the next look the waiting one goes
+  const draw = [{ line: [[[10, 10], [380, 0]], [[50, 50]]], width: 2, her: false }, { fill: [[[1, 1], [9, 1], [9, 9]]], her: true }, { text: "再加", x: 40, y: 90, size: 20, her: true }];
+  const got = pad({ rev: "1.1.380", undo: true, empty: false, got: args.n, w: 380, h: 210, draw });
+  let out; assert.deepEqual(sent(() => { out = show(got); }), [["natasha.pad", { w: 380, have: "1.1.380" }]], "told as they are drawn");
+  assert.match(out, /再加/); assert.deepEqual(pathOps.map((ops) => ops.filter((o) => o[0] === "add_polygon").length), [1, 4, 1], "the lines, the dot (lines too: a filled one would leave a hole where it meets another), what she wrote");
+  assert.deepEqual(sent(() => timers.forEach((f) => f(c))), []); assert.deepEqual(drawnNow(), []);
+  show({ ...got, draw: undefined, w: undefined, h: undefined }); assert.equal(pathOps.length, 3, "kept, though the App no longer gives them"); assert.deepEqual(sent(() => timers.forEach((f) => f(c))), []);
+  show(pad({ rev: "9.0.0" })); assert.deepEqual(sent(() => timers.forEach((f) => f(c))), [["natasha.pad", { w: 380, have: "1.1.380" }]], "her program started again and doesn't know the width: told");
+  // the rest of the tools; let go outside the window, a very long stroke
+  show(got); H.clicks["kit-natasha-pad-eraser"]({}, c); sheet.down(e(5, 5)); sheet.move(e(6, 6)); sheet.move(e(50, 5));
+  assert.deepEqual(sent(() => sheet.move(e(90, 5, { pressed_button: null }))).map((r) => [r[0], r[1].pts.length]), [["natasha.pad-erase", 2]]);
+  assert.deepEqual(sent(() => { H.clicks["kit-natasha-pad-undo"]({}, c); H.clicks["kit-natasha-pad-clear"]({}, c); }), [["natasha.pad-undo", {}], ["natasha.pad-clear", {}]], "cleared without asking: 退一筆 brings it back");
+  show(got); H.clicks["kit-natasha-pad-pen"]({}, c); const long = sent(() => { sheet.down(e(0, 0)); for (let i = 1; i < 4000; i++) sheet.move(e((i * 2) % 380, i % 280)); sheet.up(); });
+  assert.deepEqual(long.map((r) => r[1].pts.length), [1800, 1800, 402]); assert.deepEqual(long[1][1].pts[0].slice(0, 2), long[0][1].pts.at(-1).slice(0, 2), "in pieces that meet"); assert.ok(JSON.stringify(long[0]).length < 60000, "under what the App takes in one go");
+  // her draft: the board goes small so 要做 is seen, until he takes it up again; another draft: small again
+  out = show(got, { draft: DRAFT }); assert.match(out, /手寫板還在，按一下接著寫/); assert.equal(has("kit-natasha-pad"), false); assert.ok(H.clicks["kit-natasha-do"]);
+  H.clicks["kit-natasha-pad-small"]({}, c); show(got, { draft: { ...DRAFT, rev: 3 } }); assert.ok(has("kit-natasha-pad")); show(got, { draft: { ...DRAFT, id: "d2" } }); assert.ok(has("kit-natasha-pad-small"));
+  assert.match(show({ ...got, full: true }), /寫滿了/); assert.ok(has("kit-natasha-pad"), "decided: as it was");
+  // 登出: gone here too
+  show(null, { linked: false }); timers.forEach((f) => f(c)); show(pad({ rev: "2.0.0" })); assert.equal(has("kit-natasha-pad"), false); assert.equal(pathOps.length, 0); assert.equal(made.length, 0);
+  H.clicks["kit-natasha-pen"]({}, c); show(pad({ rev: "2.0.0" })); assert.ok(has("kit-natasha-pad")); assert.equal(pathOps.length, 0, "linked again and opened: nothing of before");
+  await v.close(cx); H.store["kit.natasha.fake"] = null;
+});
+test("kit mod 1.290 (#1300): many strokes go into a few paths, none with more corners than Herdr draws; half a state draws nothing and breaks nothing", async (M) => {
+  const line = (n) => Array.from({ length: n }, (_, i) => [i, i % 50]);
+  pathOps.length = 0; const all = M.pad.strokePaths(Array.from({ length: 300 }, () => line(40)), 2); assert.equal(all.length, 4);
+  assert.ok(all.every((p) => p.ops.filter((o) => o[0] === "add_polygon").reduce((a, o) => a + o[1].length, 0) <= 3000));
+  const dots = M.pad.strokePaths(Array.from({ length: 1000 }, (_, i) => [[i, 9]]), 2); assert.equal(dots.length, 3); assert.ok(dots.every((p) => p.ops[0][0] === "width"));
+  for (const no of [null, 7, {}, { rev: 3 }]) assert.equal(M.pad.padOf(no), null);
+  assert.deepEqual(M.pad.padOf({ rev: "1", draw: [null, 3, { line: "x" }], w: 300 }).draw.items, [{ line: "x" }]); assert.deepEqual(M.pad.drawing([{ line: "x" }, {}]), []);
 });
 test("#1278: a root cell tells her nothing, not its name; what is heard goes only to her, never into a cell", async (M) => {
   const kept = H.terminals, cell = (address, o = {}) => ({ address, state: "live", argv: ["zsh"], labels: {}, ...o });

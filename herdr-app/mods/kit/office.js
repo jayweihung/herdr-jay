@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, nextCommand, openOverlay, closeOverlay, terminals as hostTerminals, panes as hostPanes, spaces as hostSpaces, focused, run, hc, window, settings, notify, setBadge } from "herdr";
-import { isPreview, clip, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, segTabs, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
+import { isPreview, clip, AGENTS_DATA, AGENTS_SHOW, AGENTS_MSG, tabList, TABS, ROLES_READ, NOTE, NODES, KIT_TAB, fs, sizes, mono, keyFor, btn, waiting, stop, find, apiState, apiAtLeast, checkApi, apiCard, liveEditors, copyOnRight, copyOn, textBlock, spin, kitAction, kit, kitJson, canSignHere, signed, toSign, NO_SIGN, clean, answeredNow, answeringNow, askKey, localGet, localSet, band, listRow, bar as doneBar, markEl, late, LATE, ANSWER_FAIL, once, held, heldShared as shared, heldSetShared as setShared, theme, layout, homeDir, agents, allAgents } from "./common.js";
 import { placeAgent } from "./place.js";
 import { rootTab, rootTabAny, rootTwo, TWO, cantWhy, rootState, rootWords, canOpen, canTick, CAN_SOON, openRoot, rootOn, rootBrief, onTick, closeRoot, closeRootTabs, rootUnread, UNREAD } from "./rootopen.js";
 import { loadShots, shotRow, sayOffice, channelShow, channelSay, doneTasks, everyTasks, cardView, cardTalk, talkCount, askText, rootBits, pagesRow, openPageTab, groupTasks, lineText, faceEl, STATES, WHY, OFFICE, OPEN, VIEW, NAV, PAGES, officeTree, pageTab, shownPage, officeTab, pageNow, openPage, toOffice, openTask, focusCell, jumpTo, gridName, nameOfficePanes, tidyTabs, kindOf, statusLine } from "./tasks.js";
@@ -1433,8 +1433,9 @@ export class Office extends Agents {
     return head(root)
       // kit mod 1.112: card or talk as two segments (not two buttons)
       .when(split.stacked, (el) => el.child(h_flex().id("kit-office-split-tabs").flex_none().items_center().border_b(1).border_color(t.border)
-        .child(segTabs(t, S, "kit-office-split-seg", [["kit-office-show-card", `任務 #${x.id}`, !talkOn, (cx) => { this.talkSide = null; cx.notify(); }],
-          ["kit-office-show-talk", `${ch ? "對話" : "討論串"} ${n} 則`, talkOn, (cx) => { this.talkSide = x.key; cx.notify(); }]]).flex_1())
+        .child(h_flex().flex_1().min_w(0).px(10).py(6).child(segChips(t, S, "kit-office-split-seg", [
+          { id: "kit-office-show-card", label: `任務 #${x.id}`, on: !talkOn, click: (cx) => { this.talkSide = null; cx.notify(); } },
+          { id: "kit-office-show-talk", label: ch ? "對話" : "討論串", n, on: talkOn, click: (cx) => { this.talkSide = x.key; cx.notify(); } }])))
         // kit mod 1.105 (#253): the card's × is on the card's side; on the talk's side too
         .when(talkOn, (e2) => e2.child(h_flex().id("kit-office-talk-close").size(28).mr(8).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
           .text_size(S.title).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("關掉任務（Esc）")

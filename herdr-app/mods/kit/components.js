@@ -69,11 +69,11 @@ const floating = (t, el) => lift(el.rounded(10).border_1().border_color(t.border
 // widths are ours, so the picked one's plate knows where to slide without asking Herdr after each layout)
 const wordsW = (s, z) => [...String(s ?? "")].reduce((w, c) => w + (c.codePointAt(0) > 0x2e7f ? z : z * 0.62), 0);
 // #731: one choice of a few (全部｜題目｜回你, 跟你有關｜全部): segments in one quiet track, the picked one a raised plate that
-// slides to the next pick; the same { id, label, n, on, click } as filterChips
+// slides to the next pick; the same { id, label, n, on, click } as filterChips (dot: a small one after it, something changed there)
 // fit: how wide the page leaves it; wider than that, its counts go (a page 180 wide cut 全部 off, kit mod 1.251)
 export function segChips(t, S, id, list, fit = 0) {
   const all = list.filter(Boolean), on = all.findIndex((c) => c.on);
-  const wide = (l) => l.map((c) => Math.ceil(wordsW(c.label, S.small) + (c.n != null ? 6 + wordsW(c.n, S.meta) : 0)) + 24);
+  const wide = (l) => l.map((c) => Math.ceil(wordsW(c.label, S.small) + (c.n != null ? 6 + wordsW(c.n, S.meta) : 0)) + (c.dot ? 12 : 0) + 24);
   const l = fit > 0 && wide(all).reduce((a, w) => a + w, 6) > fit ? all.map((c) => ({ ...c, n: null })) : all, ws = wide(l);
   const at = ws.slice(0, Math.max(0, on)).reduce((a, w) => a + w, 3);
   return h_flex().id(id).relative().flex_none().h(30).p(3).items_center().rounded(8).bg(t.raised)
@@ -81,7 +81,7 @@ export function segChips(t, S, id, list, fit = 0) {
     .children(l.map((c, i) => h_flex().id(c.id).flex_none().w(ws[i]).h(24).gap(6).items_center().justify_center().rounded(6).cursor_pointer()
       .text_size(S.small).font_medium().text_color(c.on ? t.foreground : t.muted)
       .hover((st) => st.text_color(t.foreground)).on_mouse_down("left", stop).on_click((_e, cx) => c.click(cx))
-      .child(c.label).when(c.n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().text_color(c.on ? t.muted : t.dim).child(String(c.n))))));
+      .child(c.label).when(c.n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().text_color(c.on ? t.muted : t.dim).child(String(c.n)))).when(Boolean(c.dot), (el) => el.child(div().size(6).flex_none().rounded(3).bg(c.dot)))));
 }
 // a pill that opens a menu under it (頻道 ▾): items as filterChips' ({ id, label, n, on, dot, click }); a press outside or
 // Esc closes it (Herdr's Popover); ↑↓ and Enter with keys (a focus handle), at: the item they are on. change(open, cx);

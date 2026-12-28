@@ -2705,7 +2705,7 @@ test("kit mod 1.103 (#251): a card open, the bar says on it (none inside the car
   assert.deepEqual(kitCalls("task").filter((c) => c.argv.includes("say")).map((c) => c.argv.slice(c.argv[0] === "sh" ? 4 : 1)), [["task", "say", "5", "--json", "--", "記得補測試"]]);
   assert.equal(kitCalls("office").length, 0, "no stray card");
   w.part.width = 800; out = render(w);
-  assert.match(out, /任務 #5\n討論串 1 則/, "narrow: a switch"); assert.ok(H.ids.includes("kit-office-card-col") && !H.ids.includes("kit-office-talk-side") && H.ids.includes("kit-office-composer"));
+  assert.match(out, /任務 #5\n討論串\n1\n/, "narrow: a switch"); assert.ok(H.ids.includes("kit-office-split-seg-plate"), "the picked one's plate slides (kit mod 1.299)"); assert.ok(H.ids.includes("kit-office-card-col") && !H.ids.includes("kit-office-talk-side") && H.ids.includes("kit-office-composer"));
   H.clicks["kit-office-show-talk"]({}, cx); out = render(w); assert.ok(!H.ids.includes("kit-office-card-col") && H.ids.includes("kit-office-talk-side")); assert.match(out, /跑完第一輪/);
   H.clicks["kit-office-show-card"]({}, cx); render(w); H.clicks["kit-office-card-close"]({}, cx); assert.match(w.part.sayPh, /跟主管說/, "closed: the bar hands it to the supervisor again");
   // 任務 and an older kit mod's 找我的 tab (等你 now) too
@@ -7320,6 +7320,16 @@ test("kit mod 1.248 (#1188): 頻道 is a menu (Herdr's Popover: opens, up/down a
     assert.ok(segs(158) <= 158 && segs(0) > 158 && segs(400) === segs(0), `${segs(158)} ${segs(0)}`);
     await w.close(cx);
   } finally { delete S0.Popover; delete S0.HoverCard; delete window.mouse_position; delete window.viewport_size; }
+});
+// kit mod 1.299 (#1188): the Kit panel's 規則｜技能｜… are 任務's segments: the picked one a plate that slides; narrow: the counts go, no word cut
+machinesTest("kit mod 1.299: the Kit panel's tabs are the sliding segments, and fit a narrow panel", async (M) => {
+  fleet({ "": { status: STATUS() } });
+  const { v } = await machinesPanel(M), ids = ["rule", "skill", "mcp", "plugin", "machines"].map((k) => `tab-${k}`);
+  const look = (w) => { H.handlers.on_size_change["kit-root"]({ width: w, height: 600 }, cx); H.ids = []; H.widths = {}; render(v); return { w: ids.reduce((a, id) => a + H.widths[id], 6), plate: H.widths["kit-repo-kinds-plate"] }; };
+  render(v); const wide = look(900);
+  assert.ok(H.ids.includes("kit-repo-kinds-plate") && wide.plate === H.widths["tab-skill"], "the plate is as wide as the picked one");
+  H.clicks["tab-mcp"]({}, cx); H.ids = []; H.widths = {}; render(v); assert.equal(H.widths["kit-repo-kinds-plate"], H.widths["tab-mcp"], "and goes to the next pick");
+  const narrow = look(wide.w + 60); assert.ok(narrow.w < wide.w && narrow.w <= wide.w - 40, `narrow: the counts go ${narrow.w} ${wide.w}`);
 });
 // ---------- kit mod 1.112 (#265): the CI panel's look ----------
 test("kit mod 1.112 (#265): sections are plain heads (1.250); card lists are job rows (a mark, #id title and its tag, grey n/m · who · when; no table head); buttons two kinds at one height; 首頁's counts are pills; a card is three blocks", async (M) => {

@@ -235,13 +235,6 @@ export function chip(t, S, id, label, { on = false, dot = null, mark = null, n =
     .when(Boolean(dot), (el) => el.child(div().size(7).flex_none().rounded(4).bg(dot))).when(Boolean(mark), (el) => el.child(mark))
     .child(label).when(n != null, (el) => el.child(div().font_family(mono()).text_size(S.meta).font_normal().child(String(n))));
 }
-// one of two or three views (segments): each as wide, the one shown selected
-export function segTabs(t, S, id, tabs) {
-  return h_flex().id(id).flex_none().px(10).py(6).gap(6).border_b(1).border_color(t.border).text_size(S.small)
-    .children(tabs.map(([tid, label, on, click]) => h_flex().id(tid).flex_1().h(30).justify_center().items_center().rounded(6).cursor_pointer().font_semibold()
-      .bg(on ? t.selected : t.background).text_color(on ? t.foreground : t.muted).hover((st) => st.bg(t.hover))
-      .on_mouse_down("left", stop).on_click((_e, cx) => click(cx)).child(label)));
-}
 // a block: its title (as band's) over its body; the room over it sets it off, no box round it (kit mod 1.250, #1188)
 export function frame(t, S, id, title, body) {
   return v_flex().id(id).flex_none()

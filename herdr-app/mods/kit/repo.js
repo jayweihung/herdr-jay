@@ -10,10 +10,11 @@
 // the panel sits in the layout, and 放進上排 / 更新版面: layout.js. The shared state keys are in common.js.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Editor, TextareaState, Textarea } from "gpui-base";
-import { exec, run, window, readTextFile, writeTextFile, closeOverlay, openOverlay, appHome, notify, props as blockProps } from "herdr";
-import { DATA, LOAD, EDITORS, NODES, MSG, KIT_TAB, fs, mono, stop, slash, shortDir, clean, spin, waiting, find, textBlock, copyOnRight, btn, loadChanges, versionLabel, changesOpen, changesBox, busyNow, dropStaleBusy, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, messageBox, problemCard, versionCard, squeeze, newEditor, liveEditors, BUILD, PUSH_CHECK, checkProblems, checkLine, localGet, localSet, kitAction, loadNewest, loadingNow, isWindows, lockFrom, urlId, groupRows, collectedFrom, reloadAfter, OUTDATED, OUTDATED_TTL, outdatedFrom, outdatedOf, outdatedDone, outdatedLater, outdatedRemind, ALLOW_ASK, devFile, asksFrom, allowAdd, askDrop, partsLine, readShared, sendWord, theme, layout, shared, setShared } from "./common.js";
+import { exec, run, window, readTextFile, writeTextFile, closeOverlay, openOverlay, appHome, notify, settings, props as blockProps } from "herdr";
+import { DATA, LOAD, EDITORS, NODES, MSG, KIT_TAB, fs, sizes, mono, stop, slash, shortDir, clean, spin, waiting, find, textBlock, copyOnRight, btn, loadChanges, versionLabel, changesOpen, changesBox, busyNow, dropStaleBusy, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, messageBox, problemCard, versionCard, squeeze, newEditor, liveEditors, BUILD, PUSH_CHECK, checkProblems, checkLine, localGet, localSet, kitAction, loadNewest, loadingNow, isWindows, lockFrom, urlId, groupRows, collectedFrom, reloadAfter, OUTDATED, OUTDATED_TTL, outdatedFrom, outdatedOf, outdatedDone, outdatedLater, outdatedRemind, ALLOW_ASK, devFile, asksFrom, allowAdd, askDrop, partsLine, readShared, sendWord, theme, layout, shared, setShared } from "./common.js";
 export { lockFrom, urlId, groupRows };
 import { layoutNeeds, moveIntoBar } from "./layout.js";
+import { segChips } from "./components.js";
 import { machinesTab, loadMachines, machinesDue, machinesLoading, agoText } from "./machines.js";
 import { versionText } from "./versions.js";
 
@@ -487,7 +488,8 @@ export class Repo {
   render(_cx) {
     if (this.role === "repo-toggle") return this.renderToggle();
     const t = theme(), z = fs(), msg = this.msg;
-    const root = v_flex().id("kit-root").size_full().bg(t.surface).text_size(z).text_color(t.foreground);
+    const root = v_flex().id("kit-root").size_full().bg(t.surface).text_size(z).text_color(t.foreground)
+      .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } });
     if (this.role === "editor") {
       if (msg) root.child(this.message(t, z, msg));
       return root.child(this.edit ? this.editor(t, z) : this.openErr ? div().p(14).text_color(t.muted).child("打不開這個檔案（看上面的原因）。關掉這個視窗，再試一次。")
@@ -622,19 +624,14 @@ export class Repo {
     const tabs = [["rule", "規則"], ["skill", "技能"], ["mcp", "MCP"], ["plugin", "外掛"], ["machines", "各機器"]];
     const kind = tabs.some(([k]) => k === this.kind) ? this.kind : "skill";
     const box = v_flex().flex_1().min_h(0);
-    box.child(h_flex().flex_none().px(10).pt(8).gap(4).items_center().flex_wrap().children(tabs.map(([k, label]) => {
-      const on = k === kind, n = items.filter((i) => i.kind === k).length, ch = items.filter((i) => i.kind === k && i.changed).length;
-      return h_flex().id(`tab-${k}`).h(28).px(10).gap(5).items_center().rounded(6).cursor_pointer()
-        .bg(on ? t.selected : t.surface).text_color(on ? t.foreground : t.muted).font_semibold()
-        .hover((st) => st.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => {
-          this.kind = k; localSet("kit.kind", k); this.making = null;
-          if (k === "machines" && machinesDue()) loadMachines(cx);
-          cx.notify();
-        })
-        .child(label).when(k !== "machines", (el) => el.child(div().text_size(z - 2).text_color(t.dim).child(String(n))))
-        .when(ch > 0, (el) => el.child(div().size(6).rounded(3).bg(t.working)));
-    }))
+    // the picked one a plate that slides (components.js segChips, as 任務's; kit mod 1.299 #1188); narrow: the counts go
+    box.child(h_flex().flex_none().px(10).pt(8).gap(8).items_center().flex_wrap().child(segChips(t, sizes(z), "kit-repo-kinds", tabs.map(([k, label]) => ({
+      id: `tab-${k}`, label, on: k === kind, n: k === "machines" ? null : items.filter((i) => i.kind === k).length,
+      dot: items.some((i) => i.kind === k && i.changed) ? t.working : null, click: (cx) => {
+        this.kind = k; localSet("kit.kind", k); this.making = null;
+        if (k === "machines" && machinesDue()) loadMachines(cx);
+        cx.notify();
+      } })), this.width ? this.width - 100 : 0))
       .when(kind === "machines", (el) => el.child(btn(t, z, "machines-reload", machinesLoading() ? spin(z - 2, t.dim) : "⟳", { small: true,
         off: machinesLoading(), on: (cx) => loadMachines(cx) }).ml_auto()))
       .when(kind !== "machines", (el) => el.child(btn(t, z, "new", "＋ 新增", { small: true, on: (cx) => {

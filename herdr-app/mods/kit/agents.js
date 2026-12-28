@@ -650,26 +650,27 @@ export class Agents {
     // (1.213) the cards on another machine (tasksOn): its accounts, the cells work there
     const ok = (machinesData()?.rows ?? []).filter((r) => r.state === "ok" && !r.reported), here = ok.find((r) => r.here);
     const c = (here?.tasksOn && ok.find((r) => r.machine === here.tasksOn && r.claude)?.claude) || here?.claude, accs = c?.accounts ?? [];
-    if (!apiAtLeast(null, 74) || !accs.some((a) => a.seen)) return;
+    // A Codex login belongs to the local CLI even when the cards live on another machine.
+    const gpt = here?.codex, showClaude = apiAtLeast(null, 74) && accs.some((a) => a.seen);
+    if (!showClaude && !gpt) return;
     const cells = accountCells(c), folded = (this.accFold ??= localGet("kit.agents.acc.fold") === "1");
-    body.child(h_flex().id("ag-acc").gap(6).items_center().px(8).pt(4).pb(2).cursor_pointer().on_mouse_down("left", stop)
+    if (showClaude) body.child(h_flex().id("ag-acc").gap(6).items_center().px(8).pt(4).pb(2).cursor_pointer().on_mouse_down("left", stop)
       .on_click((_e, cx) => { this.accFold = !folded; localSet("kit.agents.acc.fold", this.accFold ? "1" : ""); cx.notify(); })
       .child(div().text_size(z - 2).text_color(t.muted).child(folded ? "▸" : "▾"))
       .child(div().text_size(z - 1.5).font_semibold().text_color(t.muted).child("Claude 帳號"))
       .child(div().text_size(z - 2).text_color(t.dim).child(String(accs.length)))
       .when(Boolean(c.current), (el) => el.child(div().text_size(z - 2).text_color(t.dim).child(`· 在用第 ${c.current} 份`))));
-    if (folded) return;
     const tone = (p, base) => (p == null ? t.dim : p >= 90 ? t.blocked : p >= 70 ? t.working : base);
     const bar = (id, label, w) => h_flex().id(id).flex_1().min_w(0).gap(6).items_center().text_size(z - 2).text_color(t.muted)
       .child(div().flex_none().child(label))
       .child(div().flex_1().min_w(24).h(4).rounded(2).overflow_hidden().bg(t.border).child(div().h(4).w(`${w?.pct ?? 0}%`).bg(tone(w?.pct, t.accent))))
       .child(div().flex_none().w(36).text_right().font_family(mono()).text_color(tone(w?.pct, t.muted)).child(w ? `${w.pct}%` : "—"));
     const wins = (a) => [["5 小時", a.five_h], ["每週", a.seven_d]];
-    for (const a of accs) {
-      const on = a.slot === c.current, full = a.limited && !a.refused && (wins(a).filter(([, w]) => w?.pct >= 100).pop() ?? ["", null]);
+    const row = (a, on, n) => {
+      const full = a.limited !== false && !a.refused && (wins(a).filter(([, w]) => w?.pct >= 100).pop() ?? (a.limited ? ["", null] : null));
       const note = a.refused ? "Anthropic 不收這個帳號：看訂閱或付款" : full ? `撞到${full[0]}上限${full[1]?.resets ? `，${whenText(full[1].resets)} 恢復` : ""}`
         : wins(a).filter(([, w]) => w?.resets > Date.now()).map(([n, w]) => `${n} ${whenText(w.resets)} 重置`).join(" · ");
-      const name = div().min_w(0).truncate().font_semibold().text_color(a.has ? t.foreground : t.dim).child(a.name ?? `第 ${a.slot} 份`);
+      const name = div().min_w(0).truncate().font_semibold().text_color(a.has ? t.foreground : t.dim).child(a.name ?? a.label ?? `第 ${a.slot} 份`);
       body.child(h_flex().id(`ag-acc-${a.slot}`).gap(10).items_start().px(8).py(6).rounded(6).hover((s) => s.bg(t.hover))
         .child(div().size(32).flex_none().rounded(8).bg(t.raised).flex().items_center().justify_center().font_family(mono()).font_semibold()
           .text_color(t.muted).child(String(a.slot)))
@@ -678,13 +679,19 @@ export class Agents {
             .when(on, (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.accent)))
             .child(a.name ? copyOnRight(name, a.name) : name)
             .when(on, (el) => el.child(div().flex_none().text_size(z - 2).text_color(t.accent).child("在用"))))
+          .when(Boolean(a.opus), (el) => el.child(div().text_size(z - 2).text_color(t.muted).child(`Opus → ${a.opus}`)))
+          .when(Boolean(a.sonnet), (el) => el.child(div().text_size(z - 2).text_color(t.muted).child(`Sonnet → ${a.sonnet}`)))
           .child(a.has ? h_flex().gap(12).child(bar(`ag-acc-5h-${a.slot}`, "5 小時", a.five_h)).child(bar(`ag-acc-7d-${a.slot}`, "每週", a.seven_d))
             : div().text_size(z - 2).text_color(t.dim).child("還沒登入"))
-          .when(Boolean(note), (el) => el.child(div().text_size(z - 2).text_color(full || a.refused ? t.blocked : t.muted).child(note))))
-        .child(div().flex_none().pt(2).font_family(mono()).text_size(z - 2).text_color(t.dim).child(`${cells.get(a.slot) ?? 0} 格`)));
+          .when(a.has && Boolean(note), (el) => el.child(div().text_size(z - 2).text_color(full || a.refused ? t.blocked : t.muted).child(note))))
+        .child(div().flex_none().pt(2).font_family(mono()).text_size(z - 2).text_color(t.dim).child(`${n ?? "—"} 格`)));
+    };
+    if (showClaude && !folded) {
+      for (const a of accs) row(a, a.slot === c.current, cells.get(a.slot) ?? 0);
+      const seen = Math.max(...accs.map((a) => a.seen ?? 0));
+      body.child(div().px(8).pb(4).text_size(z - 2.5).text_color(t.dim).child(`${ago(Math.floor(seen / 1000))}讀的 · 在辦公室左欄的格上按右鍵換帳號`));
     }
-    const seen = Math.max(...accs.map((a) => a.seen ?? 0));
-    body.child(div().px(8).pb(4).text_size(z - 2.5).text_color(t.dim).child(`${ago(Math.floor(seen / 1000))}讀的 · 在辦公室左欄的格上按右鍵換帳號`));
+    if (gpt) row({ ...gpt, label: gpt.has && !gpt.cells ? "GPT 帳號（本機已登入）" : "GPT 帳號（本機）", slot: "G" }, gpt.has && gpt.cells > 0, gpt.cells);
   }
 
   // ▾ 找到的工具 N · M 新: a row each (a 32 box with its first letter, not a role's 44 face), 收進來 / 不要 on a new one

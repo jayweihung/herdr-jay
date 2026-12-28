@@ -6129,7 +6129,7 @@ machinesTest("各機器: plain values — api and kit versions compared, kit sta
   const s = X.readStatus({ ...STATUS({ at: 100, approvals: { serial: 7, used: 6, valid: true, extra: 1 } }), run: "rm -rf /", hosts: ["x"],
     sources: [{ name: "team", commit: "not a sha", approved: SHA("c"), dir: "/x", evil: true }, { commit: SHA("d") }, "x"] });
   assert.deepEqual(s, { kit: "0.4.1", api: "1.2", user: "amy", at: 100000, self: { name: "agentkit", commit: SHA("a"), approved: null },
-    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [], claude: null, cells: null });
+    approvals: { serial: 7, used: 6, valid: true }, sources: [{ name: "team", commit: null, approved: SHA("c") }], pending: [], tasks: null, office: null, channels: null, relaunch: [], compact: [], answered: [], claude: null, codex: null, cells: null });
   // kit api 1.6's pending: each field checked; root's report too
   const pend = X.readStatus({ ...STATUS(), pending: [
     { kind: "sign", name: "agentkit", what: "agentkit 有 3 個新 commit 等核准", commits: 3, head: SHA("e"), since: 5e11, machine: "srv", run: "x" },
@@ -8460,6 +8460,24 @@ test("kit mod 1.191 (#809): the cells the usage limit stopped and not at work ag
   for (const w of ["額度用完，還沒接著做", "2 格", "排了，還沒輪到", "叫了 1 次，等它接著做"]) assert.ok(out.includes(w), w);
   assert.ok(H.clicks["ag-left-home/t2"] && !H.clicks["ag-left-t1"], "one in Herdr's list takes a click, one that is not doesn't");
   put([], []); H.clicks = {}; assert.ok(!render(view(M, { role: "agents" })).includes("額度用完"), "all at work: nothing");
+});
+
+test("kit mod 1.300 (#1362): GPT usage and model pairs belong to this machine even with remote cards, or with no Claude accounts", async (M) => {
+  fresh(); fakeKit({ api: "1.76", agents: { kit: "0.3.0", tools: ["codex"], available: {}, agents: [] } });
+  const now = Date.now(), local = { logged_in: true, cells: 4, opus: "GPT-6.3 Astra high", sonnet: "GPT-6.2 Sol medium",
+    windows: [{ minutes: 10080, pct: 83, resets_at: now + 3600000 }, { minutes: 300, pct: 100, resets_at: now - 60000 }] };
+  const row = (codex_account) => ({ state: "ok", hasStatus: true, ...M.machines.readStatus({ kit: "0.33", api: "1.76", tasks: [], codex_account }) });
+  const put = (a) => { H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [
+    { ...row(a), key: "here", machine: null, here: true, tasksOn: "srv" }, { ...row({ ...local, cells: 17 }), key: "srv", machine: "srv" }] }; };
+  put(local);
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  const out = render(v);
+  assert.match(out, /GPT 帳號/); assert.match(out, /4 格/); assert.match(out, /83%/); assert.doesNotMatch(out, /17 格|100%|撞到/);
+  assert.match(out, /Opus → GPT-6.3 Astra high/); assert.match(out, /Sonnet → GPT-6.2 Sol medium/);
+  put({ ...local, windows: [{ minutes: 300, pct: 100, resets_at: now + 60000 }] }); assert.match(render(v), /撞到5 小時上限/);
+  put({ ...local, logged_in: false }); const off = render(v);
+  assert.match(off, /還沒登入/); assert.doesNotMatch(off, /83%/);
+  put(undefined); assert.doesNotMatch(render(v), /GPT 帳號/);
 });
 
 test("kit mod 1.169 (#601): Claude 帳號 in Agents (kit api 1.74): each account's 5 小時 / 每週, the one in use, a limit, its cells; the context card names the cell's account and shows its numbers", async (M) => {

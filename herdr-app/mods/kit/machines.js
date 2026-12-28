@@ -83,7 +83,7 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks, 200), office: officeOf(j.office), channels: channelsOf(j.channels),
-    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j), cells: cellsOf(j.cells),
+    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j), codex: codexOf(j.codex_account), cells: cellsOf(j.cells),
   };
 }
 // kit api 1.75 (#839): what each cell waits for, one a cell: [{ cell, kind: you | todo | wait, text, eta }]; an older kit: null
@@ -93,6 +93,17 @@ export function cellsOf(list) {
     .map((x) => ({ cell: x.cell, kind: x.kind, text: x.text.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300), eta: ms(x.eta) }));
 }
 const windowOf = (w) => (w && Number.isFinite(w.pct) ? { pct: Math.max(0, Math.min(100, Math.round(w.pct))), resets: ms(w.resets) ? w.resets * 1000 : null } : null);
+// Codex uses kit usage's window lengths and millisecond timestamps, including plans with only a weekly window.
+function codexOf(a) {
+  if (typeof a?.logged_in !== "boolean") return null;
+  const windows = Array.isArray(a.windows) ? a.windows.slice(0, 10) : [];
+  const win = (minutes) => {
+    const w = windows.find((x) => x?.minutes === minutes);
+    return Number.isFinite(w?.pct) && (!ms(w.resets_at) || w.resets_at > Date.now()) ?
+      { pct: Math.max(0, Math.min(100, w.pct)), resets: ms(w.resets_at) } : null;
+  };
+  return { has: a.logged_in, cells: count(a.cells), five_h: win(300), seven_d: win(10080), opus: str(a.opus, 64), sonnet: str(a.sonnet, 64) };
+}
 // kit api 1.72 (#601): its Claude accounts (slots 1-3: stored, days kept; never a token) and each Claude tab's account
 // (auto: the office's current one) and model; null: an older kit
 export function claudeOf(j) {
@@ -880,7 +891,7 @@ export function pendingDue() {
   if (now - all >= PEND_EVERY - SLACK) return "all";
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
-const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
+const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, codex: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
 const pendPart = (s) => ({ ...Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none])),
   ...(s.tasksOn ? { tasksOn: s.tasksOn, stale: s.stale ?? null } : {}) });   // (#961: the cards' machine not read now)
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped

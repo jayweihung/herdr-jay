@@ -959,7 +959,9 @@ export function loadMachines(cx) {
       catch (e) { got = { state: "error", why: String(e?.message ?? e) }; }
       // not read this time (kit too slow on a busy machine): what was read stays, saying since when and why
       const keep = row.again && !(got.state === "ok" && got.hasStatus);
-      put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key !== row.key ? (row.here && got.tasksOn && r.machine === got.tasksOn && !r.reported && r.state === "ok" ? bare(r) : r) : keep ? { ...r, again: false, stale: { why: got.why ?? "讀不到", since: r.asked ?? null } }
+      // A previous local status doesn't mean we ever read the remote cards (#1362).
+      const stale = row.stale?.missing ? row.stale : { why: got.why ?? "讀不到", since: row.asked ?? null };
+      put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key !== row.key ? (row.here && got.tasksOn && r.machine === got.tasksOn && !r.reported && r.state === "ok" ? bare(r) : r) : keep ? { ...r, again: false, stale }
         : { ...r, ...got, asked: Date.now(), again: false, tasksOn: got.tasksOn ?? null, stale: got.stale ?? null })) }));
       cx.notify();
     }));

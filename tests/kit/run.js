@@ -6415,10 +6415,27 @@ machinesTest("the cards on another machine (kit mod 1.211, #961): this computer'
   far = farThere({ tasks: [] });
   M.machines.refreshPending(cx, "here"); await settle();
   assert.deepEqual([rowOf("here").tasks.length, rowOf("here").stale], [0, null], "read again");
-  // never read (nothing from before): down, with why
-  fresh(); farApi(M); H.store["kit.cards.on"] = null; M.common.forgetOwn(); far = new Error("machine store is not connected");
-  const never = await M.machines.askKit(null);
-  assert.equal(never.state, "down"); assert.match(never.why, /任務卡在 store：連不到 store/);
+  H.store["kit.cards.on"] = null; M.common.forgetOwn();
+});
+machinesTest("kit mod 1.300 (#1362): on the first read, unreachable remote cards leave the local account in Agents and retry", async (M) => {
+  fresh(); fakeKit({ api: "1.76" }); farApi(M); M.common.forgetOwn();
+  const base = H.answer;
+  let far = new Error("machine store is not connected"), cells = 4;
+  H.answer = (argv, on) => argsOf({ argv })[0] === "status" ? on === "store" ? far : farHere({ codex_account: { logged_in: true, cells, opus: "GPT-6.3 Astra high" } }) : base(argv, on);
+  M.machines.loadMachines(cx); await settle();
+  const v = view(M, { role: "agents" }); await settle(); await tick();
+  assert.match(render(v), /Opus → GPT-6.3 Astra high/); assert.match(render(v), /4 格/);
+  assert.equal(rowOf("here").tasks, null);
+  cells = 3; M.machines.refreshPending(cx, "here"); await settle();
+  assert.match(render(v), /3 格/);
+  H.layout = { id: "root", children: [NAV_BLOCK] };
+  const w = view(M, { role: "office" }); await settle();
+  assert.match(render(w), /任務卡在 store：連不到 store/);
+  far = farThere();
+  M.machines.refreshPending(cx, "here"); await settle();
+  assert.deepEqual(rowOf("here").tasks.map((x) => x.id), [5, 6]);
+  assert.doesNotMatch(render(w), /任務卡在 store：連不到 store/);
+  await w.close(cx); await v.close(cx);
   H.store["kit.cards.on"] = null; M.common.forgetOwn();
 });
 test("the cards on another machine (#961): kit's words turned both ways in one place; a picture's bytes, not its path; the cards here: nothing turned, nothing more asked", async (M) => {

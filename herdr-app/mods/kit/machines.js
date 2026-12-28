@@ -808,8 +808,7 @@ async function farCards(c) {
   return { s, stuck: farLast.stuck };
 }
 // this computer's row with the cards of c.on in it; not read this time: the row's own from before stay, stale says so
-// (nothing from before: the row is down, with why). This computer's own (a source to approve, a question kept here) stay
-// its own; a question's pid there is no program here
+// (nothing from before: mark just the cards missing, keeping local accounts and questions). A question's pid there is no program here
 const CARD_PARTS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, cells: null };
 function withCards(row, c, f) {
   if (f.s) {
@@ -819,7 +818,8 @@ function withCards(row, c, f) {
       answered: [...row.answered, ...s.answered].sort((a, b) => b.at - a.at) };
   }
   const was = (machinesData()?.rows ?? []).find((x) => x.here && x.tasksOn === c.on);
-  if (!was) return { state: "down", why: `任務卡在 ${c.on}：${f.why}` };
+  if (!was || was.stale?.missing) return { ...row, ...CARD_PARTS, pending: row.pending, answered: row.answered, tasksOn: c.on,
+    stale: { on: c.on, why: `任務卡在 ${c.on}：${f.why}`, missing: true, since: null } };
   return { ...row, ...Object.fromEntries(Object.keys(CARD_PARTS).map((k) => [k, was[k] ?? CARD_PARTS[k]])), tasksOn: c.on,
     stale: { on: c.on, why: f.why, since: farLast.readAt ?? was.stale?.since ?? was.asked ?? null } };
 }
@@ -893,7 +893,7 @@ export function pendingDue() {
 }
 const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, codex: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
 const pendPart = (s) => ({ ...Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none])),
-  ...(s.tasksOn ? { tasksOn: s.tasksOn, stale: s.stale ?? null } : {}) });   // (#961: the cards' machine not read now)
+  tasksOn: s.tasksOn ?? null, stale: s.stale ?? null });   // (#961: the cards' machine not read now)
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped
 export function refreshPending(cx, which = "all") {
   const d = machinesData();
@@ -960,7 +960,7 @@ export function loadMachines(cx) {
       // not read this time (kit too slow on a busy machine): what was read stays, saying since when and why
       const keep = row.again && !(got.state === "ok" && got.hasStatus);
       put((d) => ({ ...d, rows: (d.rows ?? []).map((r) => (r.key !== row.key ? (row.here && got.tasksOn && r.machine === got.tasksOn && !r.reported && r.state === "ok" ? bare(r) : r) : keep ? { ...r, again: false, stale: { why: got.why ?? "讀不到", since: r.asked ?? null } }
-        : { ...r, ...got, asked: Date.now(), again: false, stale: got.stale ?? null })) }));
+        : { ...r, ...got, asked: Date.now(), again: false, tasksOn: got.tasksOn ?? null, stale: got.stale ?? null })) }));
       cx.notify();
     }));
     await mods;

@@ -321,7 +321,8 @@ export function officeData(now = Date.now()) {
     claude: claudeTabs(rows),
     relaunch: (rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.relaunch ?? []).map((x) => ({ ...x, addr: r.here || !r.machine || x.address.includes("/") ? x.address : `${r.machine}/${x.address}` }))),
     // machines not read this time (kit too slow there): what was read before is shown, and said so
-    stale: (rows ?? []).filter((r) => r.state === "ok" && r.stale).map((r) => ({ where: r.stale.on ?? (r.here ? "這台" : null) ?? r.machine ?? r.label ?? "?", since: r.stale.since })), manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
+    missingCards: rows?.find((r) => r.here && r.stale?.missing)?.stale.why,
+    stale: (rows ?? []).filter((r) => r.state === "ok" && r.stale && !r.stale.missing).map((r) => ({ where: r.stale.on ?? (r.here ? "這台" : null) ?? r.machine ?? r.label ?? "?", since: r.stale.since })), manyHosts: new Set(tasks.map((x) => x.where)).size > 1 };
 }
 // kit api 1.72 (#601): each Claude cell's account and model, addressed from here, with its machine's accounts
 export function claudeTabs(rows) {
@@ -1612,9 +1613,9 @@ export class Office extends Agents {
     return v_flex().id("kit-office-top").when(!notices, (el) => el.flex_none()).when(Boolean(notices), (el) => el.min_h(0)).child(bar)   // 1.245: a low window shrinks the strip
       .when(Boolean(notices), (el) => el.child(notices))
       .when(Boolean(under), (el) => el.child(div().id("kit-office-under-head").flex_none().px(14).py(8).border_b(1).border_color(t.border).child(under)))
-      .when(Boolean(D.stale?.length), (el) => el.child(h_flex().id("kit-office-stale").flex_none().px(14).py(6).gap(8).items_center().border_b(1).border_color(t.border)
+      .when(Boolean(D.missingCards || D.stale?.length), (el) => el.child(h_flex().id("kit-office-stale").flex_none().px(14).py(6).gap(8).items_center().border_b(1).border_color(t.border)
         .text_size(S.small).text_color(t.muted).child(statusMark(t, "wait"))
-        .child(div().min_w(0).truncate().child(`${[...new Set(D.stale.map((x) => x.where))].join("、")} 這次沒讀到（那台回得太慢），顯示${Number.isFinite(since) ? ` ${agoText(since, D.now)}` : "上次"}讀到的`))));
+        .child(div().min_w(0).truncate().child(D.missingCards || `${[...new Set(D.stale.map((x) => x.where))].join("、")} 這次沒讀到（那台回得太慢），顯示${Number.isFinite(since) ? ` ${agoText(since, D.now)}` : "上次"}讀到的`))));
   }
   // kit mod 1.107 (#259), 1.119 (#295: the first pills of every task list): 跟你有關 N｜全部 M; null: kit says nothing
   // n: the counts (a channel's own); else every task's
@@ -2023,6 +2024,7 @@ export class Office extends Agents {
   }
   notReady(t, S, D, box) {
     if (this.waitPage(t, S, D, box)) return box;   // kit mod 1.114: loading (a skeleton after a second) or not read
+    if (!D.hasTasks && D.missingCards) return box;
     if (!D.hasTasks) return box.child(this.quiet(t, S, "這台的 kit 太舊，還沒有任務（更新 kit 就有）"));
     return null;
   }

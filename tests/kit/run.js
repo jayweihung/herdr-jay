@@ -8098,7 +8098,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     H.calls = []; H.runs = []; H.notes = []; const turns = async () => { for (let i = 0; i < 9; i++) await new Promise((r) => setImmediate(r)); };   // (settle waits for the one that isn't answered)
     let busy; H.hcAnswer = () => new Promise((r) => { busy = r; }); H.clicks["kit-root-off-p99"]({}, cx); await turns(); assert.match(render(hd), /停止中…/); assert.doesNotMatch(JSON.stringify(H.store), /"closing"/, "not kept: a reload in the middle would leave it for good"); busy(said({ ok: false, why: "home 忙" })); await settle();
     assert.deepEqual([H.notes.at(-1).title, H.notes.at(-1).body], ["未確認已停止，請重試", "home 忙"]);
-    assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], []], "not closed there: its tab stays"); assert.match(render(hd), /可以打字.*\n(.*\n)*停止打字/);
+    assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], []], "not closed there: its tab stays"); assert.match(render(hd), /打字權與連線狀態未知\n(.*\n)*停止打字/);
     H.hcAnswer = () => said({ ok: true }); H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual(kills(), [KILL]);
     label({ "kit.root.state": "wait" }); render(hd); H.calls = []; H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual([gates(), kills()], [[], [KILL]]);
     // A typing grant alone cannot establish a connection. Opening a tab needs an explicit click on its button.
@@ -8128,6 +8128,23 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       list = [{ cell: "t3", from: "studio", state: "open", until: Math.floor(till / 1000) }];
       await look();
       for (const out of [render(hd), render(w)]) assert.ok(out.includes(`最長到 ${hour}`), out);
+      // The old list can arrive after an unconfirmed stop. Only a new read can confirm the grant.
+      { const answer = H.hcAnswer; let late;
+        H.hcAnswer = (args) => args.at(-1) === "open-list" ? new Promise((r) => { late = r; }) : said({ ok: false, why: "home 忙" });
+        skew += 30001; nav.part.rootLook(cx); await turns(); render(w); H.runs = [];
+        H.clicks["kit-office-root-off"]({}, cx); await turns(); late(said({ ok: true, list })); await settle();
+        assert.deepEqual(kills(), []);
+        H.hcAnswer = answer;
+        const checkUnknown = () => {
+          for (const out of [render(nav), render(w), render(hd)]) {
+            assert.match(out, /打字權與連線狀態未知/); assert.doesNotMatch(out, /可以打字/); assert.match(out, /停止/);
+          }
+        };
+        checkUnknown();
+        const valid = list; list = []; await look(); checkUnknown();
+        list = valid; await look();
+        for (const out of [render(nav), render(w), render(hd)]) assert.match(out, /可以打字/);
+      }
       H.terminals = []; skew += 1000;
       // a computer that can't type there says which one can, 停止 stays; one that can says it plainly
       { list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; const can = H.answer; assert.match(await look(), /(?<!Mac Studio )打字權已開，連線未知\n停止/);

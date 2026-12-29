@@ -20,7 +20,7 @@ export function rootState(terminal) {
   // past its time it is closed, whatever a program that died there last said
   const state = said === "open" && until && until <= Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
   const on = shared(ON), grant = on?.list?.find((entry) => entry.cell === nameIn(cell));
-  const uncertain = (state === "open" || state === "back") && (on?.stale === true || Boolean(grant?.until && grant.until <= Date.now()));
+  const uncertain = (state === "open" || state === "back") && (unread(on, cell) || Boolean(grant?.until && grant.until <= Date.now()));
   const deadline = grant?.until && (!until || grant.until < until) ? grant.until : until;
   return { cell, state, uncertain, until: deadline, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
 }
@@ -85,7 +85,7 @@ export async function openRoot(cell, name) {
 // separate words, no shell; neither can let anyone in; one at a time, 10 s at most. Not read (home gone, refused, an older
 // one): never taken for closed (t9): said so where this computer may ask to type (rootUnread), and what was last seen open
 // keeps its 停止打字. A home never read is asked again every 10 minutes.
-// { list, stale }, written only when it changed: Herdr then draws every part that shows it. closing (the cell 停止打字 was pressed for) is
+// { list, stale, unconfirmed }, written only when it changed: Herdr then draws every part that shows it. closing (the cell 停止打字 was pressed for) is
 // this module's only: kept there, a reload in the middle would leave 停止中… for good
 const ON = "kit.root.on", GATE = ["exec", "--on", "home", "--timeout", "10", "--", "/usr/local/bin/herdr-root-key-send"], SEEN_EVERY = 30000;
 const ask = { at: 0, busy: false, read: false, round: 0 };
@@ -101,8 +101,8 @@ const nameIn = (cell) => cell.split("/").pop();
 // may this root cell be typed to now -> { from, until, stale, closing }, null: no. A tab here that says so counts before home is asked
 export function rootOn(cell) {
   const s = shared(ON), x = (s?.list ?? []).find((x) => x.cell === nameIn(cell)), at = rootTab(cell), mine = at && rootState(at);
-  if (x && !(x.until && x.until <= Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
-  return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
+  if (x && !(x.until && x.until <= Date.now())) return { from: x.from, until: x.until, stale: unread(s, cell), closing: closing === cell };
+  return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: unread(s, cell), closing: closing === cell } : null;
 }
 // A grant can outlive the tab. Only an open connection can be described as ready.
 export function rootBrief(cell, on, detail = false) {
@@ -116,7 +116,8 @@ export function rootBrief(cell, on, detail = false) {
   return from + (ended ? "打字權已開，未連線" : "打字權已開，連線未知");
 }
 // home couldn't be read, on a computer that may ask to type there: not known whether it is open
-export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));
+const unread = (s, cell) => s?.stale === true || Boolean(s?.unconfirmed?.includes(cell));
+export const rootUnread = (cell) => unread(shared(ON), cell) && (canOpen(cell) || Boolean(rootOn(cell)));
 export const UNREAD = "看不到有沒有開著";
 export function onTick(cx, now = Date.now()) {
   if (ask.busy || now - ask.at < (ask.read ? SEEN_EVERY : CAN_EVERY) || once("window", window)?.visible === false) return;
@@ -126,10 +127,15 @@ export function onTick(cx, now = Date.now()) {
     try {
       const { list } = await gate("open-list");
       ask.read = true;
-      if (round === ask.round) put({ stale: false, list: (Array.isArray(list) ? list : []).filter((x) => x?.state === "open" && /^t[0-9a-z]+$/.test(x.cell ?? ""))
-        .map((x) => ({ cell: x.cell, from: String(x.from ?? "").replace(/[^\w. -]/g, "").trim().slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null })) });
-    } catch { put({ stale: true }); }
-    ask.busy = false;
+      if (round !== ask.round) return;
+      if (!Array.isArray(list)) throw new Error("open-list");
+      const grants = list.filter((x) => x?.state === "open" && /^t[0-9a-z]+$/.test(x.cell ?? ""))
+        .map((x) => ({ cell: x.cell, from: String(x.from ?? "").replace(/[^\w. -]/g, "").trim().slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null }));
+      // A live tab may still say open after a lost reply, even if the list is now empty.
+      const unconfirmed = (shared(ON)?.unconfirmed ?? []).filter((cell) => rootTabAny(cell) && !grants.some((x) => x.cell === nameIn(cell)));
+      put({ stale: false, list: grants, unconfirmed });
+    } catch { if (round === ask.round) put({ stale: true }); }
+    finally { ask.busy = false; }
   });
 }
 export async function closeRoot(cell, cx) {
@@ -138,8 +144,13 @@ export async function closeRoot(cell, cx) {
   try {
     await gate("open-close", nameIn(cell));
     ask.round++;   // (a list asked for before this still has it)
-    put({ list: (shared(ON)?.list ?? []).filter((x) => x.cell !== nameIn(cell)) });
+    const s = shared(ON);
+    put({ list: (s?.list ?? []).filter((x) => x.cell !== nameIn(cell)), unconfirmed: (s?.unconfirmed ?? []).filter((c) => c !== cell) });
     closeRootTabs(cell);   // another computer's too: it stayed there with nothing left to press (jay 12/24 「要怎麼關掉」)
-  } catch (e) { notify({ title: "未確認已停止，請重試", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
+  } catch (e) {
+    ask.round++;   // a read started before the stop cannot settle its outcome
+    put({ unconfirmed: [...new Set([...(shared(ON)?.unconfirmed ?? []), cell])] });
+    notify({ title: "未確認已停止，請重試", body: String(e?.message ?? e), level: "error", timeout: 8000 });
+  }
   closing = null; cx.notify();
 }

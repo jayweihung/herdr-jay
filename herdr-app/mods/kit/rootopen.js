@@ -20,7 +20,9 @@ export function rootState(terminal) {
   // past its time it is closed, whatever a program that died there last said
   const state = said === "open" && until && until <= Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
   const on = shared(ON), grant = on?.list?.find((entry) => entry.cell === nameIn(cell));
-  const uncertain = (state === "open" || state === "back") && (unread(on, cell) || Boolean(grant?.until && grant.until <= Date.now()));
+  // Before the first list a tab can speak for itself. Afterwards an open tab must agree with home.
+  const uncertain = (state === "open" || state === "back") && (unread(on, cell) || expired(grant)
+    || (state === "open" && (grant?.connected === false || (Array.isArray(on?.list) && !grant))));
   const deadline = grant?.until && (!until || grant.until < until) ? grant.until : until;
   return { cell, state, uncertain, until: deadline, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
 }
@@ -98,10 +100,11 @@ async function gate(...args) {
   return j;
 }
 const nameIn = (cell) => cell.split("/").pop();
+const expired = (grant) => grant?.until != null && grant.until <= Date.now();
 // may this root cell be typed to now -> { from, until, stale, closing }, null: no. A tab here that says so counts before home is asked
 export function rootOn(cell) {
   const s = shared(ON), x = (s?.list ?? []).find((x) => x.cell === nameIn(cell)), at = rootTab(cell), mine = at && rootState(at);
-  if (x && !(x.until && x.until <= Date.now())) return { from: x.from, until: x.until, stale: unread(s, cell), closing: closing === cell };
+  if (x && !expired(x)) return { from: x.from, until: x.until, connected: x.connected, stale: unread(s, cell), closing: closing === cell };
   return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: unread(s, cell), closing: closing === cell } : null;
 }
 // A grant can outlive the tab. Only an open connection can be described as ready.
@@ -111,7 +114,7 @@ export function rootBrief(cell, on, detail = false) {
   if (state === "back") return "斷線了，正在自己接回來";
   const from = on.from && (detail || (!canOpen(cell) && !rootTab(cell))) ? `${on.from} ` : "";
   if (state === "open") return from + (detail ? rootWords(tab) : "可以打字");
-  const ended = state === "closed" || (!at && terminals().some((x) => x.state === "finished" && isRootTabAny(x)
+  const ended = on.connected === false || state === "closed" || (!at && terminals().some((x) => x.state === "finished" && isRootTabAny(x)
     && x.labels?.["kit.root"] === cell && x.argv.at(-1) === cell));
   return from + (ended ? "打字權已開，未連線" : "打字權已開，連線未知");
 }
@@ -130,10 +133,8 @@ export function onTick(cx, now = Date.now()) {
       if (round !== ask.round) return;
       if (!Array.isArray(list)) throw new Error("open-list");
       const grants = list.filter((x) => x?.state === "open" && /^t[0-9a-z]+$/.test(x.cell ?? ""))
-        .map((x) => ({ cell: x.cell, from: String(x.from ?? "").replace(/[^\w. -]/g, "").trim().slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null }));
-      // A live tab may still say open after a lost reply, even if the list is now empty.
-      const unconfirmed = (shared(ON)?.unconfirmed ?? []).filter((cell) => rootTabAny(cell) && !grants.some((x) => x.cell === nameIn(cell)));
-      put({ stale: false, list: grants, unconfirmed });
+        .map((x) => ({ cell: x.cell, connected: x.connected, from: String(x.from ?? "").replace(/[^\w. -]/g, "").trim().slice(0, 40), until: Number(x.until) > 0 ? Number(x.until) * 1000 : null }));
+      put({ stale: false, list: grants, unconfirmed: [] });
     } catch { if (round === ask.round) put({ stale: true }); }
     finally { ask.busy = false; }
   });

@@ -8044,7 +8044,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     H.runs = []; H.clicks["kit-office-root-type"]({}, cx); await settle();
     const made = H.runs.find((x) => x[0] === "tab.new"); assert.deepEqual([made?.[1].argv, made?.[1].space], [[PROG, "root/t3"], "s1"]);
     const ARGV = ["/bin/zsh", "-lic", '"$@"; exec "$0" -li', "/bin/zsh", PROG, "root/t3"], terms = H.terminals, label = (x) => { H.terminals = [{ address: "t99", state: "live", argv: [...ARGV], labels: { "kit.root": "root/t3", ...x } }]; skew += 1000; };
-    H.store["kit.root.on"] = { stale: false, list: [] };
+    H.store["kit.root.on"] = { stale: false, list: [{ cell: "t3", connected: true, until: null }] };
     label({ "kit.root.state": "open" }); o = render(w); assert.match(o, /可以打字，按「停止打字」才停\n到那個分頁\n停止打字/); assert.doesNotMatch(o, /到手機開通打字/);
     H.runs = []; H.clicks["kit-office-root-go"]({}, cx); await settle(); assert.deepEqual(H.runs, [["pane.focus", { terminal: "t99" }]]);
     { const c = H.store["kit.machines.v1"].rows[0].channels.find((x) => x.name === "herdr"), wasA = c.agents; c.agents = ["root/t3"];
@@ -8141,11 +8141,20 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
           }
         };
         checkUnknown();
-        const valid = list; list = []; await look(); checkUnknown();
+        const valid = list;
+        for (const entry of [{ until: 1700000000 }, { connected: false }]) {
+          list = [{ cell: "t3", state: "open", ...entry }]; await look(); checkUnknown();
+          list = []; await look(); checkUnknown();
+        }
         list = valid; await look();
         for (const out of [render(nav), render(w), render(hd)]) assert.match(out, /可以打字/);
       }
+      list = [{ cell: "t3", state: "open", connected: false }]; await look();
+      for (const out of [render(nav), render(w), render(hd)]) {
+        assert.doesNotMatch(out, /可以打字/); assert.match(out, /停止/);
+      }
       H.terminals = []; skew += 1000;
+      for (const out of [render(nav), render(w)]) assert.match(out, /打字權已開，未連線/);
       // a computer that can't type there says which one can, 停止 stays; one that can says it plainly
       { list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; const can = H.answer; assert.match(await look(), /(?<!Mac Studio )打字權已開，連線未知\n停止/);
         H.answer = (argv, on) => (argv[0] === PROG ? { code: 127, stdout: "", stderr: "no such file" } : can(argv, on)); await look(600001);

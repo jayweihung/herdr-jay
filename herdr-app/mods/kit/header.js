@@ -738,8 +738,8 @@ export class Header {
   rootBar(t, p, r) {
     const open = r.state === "open" || r.state === "back", closing = open && rootOn(r.cell)?.closing === true;
     return h_flex().id(`kit-root-${p.pane}`).flex_1().min_w(0).gap(8).items_center()
-      .child(statusMark(t, r.state === "open" ? "done" : r.state === "closed" ? "idle" : "wait"))
-      .child(div().min_w(0).truncate().text_color(r.state === "open" ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
+      .child(statusMark(t, r.state === "open" && !r.uncertain ? "done" : r.state === "closed" ? "idle" : "wait"))
+      .child(div().min_w(0).truncate().text_color(r.state === "open" && !r.uncertain ? t.foreground : t.muted).child(rootWords(r))).child(div().flex_1())
       .child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "停止中…" : open ? "停止打字" : r.state === "closed" ? "關掉分頁" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn((cx) => closeRoot(r.cell, cx)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } }));
   }
 

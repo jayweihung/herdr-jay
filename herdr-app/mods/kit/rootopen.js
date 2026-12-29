@@ -18,8 +18,10 @@ export function rootState(terminal) {
   if (!x || !isTab(x, cell, isRootTabAny)) return null;
   const sec = Number(l["kit.root.until"]), until = Number.isFinite(sec) && sec > 0 ? sec * 1000 : null, pair = l["kit.root.pair"], said = l["kit.root.state"];
   // past its time it is closed, whatever a program that died there last said
-  const state = said === "open" && until && until < Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
-  return { cell, state, until, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
+  const state = said === "open" && until && until <= Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
+  const on = shared(ON), grant = on?.list?.find((entry) => entry.cell === nameIn(cell));
+  const uncertain = (state === "open" || state === "back") && (on?.stale === true || Boolean(grant?.until && grant.until <= Date.now()));
+  return { cell, state, uncertain, until, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
 }
 // a tab to TYPE in: this computer's, or one on the computer named in ~/.config/herdr-root/typing-from (jay 12/24 「air也要可以輸入啊」):
 // one line, `<that machine> <the program's full path there>`, put there by hand; no such file: nothing more here. The machine, the
@@ -40,7 +42,8 @@ export const rootTabAny = (cell) => rootTab(cell) ?? terminals().find((x) => x.l
 export const closeRootTabs = (cell) => { for (const x of terminals()) if (isTab(x, cell, isRootTabAny)) run("terminal.kill", { terminal: x.address, confirmed: true }); };
 const two = (n) => String(n).padStart(2, "0");
 export const hourOf = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
-export const rootWords = (r) => (r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「停止打字」才停" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "停了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
+const UNKNOWN = "打字權與連線狀態未知";
+export const rootWords = (r) => (r.uncertain ? UNKNOWN : r.state === "open" ? r.until ? `可以打字，最長到 ${hourOf(r.until)}` : "可以打字，按「停止打字」才停" : r.state === "back" ? "斷線了，正在自己接回來" : r.state === "closed" ? "停了，現在打不進去" : `到手機按一次指紋${r.pair ? `，號碼 ${r.pair}` : ""}`);
 
 // whether it can be asked for at all: by this computer, else by the one in typing-from (home still lets in that one only, and the
 // phone signs). No such program, not reached, refused: no button. Asked every 10 minutes while root's page or the left column is
@@ -97,13 +100,13 @@ const nameIn = (cell) => cell.split("/").pop();
 // may this root cell be typed to now -> { from, until, stale, closing }, null: no. A tab here that says so counts before home is asked
 export function rootOn(cell) {
   const s = shared(ON), x = (s?.list ?? []).find((x) => x.cell === nameIn(cell)), at = rootTab(cell), mine = at && rootState(at);
-  if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
+  if (x && !(x.until && x.until <= Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
   return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
 }
 // A grant can outlive the tab. Only an open connection can be described as ready.
 export function rootBrief(cell, on, detail = false) {
-  if (rootUnread(cell)) return "打字權與連線狀態未知";
-  const at = rootTab(cell) ?? (canOpen(cell) ? null : rootTabAny(cell)), state = at && rootState(at)?.state;
+  const at = rootTab(cell) ?? (canOpen(cell) ? null : rootTabAny(cell)), tab = at && rootState(at), state = tab?.state;
+  if (rootUnread(cell) || tab?.uncertain) return UNKNOWN;
   if (state === "back") return "斷線了，正在自己接回來";
   const from = on.from && (detail || (!canOpen(cell) && !rootTab(cell))) ? `${on.from} ` : "";
   if (state === "open") return from + (detail ? rootWords({ state, until: on.until }) : "可以打字");

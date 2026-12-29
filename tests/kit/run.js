@@ -8118,6 +8118,13 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
       H.runs = []; render(w); H.clicks["kit-office-root-open"]({}, cx); H.clicks["kit-office-root-open"]({}, cx); await settle(); assert.deepEqual(H.runs.filter((x) => x[0] === "tab.new").map((x) => x[1].argv), [[PROG, "root/t3"]], "one tab, pressed twice too");
       list = null; v = await look(); assert.match(v, /打字權與連線狀態未知\n停止/, "not read: not taken for closed, 停止 stays"); assert.match(render(w), /打字權與連線狀態未知/);
       list = [{ cell: "t3", from: "studio", state: "open", until: 1700000000 }]; assert.doesNotMatch(await look(), /可以打字|打字權已開/, "past its time: not open");
+      label({ "kit.root.state": "open" });
+      for (const out of [await look(), render(w), render(hd)]) {
+        assert.match(out, /打字權與連線狀態未知/);
+        assert.doesNotMatch(out, /可以打字/);
+        assert.match(out, /停止/);
+      }
+      H.terminals = []; skew += 1000;
       // a computer that can't type there says which one can, 停止 stays; one that can says it plainly
       { list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; const can = H.answer; assert.match(await look(), /(?<!Mac Studio )打字權已開，連線未知\n停止/);
         H.answer = (argv, on) => (argv[0] === PROG ? { code: 127, stdout: "", stderr: "no such file" } : can(argv, on)); await look(600001);

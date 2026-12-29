@@ -100,13 +100,16 @@ export function rootOn(cell) {
   if (x && !(x.until && x.until < Date.now())) return { from: x.from, until: x.until, stale: s.stale === true, closing: closing === cell };
   return ["open", "back"].includes(mine?.state) ? { from: null, until: mine.until, stale: false, closing: closing === cell } : null;
 }
-// its row's few words: a computer that can't type there itself says which one can (Air 12/24: 「可以打字」 there, and its page only looks)
-// its tab's line dropped while home still lets it in (12/25: root's core started again, the tab stopped, the row went on saying 可以打字)
-export function rootBrief(cell, on) {
+// A grant can outlive the tab. Only an open connection can be described as ready.
+export function rootBrief(cell, on, detail = false) {
+  if (rootUnread(cell)) return "打字權與連線狀態未知";
   const at = rootTab(cell) ?? (canOpen(cell) ? null : rootTabAny(cell)), state = at && rootState(at)?.state;
-  if (state === "closed") return "停了，按 Enter 再開";
   if (state === "back") return "斷線了，正在自己接回來";
-  return on.from && !canOpen(cell) && !rootTab(cell) ? `${on.from} 可以打字` : "可以打字";
+  const from = on.from && (detail || (!canOpen(cell) && !rootTab(cell))) ? `${on.from} ` : "";
+  if (state === "open") return from + (detail ? rootWords({ state, until: on.until }) : "可以打字");
+  const ended = state === "closed" || (!at && terminals().some((x) => x.state === "finished" && isRootTabAny(x)
+    && x.labels?.["kit.root"] === cell && x.argv.at(-1) === cell));
+  return from + (ended ? "打字權已開，未連線" : "打字權已開，連線未知");
 }
 // home couldn't be read, on a computer that may ask to type there: not known whether it is open
 export const rootUnread = (cell) => shared(ON)?.stale === true && (canOpen(cell) || Boolean(rootOn(cell)));

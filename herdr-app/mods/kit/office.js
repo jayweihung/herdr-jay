@@ -739,7 +739,7 @@ export class OfficeNav {
     return v_flex().id(`kit-office-root-${addr}`).ml(32).mr(8).mt(2).mb(6).p(4).gap(2).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .child(h_flex().id(`kit-office-root-close-${addr}`).h(S.row).px(8).items_center().rounded(4).cursor_pointer().text_size(S.body).text_color(t.foreground).hover((s) => s.bg(t.hover))
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; closeRootTabs(addr); cx.notify(); }).child("關掉分頁"))
-      .when(Boolean(open), (el) => el.child(div().px(8).pb(4).text_size(S.meta).text_color(t.dim).child("還是可以打字，點這列再開")));
+      .when(Boolean(open), (el) => el.child(div().px(8).pb(4).text_size(S.meta).text_color(t.dim).child("關分頁不會停止打字權")));
   }
   claudeSet(addr, c, key, v, label, cx) {
     this.claudeBusy = { addr, key, v }; this.claudeSaid = null; cx.notify();
@@ -826,13 +826,12 @@ export class OfficeNav {
       const face = faceOf(bot, a.status, { program: a.program, name: label }), on = lit(a);
       // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
       const cl = D.claude.get(a.address);
-      // #1124: root's cell that can be typed to says so here for as long as it can, with 停止; a click then opens a tab when none is
-      const root = a.as && ROOT_SEEN.test(a.address), open = root ? rootOn(a.address) : null, unread = root && rootUnread(a.address), brief = unread ? UNREAD : open ? rootBrief(a.address, open) : "";
+      // #1124: root's cell that can be typed to says so here for as long as it can, with 停止; a click goes to its tab or details
+      const root = a.as && ROOT_SEEN.test(a.address), open = root ? rootOn(a.address) : null, unread = root && rootUnread(a.address), brief = open ? rootBrief(a.address, open) : unread ? UNREAD : "";
       const tab = root && !rail && rootTabAny(a.address);   // a right click: that tab can be closed from here
       const go = (cx) => { const at = root ? rootTab(a.address) : a.as ? null : a.address;
         if (at && !(root && focused()?.terminal === at)) return focusCell(at);
         if (root && rootTwo(a.address)) return void notify({ title: TWO, level: "error", timeout: 8000 });
-        if (open && !at && canOpen(a.address)) return void cx.spawn(() => openRootTab(a.address));
         goView({ v: "role", a: a.address }); };
       const says = open || unread ? h_flex().w_full().flex_none().pl(S.icon + 8).pb(6).gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(S.meta).text_color(unread ? t.muted : t.foreground).child(brief))
@@ -2453,7 +2452,7 @@ export class Office extends Agents {
   // that can't ask for that only looks
   rootFoot(t, S) {
     const s = this.rootShot, a = s?.a, at = a && rootTab(a), can = a && canOpen(a), on = a && rootOn(a), unread = a && rootUnread(a), stale = s?.err && s.lines, two = a && rootTwo(a);
-    const words = stale ? `這次沒讀到，上面是剛才的畫面：${s.err}` : on ? `${on.from ? `${on.from} ` : ""}${rootWords({ state: "open", until: on.until })}${unread ? `（剛才的；現在${UNREAD}）` : ""}` : at ? `打字的分頁：${rootWords(rootState(at))}`
+    const words = stale ? `這次沒讀到，上面是剛才的畫面：${s.err}` : on ? rootBrief(a, on, true) : at ? `打字的分頁：${rootWords(rootState(at))}`
       : two ? `${TWO}（左欄那列按右鍵）` : can ? `${unread ? `${UNREAD}。` : ""}要對它打字，點這裡，再到手機按一次指紋` : `${cantWhy() ? `${cantWhy()}，現在` : "只看，"}不能在這裡打字。要交代它做事，在頻道說或開一張卡`;
     const b = (id, label, go, off) => btn(t, S.small, `kit-office-root-${id}`, label, { small: true, kind: "outline", off, on: (cx) => { cx.spawn(async (cx) => go(cx)); } });
     // it can be typed to, no tab yet: looks as the box the others have, there to be clicked (jay 12/24 「要跟其他人依樣畫面 也可以打字啊」)

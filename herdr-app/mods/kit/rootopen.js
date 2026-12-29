@@ -21,7 +21,8 @@ export function rootState(terminal) {
   const state = said === "open" && until && until <= Date.now() ? "closed" : ["wait", "open", "back", "closed"].includes(said) ? said : "wait";
   const on = shared(ON), grant = on?.list?.find((entry) => entry.cell === nameIn(cell));
   const uncertain = (state === "open" || state === "back") && (on?.stale === true || Boolean(grant?.until && grant.until <= Date.now()));
-  return { cell, state, uncertain, until, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
+  const deadline = grant?.until && (!until || grant.until < until) ? grant.until : until;
+  return { cell, state, uncertain, until: deadline, pair: /^\d{4}$/.test(pair ?? "") ? pair : null };
 }
 // a tab to TYPE in: this computer's, or one on the computer named in ~/.config/herdr-root/typing-from (jay 12/24 「air也要可以輸入啊」):
 // one line, `<that machine> <the program's full path there>`, put there by hand; no such file: nothing more here. The machine, the
@@ -109,7 +110,7 @@ export function rootBrief(cell, on, detail = false) {
   if (rootUnread(cell) || tab?.uncertain) return UNKNOWN;
   if (state === "back") return "斷線了，正在自己接回來";
   const from = on.from && (detail || (!canOpen(cell) && !rootTab(cell))) ? `${on.from} ` : "";
-  if (state === "open") return from + (detail ? rootWords({ state, until: on.until }) : "可以打字");
+  if (state === "open") return from + (detail ? rootWords(tab) : "可以打字");
   const ended = state === "closed" || (!at && terminals().some((x) => x.state === "finished" && isRootTabAny(x)
     && x.labels?.["kit.root"] === cell && x.argv.at(-1) === cell));
   return from + (ended ? "打字權已開，未連線" : "打字權已開，連線未知");
@@ -139,6 +140,6 @@ export async function closeRoot(cell, cx) {
     ask.round++;   // (a list asked for before this still has it)
     put({ list: (shared(ON)?.list ?? []).filter((x) => x.cell !== nameIn(cell)) });
     closeRootTabs(cell);   // another computer's too: it stayed there with nothing left to press (jay 12/24 「要怎麼關掉」)
-  } catch (e) { notify({ title: "沒停成，還打得進去", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
+  } catch (e) { notify({ title: "未確認已停止，請重試", body: String(e?.message ?? e), level: "error", timeout: 8000 }); }
   closing = null; cx.notify();
 }

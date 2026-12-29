@@ -8097,6 +8097,7 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
     const kills = () => H.runs.filter((x) => x[0] === "terminal.kill").map((x) => x[1]), KILL = { terminal: "t99", confirmed: true };
     H.calls = []; H.runs = []; H.notes = []; const turns = async () => { for (let i = 0; i < 9; i++) await new Promise((r) => setImmediate(r)); };   // (settle waits for the one that isn't answered)
     let busy; H.hcAnswer = () => new Promise((r) => { busy = r; }); H.clicks["kit-root-off-p99"]({}, cx); await turns(); assert.match(render(hd), /停止中…/); assert.doesNotMatch(JSON.stringify(H.store), /"closing"/, "not kept: a reload in the middle would leave it for good"); busy(said({ ok: false, why: "home 忙" })); await settle();
+    assert.deepEqual([H.notes.at(-1).title, H.notes.at(-1).body], ["未確認已停止，請重試", "home 忙"]);
     assert.deepEqual([gates(), kills()], [[[...GATE, "open-close", "t3"]], []], "not closed there: its tab stays"); assert.match(render(hd), /可以打字.*\n(.*\n)*停止打字/);
     H.hcAnswer = () => said({ ok: true }); H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual(kills(), [KILL]);
     label({ "kit.root.state": "wait" }); render(hd); H.calls = []; H.runs = []; H.clicks["kit-root-off-p99"]({}, cx); await settle(); assert.deepEqual([gates(), kills()], [[], [KILL]]);
@@ -8124,6 +8125,9 @@ test("kit mod 1.127, 1.128 (#385), 1.130: the left column by channels: each one'
         assert.doesNotMatch(out, /可以打字/);
         assert.match(out, /停止/);
       }
+      list = [{ cell: "t3", from: "studio", state: "open", until: Math.floor(till / 1000) }];
+      await look();
+      for (const out of [render(hd), render(w)]) assert.ok(out.includes(`最長到 ${hour}`), out);
       H.terminals = []; skew += 1000;
       // a computer that can't type there says which one can, 停止 stays; one that can says it plainly
       { list = [{ cell: "t3", from: "Mac Studio", state: "open" }]; const can = H.answer; assert.match(await look(), /(?<!Mac Studio )打字權已開，連線未知\n停止/);

@@ -8480,7 +8480,7 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
   const text = render(nav);
   assert.ok(text.includes("自動 · 1") && text.includes("2 舊") && text.includes("Sonnet") && text.includes("預設"), "自動 says the office's current one, a slot kept over 80 days 舊");
   assert.ok(text.includes("還沒重開：它的子 agent 還在做事"), "#766: a change still waiting says what it waits for");
-  assert.ok(H.clicks["kit-office-claude-account-1"] && H.clicks["kit-office-claude-model-opus"], "the others take a click");
+  assert.ok(H.clicks["kit-office-claude-account-1"] && H.clicks["kit-office-claude-model-opus"] && H.clicks["kit-office-claude-model-haiku"], "the others take a click");
   assert.ok(!H.clicks["kit-office-claude-account-3"] && !H.clicks["kit-office-claude-account-auto"] && !H.clicks["kit-office-claude-model-default"], "a slot not stored, and the ones in use: no click");
   H.calls = []; H.clicks["kit-office-claude-model-sonnet"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((a) => a[1] === "claude"), [["tab", "claude", "t1", "--model", "sonnet"]]);

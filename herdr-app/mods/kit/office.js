@@ -727,7 +727,7 @@ export class OfficeNav {
     const acc = [["auto", c.current ? `自動 · ${c.current}` : "自動", c.account === "auto", false, "跟著全辦公室在用的那份"],
       ...c.accounts.map((x) => [String(x.slot), x.has && x.days > 80 ? `${x.slot} 舊` : String(x.slot), c.account === String(x.slot), !x.has,
         x.has ? `第 ${x.slot} 份，存了 ${x.days ?? "?"} 天` : `第 ${x.slot} 份沒登入`])];
-    const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
+    const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod)))

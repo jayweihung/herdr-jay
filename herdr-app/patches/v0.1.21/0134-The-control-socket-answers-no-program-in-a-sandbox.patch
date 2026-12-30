@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:47:29 +0800
+Subject: [PATCH 134/134] The control socket answers no program in a sandbox
+
+An agent kept from some files could ask the window for a terminal, which runs
+outside its sandbox. The system is asked, as it connects, whether the caller
+is in one (macOS: a sandbox profile; Linux: another user namespace); what it
+won't say counts as in one. The same rule as herdr-core's own socket.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/security.md |  1 +
+ src/control.rs   | 95 ++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 96 insertions(+)
+
+diff --git a/docs/security.md b/docs/security.md
+index 7008c929..9d6853dc 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -25,6 +25,7 @@ Removing the app home does not stop the core or erase its data.
+ 
+ The app exposes a local control socket in its home so agents can inspect and drive the window.
+ Treat access to that home as access to the window and its commands.
++On macOS and Linux a program that runs in a sandbox of its own (an agent kept from some files) is refused there: the window would open a terminal for it outside that sandbox. Windows doesn't tell them apart.
+ Remote connections use SSH through the core.
+ 
+ ## Updates and signing
+diff --git a/src/control.rs b/src/control.rs
+index 167c9207..6b41f4ae 100644
+--- a/src/control.rs
++++ b/src/control.rs
+@@ -37,10 +37,16 @@ pub fn listen(tx: async_channel::Sender<Request>) {
+ }
+ 
+ fn serve(stream: UnixStream, tx: async_channel::Sender<Request>) {
++    let boxed = peer_boxed(&stream); // as it connects: what it hands the connection to later is no freer
+     let mut line = String::new();
+     if BufReader::new(&stream).read_line(&mut line).is_err() {
+         return;
+     }
++    if boxed {
++        let error = "a program in a sandbox may not drive the window: it would be done outside that sandbox";
++        let _ = (&stream).write_all(format!("{}\n", json!({ "error": error })).as_bytes());
++        return;
++    }
+     let reply = match serde_json::from_str::<Value>(&line) {
+         Ok(cmd) => {
+             let timeout = Duration::from_secs(if cmd.get("shot").is_some() { 30 } else { 5 });
+@@ -53,6 +59,56 @@ fn serve(stream: UnixStream, tx: async_channel::Sender<Request>) {
+     let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
+ }
+ 
++/// Whether the program that connected runs in a sandbox this window is not in (macOS: a sandbox profile; Linux: another
++/// user namespace, as bubblewrap makes): an agent kept from some files, whom the window would open a terminal outside
++/// it. The same rule as herdr-core's. What the system won't say counts as in one, except of root. Windows can't tell.
++#[cfg(unix)]
++fn peer_boxed(stream: &UnixStream) -> bool {
++    use std::os::fd::AsRawFd;
++    let Some((pid, uid)) = peer(stream.as_raw_fd()) else { return true };
++    uid != 0 && boxed(pid)
++}
++#[cfg(windows)]
++fn peer_boxed(_: &UnixStream) -> bool {
++    false
++}
++
++/// The process that connected, and its account.
++#[cfg(target_os = "linux")]
++fn peer(fd: std::os::fd::RawFd) -> Option<(libc::pid_t, libc::uid_t)> {
++    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
++    let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
++    let ok = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len) } == 0;
++    (ok && cred.pid > 0).then_some((cred.pid, cred.uid))
++}
++#[cfg(target_os = "macos")]
++fn peer(fd: std::os::fd::RawFd) -> Option<(libc::pid_t, libc::uid_t)> {
++    let mut pid: libc::pid_t = 0;
++    let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
++    let ok = unsafe { libc::getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&raw mut pid).cast(), &mut len) } == 0;
++    let (mut uid, mut gid) = (0, 0);
++    (ok && pid > 0 && unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some((pid, uid))
++}
++
++#[cfg(target_os = "macos")]
++fn boxed(pid: libc::pid_t) -> bool {
++    unsafe extern "C" {
++        // libsystem_sandbox: 0 when the process is in no sandbox (no operation named)
++        fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, kind: libc::c_int, ...) -> libc::c_int;
++    }
++    let inside = |pid| unsafe { sandbox_check(pid, std::ptr::null(), 0) != 0 };
++    let gone = unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
++    !inside(std::process::id() as libc::pid_t) && (gone || inside(pid))
++}
++#[cfg(target_os = "linux")]
++fn boxed(pid: libc::pid_t) -> bool {
++    let space = |pid: &str| std::fs::read_link(format!("/proc/{pid}/ns/user"));
++    match (space(&pid.to_string()), space("self")) {
++        (Ok(its), Ok(mine)) => its != mine,
++        _ => true,
++    }
++}
++
+ /// One Herdr per home: a second launch brings the running window to the
+ /// front and quits. True when one is running (even one too busy to answer:
+ /// a second window would ring every alert twice).
+@@ -191,6 +247,45 @@ mod tests {
+         assert_eq!(parse_args(&args).unwrap(), json!({ "name": "eng-123", "focus": false, "argv": ["claude"] }));
+     }
+ 
++    /// The window is outside an agent's sandbox: what it opened for a program in one would escape it.
++    #[test]
++    fn a_program_in_a_sandbox_is_refused_and_any_other_is_answered() {
++        const ASK: &str = "import socket, sys\n\
++            c = socket.socket(socket.AF_UNIX); c.connect(sys.argv[1])\n\
++            c.sendall(b'{\"do\": \"tab.new\"}\\n'); print(c.makefile().readline())";
++        let sandbox: &[&str] = if cfg!(target_os = "macos") {
++            &["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"]
++        } else {
++            &["unshare", "--user", "--map-root-user"]
++        };
++        let ask = |before: &[&str]| {
++            let dir = std::env::temp_dir().join(format!("herdr-app-boxed-{}-{}", std::process::id(), before.len()));
++            std::fs::create_dir_all(&dir).unwrap();
++            let path = dir.join("s");
++            let listener = UnixListener::bind(&path).unwrap();
++            let (tx, rx) = async_channel::unbounded();
++            let window = std::thread::spawn(move || {
++                while let Ok(Request::Control { reply, .. }) = rx.recv_blocking() {
++                    let _ = reply.send(json!({ "ok": true }));
++                }
++            });
++            let server = std::thread::spawn(move || serve(listener.accept().unwrap().0, tx));
++            let argv = [before, &["python3", "-c", ASK, path.to_str().unwrap()]].concat();
++            let out = std::process::Command::new(argv[0]).args(&argv[1..]).output().unwrap();
++            server.join().unwrap();
++            window.join().unwrap();
++            let _ = std::fs::remove_dir_all(&dir);
++            String::from_utf8_lossy(&out.stdout).into_owned()
++        };
++        assert!(ask(&[]).contains("ok"));
++        let can = std::process::Command::new(sandbox[0]).args(&sandbox[1..]).arg("true").status();
++        if !can.is_ok_and(|s| s.success()) {
++            return eprintln!("skipped: no sandbox can be opened here");
++        }
++        let said = ask(sandbox);
++        assert!(said.contains("sandbox") && !said.contains("ok\":"), "{said}");
++    }
++
+     #[test]
+     fn a_second_launch_raises_the_running_window() {
+         let dir = std::env::temp_dir().join(format!("herdr-app-raise-{}", std::process::id()));

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 04:55:16 +0800
-Subject: [PATCH 132/133] natasha.pad-give: what was written by hand, into a
+Subject: [PATCH 132/134] natasha.pad-give: what was written by hand, into a
  terminal, the way a pasted image goes
 
 The terminal is picked when it is pressed and kept by the window; the picture

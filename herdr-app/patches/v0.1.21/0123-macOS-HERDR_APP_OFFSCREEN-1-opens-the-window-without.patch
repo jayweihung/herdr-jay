@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 04:29:40 +0800
-Subject: [PATCH 123/133] macOS: HERDR_APP_OFFSCREEN=1 opens the window without
+Subject: [PATCH 123/134] macOS: HERDR_APP_OFFSCREEN=1 opens the window without
  showing it
 
 A look at a mod change opened a second Herdr on the screen of the person at work, and took the focus. With the variable

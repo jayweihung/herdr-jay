@@ -36,7 +36,8 @@ const LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do for
 // folder absolute or under $HOME. The phone app writes it with the same command.
 // A Windows PC has no sh: there its own folder (absolute) is written with fs.writeFile.
 // shortcut: on Windows not atomic (the mod fs has no rename); a torn order.json reads as no order. Remote stays sh.
-const WRITE = 'cd && cd "$1" && printf "%s\\n" "$2" > .order.json.$$ && mv -f .order.json.$$ order.json';
+// The agent writes in that folder too, one in a sandbox as well, and this is in none: a link it left there is not written through.
+const WRITE = 'cd && [ ! -L "$1" ] && cd "$1" && [ ! -d order.json ] && set -C && printf "%s\\n" "$2" > .order.json.$$ && mv -f .order.json.$$ order.json';
 async function writeOrder(dir, json, on = null) {
   if (!on && window()?.platform === "windows") return fs.writeFile(`${dir}/order.json`, `${json}\n`);
   const r = await exec("sh", ["-c", WRITE, "sh", dir, json], { on, timeout: SYNC });

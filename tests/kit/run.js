@@ -5285,6 +5285,12 @@ test("kit mod 1.124 (#390: jay looked in #herdr for a question of another channe
   assert.ok(out.indexOf("第1題") < out.indexOf("第2題") && out.indexOf("第2題") < out.indexOf("擋住的") && out.split("第1題").length === 2, "等你: on top, once");
   assert.deepEqual(h.part.keyAsks.map((p) => p.id), ["key-s1", "key-s2", "hold"], "↑↓ in the order drawn");
   assert.deepEqual(M.office.guideOrder(h.part.keyAsks).map((p) => p.id), ["key-s1", "key-s2", "hold"], "帶我走: the same order");
+  // #1124 (jay 12/30 15:04: another question lay over it, he answered 打不進去): a root tab waiting for its fingerprint is first
+  H.store["kit.machines.v1"] = rows([sg(2), sg(1), { kind: "owner", id: "hold", what: "要你決定：擋住的", since: 1, choices: ["好"], blocking: true },
+    { kind: "owner", id: "root-open-67cc88d8", what: "一直開通打字（號碼 0215）", since: 1, choices: ["開通", "不要"], sign: true }]); await settle(); out = render(h);
+  assert.ok(out.indexOf("號碼 0215") < out.indexOf("要你簽") && out.split("號碼 0215").length === 2, "等你: on top of 要你簽, once");
+  assert.deepEqual(h.part.keyAsks.map((p) => p.id), ["root-open-67cc88d8", "key-s1", "key-s2", "hold"], "↑↓ the same");
+  assert.deepEqual(M.office.guideOrder(h.part.keyAsks).map((p) => p.id), ["root-open-67cc88d8", "key-s1", "key-s2", "hold"], "帶我走 too");
   await h.close(cx);
 });
 
@@ -5331,6 +5337,7 @@ test("#1272 (jay 12/27: the question he had just talked about, asked at 04:40, w
     { key: "m:srv", machine: "srv", state: "ok", api: "1.46", hasStatus: true, stuck: [], pending: M.machines.pendingOf(far), claude: claude(srv) }];
   const told = { t1: now - 60000, t3: now - 3 * H1, t4: "soon" }, rows = rowsOf(told, { t1: now - 90 * 60000 }), list = M.machines.pendingRows(rows), ids = (l) => l.map((p) => p.id);
   assert.deepEqual(ids(M.office.guideOrder(list, now)), ["morning", "new", "sign", "old", "late", "other"], "帶我走: 剛剛談到的, 剛來的, 要你簽, the oldest");
+  assert.deepEqual(ids(M.office.guideOrder([...list, { ...list.find((p) => p.id === "sign"), id: "root-open-1" }], now)).slice(0, 2), ["root-open-1", "morning"], "#1124: a root tab's fingerprint over 剛剛談到的");
   assert.deepEqual(ids(M.office.talkOf(list, now + 2 * H1)), [], "2 hours later: as before");
   assert.deepEqual(ids(M.office.talkOf(list.slice(0, 3), now)), ["morning"], "few questions: still first");
   assert.deepEqual(M.office.talkOf(M.machines.pendingRows(rowsOf({}, {})), now), [], "an older kit says nothing");

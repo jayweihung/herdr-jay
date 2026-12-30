@@ -1,0 +1,621 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:47:28 +0800
+Subject: [PATCH 155/157] A sandboxed program is no core to a holder, and sends
+ only as its own terminal
+
+What review of 7bb7226 found: a holder took anyone who said HELLO, a send with
+no caller named was believed to be a person's, and a caller whose namespace
+could not be read was let through. Now a holder refuses such a program before
+it reads anything; what it sends is from the terminal it runs in, and a line
+an agent would run as a command (! or /) is refused; the system is asked once,
+as it connects, by pid and account, and what it won't say counts as in a
+sandbox. `hc server status --json` shows which holders are too old to refuse.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                              |   2 +-
+ crates/herdr-core/src/api.rs              |   1 +
+ crates/herdr-core/src/api/types.rs        |   3 +
+ crates/herdr-core/src/holder.rs           |   5 +
+ crates/herdr-core/src/holder_proto.rs     |   3 +
+ crates/herdr-core/src/platform/unix.rs    |  62 ++++++++---
+ crates/herdr-core/src/platform/windows.rs |   4 +-
+ crates/herdr-core/src/queue.rs            |   6 +-
+ crates/herdr-core/src/remote.rs           |  30 ++++--
+ crates/herdr-core/src/runtime.rs          |   2 +
+ crates/herdr-core/src/runtime/tests.rs    |   8 ++
+ crates/herdr-core/src/server.rs           |  29 +++--
+ crates/herdr-core/tests/boxed.rs          | 122 +++++++++++++++++++---
+ docs/security.md                          |   7 +-
+ 14 files changed, 226 insertions(+), 58 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4bfa2fa..6174632 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,7 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
+-- **A program in a sandbox gets nothing done outside it by asking the core.** On macOS and Linux the core sees that the program calling it runs in a sandbox of its own (an agent kept from some files) and refuses to run, read, write, type or kill for it, whatever it says of itself. It still lists, reads terminals, waits, sends (never `--force`), puts a file it can read itself, reports its own terminal's state, and asks `kit` on another machine. Windows can't tell yet.
++- **A program in a sandbox gets nothing done outside it by asking the core.** On macOS and Linux the core sees that the program calling it runs in a sandbox of its own (an agent kept from some files) and refuses to run, read, write, type or kill for it, whatever it says of itself. It still lists, reads terminals, waits, sends as the terminal it runs in (never `--force`, nor a `!` or `/` line), puts a file it can read itself, reports its own terminal's state, and asks `kit` on another machine. Holders started from now on refuse it too; `hc server status --json` shows `refuses_sandboxed` for those. Windows can't tell yet.
+ - **A burst of `hc exec` waits its turn.** At most 16 run at once on a machine; the next ones now wait up to 10 seconds for a place instead of failing at once with `16 execs are running already`.
+ - **Any file can be fetched from another machine, not only text.** `hc file read --on <machine> <path> --out <file>` saves a zip, a picture or a program here, of any size, once its SHA-256 matches. The same machines may read the same files as before. The machine needs this version too.
+ - **The core says which settings file it reads and what each machine may do.** `hc server status --json` gains `config` (the path) and `peers` (`default`, and `named` per machine: `write` or `send`), so a list put in the wrong file shows.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 2ba2899..44e8c2a 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -246,6 +246,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
+             pid: l.pid,
+             instance: l.instance.clone(),
+             current: l.current,
++            refuses_sandboxed: l.refuses_sandboxed,
+             terminals: st
+                 .reg
+                 .terminals
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index c747f49..cc2a670 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -143,6 +143,9 @@ pub struct HolderInfo {
+     pub instance: String,
+     /// Same build as the core: takes new terminals. Others drain.
+     pub current: bool,
++    /// It turns away a program in a sandbox that says it is the core. An older holder does not, until its last
++    /// terminal ends.
++    pub refuses_sandboxed: bool,
+     /// Live terminals it runs.
+     pub terminals: usize,
+ }
+diff --git a/crates/herdr-core/src/holder.rs b/crates/herdr-core/src/holder.rs
+index c73577f..ce8e7c1 100644
+--- a/crates/herdr-core/src/holder.rs
++++ b/crates/herdr-core/src/holder.rs
+@@ -184,6 +184,10 @@ impl Holder {
+     }
+ 
+     fn serve(self: &Arc<Self>, mut stream: Stream) -> io::Result<()> {
++        // Before a word of it is read: whoever says HELLO is the core, and what a core asks runs out here.
++        if platform::peer_boxed(&stream) {
++            return Err(io::Error::other("refused: it is in a sandbox this holder is not in"));
++        }
+         let hello = match proto::read(&mut stream)? {
+             Some((proto::HELLO, _, payload)) => proto::parse::<proto::Hello>(&payload)?,
+             _ => return Ok(()),
+@@ -210,6 +214,7 @@ impl Holder {
+                 pid: std::process::id(),
+                 build: crate::client::build_id(),
+                 login_session: self.login_session,
++                refuses_sandboxed: cfg!(any(target_os = "macos", target_os = "linux")),
+                 draining: self.draining.load(std::sync::atomic::Ordering::SeqCst),
+                 previous: st.previous.into(),
+                 terminals: ids
+diff --git a/crates/herdr-core/src/holder_proto.rs b/crates/herdr-core/src/holder_proto.rs
+index a0717a6..8a70b4a 100644
+--- a/crates/herdr-core/src/holder_proto.rs
++++ b/crates/herdr-core/src/holder_proto.rs
+@@ -86,6 +86,9 @@ pub struct Welcome {
+     pub build: String,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub login_session: Option<crate::platform::LoginSession>,
++    /// It takes no core that runs in a sandbox (holders of before 0.1.24 take anyone).
++    #[serde(default)]
++    pub refuses_sandboxed: bool,
+     #[serde(default)]
+     pub draining: bool,
+     /// How the previous core left: "none", "handover" or "crash".
+diff --git a/crates/herdr-core/src/platform/unix.rs b/crates/herdr-core/src/platform/unix.rs
+index 8462836..e16f894 100644
+--- a/crates/herdr-core/src/platform/unix.rs
++++ b/crates/herdr-core/src/platform/unix.rs
+@@ -126,12 +126,14 @@ impl AsyncListener {
+         Ok(AsyncListener(tokio::net::UnixListener::from_std(bound)?))
+     }
+ 
+-    /// The connection, and the pid of the process that made it (Linux `SO_PEERCRED`, macOS `LOCAL_PEERPID`).
+-    pub async fn accept(&mut self) -> io::Result<(AsyncRead, AsyncWrite, Option<u32>)> {
++    /// The connection, the pid of the process that made it (Linux `SO_PEERCRED`, macOS `LOCAL_PEERPID`), and
++    /// whether that is in a sandbox (`peer_boxed`).
++    pub async fn accept(&mut self) -> io::Result<(AsyncRead, AsyncWrite, Option<u32>, bool)> {
+         let (stream, _) = self.0.accept().await?;
++        let boxed = peer_boxed(&stream);
+         let pid = stream.peer_cred().ok().and_then(|c| c.pid()).and_then(|p| u32::try_from(p).ok());
+         let (read, write) = stream.into_split();
+-        Ok((read, write, pid))
++        Ok((read, write, pid, boxed))
+     }
+ }
+ 
+@@ -333,31 +335,59 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
+     std::fs::rename(&tmp, dest)
+ }
+ 
+-/// Whether `pid` runs in a sandbox this process is not in (macOS: a sandbox profile; Linux: another user namespace, as
+-/// bubblewrap makes). Gone already: counted as in one, since nothing can be said of it. Another account's (`sudo hc`): not.
++/// Whether the program at the other end of `socket` runs in a sandbox this process is not in (macOS: a sandbox profile;
++/// Linux: another user namespace, as bubblewrap makes). Asked of the system when it connects. What the system won't say
++/// counts as in one (it ended, its namespace can't be read), except of root (`sudo hc`), who needs nobody's leave.
++pub fn peer_boxed(socket: &impl AsRawFd) -> bool {
++    let Some((pid, uid)) = peer(socket.as_raw_fd()) else { return true };
++    uid != 0 && boxed(pid)
++}
++
++/// The process that connected, and its account.
++#[cfg(target_os = "linux")]
++fn peer(fd: std::os::fd::RawFd) -> Option<(libc::pid_t, libc::uid_t)> {
++    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
++    let mut len = std::mem::size_of_val(&cred) as libc::socklen_t;
++    let at = (&raw mut cred).cast();
++    let ok = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, at, &mut len) } == 0;
++    (ok && cred.pid > 0).then_some((cred.pid, cred.uid))
++}
++#[cfg(not(target_os = "linux"))]
++fn peer(fd: std::os::fd::RawFd) -> Option<(libc::pid_t, libc::uid_t)> {
++    #[cfg(target_os = "macos")]
++    let pid = {
++        let mut pid: libc::pid_t = 0;
++        let mut len = std::mem::size_of_val(&pid) as libc::socklen_t;
++        let at = (&raw mut pid).cast();
++        let ok = unsafe { libc::getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERPID, at, &mut len) } == 0;
++        (ok && pid > 0).then_some(pid)?
++    };
++    #[cfg(not(target_os = "macos"))]
++    let pid = 1;
++    let (mut uid, mut gid) = (0, 0);
++    (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some((pid, uid))
++}
++
+ #[cfg(target_os = "macos")]
+-pub fn boxed(pid: u32) -> bool {
++fn boxed(pid: libc::pid_t) -> bool {
+     unsafe extern "C" {
+-        // libsystem_sandbox: 1 when the process is in a sandbox (no operation named), 0 when not
++        // libsystem_sandbox: 0 when the process is in no sandbox (no operation named)
+         fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, kind: libc::c_int, ...) -> libc::c_int;
+     }
+-    let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
+-    if unsafe { libc::kill(pid, 0) } != 0 {
+-        return io::Error::last_os_error().raw_os_error() != Some(libc::EPERM);
+-    }
+-    unsafe { sandbox_check(pid, std::ptr::null(), 0) != 0 && sandbox_check(libc::getpid(), std::ptr::null(), 0) == 0 }
++    let inside = |pid| unsafe { sandbox_check(pid, std::ptr::null(), 0) != 0 };
++    let gone = unsafe { libc::kill(pid, 0) } != 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
++    !inside(unsafe { libc::getpid() }) && (gone || inside(pid))
+ }
+ #[cfg(target_os = "linux")]
+-pub fn boxed(pid: u32) -> bool {
++fn boxed(pid: libc::pid_t) -> bool {
+     let space = |pid: &str| std::fs::read_link(format!("/proc/{pid}/ns/user"));
+     match (space(&pid.to_string()), space("self")) {
+         (Ok(its), Ok(mine)) => its != mine,
+-        (Err(e), _) => e.kind() == io::ErrorKind::NotFound,
+-        _ => false,
++        _ => true,
+     }
+ }
+ #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+-pub fn boxed(_: u32) -> bool {
++fn boxed(_: libc::pid_t) -> bool {
+     false
+ }
+ 
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index 5e9ec6b..7186185 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -678,8 +678,8 @@ fn job_kills_on_close() -> bool {
+     }
+ }
+ 
+-/// Whether `pid` runs in a sandbox this process is not in: not told apart here.
+-pub fn boxed(_: u32) -> bool {
++/// Whether the program at the other end runs in a sandbox this process is not in: not told apart here.
++pub fn peer_boxed<T>(_: &T) -> bool {
+     false
+ }
+ 
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index afa7bdf..7a27a4c 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -40,9 +40,11 @@ pub(crate) fn tier(
+     }
+ }
+ 
+-/// Whether `q` is from `only_from` (`<machine>/`: a machine that may only send reaches its own); None: anyone's.
++/// Whether `q` is from `only_from` (`<machine>/`: a machine that may only send reaches its own; `t3`: that terminal's);
++/// None: anyone's.
+ fn is_from(q: &Queued, only_from: Option<&str>) -> bool {
+-    only_from.is_none_or(|m| q.from.as_deref().is_some_and(|f| f.starts_with(m)))
++    let from = q.from.as_deref();
++    only_from.is_none_or(|m| if m.ends_with('/') { from.is_some_and(|f| f.starts_with(m)) } else { from == Some(m) })
+ }
+ 
+ /// Whether `caller` is an agent: another terminal here that reports status, `box/t3`, or anything on a
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 45ca408..ed097af 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -1030,20 +1030,30 @@ const KIT_ENV: &[&str] = &[
+     "KIT_EVENT_CELLS",
+ ];
+ 
+-/// What a program in a sandbox of its own (`platform::boxed`: an agent kept from some files) may call: this core is
+-/// outside it, so running a program, reading or writing a file or typing here would be done for it without its
+-/// limits. Messages, reads and lists as `SEND_LEVEL`, no attach (it types), never `--force`; the state and labels of
+-/// the terminal it runs in (`own`); and `kit` on another machine, which has its own list of what others may ask.
++/// What a program in a sandbox of its own (`platform::peer_boxed`: an agent kept from some files) may call: this core
++/// is outside it, so running a program, reading or writing a file or typing here would be done for it without its
++/// limits. Messages, reads and lists as `SEND_LEVEL`, no attach (it types); what it sends is said to be from the
++/// terminal it runs in (`own`), whatever it says, so never a person's words, and never `--force`; the state and labels
++/// of that terminal; and `kit` on another machine, which has its own list of what others may ask.
+ pub fn allowed_boxed(core: &Core, own: Option<u32>, method: &str, params: &mut Value) -> Result<(), RpcError> {
+     let ok = match method {
+         "terminal.attach" => false,
+         "hello" => !params["core"].is_object(), // (another machine's core: it would be asked by that machine's rules)
+-        "terminal.send" => {
+-            if params.is_object() {
++        "terminal.send" | "terminal.unqueue" | "terminal.put" | "terminal.put_begin" => match own {
++            Some(own) if params.is_object() => {
++                let own = crate::terminals::address(own);
++                // its keys are its own, as a machine's that may only send
++                if let Some(key) = params["key"].as_str().map(|k| format!("{own}/{k}")) {
++                    params["key"] = key.into();
++                }
++                params["only_from"] = own.as_str().into();
++                params["caller"] = own.into();
+                 params["force"] = false.into();
++                // an agent may run a line that starts so (`!`), or take it for a command of its own (`/`)
++                !params["text"].as_str().is_some_and(|t| t.trim_start().starts_with(['!', '/']))
+             }
+-            true
+-        }
++            _ => false,
++        },
+         "terminal.label" | "terminal.report" => {
+             let at = params["terminal"].as_str().or(params["caller"].as_str());
+             let at = at.and_then(|a| crate::addr::local(a, &core.info.id, &core.info.name).ok().map(String::from));
+@@ -1068,8 +1078,8 @@ pub fn allowed_boxed(core: &Core, own: Option<u32>, method: &str, params: &mut V
+     }
+     Err(RpcError::new(
+         "denied",
+-        format!("a program in a sandbox may not call {method}: it would run outside that sandbox"),
+-        "it may list, read, wait and send; have an agent that is not in a sandbox do this",
++        format!("a program in a sandbox may not call {method} so: it would be done outside that sandbox"),
++        "it may list, read, wait and send words; have an agent that is not in a sandbox do this",
+     ))
+ }
+ 
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index d3c0cf5..24da3f6 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -130,6 +130,7 @@ pub struct Link {
+     pub current: bool,
+     /// The login it runs in (macOS, Windows), as it said.
+     pub session: Option<platform::LoginSession>,
++    pub refuses_sandboxed: bool,
+     bye: mpsc::Sender<()>,
+     bye_rx: Option<mpsc::Receiver<()>>,
+ }
+@@ -449,6 +450,7 @@ impl Core {
+             instance: welcome.instance.clone(),
+             current,
+             session: welcome.login_session,
++            refuses_sandboxed: welcome.refuses_sandboxed,
+             bye,
+             bye_rx: Some(bye_rx),
+         };
+diff --git a/crates/herdr-core/src/runtime/tests.rs b/crates/herdr-core/src/runtime/tests.rs
+index acf548d..5b56ba2 100644
+--- a/crates/herdr-core/src/runtime/tests.rs
++++ b/crates/herdr-core/src/runtime/tests.rs
+@@ -29,6 +29,7 @@ async fn image_streams_share_one_timer_task_and_keep_the_latest_deadline() {
+         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
+         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+         st.holders.push(Link {
++            refuses_sandboxed: true,
+             writer,
+             pid: 0,
+             instance: "fake".into(),
+@@ -151,6 +152,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
+         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
+         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+         st.holders.push(Link {
++            refuses_sandboxed: true,
+             writer,
+             pid: 0,
+             instance: "fake".into(),
+@@ -204,6 +206,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
+     {
+         let mut st = successor.lock();
+         st.holders.push(Link {
++            refuses_sandboxed: true,
+             writer,
+             pid: 0,
+             instance: "fake".into(),
+@@ -213,6 +216,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
+             bye_rx: None,
+         });
+         let welcome = proto::Welcome {
++            refuses_sandboxed: true,
+             version: proto::VERSION,
+             instance: "fake".into(),
+             pid: 0,
+@@ -259,6 +263,7 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
+         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
+         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+         st.holders.push(Link {
++            refuses_sandboxed: true,
+             writer,
+             pid: 0,
+             instance: "fake".into(),
+@@ -582,6 +587,7 @@ fn a_new_holder_of_another_build_reports_both_identities() {
+     let fake = std::thread::spawn(move || {
+         assert_eq!(proto::read(&mut holder).unwrap().unwrap().0, proto::HELLO);
+         let welcome = proto::Welcome {
++            refuses_sandboxed: true,
+             version: proto::VERSION,
+             instance: "other".into(),
+             pid: 0,
+@@ -629,6 +635,7 @@ fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32,
+     };
+     let held = proto::HeldTerminal { id, pid: 0, cols: 80, rows: 24, exit: None, raw_offset: 0, saved_offset: 0 };
+     let welcome = proto::Welcome {
++        refuses_sandboxed: true,
+         version: proto::VERSION,
+         instance: "fake".into(),
+         pid: 0,
+@@ -826,6 +833,7 @@ fn status_events_on_crash_adoption(tail: &[u8]) -> Vec<Value> {
+         id
+     };
+     let welcome = proto::Welcome {
++        refuses_sandboxed: true,
+         version: proto::VERSION,
+         instance: "fake".into(),
+         pid: 0,
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 71f7bb0..25adf5c 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -94,8 +94,9 @@ pub fn serve() -> io::Result<()> {
+         loop {
+             tokio::select! {
+                 accepted = listener.accept() => {
+-                    let (read, write, pid) = accepted?;
+-                    tokio::spawn(connection(core.clone(), read, write, pid.map(|pid| (pid, started(pid)))));
++                    let (read, write, pid, boxed) = accepted?;
++                    let client = pid.map(|pid| (pid, started(pid)));
++                    tokio::spawn(connection(core.clone(), read, write, Caller { client, boxed }));
+                 }
+                 _ = core.stop.notified() => break,
+                 // Keep programs/screens, but only an explicit restart preserves environment.
+@@ -176,7 +177,7 @@ fn hostname() -> String {
+ 
+ /// A connection starts in plain mode (one JSON-RPC message per line);
+ /// a successful `hello` with `framed: true` switches it to frames.
+-async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Writer, pid: Client) -> io::Result<()> {
++async fn connection(core: Arc<Core>, read: platform::AsyncRead, mut write: Writer, pid: Caller) -> io::Result<()> {
+     let mut read = BufReader::new(read);
+     let mut line = String::new();
+     let plain = std::sync::Mutex::new(None);
+@@ -364,7 +365,7 @@ async fn write_frames(core: Arc<Core>, conn: Arc<Conn>, mut write: Writer) -> io
+     }
+ }
+ 
+-async fn read_frames(core: &Arc<Core>, conn: &Arc<Conn>, read: &mut Reader, pid: Client) -> io::Result<()> {
++async fn read_frames(core: &Arc<Core>, conn: &Arc<Conn>, read: &mut Reader, pid: Caller) -> io::Result<()> {
+     let u16_at = |p: &[u8], i: usize| u16::from_le_bytes([p[i], p[i + 1]]);
+     // Execs and puts running for this connection by request id: they end when it
+     // closes, or when it gives up on one (`$/cancelRequest`).
+@@ -517,7 +518,7 @@ async fn handle(
+     core: &Arc<Core>,
+     conn: Option<&Arc<Conn>>,
+     plain: Option<&std::sync::Mutex<Option<api::PlainSub>>>,
+-    pid: Client,
++    Caller { client: pid, boxed }: Caller,
+     message: &[u8],
+ ) -> Handled {
+     let reply = |reply| Handled { reply: Some(reply), framed: false, stop: false };
+@@ -552,11 +553,11 @@ async fn handle(
+         crate::remote::mark_peer_exec(name, &mut params);
+     }
+     // (whatever it says it is: a peer too)
+-    if let Some((pid, born)) = pid
+-        && platform::boxed(pid)
+-        && let Err(e) = crate::remote::allowed_boxed(core, terminal_of(&roots(core), pid, born), method, &mut params)
+-    {
+-        return reply(rpc::response(request["id"].clone(), Err(e)));
++    if boxed {
++        let own = pid.and_then(|(pid, born)| terminal_of(&roots(core), pid, born));
++        if let Err(e) = crate::remote::allowed_boxed(core, own, method, &mut params) {
++            return reply(rpc::response(request["id"].clone(), Err(e)));
++        }
+     }
+     let send = (method == "terminal.send").then(|| params.clone());
+     let result = match crate::remote::route(core, method, &params) {
+@@ -588,6 +589,14 @@ async fn handle(
+ /// a process that started later took its pid.
+ type Client = Option<(u32, u64)>;
+ 
++/// Who made a connection, as the system said when it was made: whoever holds it later is no other.
++#[derive(Clone, Copy)]
++struct Caller {
++    client: Client,
++    /// In a sandbox of its own (`platform::peer_boxed`).
++    boxed: bool,
++}
++
+ fn started(pid: u32) -> u64 {
+     match platform::resume_process(pid) {
+         platform::ProcessState::Alive(p) => p.identity.start,
+diff --git a/crates/herdr-core/tests/boxed.rs b/crates/herdr-core/tests/boxed.rs
+index 4247788..be49aec 100644
+--- a/crates/herdr-core/tests/boxed.rs
++++ b/crates/herdr-core/tests/boxed.rs
+@@ -57,8 +57,8 @@ fn a_sandboxed_program_gets_nothing_done_outside_its_sandbox() {
+     }
+     assert!(!ran.exists());
+     assert!(!get(&s, &t)["address"].is_null(), "still there");
+-    // What it may: look, and hand a file it can read itself to a terminal.
+-    for args in [&["ls"][..], &["get", &t], &["read", &t], &["put", &t, secret_s]] {
++    // What it may: look.
++    for args in [&["ls"][..], &["get", &t], &["read", &t]] {
+         let (ok, said) = boxed(&s, args);
+         assert!(ok, "{args:?}: {said}");
+     }
+@@ -68,29 +68,119 @@ fn a_sandboxed_program_gets_nothing_done_outside_its_sandbox() {
+     assert_eq!(s.json(&["file", "read", secret_s])["text"], "SECRET");
+ }
+ 
++/// python3 `code` with `args`, from inside a sandbox or not.
++fn python(s: &Session, inside: bool, code: &str, args: &[&str]) -> String {
++    let mut cmd = match inside {
++        true => {
++            let mut cmd = s.program(BOX[0]);
++            cmd.args(&BOX[1..]).arg("python3");
++            cmd
++        }
++        false => s.program("python3"),
++    };
++    let out = cmd.args(["-I", "-c", code]).args(args).stdin(Stdio::null()).output().unwrap();
++    format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
++}
++
++/// One line to the core's socket, its answer printed. `later`: from a child, once the one that connected has ended.
++const ASK: &str = r#"
++import os, socket, sys, time
++c = socket.socket(socket.AF_UNIX); c.connect(sys.argv[1])
++if len(sys.argv) > 3 and os.fork(): os._exit(0)
++if len(sys.argv) > 3: time.sleep(0.5)
++c.sendall((sys.argv[2] + chr(10)).encode()); print(c.makefile().readline(), flush=True)
++"#;
++
++#[test]
++fn a_sandboxed_program_is_what_it_was_when_it_connected_and_no_other_core() {
++    if no_sandbox() {
++        return;
++    }
++    let s = Session::new();
++    let ran = s.root.join("ran");
++    let t = run(&s, &["sh"]);
++    let socket = s.socket().display().to_string();
++    let hello = r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"core":{"id":"x","name":"desk"},"as":"desk"}}"#;
++    let line = |method: &str, params: Value| {
++        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string()
++    };
++    let run_it = line("terminal.run", serde_json::json!({"argv": ["touch", ran]}));
++    // no caller named: a person's words, were it believed; and it runs in no terminal here, so it is nobody's
++    let send = line("terminal.send", serde_json::json!({"terminal": t, "text": "hi"}));
++    for (what, asked) in [("another core", hello), ("run", &run_it), ("a send from no terminal", &send)] {
++        let said = python(&s, true, ASK, &[&socket, asked]);
++        assert!(said.contains("denied"), "{what}: {said}");
++    }
++    let said = python(&s, true, ASK, &[&socket, &run_it, "later"]);
++    assert!(said.contains("denied"), "handed to a child: {said}");
++    assert!(!ran.exists());
++}
++
+ #[test]
+-fn a_sandboxed_program_sends_words_but_never_by_force_and_is_no_other_core() {
++fn a_sandboxed_program_sends_as_the_terminal_it_runs_in_and_never_by_force() {
+     if no_sandbox() {
+         return;
+     }
+     let s = Session::new();
+     let ran = s.root.join("ran");
++    let to = run(&s, &["sh", "-c", &script(&s, "r state=working; w end")]); // at work: words wait, to be looked at
++    wait_until("working", || get(&s, &to)["status"]["state"] == "working");
+     let shell = run(&s, &["sh"]);
+-    let line = format!("touch {}", ran.display());
+-    boxed(&s, &["send", &shell, "--force", &line]);
++    let hc = s.bin.display();
++    let body = format!(
++        "unset HC_TERMINAL_ID; {hc} send {to} --queue --key k words; {hc} send {to} --queue '!touch x'; \
++         {hc} send {shell} --force 'touch {}'; echo done; sleep 100",
++        ran.display()
++    );
++    let from = run(&s, &[BOX, &["sh", "-c", &body]].concat());
++    wait_until("it asked", || text(&s, &from).contains("done"));
++    let queued = get(&s, &to)["queued"].clone();
++    let one = queued.as_array().filter(|q| q.len() == 1).map(|q| &q[0]);
++    let one = one.unwrap_or_else(|| panic!("the words and not the ! line: {queued}"));
++    assert_eq!((&one["from"], one["person"].as_bool().unwrap_or(false)), (&Value::from(from.as_str()), false), "{one}");
++    let said = text(&s, &from);
++    assert!(said.contains("a program in a sandbox may not"), "the ! line: {said}");
++    assert!(said.contains("runs no agent now"), "--force is dropped: {said}");
+     std::thread::sleep(std::time::Duration::from_millis(500));
+     assert!(!ran.exists(), "typed into a shell");
+-    // Saying it is another machine's core changes nothing.
+-    let hello = r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"core":{"id":"x","name":"desk"},"as":"desk"}}"#;
+-    let py = "import socket,sys;c=socket.socket(socket.AF_UNIX);c.connect(sys.argv[1]);c.sendall((sys.argv[2]+chr(10)).encode());print(c.makefile().readline())";
+-    let out = s
+-        .program(BOX[0])
+-        .args(&BOX[1..])
+-        .args(["python3", "-I", "-c", py, s.socket().to_str().unwrap(), hello])
+-        .output()
+-        .unwrap();
+-    let said = String::from_utf8_lossy(&out.stdout);
+-    assert!(said.contains("denied"), "{said} {}", String::from_utf8_lossy(&out.stderr));
++}
++
++/// Says HELLO to a holder as a core does, then SPAWN: `touch <file>`.
++const AS_CORE: &str = r#"
++import json, socket, struct, sys, time
++c = socket.socket(socket.AF_UNIX); c.connect(sys.argv[1])
++f = lambda k, i, m: c.sendall(struct.pack("<BII", k, i, len(m)) + m)
++try:
++    f(1, 0, json.dumps({"version": 1, "tail_offsets": True}).encode())
++    f(2, 900, json.dumps({"argv": ["/usr/bin/touch", sys.argv[2]], "env": {}, "cwd": "/", "cols": 80, "rows": 24}).encode())
++    time.sleep(1); print("welcomed" if c.recv(1) else "closed")
++except OSError as e: print("closed", e)
++"#;
++
++#[test]
++fn a_sandboxed_program_is_no_core_to_a_holder() {
++    if no_sandbox() {
++        return;
++    }
++    let s = Session::new();
++    let t = run(&s, &["sh", "-c", "cat > /dev/null"]);
++    let status = s.json(&["server", "status"]);
++    assert_eq!(status["holders"][0]["refuses_sandboxed"], true, "{status}");
++    let socket = std::fs::read_dir(s.socket().parent().unwrap())
++        .unwrap()
++        .map(|e| e.unwrap().path())
++        .find(|p| p.display().to_string().contains(".holder") && p.extension().is_some_and(|x| x == "sock"))
++        .expect("the holder's socket");
++    let (socket, ran) = (socket.display().to_string(), s.root.join("ran"));
++    let said = python(&s, true, AS_CORE, &[&socket, ran.to_str().unwrap()]);
++    assert!(said.contains("closed") && !ran.exists(), "{said}");
++    // The core it has was not put out.
++    let after = s.json(&["server", "status"]);
++    assert_eq!((&after["holders"][0]["pid"], &after["pid"]), (&status["holders"][0]["pid"], &status["pid"]));
++    assert_eq!(get(&s, &t)["state"], "live");
++    // The same from outside a sandbox is a core, so the refusal above is the sandbox's.
++    let said = python(&s, false, AS_CORE, &[&socket, ran.to_str().unwrap()]);
++    assert!(said.contains("welcomed") && ran.exists(), "{said}");
+ }
+ 
+ #[test]
+diff --git a/docs/security.md b/docs/security.md
+index 47d516f..162bd83 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -52,7 +52,12 @@ The core runs outside any sandbox an agent is kept in, so what it did for such a
+ A caller whose process is in a sandbox the core is not in (macOS: any sandbox profile; Linux: another user namespace,
+ as bubblewrap and rootless containers make) may only do what a `send` machine may, without `attach` or `--force`;
+ label and report on the terminal it runs in; and run `kit` on another machine, which that machine's own list still
+-limits. The process is asked of the system, not of the caller. Windows doesn't tell them apart. It keeps an agent from
++limits. What it sends is from the terminal it runs in, whatever name it gives; from no terminal, it sends nothing, and
++a line starting with `!` or `/` is refused, since an agent would run it as a command. The system is asked once, as it
++connects, so handing the connection on changes nothing; where the system can't say, the caller counts as sandboxed.
++A holder refuses such a program too: otherwise it could say it is a core. One started by an older core doesn't yet:
++`hc server status --json` shows `refuses_sandboxed` per holder. A core started from inside a sandbox reaches no holder.
++Windows doesn't tell them apart. It keeps an agent from
+ stepping out through `hc`; it is no more than that where the sandbox lets it write files another program runs.
+ 
+ ## Remote trust

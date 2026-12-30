@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:10:56 +0800
+Subject: [PATCH 157/157] A sandboxed program's word on itself holds no keys;
+ Windows builds, the schema says the new field
+
+What a terminal reports of itself is typed to its parent, so it is held to the
+same as what it sends. The committed schema had not got `refuses_sandboxed`,
+Windows' listener not the sandbox answer (never: it can't tell), and two
+borrows were one too many for clippy.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/platform/windows.rs |  4 ++--
+ crates/herdr-core/src/queue.rs            |  4 ++--
+ crates/herdr-core/src/remote.rs           | 17 ++++++++++-------
+ crates/herdr-core/tests/boxed.rs          |  7 +++++--
+ schema/hc.openrpc.json                    |  5 +++++
+ 5 files changed, 24 insertions(+), 13 deletions(-)
+
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index 7186185..670da54 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -348,13 +348,13 @@ impl AsyncListener {
+     }
+ 
+     /// The connection, and the pid of the process that made it.
+-    pub async fn accept(&mut self) -> io::Result<(AsyncRead, AsyncWrite, Option<u32>)> {
++    pub async fn accept(&mut self) -> io::Result<(AsyncRead, AsyncWrite, Option<u32>, bool)> {
+         self.next.connect().await?;
+         let connected = std::mem::replace(&mut self.next, Self::create(&self.name, false)?);
+         let mut pid = 0;
+         let known = unsafe { GetNamedPipeClientProcessId(connected.as_raw_handle() as HANDLE, &mut pid) } != 0;
+         let (read, write) = tokio::io::split(connected);
+-        Ok((read, write, known.then_some(pid)))
++        Ok((read, write, known.then_some(pid), false))
+     }
+ }
+ 
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 975b844..2dedcf2 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -208,11 +208,11 @@ impl Core {
+             .iter()
+             .filter_map(|id| {
+                 let queued = &st.reg.terminals.get(id)?.queued;
+-                let agents = queued.iter().filter(|q| by_agent(&st, q, *id));
++                let agents = queued.iter().filter(|q| by_agent(st, q, *id));
+                 Some((*id, agents.map(|q| q.key.clone()).collect()))
+             })
+             .collect();
+-        let starting: HashSet<u32> = st.fronts.keys().copied().filter(|id| crate::input::starting(&st, *id)).collect();
++        let starting: HashSet<u32> = st.fronts.keys().copied().filter(|id| crate::input::starting(st, *id)).collect();
+         let now = now_ms();
+         let mut due = Vec::new();
+         let mut touched = Vec::new();
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 908b2ca..2046549 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -1049,19 +1049,17 @@ pub fn allowed_boxed(core: &Core, own: Option<u32>, method: &str, params: &mut V
+                 params["only_from"] = own.as_str().into();
+                 params["caller"] = own.into();
+                 params["force"] = false.into();
+-                // an agent may run a line that starts so (`!`), or take it for a command of its own (`/`); any other
+-                // control character is a key pressed there, were the words typed in
+-                !params["text"].as_str().is_some_and(|t| {
+-                    t.trim_start().starts_with(['!', '/'])
+-                        || t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+-                })
++                // an agent may run a line that starts so (`!`), or take it for a command of its own (`/`)
++                !params["text"].as_str().is_some_and(|t| t.trim_start().starts_with(['!', '/']))
++                    && !holds_keys(&params["text"])
+             }
+             _ => false,
+         },
+         "terminal.label" | "terminal.report" => {
+             let at = params["terminal"].as_str().or(params["caller"].as_str());
+             let at = at.and_then(|a| crate::addr::local(a, &core.info.id, &core.info.name).ok().map(String::from));
+-            own.is_some() && at.and_then(|a| core.lock().reg.resolve(&a).ok()) == own
++            // (its parent is told what it says of itself, typed in)
++            own.is_some() && !holds_keys(&params["said"]) && at.and_then(|a| core.lock().reg.resolve(&a).ok()) == own
+         }
+         "machine.exec" => {
+             params["argv"][0] == "kit"
+@@ -1087,6 +1085,11 @@ pub fn allowed_boxed(core: &Core, own: Option<u32>, method: &str, params: &mut V
+     ))
+ }
+ 
++/// Words with a control character other than a new line or a tab: a key pressed, were they typed in.
++fn holds_keys(words: &Value) -> bool {
++    words.as_str().is_some_and(|t| t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')))
++}
++
+ /// Whether `program` (argv's first word) is a shell, by its file name: after the listed words (`cmd /c kit status`)
+ /// the caller may add any command (`& whoami`).
+ fn shell(program: &Value) -> bool {
+diff --git a/crates/herdr-core/tests/boxed.rs b/crates/herdr-core/tests/boxed.rs
+index 2af8659..2fb36a7 100644
+--- a/crates/herdr-core/tests/boxed.rs
++++ b/crates/herdr-core/tests/boxed.rs
+@@ -136,8 +136,10 @@ fn a_sandboxed_program_sends_as_the_terminal_it_runs_in_and_never_by_force() {
+     });
+     let hc = s.bin.display();
+     let body = format!(
+-        "unset HC_TERMINAL_ID; {hc} send {to} --queue --key k words; {hc} send {to} --queue '!touch x'; \
++        "me=$HC_TERMINAL_ID; unset HC_TERMINAL_ID; {hc} send {to} --queue --key k words; {hc} send {to} --queue '!touch x'; \
+          {hc} send {to} --queue \"$(printf 'x\\033[20\\033[201~1~\\r!touch x')\" 2>/dev/null || echo no-keys; \
++         HC_TERMINAL_ID=$me {hc} report done --said \"$(printf 'two\\nlines')\" > /dev/null && echo said; \
++         HC_TERMINAL_ID=$me {hc} report done --said \"$(printf 'x\\ry')\" 2>/dev/null || echo no-keys-said; \
+          {hc} send {lines} \"$(printf 'one\\n!two')\"; \
+          {hc} send {shell} --force 'touch {}'; echo all-asked; sleep 100",
+         ran.display()
+@@ -151,7 +153,8 @@ fn a_sandboxed_program_sends_as_the_terminal_it_runs_in_and_never_by_force() {
+     let said = text(&s, &from);
+     assert!(said.contains("a program in a sandbox may not"), "the ! line: {said}");
+     assert!(said.contains("runs no agent now"), "--force is dropped: {said}");
+-    assert!(said.contains("no-keys"), "keys among the words: {said}");
++    let line = |l: &str| said.lines().any(|x| x.trim() == l);
++    assert!(line("no-keys") && line("said") && line("no-keys-said"), "keys among the words: {said}");
+     let took = || std::fs::read_to_string(&took).unwrap_or_default();
+     wait_until("the lines", || took().contains("!two"));
+     assert!(!took().lines().any(|l| l.starts_with("!two")), "a line of its own: {}", took());
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 6a48a69..fd457d4 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -571,6 +571,10 @@
+             "minimum": 0,
+             "type": "integer"
+           },
++          "refuses_sandboxed": {
++            "description": "It turns away a program in a sandbox that says it is the core. An older holder does not, until its last\nterminal ends.",
++            "type": "boolean"
++          },
+           "terminals": {
+             "description": "Live terminals it runs.",
+             "format": "uint",
+@@ -582,6 +586,7 @@
+           "pid",
+           "instance",
+           "current",
++          "refuses_sandboxed",
+           "terminals"
+         ],
+         "type": "object"

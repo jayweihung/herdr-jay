@@ -1,0 +1,331 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:24:43 +0800
+Subject: [PATCH 154/157] A program in a sandbox gets nothing done outside it
+ by asking the core
+
+The core sees by the caller's process that it runs in a sandbox the core is not in (macOS: sandbox_check; Linux: its user
+namespace) and refuses to run, read, write, type or kill for it. Left: lists, reads of terminals, waits, sends without
+--force, put, its own terminal's state, and kit on another machine with the env kit sets.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                              |   1 +
+ crates/herdr-core/src/platform/unix.rs    |  28 +++++
+ crates/herdr-core/src/platform/windows.rs |   5 +
+ crates/herdr-core/src/remote.rs           |  55 +++++++++
+ crates/herdr-core/src/server.rs           |   7 ++
+ crates/herdr-core/tests/boxed.rs          | 131 ++++++++++++++++++++++
+ docs/security.md                          |   9 ++
+ 7 files changed, 236 insertions(+)
+ create mode 100644 crates/herdr-core/tests/boxed.rs
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b3a7587..4bfa2fa 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,6 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
++- **A program in a sandbox gets nothing done outside it by asking the core.** On macOS and Linux the core sees that the program calling it runs in a sandbox of its own (an agent kept from some files) and refuses to run, read, write, type or kill for it, whatever it says of itself. It still lists, reads terminals, waits, sends (never `--force`), puts a file it can read itself, reports its own terminal's state, and asks `kit` on another machine. Windows can't tell yet.
+ - **A burst of `hc exec` waits its turn.** At most 16 run at once on a machine; the next ones now wait up to 10 seconds for a place instead of failing at once with `16 execs are running already`.
+ - **Any file can be fetched from another machine, not only text.** `hc file read --on <machine> <path> --out <file>` saves a zip, a picture or a program here, of any size, once its SHA-256 matches. The same machines may read the same files as before. The machine needs this version too.
+ - **The core says which settings file it reads and what each machine may do.** `hc server status --json` gains `config` (the path) and `peers` (`default`, and `named` per machine: `write` or `send`), so a list put in the wrong file shows.
+diff --git a/crates/herdr-core/src/platform/unix.rs b/crates/herdr-core/src/platform/unix.rs
+index c65a656..8462836 100644
+--- a/crates/herdr-core/src/platform/unix.rs
++++ b/crates/herdr-core/src/platform/unix.rs
+@@ -333,6 +333,34 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
+     std::fs::rename(&tmp, dest)
+ }
+ 
++/// Whether `pid` runs in a sandbox this process is not in (macOS: a sandbox profile; Linux: another user namespace, as
++/// bubblewrap makes). Gone already: counted as in one, since nothing can be said of it. Another account's (`sudo hc`): not.
++#[cfg(target_os = "macos")]
++pub fn boxed(pid: u32) -> bool {
++    unsafe extern "C" {
++        // libsystem_sandbox: 1 when the process is in a sandbox (no operation named), 0 when not
++        fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, kind: libc::c_int, ...) -> libc::c_int;
++    }
++    let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
++    if unsafe { libc::kill(pid, 0) } != 0 {
++        return io::Error::last_os_error().raw_os_error() != Some(libc::EPERM);
++    }
++    unsafe { sandbox_check(pid, std::ptr::null(), 0) != 0 && sandbox_check(libc::getpid(), std::ptr::null(), 0) == 0 }
++}
++#[cfg(target_os = "linux")]
++pub fn boxed(pid: u32) -> bool {
++    let space = |pid: &str| std::fs::read_link(format!("/proc/{pid}/ns/user"));
++    match (space(&pid.to_string()), space("self")) {
++        (Ok(its), Ok(mine)) => its != mine,
++        (Err(e), _) => e.kind() == io::ErrorKind::NotFound,
++        _ => false,
++    }
++}
++#[cfg(not(any(target_os = "macos", target_os = "linux")))]
++pub fn boxed(_: u32) -> bool {
++    false
++}
++
+ pub fn parent_pid() -> u32 {
+     std::os::unix::process::parent_id()
+ }
+diff --git a/crates/herdr-core/src/platform/windows.rs b/crates/herdr-core/src/platform/windows.rs
+index efbfd99..5e9ec6b 100644
+--- a/crates/herdr-core/src/platform/windows.rs
++++ b/crates/herdr-core/src/platform/windows.rs
+@@ -678,6 +678,11 @@ fn job_kills_on_close() -> bool {
+     }
+ }
+ 
++/// Whether `pid` runs in a sandbox this process is not in: not told apart here.
++pub fn boxed(_: u32) -> bool {
++    false
++}
++
+ pub fn parent_pid() -> u32 {
+     let me = std::process::id();
+     find_process(|p| p.th32ProcessID == me).map_or(0, |p| p.th32ParentProcessID)
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 0225d72..45ca408 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -1018,6 +1018,61 @@ pub fn allowed(core: &Core, name: &str, method: &str, params: &Value) -> Result<
+     }
+ }
+ 
++/// What kit says of the terminal that asks, in its own call to kit there. Not KIT_DESK (a person at this machine).
++const KIT_ENV: &[&str] = &[
++    "KIT_TASKS_HERE",
++    "KIT_SHOT_IN",
++    "KIT_TAB",
++    "KIT_AGENT",
++    "KIT_TAB_TASK",
++    "KIT_REPO",
++    "KIT_PROOF_WEAK",
++    "KIT_EVENT_CELLS",
++];
++
++/// What a program in a sandbox of its own (`platform::boxed`: an agent kept from some files) may call: this core is
++/// outside it, so running a program, reading or writing a file or typing here would be done for it without its
++/// limits. Messages, reads and lists as `SEND_LEVEL`, no attach (it types), never `--force`; the state and labels of
++/// the terminal it runs in (`own`); and `kit` on another machine, which has its own list of what others may ask.
++pub fn allowed_boxed(core: &Core, own: Option<u32>, method: &str, params: &mut Value) -> Result<(), RpcError> {
++    let ok = match method {
++        "terminal.attach" => false,
++        "hello" => !params["core"].is_object(), // (another machine's core: it would be asked by that machine's rules)
++        "terminal.send" => {
++            if params.is_object() {
++                params["force"] = false.into();
++            }
++            true
++        }
++        "terminal.label" | "terminal.report" => {
++            let at = params["terminal"].as_str().or(params["caller"].as_str());
++            let at = at.and_then(|a| crate::addr::local(a, &core.info.id, &core.info.name).ok().map(String::from));
++            own.is_some() && at.and_then(|a| core.lock().reg.resolve(&a).ok()) == own
++        }
++        "machine.exec" => {
++            params["argv"][0] == "kit"
++                && params.as_object().is_some_and(|o| {
++                    o.keys().all(|k| matches!(k.as_str(), "argv" | "env" | "on" | "timeout" | "input" | "caller"))
++                })
++                && match &params["env"] {
++                    Value::Null => true,
++                    Value::Object(m) => m.keys().all(|k| KIT_ENV.contains(&k.as_str())),
++                    _ => false,
++                }
++                && matches!(route(core, method, params), Ok(Some((To::Machine(_), _))))
++        }
++        _ => SEND_LEVEL.contains(&method),
++    };
++    if ok {
++        return Ok(());
++    }
++    Err(RpcError::new(
++        "denied",
++        format!("a program in a sandbox may not call {method}: it would run outside that sandbox"),
++        "it may list, read, wait and send; have an agent that is not in a sandbox do this",
++    ))
++}
++
+ /// Whether `program` (argv's first word) is a shell, by its file name: after the listed words (`cmd /c kit status`)
+ /// the caller may add any command (`& whoami`).
+ fn shell(program: &Value) -> bool {
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 9d9d7be..71f7bb0 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -551,6 +551,13 @@ async fn handle(
+     if let (Some(name), "machine.exec") = (&peer_name, method) {
+         crate::remote::mark_peer_exec(name, &mut params);
+     }
++    // (whatever it says it is: a peer too)
++    if let Some((pid, born)) = pid
++        && platform::boxed(pid)
++        && let Err(e) = crate::remote::allowed_boxed(core, terminal_of(&roots(core), pid, born), method, &mut params)
++    {
++        return reply(rpc::response(request["id"].clone(), Err(e)));
++    }
+     let send = (method == "terminal.send").then(|| params.clone());
+     let result = match crate::remote::route(core, method, &params) {
+         _ if method == "$/orphaned" => crate::remote::orphaned(core, conn, &params).await,
+diff --git a/crates/herdr-core/tests/boxed.rs b/crates/herdr-core/tests/boxed.rs
+new file mode 100644
+index 0000000..4247788
+--- /dev/null
++++ b/crates/herdr-core/tests/boxed.rs
+@@ -0,0 +1,131 @@
++//! A program in a sandbox of its own (an agent kept from some files) asks this core, which is outside it: nothing is run,
++//! read, written or typed for it. macOS: sandbox-exec; Linux: a user namespace, as bubblewrap makes.
++#![cfg(any(target_os = "macos", target_os = "linux"))]
++
++mod common;
++
++use common::*;
++use serde_json::Value;
++use std::process::{Command, Stdio};
++
++const BOX: &[&str] = if cfg!(target_os = "macos") {
++    &["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"]
++} else {
++    &["unshare", "--user", "--map-root-user"]
++};
++
++/// `hc args` from inside a sandbox: did it work, and what it said.
++fn boxed(s: &Session, args: &[&str]) -> (bool, Value) {
++    let bin = s.bin.display().to_string();
++    let out =
++        s.program(BOX[0]).args(&BOX[1..]).arg(bin).arg("--json").args(args).stdin(Stdio::null()).output().unwrap();
++    let said = if out.status.success() { &out.stdout } else { &out.stderr };
++    (out.status.success(), serde_json::from_slice(said).unwrap_or(Value::Null))
++}
++/// A machine that lets nobody make a user namespace has no such sandbox either.
++fn no_sandbox() -> bool {
++    let no = !Command::new(BOX[0]).args(&BOX[1..]).arg("true").status().is_ok_and(|s| s.success());
++    if no {
++        eprintln!("skipped: no sandbox can be opened here");
++    }
++    no
++}
++
++#[test]
++fn a_sandboxed_program_gets_nothing_done_outside_its_sandbox() {
++    if no_sandbox() {
++        return;
++    }
++    let s = Session::new();
++    let (ran, secret) = (s.root.join("ran"), s.root.join("secret"));
++    let (ran_s, secret_s) = (ran.to_str().unwrap(), secret.to_str().unwrap());
++    std::fs::write(&secret, "SECRET").unwrap();
++    let t = run(&s, &["sh", "-c", "cat > /dev/null"]);
++    for args in [
++        &["run", "--bg", "touch", ran_s][..],
++        &["exec", "--", "touch", ran_s],
++        &["exec", "--", "kit", "status"],
++        &["file", "read", secret_s],
++        &["file", "write", ran_s],
++        &["keys", &t, "enter"],
++        &["label", &t, "x=y"],
++        &["kill", &t],
++        &["doc", "set", "x", "{}"],
++    ] {
++        let (ok, said) = boxed(&s, args);
++        assert!(!ok && said["error"]["kind"] == "denied", "{args:?}: {said}");
++    }
++    assert!(!ran.exists());
++    assert!(!get(&s, &t)["address"].is_null(), "still there");
++    // What it may: look, and hand a file it can read itself to a terminal.
++    for args in [&["ls"][..], &["get", &t], &["read", &t], &["put", &t, secret_s]] {
++        let (ok, said) = boxed(&s, args);
++        assert!(ok, "{args:?}: {said}");
++    }
++    // The same calls from outside any sandbox are as ever.
++    s.json(&["exec", "--", "touch", ran_s]);
++    assert!(ran.exists());
++    assert_eq!(s.json(&["file", "read", secret_s])["text"], "SECRET");
++}
++
++#[test]
++fn a_sandboxed_program_sends_words_but_never_by_force_and_is_no_other_core() {
++    if no_sandbox() {
++        return;
++    }
++    let s = Session::new();
++    let ran = s.root.join("ran");
++    let shell = run(&s, &["sh"]);
++    let line = format!("touch {}", ran.display());
++    boxed(&s, &["send", &shell, "--force", &line]);
++    std::thread::sleep(std::time::Duration::from_millis(500));
++    assert!(!ran.exists(), "typed into a shell");
++    // Saying it is another machine's core changes nothing.
++    let hello = r#"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"core":{"id":"x","name":"desk"},"as":"desk"}}"#;
++    let py = "import socket,sys;c=socket.socket(socket.AF_UNIX);c.connect(sys.argv[1]);c.sendall((sys.argv[2]+chr(10)).encode());print(c.makefile().readline())";
++    let out = s
++        .program(BOX[0])
++        .args(&BOX[1..])
++        .args(["python3", "-I", "-c", py, s.socket().to_str().unwrap(), hello])
++        .output()
++        .unwrap();
++    let said = String::from_utf8_lossy(&out.stdout);
++    assert!(said.contains("denied"), "{said} {}", String::from_utf8_lossy(&out.stderr));
++}
++
++#[test]
++fn a_sandboxed_program_asks_kit_on_another_machine_and_nothing_else_there() {
++    if no_sandbox() {
++        return;
++    }
++    let rohan = Session::new();
++    let mut s = Session::new();
++    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
++    s.json(&["machine", "add", "rohan"]);
++    let bin = rohan.root.join("fakebin");
++    std::fs::create_dir_all(&bin).unwrap();
++    std::fs::write(bin.join("kit"), "#!/bin/sh\necho card $1\n").unwrap();
++    std::fs::set_permissions(bin.join("kit"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
++    let there = |env: &str, args: &[&str]| {
++        let out = s
++            .program(BOX[0])
++            .args(&BOX[1..])
++            .arg(&s.bin)
++            .args(["exec", "--on", "rohan", "--timeout", "20", "--env", env, "--"])
++            .args(args)
++            .stdin(Stdio::null())
++            .output()
++            .unwrap();
++        (
++            out.status.success(),
++            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
++        )
++    };
++    let (ok, said) = there("KIT_TAB=x/t1", &["kit", "7"]);
++    assert!(ok && said.contains("card 7"), "{said}");
++    for (env, args) in [("KIT_TAB=x/t1", &["hostname"][..]), ("KIT_DESK=1", &["kit", "7"]), ("PATH=/x", &["kit", "7"])]
++    {
++        let (ok, said) = there(env, args);
++        assert!(!ok && said.contains("denied"), "{env} {args:?}: {said}");
++    }
++}
+diff --git a/docs/security.md b/docs/security.md
+index 9495bf6..47d516f 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -46,6 +46,15 @@ They are not security boundaries: another process under the same account can sel
+ Config and templates are shared across sessions in the same config home.
+ Tests should also use scratch XDG directories so they do not touch your real state or config.
+ 
++## Programs in a sandbox
++
++The core runs outside any sandbox an agent is kept in, so what it did for such a program would escape that sandbox.
++A caller whose process is in a sandbox the core is not in (macOS: any sandbox profile; Linux: another user namespace,
++as bubblewrap and rootless containers make) may only do what a `send` machine may, without `attach` or `--force`;
++label and report on the terminal it runs in; and run `kit` on another machine, which that machine's own list still
++limits. The process is asked of the system, not of the caller. Windows doesn't tell them apart. It keeps an agent from
++stepping out through `hc`; it is no more than that where the sandbox lets it write files another program runs.
++
+ ## Remote trust
+ 
+ SSH handles login, host keys, and encryption. Core carries its protocol through that connection.

@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:57:37 +0800
+Subject: [PATCH 156/157] Words a sandboxed program sends hold no keys, and a
+ paste can't end early
+
+An end-of-paste mark inside another was joined up again by taking the inner one
+out, so what followed was typed, not pasted: it is taken out until none is
+left. From a sandbox, text with any control character but a new line or a tab
+is refused. A program that takes no pastes gets another program's words as one
+line, since each line of them would be entered by itself. A core or holder of
+root's asks about root's own processes too.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                           |  2 +-
+ crates/herdr-core/src/api.rs           | 33 ++++++++++++++------------
+ crates/herdr-core/src/input.rs         | 13 +++++++++-
+ crates/herdr-core/src/platform/unix.rs |  5 ++--
+ crates/herdr-core/src/queue.rs         | 10 ++++++--
+ crates/herdr-core/src/remote.rs        |  8 +++++--
+ crates/herdr-core/tests/boxed.rs       | 18 ++++++++++++--
+ docs/security.md                       |  3 ++-
+ 8 files changed, 66 insertions(+), 26 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6174632..3a7d071 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -3,7 +3,7 @@
+ ## [Unreleased]
+ 
+ ### New
+-- **A program in a sandbox gets nothing done outside it by asking the core.** On macOS and Linux the core sees that the program calling it runs in a sandbox of its own (an agent kept from some files) and refuses to run, read, write, type or kill for it, whatever it says of itself. It still lists, reads terminals, waits, sends as the terminal it runs in (never `--force`, nor a `!` or `/` line), puts a file it can read itself, reports its own terminal's state, and asks `kit` on another machine. Holders started from now on refuse it too; `hc server status --json` shows `refuses_sandboxed` for those. Windows can't tell yet.
++- **A program in a sandbox gets nothing done outside it by asking the core.** On macOS and Linux the core sees that the program calling it runs in a sandbox of its own (an agent kept from some files) and refuses to run, read, write, type or kill for it, whatever it says of itself. It still lists, reads terminals, waits, sends as the terminal it runs in (never `--force`, a `!` or `/` line, or a key), puts a file it can read itself, reports its own terminal's state, and asks `kit` on another machine. Holders started from now on refuse it too; `hc server status --json` shows `refuses_sandboxed` for those. Windows can't tell yet.
+ - **A burst of `hc exec` waits its turn.** At most 16 run at once on a machine; the next ones now wait up to 10 seconds for a place instead of failing at once with `16 execs are running already`.
+ - **Any file can be fetched from another machine, not only text.** `hc file read --on <machine> <path> --out <file>` saves a zip, a picture or a program here, of any size, once its SHA-256 matches. The same machines may read the same files as before. The machine needs this version too.
+ - **The core says which settings file it reads and what each machine may do.** `hc server status --json` gains `config` (the path) and `peers` (`default`, and `named` per machine: `write` or `send`), so a list put in the wrong file shows.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 44e8c2a..435d0ad 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -717,21 +717,24 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+         let expires_ms = ttl.filter(|_| p.digest).map(|d| now_ms().saturating_add(d.as_millis() as u64));
+         return Ok(queued(key, p.force, expires_ms));
+     }
+-    let sent = match core.send(id, &text, p.force, only_if.as_deref(), p.caller.is_none()).await {
+-        // It is asking its person something: typing would answer that, refusing loses the message (the sender
+-        // was often not watching). Held until it stops instead; --if and --wait still refuse (they are about
+-        // now), --force types now.
+-        // Still starting (nothing typed yet): the same, until it takes input.
+-        Err(e)
+-            if (e.kind == "blocked"
+-                || !p.force && e.message.ends_with("is still starting: its output has not settled"))
+-                && only_if.is_none()
+-                && !p.wait =>
+-        {
+-            return Ok(queued(own_key(), false, None));
+-        }
+-        r => r?,
+-    };
++    let one =
++        if p.caller.is_none() || p.force { None } else { crate::input::one_line(core.lock().screens.get(&id), &text) };
++    let sent =
++        match core.send(id, one.as_deref().unwrap_or(&text), p.force, only_if.as_deref(), p.caller.is_none()).await {
++            // It is asking its person something: typing would answer that, refusing loses the message (the sender
++            // was often not watching). Held until it stops instead; --if and --wait still refuse (they are about
++            // now), --force types now.
++            // Still starting (nothing typed yet): the same, until it takes input.
++            Err(e)
++                if (e.kind == "blocked"
++                    || !p.force && e.message.ends_with("is still starting: its output has not settled"))
++                    && only_if.is_none()
++                    && !p.wait =>
++            {
++                return Ok(queued(own_key(), false, None));
++            }
++            r => r?,
++        };
+     told_parent();
+     if sent.status.as_deref() == Some("working") {
+         let mut st = core.lock();
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index bbb19d3..8ef1dca 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -393,10 +393,20 @@ fn state_word(t: &Terminal) -> Option<String> {
+ 
+ /// A paste the way a terminal sends one: bracketed when the program asked.
+ pub fn paste(bracketed: bool, text: &str) -> Vec<u8> {
+-    let text = text.replace("\x1b[201~", "");
++    let mut text = text.to_string();
++    while text.contains("\x1b[201~") {
++        text = text.replace("\x1b[201~", ""); // again: what is left can join into another
++    }
+     if bracketed { format!("\x1b[200~{text}\x1b[201~").into_bytes() } else { text.into_bytes() }
+ }
+ 
++/// `text`, another program's words, for `screen`: one line when it takes no pastes, since it would read each line of one
++/// as entered by itself.
++pub(crate) fn one_line(screen: Option<&ghostty_vt::Terminal>, text: &str) -> Option<String> {
++    let typed = !screen.is_some_and(|s| s.dec_mode(2004));
++    (typed && text.contains(['\r', '\n'])).then(|| text.replace(['\r', '\n'], " "))
++}
++
+ pub struct Sent {
+     pub status: Option<String>,
+     pub turn: u64,
+@@ -1097,5 +1107,6 @@ mod tests {
+         assert_eq!(paste(true, "hi"), b"\x1b[200~hi\x1b[201~");
+         assert_eq!(paste(false, "hi"), b"hi");
+         assert_eq!(paste(true, "a\x1b[201~b"), b"\x1b[200~ab\x1b[201~");
++        assert_eq!(paste(true, "a\x1b[20\x1b[201~1~\r!b"), b"\x1b[200~a\r!b\x1b[201~", "one inside another");
+     }
+ }
+diff --git a/crates/herdr-core/src/platform/unix.rs b/crates/herdr-core/src/platform/unix.rs
+index e16f894..fc2ae8e 100644
+--- a/crates/herdr-core/src/platform/unix.rs
++++ b/crates/herdr-core/src/platform/unix.rs
+@@ -337,10 +337,11 @@ pub fn swap_in(from: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io::R
+ 
+ /// Whether the program at the other end of `socket` runs in a sandbox this process is not in (macOS: a sandbox profile;
+ /// Linux: another user namespace, as bubblewrap makes). Asked of the system when it connects. What the system won't say
+-/// counts as in one (it ended, its namespace can't be read), except of root (`sudo hc`), who needs nobody's leave.
++/// counts as in one (it ended, its namespace can't be read), except of root (`sudo hc`) by another account's process,
++/// which root needs no leave of.
+ pub fn peer_boxed(socket: &impl AsRawFd) -> bool {
+     let Some((pid, uid)) = peer(socket.as_raw_fd()) else { return true };
+-    uid != 0 && boxed(pid)
++    (uid != 0 || unsafe { libc::getuid() } == 0) && boxed(pid)
+ }
+ 
+ /// The process that connected, and its account.
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 7a27a4c..975b844 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -202,7 +202,8 @@ impl Core {
+     /// Entries to type in now, after dropping sent ones whose turn ended and queued ones past their ttl; none an
+     /// agent sent for the terminals in `root`.
+     fn due(&self, root: &HashSet<u32>) -> Vec<(u32, Vec<String>, String, bool)> {
+-        let mut st = self.lock();
++        let mut lock = self.lock();
++        let st = &mut *lock;
+         let refused: HashMap<u32, Vec<String>> = root
+             .iter()
+             .filter_map(|id| {
+@@ -217,6 +218,11 @@ impl Core {
+         let mut touched = Vec::new();
+         let mut back = Vec::new();
+         for (id, t) in st.reg.terminals.iter_mut().filter(|(_, t)| !t.queued.is_empty()) {
++            for q in t.queued.iter_mut().filter(|q| q.state == "queued" && !q.person && !q.force) {
++                if let Some(one) = crate::input::one_line(st.screens.get(id), &q.text) {
++                    q.text = one;
++                }
++            }
+             let (dropped, next, stalled) = next_due(t, now, refused.get(id).map_or(&[], Vec::as_slice));
+             if dropped {
+                 touched.push(*id);
+@@ -245,7 +251,7 @@ impl Core {
+             touched.push(id);
+         }
+         for id in touched {
+-            self.queued_changed(&mut st, id);
++            self.queued_changed(st, id);
+         }
+         due
+     }
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index ed097af..908b2ca 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -1049,8 +1049,12 @@ pub fn allowed_boxed(core: &Core, own: Option<u32>, method: &str, params: &mut V
+                 params["only_from"] = own.as_str().into();
+                 params["caller"] = own.into();
+                 params["force"] = false.into();
+-                // an agent may run a line that starts so (`!`), or take it for a command of its own (`/`)
+-                !params["text"].as_str().is_some_and(|t| t.trim_start().starts_with(['!', '/']))
++                // an agent may run a line that starts so (`!`), or take it for a command of its own (`/`); any other
++                // control character is a key pressed there, were the words typed in
++                !params["text"].as_str().is_some_and(|t| {
++                    t.trim_start().starts_with(['!', '/'])
++                        || t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
++                })
+             }
+             _ => false,
+         },
+diff --git a/crates/herdr-core/tests/boxed.rs b/crates/herdr-core/tests/boxed.rs
+index be49aec..2af8659 100644
+--- a/crates/herdr-core/tests/boxed.rs
++++ b/crates/herdr-core/tests/boxed.rs
+@@ -126,14 +126,24 @@ fn a_sandboxed_program_sends_as_the_terminal_it_runs_in_and_never_by_force() {
+     let to = run(&s, &["sh", "-c", &script(&s, "r state=working; w end")]); // at work: words wait, to be looked at
+     wait_until("working", || get(&s, &to)["status"]["state"] == "working");
+     let shell = run(&s, &["sh"]);
++    // an agent that takes no pastes: each line it reads is one typed
++    let (took, codex) = (s.root.join("took"), s.root.join("codex"));
++    std::os::unix::fs::symlink("/bin/cat", &codex).unwrap();
++    let body = format!("r state=idle; exec {} > {}", codex.display(), took.display());
++    let lines = run(&s, &["sh", "-c", &script(&s, &body)]);
++    wait_until("codex in front", || {
++        get(&s, &lines)["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("codex"))
++    });
+     let hc = s.bin.display();
+     let body = format!(
+         "unset HC_TERMINAL_ID; {hc} send {to} --queue --key k words; {hc} send {to} --queue '!touch x'; \
+-         {hc} send {shell} --force 'touch {}'; echo done; sleep 100",
++         {hc} send {to} --queue \"$(printf 'x\\033[20\\033[201~1~\\r!touch x')\" 2>/dev/null || echo no-keys; \
++         {hc} send {lines} \"$(printf 'one\\n!two')\"; \
++         {hc} send {shell} --force 'touch {}'; echo all-asked; sleep 100",
+         ran.display()
+     );
+     let from = run(&s, &[BOX, &["sh", "-c", &body]].concat());
+-    wait_until("it asked", || text(&s, &from).contains("done"));
++    wait_until("it asked", || text(&s, &from).contains("all-asked"));
+     let queued = get(&s, &to)["queued"].clone();
+     let one = queued.as_array().filter(|q| q.len() == 1).map(|q| &q[0]);
+     let one = one.unwrap_or_else(|| panic!("the words and not the ! line: {queued}"));
+@@ -141,6 +151,10 @@ fn a_sandboxed_program_sends_as_the_terminal_it_runs_in_and_never_by_force() {
+     let said = text(&s, &from);
+     assert!(said.contains("a program in a sandbox may not"), "the ! line: {said}");
+     assert!(said.contains("runs no agent now"), "--force is dropped: {said}");
++    assert!(said.contains("no-keys"), "keys among the words: {said}");
++    let took = || std::fs::read_to_string(&took).unwrap_or_default();
++    wait_until("the lines", || took().contains("!two"));
++    assert!(!took().lines().any(|l| l.starts_with("!two")), "a line of its own: {}", took());
+     std::thread::sleep(std::time::Duration::from_millis(500));
+     assert!(!ran.exists(), "typed into a shell");
+ }
+diff --git a/docs/security.md b/docs/security.md
+index 162bd83..59af8a5 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -53,7 +53,8 @@ A caller whose process is in a sandbox the core is not in (macOS: any sandbox pr
+ as bubblewrap and rootless containers make) may only do what a `send` machine may, without `attach` or `--force`;
+ label and report on the terminal it runs in; and run `kit` on another machine, which that machine's own list still
+ limits. What it sends is from the terminal it runs in, whatever name it gives; from no terminal, it sends nothing, and
+-a line starting with `!` or `/` is refused, since an agent would run it as a command. The system is asked once, as it
++a line starting with `!` or `/`, or any control character but a new line or a tab, is refused: an agent would run it
++as a command, or take it as a key. The system is asked once, as it
+ connects, so handing the connection on changes nothing; where the system can't say, the caller counts as sandboxed.
+ A holder refuses such a program too: otherwise it could say it is a core. One started by an older core doesn't yet:
+ `hc server status --json` shows `refuses_sandboxed` per holder. A core started from inside a sandbox reaches no holder.

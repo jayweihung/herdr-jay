@@ -2107,7 +2107,7 @@ test("header (kit api 1.31): the task its terminal took (from the kept kit statu
   const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
   H.calls = [];
   let out = render(head);
-  assert.doesNotMatch(out, /#3|開成任務/, "kit mod 1.115: 任務和題目 off (the default): no task, no 開成任務"); assert.match(out, /\/x\n…\nKit/, "the folder and the Kit badge");
+  assert.doesNotMatch(out, /#3|開成任務/, "kit mod 1.115: 任務和題目 off (the default): no task, no 開成任務"); assert.match(out, /^Claude Code\n…\nKit/, "the name and the Kit badge");
   H.store["kit.header.more"] = true; out = render(head);
   assert.match(out, /#3 修 parser 的 bug\n在做\n開成任務/, "開成任務 beside the task too");
   assert.equal(H.calls.length, 0, "render asks nothing");
@@ -2181,7 +2181,7 @@ test("header: what this pane's agent asks you (kit pending add, its agent found 
   H.agents = [{ pane: "p1", address: "t1", status: "blocked" }, { pane: "p2", address: "t2", status: "idle" }];
   const head = view(M, { role: "header", pane: "p1", terminal: "t1" }); await settle();
   H.counts = {}; let out = render(head);
-  assert.match(out, /\/x\/proj\n…\nKit/, "kit mod 1.115: off (the default): the folder and the Kit badge, no question");
+  assert.match(out, /…\nKit/, "kit mod 1.115: off (the default): the Kit badge, no question"); assert.doesNotMatch(out, /proj|升級 core/);
   assert.equal(H.counts["shared:kit.who.v1"] ?? 0, 0, "off: who asked is not looked up");
   H.store["kit.header.more"] = true; H.counts = {}; out = render(head);
   assert.equal(H.counts["shared:kit.who.v1"], 1, "on: the WHO table read once per draw (it was once per question)"); H.counts = null;
@@ -2190,9 +2190,15 @@ test("header: what this pane's agent asks you (kit pending add, its agent found 
   H.clicks["kit-graph-answer-up-0"]({}, cx); await settle();
   assert.deepEqual(kitCalls("pending").map((x) => [x.on, x.argv.slice(x.argv[0] === "sh" ? 4 : 1)]), [[null, ["pending", "answer", "up", "--json", "--", "升"]]]);
   assert.match(render(head), /已回答：升/);
+  // kit mod 1.195, 1.283: a narrow header gives its width to those words: the counts go first, then the context's numbers, then the role, then the name (its icon stays)
+  H.store[M.common.AGENT_CACHE] = { "|/x/proj|t1": { counts: [["規則", 17], ["技能", 3]], agent: "設計格", text: "x", level: "ok" } };
+  H.store[M.common.CTX] = { "|/x/proj|t1": { pct: 15, used: 151000, window: 1000000, at: Date.now() } }; H.panes[0].program.icon = "c.svg";
+  const wide = (w) => { H.handlers.on_size_change["kit-head-p1"]({ width: w, height: 30 }, cx); const o = render(head); return [/規則/, /151k\/1M/, /設計格/, /Claude Code/, /15%/].map((x) => x.test(o)); };
+  assert.deepEqual([1400, 1100, 1000, 600, 412].map((w) => wide(w).filter(Boolean).length), [5, 4, 3, 2, 1]);
+  assert.match(H.tips["kit-btn-p1"], /設計格 · 規則 17 · 技能 3/); assert.match(H.tips["kit-ctx-p1"], /151k\/1M/); assert.equal(H.tips["kit-head-i-p1"], "Claude Code");
   const other = view(M, { role: "header", pane: "p2", terminal: "t2" }); await settle();
   out = render(other);
-  assert.doesNotMatch(out, /升級 core/); assert.match(out, /other/);
+  assert.doesNotMatch(out, /升級 core/); assert.match(out, /Claude Code/);
 });
 test("等你's box names the key keys.json gives kit.office, as this system writes it; none bound: no key (#822)", async (M) => {
   const ph = (platform, keys) => { fresh(); fakeKit({ api: "1.31" }); H.window = { platform }; H.keys = keys; return view(M, { role: "office", page: "home" }).part.placeholder(); };
@@ -3427,7 +3433,7 @@ test("在做 only while its cell is at it (kit mod 1.104, #250, the phone's 0.0.
 test("kit pending tied to a task card (kit api 1.29): its #N kept", (M) => {
   assert.equal(M.machines.pendingOf([{ kind: "owner", id: "a", what: "x", task: 7 }])[0].task, 7);
 });
-test("#839: each agent's header says what it waits for or does (kit status's cells, api 1.75)", async (M) => {
+test("#839: what each agent waits for or does (kit status's cells, api 1.75); #1456: not in its header", async (M) => {
   const at = new Date(2026, 11, 21, 14, 5).getTime();
   const cells = M.machines.cellsOf([{ cell: "mac/t1", kind: "you", text: "等你回答：換新版好嗎", since: 1, eta: null }, { cell: "mac/t2", kind: "wait", text: "等 CI 跑完：換上（#9）", since: 1, eta: at },
     { cell: "mac/t3", kind: "todo", text: "還沒做：寫說明（#9）", since: 1, eta: null }, { cell: "srv/t1", kind: "wait", text: "等審查：x（#8）", eta: 0 }, { cell: "mac/t4", kind: "you", text: "等你回答：A" }, { cell: "x", kind: "other", text: "" }]);
@@ -3439,38 +3445,20 @@ test("#839: each agent's header says what it waits for or does (kit status's cel
     "srv/t1": { k: "wait", text: "等審查：x（#8）" }, t4: { k: "do", text: "在做：改面板；下一步：測", you: true }, t5: { k: "none", text: "沒在等，也沒有要做的事" }, t6: { k: "you", text: "等你：要推嗎？" }, t7: { k: "do", text: "在做：（沒寫進度）" } });
   // an older kit (no cells): nothing made up about a stopped one
   assert.deepEqual(M.agents.cellLines([{ address: "t5", status: "idle" }], [{ here: true, state: "ok", cells: null }]), {});
-  // drawn in the folder's place, with 有題等你 while it works on; no line for it: its folder
+  // #1456: not in the header (the owner: in the way there); it stays in the Agents list. A shell's header: its folder
   fresh(); fakeKit();
   H.spaces = [{ id: "s1", tabs: [{ id: "tab839" }] }];
   H.panes = [{ pane: "p839", terminal: "t839", tab: "tab839", cwd: "/work/site", status: "idle", program: { agent: true, name: "Claude Code" } }];
-  H.store["kit.cell-lines.v1"] = {};
-  const v = view(M, { role: "header", pane: "p839", terminal: "t839" }); await settle(); await tick();
-  assert.match(render(v), /\/work\/site/); assert.doesNotMatch(render(v), /等 CI 跑完/);
-  H.store["kit.cell-lines.v1"] = { t839: { k: "wait", text: "等 CI 跑完：換上（#9）" } };
-  assert.match(render(v), /等 CI 跑完：換上（#9）/); assert.doesNotMatch(render(v), /有題等你/);
   H.store["kit.cell-lines.v1"] = { t839: { k: "do", text: "在做：改面板", you: true } };
-  assert.match(render(v), /有題等你[\s\S]*在做：改面板/);
-  // kit mod 1.195: a narrow header gives its width to that line: the counts go first, then the context's numbers, then the role
+  const v = view(M, { role: "header", pane: "p839", terminal: "t839" }); await settle(); await tick();
+  assert.doesNotMatch(render(v), /有題等你|在做|\/work\/site/); assert.match(render(v), /Claude Code/);
   H.store[M.common.AGENT_CACHE] = { "|/work/site|t839": { counts: [["規則", 17], ["技能", 3]], agent: "設計格", text: "x", level: "ok" } };
   H.store[M.common.CTX] = { "|/work/site|t839": { pct: 15, used: 151000, window: 1000000, at: Date.now() } };
   const wide = (w) => { H.handlers.on_size_change["kit-head-p839"]({ width: w, height: 30 }, cx); const o = render(v); return [/規則/, /151k\/1M/, /設計格/, /15%/].map((r) => r.test(o)); };
   render(v);
-  assert.deepEqual(wide(1400), [true, true, true, true]);
-  assert.deepEqual(wide(1100), [false, true, true, true]); assert.match(H.tips["kit-btn-p839"], /規則 17 · 技能 3/);
-  assert.deepEqual(wide(1000), [false, false, true, true]); assert.match(H.tips["kit-ctx-p839"], /151k\/1M/);
-  assert.deepEqual(wide(600), [false, false, false, true]); assert.match(H.tips["kit-btn-p839"], /設計格 · 規則 17/);
-  // kit mod 1.283 (#1278): narrower still, the badge doesn't shrink and Kit was drawn over it: the program's name (its icon stays) and the word context go too
-  const has = () => { const o = render(v); return [/Claude Code/, /context/, /有題等你/, /15%/].map((r) => r.test(o)); };
-  H.panes[0].program.icon = "c.svg"; wide(600); assert.deepEqual(has(), [true, true, true, true]);
-  wide(412); assert.deepEqual(has(), [false, false, true, true]); assert.equal(H.tips["kit-head-i-p839"], "Claude Code");
-  // kit mod 1.285: at 310 it lost a letter, at 250 all of it: the context's % gives way, then Kit; 上限 last. Without a 有題等你 they stay
-  const left = (w) => { wide(w); const o = render(v); return [/有題等你/, /15%/, /Kit/].map((r) => r.test(o)); };
-  assert.deepEqual([412, 350, 310, 250].map(left), [[true, true, true], [true, false, true], [true, false, false], [true, false, false]]);
-  const c839 = H.store[M.common.CTX]["|/work/site|t839"]; c839.limit = { until: Date.now() + 3600000, kind: "five_hour" };
-  assert.deepEqual([310, 250].map((w) => { wide(w); return /上限/.test(render(v)); }), [true, false]); delete c839.limit;
-  H.store["kit.cell-lines.v1"] = { t839: { k: "do", text: "在做：改面板" } }; assert.deepEqual(left(250), [false, true, true]);
-  H.store["kit.cell-lines.v1"] = {}; assert.deepEqual(wide(600), [true, true, true, true], "its folder there: as it was");
-  wide(412); assert.match(render(v), /Claude Code/);
+  for (const w of [1400, 600, 250]) assert.deepEqual(wide(w), [true, true, true, true], `${w}: nothing to give way to`);
+  H.panes[0].program = null;
+  assert.match(render(v), /\/work\/site/, "a shell");
 });
 test("agents.waiting (for Herdr's own Agents list, app patch 0010): who waits for the owner's OK, and who waits for you too long", async (M) => {
   const MIN = 60000, now = 100 * MIN, { waitingNow } = M.agents;
@@ -8966,10 +8954,10 @@ test("kit mod 1.132 (#273 行動 10): kit's own keys kept for every copy, one fr
   await settle(); H.all = {}; frame(a, b);
   assert.deepEqual([H.all.panes, H.all.theme], [1, 1], "the next frame: the first copy asks, the other draws from its answer");
   await settle();
-  H.panes = H.panes.map((p) => (p.pane === "p1" ? { ...p, cwd: "/z" } : p));
+  H.panes = H.panes.map((p) => (p.pane === "p1" ? { ...p, program: { agent: true, name: "Codex" } } : p));
   H.all = {}; const [outB, outA] = frame(b, a);
-  assert.equal(H.all.panes, 1); assert.match(outA, /\/z/, "a frame over (the mod's next promise job): Herdr's lists asked again");
-  assert.doesNotMatch(outB, /\/z/);
+  assert.equal(H.all.panes, 1); assert.match(outA, /Codex/, "a frame over (the mod's next promise job): Herdr's lists asked again");
+  assert.doesNotMatch(outB, /Codex/);
   H.all = {}; render(a); render(a); assert.equal(H.all.panes, 2, "a copy drawn again: another frame");
   H.all = null;
   await a.close?.(cx); await b.close?.(cx);

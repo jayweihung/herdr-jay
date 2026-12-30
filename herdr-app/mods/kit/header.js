@@ -27,7 +27,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
 import { panes as hostPanes, spaces as hostSpaces, terminals as hostTerminals, props, settings, run, hc, openOverlay, closeOverlay, notify, appHome, readTextFile, exec, window } from "herdr";
 import * as files from "fs/promises";
-import { loadChanges, AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, CELL_LINES, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
+import { loadChanges, AGENTS_MSG, collectedFrom, AGENT_CACHE, AGENT_DATA, AGENT_LISTS, AGENT_WANT, CTX, NOTE, LIMIT_SENT, AUTO_COMPACTED, EDITORS, localGet, localSet, fs, stop, slash, shortDir, clean, spin, waiting, icon, textBlock,
   copyOnRight, mono, btn, busyNow, takeBusy, giveBusy, markChanged, kit, kitJson, apiState, apiKnown, apiAtLeast, checkApi, apiCard, num, kfmt, reloadAfter, reloadNext, RELAUNCH, RELAUNCH_ASK, held, once, forget, headerMore, homeDir, RELOADS, theme, shared as hostShared, setShared as hostSetShared, agents, rootTyping } from "./common.js";
 import { toolOf, ctxArgs, askZero, zeroNumbers, sendText, sendArgs, removal, ctxTips, summaryText, chipNumbers, level, howCounted, ago, catColorKey, barSegments,
   catShare, compactLine, noteArgs, CTX_FULL, NAME_MAX, limitOf, continueDue, CONTINUE_TEXT, usageLines, ompUsage, whenText, accountUsage,
@@ -554,14 +554,12 @@ export class Header {
   me() { return panes().find((p) => p.pane === this.paneId); }
   tick(cx) { headerTick(this.paneId, cx); }
 
-  // what gives way to the words (what it waits for, does or asks) as the header gets narrow, the folder's place did not need it:
+  // what gives way to the words (what it asks) as the header gets narrow, the folder's place did not need it:
   // 1 the Kit chip's counts, 2 also the context's numbers (the % stays), 3 also the agent's role, 4 also the program's name (its icon stays) and the word context; each moves to its tooltip
-  // narrower yet, only for a 有題等你 (you): 5 the context's %, 6 also the Kit chip, and less room between, 7 also 上限. The buttons keep their
-  // place (up to 130 with both of theirs), so these are what the row's fixed widths add up to
-  tight(words, you = false) {
+  tight(words) {
     const w = this.width ?? 0;
     if (!words || !w || w >= 1240) return 0;
-    return w >= 1080 ? 1 : w >= 720 ? 2 : w >= 560 ? 3 : !you || w >= 380 ? 4 : w >= 340 ? 5 : w >= 290 ? 6 : 7;
+    return w >= 1080 ? 1 : w >= 720 ? 2 : w >= 560 ? 3 : 4;
   }
 
   // [context 35% 139k/400k]: like the Kit chip, one width whatever it says (the header never moves); yellow from
@@ -743,13 +741,6 @@ export class Header {
       .child(btn(t, 13, `kit-root-off-${p.pane}`, closing ? "停止中…" : open ? "停止打字" : r.state === "closed" ? "關掉分頁" : "取消", { tiny: true, kind: "outline", off: closing, on: (cx) => { if (open) cx.spawn((cx) => closeRoot(r.cell, cx)); else run("terminal.kill", { terminal: p.terminal, confirmed: true }); } }));
   }
 
-  // (#839) what this agent waits for or does, seen without a click; its folder is in the tooltip. line: agents.js cellLines
-  waitLine(t, p, line) {   // (never over what stands after it: 有題等你 doesn't shrink)
-    return h_flex().id(`kit-wait-${p.pane}`).flex_1().min_w(0).overflow_hidden().gap(6).items_center().tooltip(`${line.text}\n${shortDir(p.cwd)}`)
-      .when(Boolean(line.you), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.blocked).text_size(10.5).font_semibold().text_color(t.background).child("有題等你")))
-      .child(div().flex_1().min_w(0).truncate().text_color(line.k === "you" ? t.blocked : t.dim).child(line.text));
-  }
-
   kitButton(t, p, tight = 0) {
     const w = placeOf(p), s = this.kitSummary(p);
     const color = s.level === "bad" ? t.blocked : t.dim;
@@ -793,7 +784,6 @@ export class Header {
     const asks = mine.filter((q) => whoOf(q, who) === addr);
     const m = more ? shared(AGENTS_MSG) : null, said = this.answeredAt && m?.label === "回答" && m.at >= this.answeredAt && Date.now() - m.at < 8000 ? m : null;
     const asking = asks.length > 0 || Boolean(said);
-    const line = agent ? (shared(CELL_LINES) ?? {})[agentOf(p)?.address ?? p.terminal] : null;
     // (kit mod 1.132: Herdr's window state only when there is a relaunch to say something about)
     const re = p.terminal ? (shared(RELAUNCH) ?? {})[p.terminal] : null;
     const typing = Boolean(p.focused) && window()?.active !== false;
@@ -815,16 +805,15 @@ export class Header {
       .child(this.button(t, `kit-head-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }, live))
       .child(this.button(t, `kit-head-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }, live))
       .child(this.button(t, `kit-head-x-${pane}`, "close", "pane.close", { pane }, live));
-    const tight = this.tight(asking || Boolean(line), Boolean(line?.you) && !asking && !root);
-    const ctx = ctxOn && (tight < 5 || (tight < 7 && Boolean(limitOf((shared(CTX) ?? {})[placeOf(p).key]))));
-    return h_flex().id(`kit-head-${pane}`).size_full().px(tight < 6 ? 10 : 6).gap(tight < 6 ? 8 : 4).items_center()
+    const tight = this.tight(asking);
+    return h_flex().id(`kit-head-${pane}`).size_full().px(10).gap(8).items_center()
       .bg(t.background).border_b(1).border_color(t.border).text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_size_change((size, cx) => { const w = Math.round(size.width / (Number(settings()?.zoom) || 1)); if (w !== this.width) { this.width = w; cx.notify(); } })
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(tight < 4 ? pic : div().id(`kit-head-i-${pane}`).flex_none().tooltip(name).child(pic)))
       .when(tight < 4 || !pic, (el) => el.child(div().flex_none().truncate().max_w(NAME_MAX).font_medium().text_color(t.foreground).child(name)))
-      .child(asking ? this.askBar(t, p, asks, said) : root ? this.rootBar(t, p, root) : line ? this.waitLine(t, p, line) : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))
+      .child(asking ? this.askBar(t, p, asks, said) : root ? this.rootBar(t, p, root) : agent ? div().flex_1() : div().flex_1().min_w(0).truncate().text_color(t.dim).child(shortDir(p.cwd)))   // (#1456: what an agent does or waits for is in the Agents list, not here)
       .when(Boolean(back), (el) => el.child(h_flex().id(`kit-back-${pane}`).flex_none().h(22).px(6).items_center().rounded(6).bg(t.accent)
         .text_size(11).font_semibold().text_color(t.background).cursor_pointer().on_mouse_down("left", stop).tooltip("回到剛才開著的那張卡")
         .on_click((_e, cx) => { cx.stop_propagation(); backToCard(); cx.notify(); }).child(`‹ 回到 #${back.id}`)))
@@ -834,7 +823,7 @@ export class Header {
         .child((shared(reloadKey(p.terminal)).texts ?? []).some((x) => x !== "/reload-plugins") ? "排隊送規則" : "排隊重新載入")))
       // 自動重開接回 (relaunch.js): also while the pane runs only its shell, between closing and opening again
       .when(Boolean(rl && p.terminal), (el) => el.child(this.relaunchLabel(t, p, rl)))
-      .when(agent && tight < 6, (el) => el.child(this.kitButton(t, p, tight))).when(ctx, (el) => el.child(this.contextChip(t, p, tight > 1, tight > 3)))   // the Kit badge also while it asks
+      .when(agent, (el) => el.child(this.kitButton(t, p, tight))).when(ctxOn, (el) => el.child(this.contextChip(t, p, tight > 1, tight > 3)))   // the Kit badge also while it asks
       .child(status)
       .child(buttons);
   }

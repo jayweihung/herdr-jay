@@ -277,9 +277,9 @@ function failed(addr, e, why, cmd, stop = null) {
 // (1.257) and not again for 30 min: kit still lists it, queued again at once it was sent /exit and told four times in a minute
 const KEPT_BG = "kit.relaunch.kept", KEPT_FOR = 1800000;
 const keptBg = (addr) => Date.now() - (shared(KEPT_BG)?.[addr] ?? 0) < KEPT_FOR;
+const hold30 = (addr) => { const now = Date.now(); setShared(KEPT_BG, { ...Object.fromEntries(Object.entries(shared(KEPT_BG) ?? {}).filter(([, at]) => now - at < KEPT_FOR)), [addr]: now }); };
 async function kept(addr, e) {
-  const now = Date.now();
-  setShared(KEPT_BG, { ...Object.fromEntries(Object.entries(shared(KEPT_BG) ?? {}).filter(([, at]) => now - at < KEPT_FOR)), [addr]: now });
+  hold30(addr);
   await keys(addr, "esc");
   await send(addr, `[kit 自動重開] 你還有背景工作（排程、背景 shell）在跑，這次沒有關你。要讀到新的${e.what}，自己找空檔重開；排程先改成卡上的 --wait time:，重開才不會丟`);
   return skip(e, "它還有背景工作在跑：按了 Esc 留下，已告訴那格自己找時間重開");
@@ -377,6 +377,9 @@ const STEPS = {
   async fail(addr, e) {
     if (e.state === "status") return skip(e, "找不到 Codex 的對話 id");
     if (e.state === "quitting") { const s = await screen(addr); if (backgroundMenu(s)) return kept(addr, e); if (feedbackMenu(s)) return stopped(addr, e); }
+    // (1.304, #1434) nor again for 30 min: whatever kept it open is there still, and kit lists it until it is restarted (t12
+    // 12/30: /exit every 35 s for 18 minutes)
+    if (e.state === "quitting") hold30(addr);
     if (e.state === "quitting") return skip(e, `打了 ${QUIT_TEXT[e.tool]}，30 秒還沒關掉，不再動它（看一下那一格）`);
     if (e.state === "asking") return failed(addr, e, "回答它的問題後它關掉了", e.cmd);
     if (e.silent && Date.now() - (e.sent ?? 0) > 60000) return failed(addr, e, "接回後 60 秒還是沒回報狀態", e.cmd);

@@ -478,10 +478,13 @@ function fakeTerm(tool, probe = "ok\n") {
 const relaunchStep = async (M) => { M.relaunch.relaunchTick(); for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 test("自動重開接回 (context.js): who is closed and opened again and why not, each tool's printed resume line, Codex's /status id, the shell in front", ({ context: X }) => {
   const id = SID;
-  assert.deepEqual(X.probeOf("claude", `ok\nsession {"pid":50,"sessionId":"${id}","status":"idle"}\ntranscript\n`), { kitRun: false, id, transcript: true, bridge: false, busy: false });
+  assert.deepEqual(X.probeOf("claude", `ok\nsession {"pid":50,"sessionId":"${id}","status":"idle"}\ntranscript\n`), { kitRun: false, id, transcript: true, bridge: false, busy: false, parked: false });
   assert.equal(X.probeOf("claude", `ok\nsession {"sessionId":"${id}","bridgeSessionId":"session_1"}\n`).bridge, true, "Remote Control from the phone");
   assert.equal(X.probeOf("claude", `ok\nsession {"sessionId":"${id}","status":"busy"}\n`).busy, true);
-  assert.deepEqual(X.probeOf("omp", "ok\nkitrun\nfile /h/.omp/agent/sessions/--p--/2026-11-21T10-00-00_abc123def.jsonl\n"), { kitRun: true, id: "abc123def", transcript: false, bridge: false, busy: false });
+  assert.deepEqual(X.probeOf("omp", "ok\nkitrun\nfile /h/.omp/agent/sessions/--p--/2026-11-21T10-00-00_abc123def.jsonl\n"), { kitRun: true, id: "abc123def", transcript: false, bridge: false, busy: false, parked: false });
+  // (1.304, #1434) its conversation shown out of Claude's background list: /exit only goes back to the list
+  const pk = X.probeOf("claude", `ok\nsession {"sessionId":"${id}","parkedJobId":"5e83b6b3"}\ntranscript\n`);
+  assert.equal(pk.parked, true); assert.match(X.relaunchWhy({ tool: "claude", windows: false, shellStays: true, ...pk }) ?? "", /背景工作清單/);
   assert.equal(X.probeOf("omp", "ok\n").id, null); assert.equal(X.probeOf("claude", "ok\nsession {broken\n").id, null);
   // why not: the first reason that holds; null: it may be closed and opened again
   const ok = { tool: "claude", windows: false, shellStays: true, kitRun: false, bridge: false, id, transcript: true };
@@ -786,6 +789,14 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   skew += 1800001; await listed();
   assert.equal(H.store[RL].t3?.state, "queued", "30 minutes on: tried again");
   assert.equal(M.context.backgroundMenu("❯ "), false);
+  // (1.304, #1434) /exit typed and still there 30 s on: dropped, and kit listing it still does not queue it again at once
+  H.store[RL] = { t3: { state: "quitting", menu: true, at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: M.common.BUILD } };
+  t.screen = "─\n❯ \n─"; t.sent = []; skew += 30001; await relaunchStep(M);
+  assert.deepEqual([H.store[RL].t3, H.notes.at(-1).title], [undefined, "沒有重開接回"], "not closed: dropped");
+  await listed();
+  assert.equal(H.store[RL].t3, undefined, "not closed by /exit: not typed into again every half minute");
+  skew += 1800001; await listed();
+  assert.equal(H.store[RL].t3?.state, "queued", "30 minutes on: tried again");
   // (1.175, #601) the same menu for a tab at its usage limit: Exit and stop tasks (Enter on its first choice), closed
   const BG = "Background work is running\n  ❯ 1. Exit and stop tasks\n    2. Move to background and exit\n    3. Stay";
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "帳號", id: SID, build: M.common.BUILD, limited: true } };

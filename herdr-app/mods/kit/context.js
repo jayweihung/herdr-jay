@@ -237,13 +237,14 @@ export const QUIT_TEXT = { claude: "/exit", codex: "/quit", omp: "/exit" };
 // open session file>") -> { kitRun, id, transcript, bridge, busy }
 export function probeOf(tool, out) {
   const lines = String(out ?? "").split("\n"), line = (k) => lines.find((l) => l.startsWith(`${k} `))?.slice(k.length + 1) ?? null;
-  const r = { kitRun: lines.includes("kitrun"), id: null, transcript: lines.includes("transcript"), bridge: false, busy: false };
+  const r = { kitRun: lines.includes("kitrun"), id: null, transcript: lines.includes("transcript"), bridge: false, busy: false, parked: false };
   if (tool === "claude") {
     let s = null;
     try { s = JSON.parse(line("session") ?? "null"); } catch {}
     r.id = typeof s?.sessionId === "string" ? s.sessionId : null;
     r.bridge = Boolean(s?.bridgeSessionId);   // Remote Control is on (remoteControlAtStartup: every session): it reconnects by itself after the resume, so not a reason to skip
     r.busy = s?.status === "busy";
+    r.parked = typeof s?.parkedJobId === "string" && s.parkedJobId !== "";   // (1.304) it shows a session of its background list
   } else if (tool === "omp") {
     const m = /_([\w-]+)\.jsonl$/.exec(line("file") ?? "");   // ~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl
     r.id = m ? m[1] : null;
@@ -257,6 +258,8 @@ export function relaunchWhy(f) {
   if (f.windows) return "Windows 還不能自動重開";
   if (!f.shellStays) return "程式關掉後這格不會留下 shell";
   if (f.kitRun) return "kit run 開的要自己重開";
+  // (1.304, #1434) there /exit only goes back to the list, the program stays: t12 12/30 was thrown out of its conversation 32 times
+  if (f.parked) return "它接在 Claude 的背景工作清單上，打 /exit 只會退回清單、關不掉";
   if (f.tool === "claude" && !f.id) return "找不到它的對話 id";
   if (f.tool === "claude" && !f.transcript) return "它的對話沒有存檔，重開會接不回";
   if (f.tool === "omp" && !f.id) return "找不到它的對話檔（還沒說過話？）";

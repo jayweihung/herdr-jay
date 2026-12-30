@@ -1438,21 +1438,22 @@ test("agents: kit api first; ok: kit agents --json; too old: the card, no kit ag
   assert.equal(kitCalls("agents").length, 0);
   assert.match(render(v), /kit self-update/);
 });
-test("角色 (#86): a Claude in front with no status (a resumed big conversation, Herdr lists no agent) still listed, said 沒回報狀態; a shell, another machine's, a listed one: not", (M) => {
+test("角色 (#86): a Claude in front with no status (a resumed big conversation, Herdr lists no agent) still listed, said 沒回報狀態; a shell, another machine's without a role, a listed one: not", (M) => {
   fresh();
   const claude = { key: "claude", name: "Claude Code", icon: "c.svg" };
   H.agents = [{ address: "t1", app: "claude-code", status: "idle", program: claude, space_name: "全域" }];
   H.terminals = [{ address: "t1", state: "live", status: "idle", foreground: { argv: ["claude"] } },
     { address: "t2", state: "live", status: null, title: "◑ 設計", foreground: { argv: ["claude", "--resume", "x"], name: "2.1.337" } },
     { address: "t3", state: "live", status: null, foreground: { name: "2.1.337" } }, { address: "t4", state: "live", status: null, foreground: { argv: ["zsh"] } },
-    { address: "srv/t5", state: "live", status: null, foreground: { argv: ["claude"] } }, { address: "t6", state: "dead", foreground: { argv: ["claude"] } }];
+    { address: "srv/t5", state: "live", status: null, foreground: { argv: ["claude"] } }, { address: "t6", state: "dead", foreground: { argv: ["claude"] } },
+    { address: "srv/t7", state: "live", status: null, labels: { "kit.role": "ci" }, foreground: { argv: ["claude"] } }];
   H.panes = [{ pane: "p2", terminal: "t2", tab: "tb2" }]; H.spaces = [{ id: "s1", name: "全域", tabs: [{ id: "tb2", name: "herdr-app 設計" }] }];
   const s = M.names.silentClaudes(H.agents, H.terminals, H.panes, H.spaces);
-  assert.deepEqual(s.map((a) => a.address), ["t2", "t3"], "Claude in front by argv or by its version name; not a shell, another machine's, a dead one, one Herdr lists");
+  assert.deepEqual(s.map((a) => a.address), ["t2", "t3", "srv/t7"], "Claude in front by argv or by its version name, another machine's when it is a role's (#1434: its row went 沒開 after 2 minutes); not a shell, another machine's without a role, a dead one, one Herdr lists");
   assert.deepEqual([s[0].silent, s[0].status, s[0].program, s[0].tab_name, s[0].space_name, s[0].pane], [true, null, claude, "herdr-app 設計", "全域", "p2"], "shaped as Herdr's rows, its tab and space");
   H.agents.push({ address: "t9", app: "claude-code", status: "idle", program: claude, space_name: "QT" });
   const D = M.office.officeData();
-  assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t9", "t3"], "角色: each under its own space (t2 in 全域 after t1), one with no space at the end");
+  assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t9", "t3", "srv/t7"], "角色: each under its own space (t2 in 全域 after t1), one with no space at the end");
 });
 test("kit mod 1.219 (#1064): a role cell whose Claude is being restarted (a shell in front, Herdr lists no agent) keeps its row, 重開中, for 2 minutes; a closed one and a plain terminal: gone at once", (M) => {
   fresh();
@@ -5614,6 +5615,10 @@ test("place: one of each agent per space: its running tab there (kit tab list) i
   assert.deepEqual(P.tabHere(s1, "reviewer", tabs), { tab: "tb7", address: "t7" }, "claude in front counts");
   H.terminals[0].foreground = { argv: ["/bin/zsh"] };
   assert.equal(P.tabHere(s1, "reviewer", tabs), null, "a shell doesn't");
+  // #1434: on another machine too, where the terminal's labels have the ids without the machine (this window: srv/s1)
+  H.terminals = [{ address: "srv/t7", labels: { "herdr.space": "s1", "herdr.tab": "tb7", "kit.role": "reviewer" }, foreground: { argv: ["claude"] } }];
+  assert.deepEqual(P.tabHere({ id: "srv/s1", machine: "srv" }, "reviewer", tabs), { tab: "srv/tb7", address: "srv/t7" }, "another machine's silent one is shown, not opened again");
+  assert.equal(P.tabHere(s1, "reviewer", tabs), null, "this computer's space of the same id: not it");
   // through placeAgent: shown, nothing else
   openKit([], () => tabs);
   H.agents = [{ address: "t9", space: "s1", tab: "tb9" }]; H.terminals = [{ address: "t9" }];

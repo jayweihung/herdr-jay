@@ -93,10 +93,14 @@ export function openTab(args, icon) {
 // omp counts too, so a place doesn't open a second one beside it.
 const AGENT_PROGRAM = /^(claude|codex|omp|pi)(\.exe|\.cmd)?$/i;
 export const runsAgent = (t) => AGENT_PROGRAM.test(String(t?.foreground?.argv?.[0] ?? "").split(/[\\/]/).pop());
+// a space's or a tab's id as this window has it: another machine's has that machine before it (home/sp…), the label its
+// terminal carries there has not. Without it a silent agent on another machine matched no space, and its role's row on the
+// MacBook opened a second cell beside it (#1434, 12/30)
+const idHere = (t, label) => { const id = t.labels?.[label] ?? null, i = String(t.address).lastIndexOf("/"); return id && i > 0 && !id.includes("/") ? `${t.address.slice(0, i)}/${id}` : id; };
 export function liveNow() {
   const known = agents() ?? [], terms = terminals() ?? [], seen = new Set(known.map((a) => a?.address));
   const quiet = terms.filter((t) => t?.address && !seen.has(t.address) && runsAgent(t))
-    .map((t) => ({ address: t.address, space: t.labels?.["herdr.space"] ?? null, tab: t.labels?.["herdr.tab"] ?? null }));
+    .map((t) => ({ address: t.address, space: idHere(t, "herdr.space"), tab: idHere(t, "herdr.tab") }));
   return { agents: [...known, ...quiet], cwds: new Map(terms.map((t) => [t?.address, t?.cwd])) };
 }
 // kit 0.17: that agent's tab in this space, from kit tab list there (tabs: its tabs; live: its tool still runs) mapped to

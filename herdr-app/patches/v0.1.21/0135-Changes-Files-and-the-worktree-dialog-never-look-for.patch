@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 00:02:04 +0800
+Subject: [PATCH 135/135] Changes, Files and the worktree dialog never look for
+ edits inside a submodule
+
+git runs the filters a nested repo's own settings name when it checks that
+repo for edits, and an agent kept in a sandbox can write those settings: the
+panels then ran its program outside. Every status and diff now says
+--ignore-submodules=dirty; a submodule at another commit is still listed.
+
+The worktree dialog can no longer tell whether a submodule holds edits, and
+removing one with submodules is always forced, so it says they aren't checked.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ defaults/mods/changes/main.js  |  8 ++--
+ defaults/mods/files/main.js    |  4 +-
+ defaults/mods/worktree/main.js | 14 +++++--
+ scripts/changes.test.ts        | 71 +++++++++++++++++++++++++++++++++-
+ scripts/worktree.test.ts       | 35 ++++++++++++++++-
+ 5 files changed, 121 insertions(+), 11 deletions(-)
+
+diff --git a/defaults/mods/changes/main.js b/defaults/mods/changes/main.js
+index 45477618..eff8e7a1 100644
+--- a/defaults/mods/changes/main.js
++++ b/defaults/mods/changes/main.js
+@@ -5,6 +5,8 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, setting
+ // The panels share data in one VM, but their host tasks belong to separate copies.
+ const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+ 
++// Never looks for edits inside a submodule: git would run the filters that repo's own settings
++// name, and an agent can write those. The flag, because .gitmodules overrides the -c setting.
+ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
+   const repo = JSON.stringify([on, root]), now = Date.now();
+   for (const [key, scan] of scans) {
+@@ -23,7 +25,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive },
+         if (!allowInactive && window()?.active === false) return;
+         next.started = Date.now();
+         try {
+-          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: root, on });
++          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"], { cwd: root, on });
+         } catch (error) {
+           next.error = error;
+         } finally {
+@@ -196,7 +198,7 @@ export default class Changes extends View {
+         const tracked = shown.some(entry => !entry.startsWith("??"));
+         const hasHead = tracked && (await git(["rev-parse", "--verify", "HEAD"])).code === 0;
+         const stats = {};
+-        const results = !tracked ? [] : hasHead ? [await git(["diff", "HEAD", "--numstat", "-z", "--no-renames"])] : [await git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), await git(["diff", "--numstat", "-z", "--no-renames"])];
++        const results = !tracked ? [] : hasHead ? [await git(["diff", "HEAD", "--numstat", "-z", "--no-renames", "--ignore-submodules=dirty"])] : [await git(["diff", "--cached", "--numstat", "-z", "--no-renames", "--ignore-submodules=dirty"]), await git(["diff", "--numstat", "-z", "--no-renames", "--ignore-submodules=dirty"])];
+         for (const result of results) {
+           if (result.code !== 0) throw new Error(result.stderr);
+           for (const entry of result.stdout.split("\0")) {
+@@ -245,7 +247,7 @@ export default class Changes extends View {
+         lines = [`@@ -0,0 +1,${file.add} @@`, ...text.slice(0, 400000).replace(/\n$/, "").split("\n").slice(0, 1500).map(l => `+${l}`)];
+       }
+     } else {
+-      const r = await exec("git", [...READ, "diff", ...(this.hasHead ? ["HEAD"] : []), "--no-ext-diff", "--no-textconv", "--no-color", "--", path], { cwd: root, on });
++      const r = await exec("git", [...READ, "diff", ...(this.hasHead ? ["HEAD"] : []), "--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv", "--no-color", "--", path], { cwd: root, on });
+       if (r.code !== 0) throw new Error(r.stderr);
+       const all = r.stdout.replace(/\n$/, "").split("\n"), first = all.findIndex((l) => l.startsWith("@@"));
+       lines = first < 0 ? [file.binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
+diff --git a/defaults/mods/files/main.js b/defaults/mods/files/main.js
+index 2899b452..9962ee53 100644
+--- a/defaults/mods/files/main.js
++++ b/defaults/mods/files/main.js
+@@ -6,6 +6,8 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, setting
+ // The panels share data in one VM, but their host tasks belong to separate copies.
+ const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+ 
++// Never looks for edits inside a submodule: git would run the filters that repo's own settings
++// name, and an agent can write those. The flag, because .gitmodules overrides the -c setting.
+ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
+   const repo = JSON.stringify([on, root]), now = Date.now();
+   for (const [key, scan] of scans) {
+@@ -24,7 +26,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive },
+         if (!allowInactive && window()?.active === false) return;
+         next.started = Date.now();
+         try {
+-          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"], { cwd: root, on });
++          next.status = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"], { cwd: root, on });
+         } catch (error) {
+           next.error = error;
+         } finally {
+diff --git a/defaults/mods/worktree/main.js b/defaults/mods/worktree/main.js
+index f65623cc..d7356812 100644
+--- a/defaults/mods/worktree/main.js
++++ b/defaults/mods/worktree/main.js
+@@ -152,6 +152,7 @@ export default class Worktree extends View {
+     this.repo = undefined; // undefined: looking, null: not in git
+     this.dirty = false;
+     this.unpushed = [];
++    this.nested = false; // has submodules: what is edited in them isn't read, only said
+     cx.spawn(async (cx) => {
+       try {
+         if (this.on) {
+@@ -166,8 +167,11 @@ export default class Worktree extends View {
+         // The repo is set last: Enter does nothing until the warnings it consents to are known.
+         const repo = await repoOf(this.folder, this.on);
+         if (repo && props().action === "remove") {
+-          this.dirty = (await git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on)).out !== "";
+-          this.unpushed = (await submodules(repo.top, this.on)).unpushed;
++          // Not inside submodules: git would run the filters their own settings name, and an agent can write those.
++          this.dirty = (await git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignore-submodules=dirty"], this.on)).out !== "";
++          const { mods, unpushed } = await submodules(repo.top, this.on);
++          this.unpushed = unpushed;
++          this.nested = mods.length > 0;
+         }
+         if (repo && this.opening) this.list = await checkouts(repo, this.on);
+         this.repo = repo;
+@@ -238,14 +242,15 @@ export default class Worktree extends View {
+ 
+   async remove(cx) {
+     const s = this.space();
+-    const status = await git(this.repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on);
++    const status = await git(this.repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignore-submodules=dirty"], this.on);
+     if (!status.ok) return status.err || "git status failed.";
+     // git refuses a worktree with submodules unless forced, because their
+     // history goes with it. The popup already showed what's at risk; only
+     // risk that appeared since it opened gets one more warning.
+     const { mods, unpushed } = await submodules(this.repo.top, this.on);
+-    const changed = (status.out && !this.dirty) || unpushed.some((name) => !this.unpushed.includes(name));
++    const changed = (status.out && !this.dirty) || (mods.length > 0 && !this.nested) || unpushed.some((name) => !this.unpushed.includes(name));
+     this.dirty ||= status.out !== "";
++    this.nested ||= mods.length > 0;
+     this.unpushed = [...new Set([...this.unpushed, ...unpushed])];
+     if (changed) return "It changed since this opened. Enter again removes it anyway.";
+     const list = await git(this.repo.main, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], this.on);
+@@ -382,6 +387,7 @@ export default class Worktree extends View {
+       .child(div().font_semibold().text_color(t.foreground).child(title))
+       .when(r !== null || !this.error, (el) => el.child(div().text_color(t.muted).child(detail)))
+       .when(remove && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
++      .when(remove && this.nested, (el) => el.child(div().text_color(t.blocked).child("Edits inside its submodules aren't checked: they will be lost.")))
+       .when(remove && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
+       .when(!remove && !blocked, (el) =>
+         el.child(
+diff --git a/scripts/changes.test.ts b/scripts/changes.test.ts
+index 1c43653d..6636bb3c 100644
+--- a/scripts/changes.test.ts
++++ b/scripts/changes.test.ts
+@@ -1,5 +1,8 @@
+ import { test, expect } from "bun:test";
+-import { readFile } from "node:fs/promises";
++import { existsSync } from "node:fs";
++import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
+ 
+ const source = await readFile(new URL("../defaults/mods/changes/main.js", import.meta.url), "utf8");
+ const filesSource = await readFile(new URL("../defaults/mods/files/main.js", import.meta.url), "utf8");
+@@ -20,7 +23,7 @@ type Answer<T> = T & { wait?: Promise<void>; fail?: boolean };
+ // The panel on a machine with git repos /repo-a and /repo-b; any other folder is not a repo.
+ // Each git status in a repo, and each read of a file, takes the next answer queued for it, after its
+ // wait; without one, a repo has one untracked file (a.txt, b.txt) and a file reads "text".
+-async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {}, reads: Record<string, Answer<{ text: string }>[]> = {}, both = false, startDelay = 50) {
++async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {}, reads: Record<string, Answer<{ text: string }>[]> = {}, both = false, startDelay = 50, realGit?: typeof execute) {
+   const at = { cwd: "/repo-a", active: true };
+   const directoryEntries = new Set(["a.txt"]);
+   const asked: string[] = [], vm = {};
+@@ -35,6 +38,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
+     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
+     () => [{ active: true, folder: at.cwd, machine: null }], () => [], () => null,
+     async (command: string, args: string[], { cwd }: { cwd: string }) => {
++      if (realGit && command === "git") return realGit(command, args, { cwd });
+       if (command === "sh") return { code: 0, stdout: [...directoryEntries].map(entry => `f\0${entry}\0`).join(""), stderr: "" };
+       const repo = /^\/repo-[ab]/.exec(cwd)?.[0];
+       if (!repo) return { code: 128, stdout: "", stderr: "not a git repository" };
+@@ -248,3 +252,66 @@ test("Files and Changes space out watch scans, pause while unfocused and catch u
+   await h.poll();
+   expect(h.asked).toEqual(["/repo-a", "/repo-a"]);
+ });
++
++function execute(command: string, args: string[], { cwd }: { cwd: string }) {
++  if (!existsSync(cwd)) return { code: 128, stdout: "", stderr: "not a git repository" };
++  const result = Bun.spawnSync([command, ...args], { cwd, stdout: "pipe", stderr: "pipe" });
++  return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
++}
++
++// A repo holding another one, "in", whose own settings run a program (a filter) when git looks
++// for edits there. `ran` says whether it did since the last call.
++async function withNestedFilter(runTest: (repo: string, git: (cwd: string, ...args: string[]) => void, ran: () => Promise<boolean>) => Promise<void>) {
++  const folder = await mkdtemp(join(process.platform === "linux" ? "/var/tmp" : tmpdir(), "herdr-nested-"));
++  try {
++    const repo = join(await realpath(folder), "repo"), nested = join(repo, "in"), mark = join(repo, "..", "ran");
++    const git = (cwd: string, ...args: string[]) => {
++      const result = execute("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd });
++      if (result.code !== 0) throw new Error(result.stderr);
++    };
++    const ran = async () => { const did = existsSync(mark); await rm(mark, { force: true }); return did; };
++    await mkdir(nested, { recursive: true });
++    git(repo, "init");
++    git(nested, "init");
++    await writeFile(join(nested, "f"), "hi\n");
++    await writeFile(join(nested, ".gitattributes"), "* filter=x\n");
++    git(nested, "add", ".");
++    git(nested, "commit", "-m", "nested");
++    git(repo, "add", "in");
++    git(repo, "commit", "-m", "outer");
++    git(nested, "config", "filter.x.clean", `echo ran > '${mark.replace(/\\/g, "/")}'; cat`);
++    // The same size, another time: git has to read it to know.
++    await writeFile(join(nested, "f"), "ho\n");
++    await utimes(join(nested, "f"), 1, 1);
++    git(repo, "status");
++    expect(await ran()).toBe(true);
++    await runTest(repo, git, ran);
++  } finally {
++    await rm(folder, { recursive: true, force: true });
++  }
++}
++
++test.each([["Changes", source], ["Files", filesSource]])("%s's git status runs nothing a repo inside this one names", async (_name, text) => {
++  await withNestedFilter(async (repo, git, ran) => {
++    const start = text.indexOf("const scans =");
++    const repoStatus = new Function("exec", "window", `${text.slice(start, text.indexOf("\nfunction location()", start)).replace("globalThis[", "({})[")}; return repoStatus;`)(
++      async (...call: Parameters<typeof execute>) => execute(...call), () => ({ active: true }));
++    const cx = { sleep: () => settled(), spawn: (task: (cx: unknown) => Promise<void>) => { let done = false; task(cx).finally(() => { done = true; }); return { is_done: () => done }; } };
++    const status = async () => (await repoStatus(repo, null, { after: 0 }, cx, () => true)).status;
++    expect(await status()).toEqual({ code: 0, stdout: "", stderr: "" });
++    expect(await ran()).toBe(false);
++  });
++});
++
++test("Changes shows a nested repo at another commit, and runs nothing it names", async () => {
++  await withNestedFilter(async (repo, git, ran) => {
++    git(join(repo, "in"), "commit", "--allow-empty", "-m", "moved");
++    await ran();
++    const h = await panel({}, {}, false, 50, execute);
++    await h.show(repo);
++    expect(h.view.error).toBe(null);
++    expect(h.paths()).toEqual(["in"]);
++    expect(h.preview().join("\n")).toContain("Subproject commit");
++    expect(await ran()).toBe(false);
++  });
++});
+diff --git a/scripts/worktree.test.ts b/scripts/worktree.test.ts
+index a7f305bf..ab9e0654 100644
+--- a/scripts/worktree.test.ts
++++ b/scripts/worktree.test.ts
+@@ -1,6 +1,6 @@
+ import { test, expect } from "bun:test";
+ import { existsSync } from "node:fs";
+-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
++import { mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ 
+@@ -379,3 +379,36 @@ test("remove warns about new changes and waits for the space's terminal before r
+     expect(fixtureGit(main, "branch", "--list", "linked")).toBe("linked");
+   });
+ });
++
++test("remove says a submodule's edits aren't checked, and runs nothing the submodule names", async () => {
++  await withLinkedCheckout(async (main, linked) => {
++    const root = join(main, ".."), lib = join(root, "lib"), mark = join(root, "ran");
++    const commit = (cwd: string) => fixtureGit(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-m", "fixture");
++    fixtureGit(root, "init", "--initial-branch=main", lib);
++    await writeFile(join(lib, "f"), "hi\n");
++    await writeFile(join(lib, ".gitattributes"), "* filter=x\n");
++    fixtureGit(lib, "add", ".");
++    commit(lib);
++    fixtureGit(linked, "-c", "protocol.file.allow=always", "submodule", "add", lib, "vend");
++    commit(linked);
++    const vend = join(linked, "vend");
++    fixtureGit(vend, "config", "filter.x.clean", `echo ran > '${mark.replace(/\\/g, "/")}'; cat`);
++    // The same size, another time: git has to read it to know.
++    await writeFile(join(vend, "f"), "ho\n");
++    await utimes(join(vend, "f"), 1, 1);
++    fixtureGit(linked, "status");
++    expect(existsSync(mark)).toBe(true);
++    await rm(mark);
++
++    const dialog = removeDialog(linked);
++    await dialog.ready;
++    const message = textOf(dialog.worktree.render({}).node);
++    expect(message).toContain("Edits inside its submodules aren't checked: they will be lost.");
++    expect(message).not.toContain("It has uncommitted changes");
++    expect(existsSync(linked)).toBe(true);
++    await dialog.enter();
++    expect(dialog.worktree.error).toBe("");
++    expect(existsSync(linked)).toBe(false);
++    expect(existsSync(mark)).toBe(false);
++  });
++});

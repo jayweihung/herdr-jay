@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 21:19:31 +0800
+Subject: [PATCH 158/158] A note about a program carries none of its control
+ characters
+
+Its status line (OSC 7501) went into the note as it was: an end of a
+paste in it could close the paste the note is typed in, and what follows
+would be typed as keys. The last lines were filtered, the message, the
+kind and the name were not; now the whole note is.
+
+Task: 1362
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/notes.rs    | 14 ++++++++++++--
+ crates/herdr-core/tests/remote.rs |  4 ++--
+ 2 files changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/crates/herdr-core/src/notes.rs b/crates/herdr-core/src/notes.rs
+index eaba1f9..de5d182 100644
+--- a/crates/herdr-core/src/notes.rs
++++ b/crates/herdr-core/src/notes.rs
+@@ -108,8 +108,12 @@ fn note(t: &Terminal, address: &str, last: &[String]) -> String {
+         true => ". ".to_string(),
+         false => format!(". Last lines:\n{}\n", last.join("\n")),
+     };
+-    // its message and last lines are the program's own words
+-    format!("<hc>{}</hc>", inside(&format!("{address}{name} {what}{gap}{look}: hc read {address}")))
++    // its message and last lines are the program's own words: no key or end of a paste among them
++    let words: String = format!("{address}{name} {what}{gap}{look}: hc read {address}")
++        .chars()
++        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
++        .collect();
++    format!("<hc>{}</hc>", inside(&words))
+ }
+ 
+ impl Core {
+@@ -389,6 +393,12 @@ mod tests {
+             "<hc>t1 reviewer hit an error: rate limited. See: hc read t1</hc>",
+             "its first line"
+         );
++        t.status.as_mut().unwrap().msg = "bad\x1b[201~\r!id\u{9b}x\x03".into();
++        assert_eq!(
++            note(t, "t1", &[]),
++            "<hc>t1 reviewer hit an error: bad[201~!idx. See: hc read t1</hc>",
++            "no key, no end of a paste"
++        );
+         t.status.as_mut().unwrap().msg.clear();
+         assert_eq!(note(t, "t1", &[]), "<hc>t1 reviewer hit an error. See: hc read t1</hc>");
+         r.finish(id, Some(3), None, "exited", 1);
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index a86935d..573570a 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -243,7 +243,7 @@ fn a_line_pinned_to_a_machine_carries_nothing_before_its_core_joined() {
+     // the core's hello refused: what waits behind it goes nowhere
+     let mut line = AsDesk::open(&s);
+     let refused = json!({"framed": true, "core": core, "generation": 999});
+-    line.write(&[core_hello(refused), plain.clone(), framed.clone()].concat());
++    line.write(&[core_hello(refused), plain, framed.clone()].concat());
+     assert_eq!(line.line()["error"]["data"]["kind"], "unsupported_generation");
+     assert_eq!(line.rest(), b"");
+     assert!(!ran.exists());
+@@ -307,7 +307,7 @@ fn a_machine_that_dialed_in_speaks_for_itself_only() {
+     let shell = run(&s, &["sh", "-c", "while read -r l; do echo \"got:$l\"; done"]);
+     let mut desk = AsDesk::joined(&s, DESK, &id("d1")).ok().unwrap();
+     let mut pal = AsDesk::joined(&s, PAL, &id("a1")).ok().unwrap();
+-    let mut said = |line: &mut AsDesk, caller: Value, text: &str, shown: &str| {
++    let said = |line: &mut AsDesk, caller: Value, text: &str, shown: &str| {
+         let sent = line.call("terminal.send", json!({"terminal": to, "text": text, "caller": caller, "force": true}));
+         assert!(sent["error"].is_null(), "{text}: {sent}");
+         wait_until(shown, || self::text(&s, &to).contains(shown));

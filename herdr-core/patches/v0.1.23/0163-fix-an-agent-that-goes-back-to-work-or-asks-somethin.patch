@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 02:30:08 +0000
-Subject: [PATCH 163/164] fix: an agent that goes back to work, or asks
+Subject: [PATCH 163/165] fix: an agent that goes back to work, or asks
  something, while its history is read is let go at once
 
 Its status was looked at only before the read. Put back, the read waited for a second with nothing printed,

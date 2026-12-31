@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 03:35:59 +0000
+Subject: [PATCH 165/165] A terminal that is on another machine is named in the
+ error
+
+`hc attach t996` said only `no terminal "t996"` when it was on another machine. The hint now gives the whole address
+of a live terminal there with that id or name. Only for a program of this machine, and it is not gone to by itself.
+
+Task: 253
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                      |  1 +
+ crates/herdr-core/src/remote.rs   | 22 +++++++++++++++++
+ crates/herdr-core/src/server.rs   |  8 +++++++
+ crates/herdr-core/tests/remote.rs | 39 +++++++++++++++++++++++++++++++
+ 4 files changed, 70 insertions(+)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 44495e0..4b14b15 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -19,6 +19,7 @@
+ - **A full-screen agent's history can be read while it works.** It is still not scrolled then (a person's stop key would wait for it): `hc read --lines` gives what was read when it last stopped, then its screen now. Where the two do not meet, `gap` is the row some may be missing before, and `why` stays `working`. Never read at rest: only the screen, as before.
+ 
+ ### Fixed
++- **A terminal that is on another machine is named in the error.** `hc attach t996` (get, read, send and the rest too) said only `no terminal "t996"`; when a connected machine has a live one by that id or name, the hint now gives its whole address (`mac/t996`). It is not gone to by itself.
+ - **An agent that goes back to work while its history is read is let go at once.** The read waited for a quiet second before it gave the view and a person's keys back, about 10 seconds with an agent printing all the while: a stop pressed then came that late. If it asks something meanwhile, what was pressed before the question could be seen (enter, a digit) is dropped, not taken as the answer; esc and ctrl+c go through. `hc keys` (the phone's buttons) that waited behind the read are refused then (`blocked`), with the same two let through.
+ - **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in. Whether it began is also read from that process's own session file, since the terminal shows no turn while its background list is open.
+ - **A message nobody began to work on no longer counts as received.** One that Claude Code's inbox took with no turn beginning goes in again after a minute, three times in all, headed （再送一次…）; then its sender hears it was not received, or, with no sender here, it stays in `queued` (`unread` says how often) until the next turn ends. One typed in that no turn began for in 10 minutes goes back to its sender too.
+diff --git a/crates/herdr-core/src/remote.rs b/crates/herdr-core/src/remote.rs
+index 2046549..6b7732c 100644
+--- a/crates/herdr-core/src/remote.rs
++++ b/crates/herdr-core/src/remote.rs
+@@ -537,6 +537,28 @@ fn mirror_replace(core: &Core, m: &Machine, terminals: Vec<Value>) {
+     st.mirrors.insert(m.id.clone(), fresh);
+ }
+ 
++/// The live terminals on other machines with the id or name `local`, by their whole address: someone who asks here for
++/// one of theirs is told where it is (it is not gone to by itself: `t7` there is not `t7` here).
++pub(crate) fn elsewhere(core: &Core, local: &str) -> Option<String> {
++    if local.contains('/') {
++        return None;
++    }
++    let st = core.lock();
++    // (it is here: something else was not found)
++    if st.reg.resolve(local).is_ok() {
++        return None;
++    }
++    let mut found: Vec<&str> = (st.mirrors.values().flatten())
++        .filter(|(address, t)| {
++            let id = address.split_once('/').map(|(_, id)| id);
++            t["state"] == "live" && (id == Some(local) || t["name"] == local)
++        })
++        .map(|(address, _)| address.as_str())
++        .collect();
++    found.sort_unstable();
++    (!found.is_empty()).then(|| found.join(", "))
++}
++
+ pub fn rename_mirror(core: &Core, st: &mut State, id: &str, old: &str, new: &str) {
+     let Some(records) = st.mirrors.remove(id) else { return };
+     let mut renamed = std::collections::BTreeMap::new();
+diff --git a/crates/herdr-core/src/server.rs b/crates/herdr-core/src/server.rs
+index 25adf5c..878c472 100644
+--- a/crates/herdr-core/src/server.rs
++++ b/crates/herdr-core/src/server.rs
+@@ -560,6 +560,8 @@ async fn handle(
+         }
+     }
+     let send = (method == "terminal.send").then(|| params.clone());
++    // Only for a program of this machine: elsewhere these names mean something else.
++    let named = params["terminal"].as_str().filter(|_| !peer && !boxed).map(String::from);
+     let result = match crate::remote::route(core, method, &params) {
+         _ if method == "$/orphaned" => crate::remote::orphaned(core, conn, &params).await,
+         Ok(Some((crate::remote::To::Machine(machine), params))) if method == "terminal.attach" => match conn {
+@@ -574,6 +576,12 @@ async fn handle(
+         Ok(None) => api::dispatch(&call, method, params).await,
+         Err(e) => Err(e),
+     };
++    let result = result.map_err(|mut e| {
++        if let Some(there) = named.filter(|_| e.kind == "not_found").and_then(|n| crate::remote::elsewhere(core, &n)) {
++            e.hint = format!("on another machine: {there}");
++        }
++        e
++    });
+     let ok = result.is_ok();
+     if let Some(params) = send.filter(|_| ok) {
+         core.sent(&params);
+diff --git a/crates/herdr-core/tests/remote.rs b/crates/herdr-core/tests/remote.rs
+index 573570a..838416f 100644
+--- a/crates/herdr-core/tests/remote.rs
++++ b/crates/herdr-core/tests/remote.rs
+@@ -63,6 +63,45 @@ fn peer_names(s: &Session) -> Vec<String> {
+     peers.as_object().into_iter().flatten().map(|(_, p)| p["name"].as_str().unwrap().to_string()).collect()
+ }
+ 
++/// Asked here for a terminal another machine has: the answer says where, by its whole address, and goes nowhere itself.
++#[test]
++fn a_terminal_that_is_on_another_machine_is_named_in_the_error() {
++    let (rohan, s) = with_rohan();
++    let there =
++        rohan.json(&["run", "--bg", "--name", "far", "sh", "-c", "sleep 100"])["address"].as_str().unwrap().to_string();
++    let whole = format!("rohan/{there}");
++    wait_until("seen from here", || s.json(&["ls"])["terminals"].to_string().contains(&whole));
++    for args in [&["get", &there][..], &["read", &there], &["send", &there, "hi"], &["kill", "far"]] {
++        let (code, e) = s.err(&[&["--json"], args].concat());
++        let e = &e["error"];
++        assert_eq!((code, e["kind"].as_str()), (3, Some("not_found")), "{args:?}: {e}");
++        assert!(e["hint"].as_str().unwrap().contains(&whole), "{args:?}: {e}");
++    }
++    let e = s.err(&["--json", "get", "nobody"]).1["error"].take();
++    assert!(e["hint"].as_str().unwrap().contains("hc ls --all"), "{e}");
++    assert_eq!(rohan.json(&["get", &there])["state"], "live", "nothing was done to it");
++    // One finished there is no answer.
++    rohan.json(&["kill", &there]);
++    wait_until("gone there", || {
++        !s.err(&["--json", "get", &there]).1["error"]["hint"].as_str().unwrap().contains(&whole)
++    });
++}
++
++/// Only a program of this machine is told: to another machine these addresses mean something else, or are not its to know.
++#[test]
++fn another_machine_is_not_told_where_a_terminal_it_did_not_find_is() {
++    let (desk, mut rohan, mut s) = (Session::new(), Session::new(), Session::new());
++    rohan.env.push(fake_ssh(&rohan, &[("desk", &desk)]));
++    rohan.json(&["machine", "add", "desk"]);
++    desk.json(&["run", "--bg", "--name", "far", "sh", "-c", "sleep 100"]);
++    let hint = |s: &Session, t: &str| s.err(&["--json", "get", t]).1["error"]["hint"].to_string();
++    wait_until("rohan tells its own", || hint(&rohan, "far").contains("desk/"));
++    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
++    s.json(&["machine", "add", "rohan"]);
++    let told = hint(&s, "rohan/far");
++    assert!(!told.contains("desk"), "{told}");
++}
++
+ #[test]
+ fn a_key_pinned_to_a_name_is_that_machine_whatever_its_core_says() {
+     let mut rohan = Session::new();

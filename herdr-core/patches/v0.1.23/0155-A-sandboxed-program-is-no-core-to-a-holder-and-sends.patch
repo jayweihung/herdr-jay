@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 20:47:28 +0800
-Subject: [PATCH 155/164] A sandboxed program is no core to a holder, and sends
+Subject: [PATCH 155/165] A sandboxed program is no core to a holder, and sends
  only as its own terminal
 
 What review of 7bb7226 found: a holder took anyone who said HELLO, a send with

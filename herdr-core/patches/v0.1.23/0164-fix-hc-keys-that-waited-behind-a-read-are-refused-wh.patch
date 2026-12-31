@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 02:40:48 +0000
-Subject: [PATCH 164/164] fix: hc keys that waited behind a read are refused
+Subject: [PATCH 164/165] fix: hc keys that waited behind a read are refused
  when the agent came to ask something
 
 They were typed once the read let go, and enter from a phone's button answered a prompt nobody had seen.

@@ -1,0 +1,246 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 02:01:48 +0000
+Subject: [PATCH 160/162] fix: a message a background conversation began on is
+ not sent again while the terminal shows its list
+
+The front of a Claude Code on its list of background conversations reports no status, so a message its
+conversation had read and finished went in, and was done, a second time. Whether it began is now also read
+from the session file of the process that took it. One taken with no status to show stays in sight too,
+so its sender hears after the last try.
+
+Task: 1466
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                          |  2 +-
+ crates/herdr-core/src/claude_inbox.rs | 76 ++++++++++++++++++++++++---
+ crates/herdr-core/src/input.rs        | 11 +++-
+ crates/herdr-core/src/queue.rs        |  2 +-
+ crates/herdr-core/tests/queue.rs      | 18 +++++++
+ 5 files changed, 99 insertions(+), 10 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 57dff69..3b15d8d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -18,7 +18,7 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
+-- **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in.
++- **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in. Whether it began is also read from that process's own session file, since the terminal shows no turn while its background list is open.
+ - **A message nobody began to work on no longer counts as received.** One that Claude Code's inbox took with no turn beginning goes in again after a minute, three times in all, headed （再送一次…）; then its sender hears it was not received, or, with no sender here, it stays in `queued` (`unread` says how often) until the next turn ends. One typed in that no turn began for in 10 minutes goes back to its sender too.
+ - **A picture in Claude Code no longer turns into rows of letters.** When its terminal was read slowly, Claude Code wrote its status in the middle of a picture; that cut the picture short and the rest of it, base64, was drawn as text over the input box and stayed there. The status now waits for the picture to end.
+ - **Reading an agent's history no longer shows a screen that is gone.** When a full-screen agent redrew a row while `hc read --lines` scrolled it (its turn just ended), the old screen was kept and given again until it printed something, so it still said `esc to interrupt`.
+diff --git a/crates/herdr-core/src/claude_inbox.rs b/crates/herdr-core/src/claude_inbox.rs
+index efd1390..21a7435 100644
+--- a/crates/herdr-core/src/claude_inbox.rs
++++ b/crates/herdr-core/src/claude_inbox.rs
+@@ -12,13 +12,16 @@ use std::path::{Path, PathBuf};
+ use std::time::Duration;
+ 
+ /// Where a Claude Code process takes messages, and the key that opens it.
+-#[derive(Debug)]
++#[derive(Debug, Clone)]
+ pub struct Inbox {
+     path: PathBuf,
+     key: Option<String>,
+     /// Another process's than the one in front, which shows that one's conversation (`parkedJobId`): never typed in
+     /// instead.
+     pub(crate) parked: bool,
++    /// Its session file, and when that said its status last changed (`began`).
++    file: PathBuf,
++    since: Option<u64>,
+     /// Only a pipe is asked who serves it; a socket's file says whose it is.
+     #[cfg_attr(unix, allow(dead_code))]
+     pid: i32,
+@@ -75,7 +78,24 @@ fn inbox(pid: i32, session: &serde_json::Value, dir: &Path) -> Option<Inbox> {
+         let name = e.file_name().into_string().ok()?;
+         (name.starts_with(&prefix) && name.ends_with(".key")).then(|| std::fs::read_to_string(e.path()).ok())?
+     });
+-    Some(Inbox { path, key: key.and_then(|k| token(&k)), parked: false, pid })
++    let file = dir.join(format!("{pid}.json"));
++    Some(Inbox { path, key: key.and_then(|k| token(&k)), parked: false, file, since: changed(session), pid })
++}
++
++/// When Claude Code last went to work or came to rest.
++fn changed(session: &serde_json::Value) -> Option<u64> {
++    session.get("statusUpdatedAt")?.as_u64()
++}
++
++impl Inbox {
++    /// Whether that process is at work, or has been since `find`, by its own session file. The terminal does not show
++    /// it while the one in front is on the list of its background conversations: the message was read there and done,
++    /// and going by the terminal it went in, and was done, twice.
++    pub(crate) fn began(&self) -> bool {
++        let file = std::fs::read(&self.file).ok();
++        let Some(s) = file.and_then(|f| serde_json::from_slice::<serde_json::Value>(&f).ok()) else { return false };
++        s.get("status").and_then(|s| s.as_str()) == Some("busy") || changed(&s) > self.since
++    }
+ }
+ 
+ /// The key in a `.key` file: its `peerToken` when the file is JSON (Claude Code 2.1.354 also writes there which process
+@@ -182,6 +202,23 @@ mod chain {
+         assert_eq!(found, [Some(30), Some(30), Some(50), None, None]);
+     }
+ 
++    #[test]
++    fn it_began_when_its_session_file_says_at_work_or_has_changed_since() {
++        let file = std::env::temp_dir().join(format!("hc-began-{}.json", crate::platform::random_hex()));
++        let began = |since: Option<u64>, now: &str| {
++            std::fs::write(&file, now).unwrap();
++            super::Inbox { path: "".into(), key: None, parked: true, file: file.clone(), since, pid: 1 }.began()
++        };
++        let got = [
++            began(Some(5), r#"{"status":"idle","statusUpdatedAt":5}"#), // nothing yet
++            began(Some(5), r#"{"status":"busy","statusUpdatedAt":5}"#), // at work before it came: it reads it there
++            began(Some(5), r#"{"status":"idle","statusUpdatedAt":9}"#), // a short turn, over already
++            began(None, "{}"),                                          // an older version says nothing
++        ];
++        let _ = std::fs::remove_file(&file);
++        assert_eq!(got, [false, true, true, false]);
++    }
++
+     #[tokio::test]
+     async fn a_front_that_shows_a_background_conversation_gives_that_ones_inbox_or_none() {
+         let hex = crate::platform::random_hex();
+@@ -233,7 +270,14 @@ mod pipes {
+         let path = std::path::PathBuf::from(format!(r"\\.\pipe\hc-inbox-{}", crate::platform::random_hex()));
+         for (pid, takes) in [(std::process::id() as i32, true), (std::process::id() as i32 + 1, false)] {
+             let mut server = tokio::net::windows::named_pipe::ServerOptions::new().create(&path).unwrap();
+-            let inbox = super::Inbox { path: path.clone(), key: Some("k1".into()), parked: false, pid };
++            let inbox = super::Inbox {
++                path: path.clone(),
++                key: Some("k1".into()),
++                parked: false,
++                file: "".into(),
++                since: None,
++                pid,
++            };
+             let read = async {
+                 server.connect().await.unwrap();
+                 let mut out = Vec::new();
+@@ -250,7 +294,14 @@ mod pipes {
+     async fn a_pipe_closed_on_the_key_did_not_take_the_message() {
+         let path = std::path::PathBuf::from(format!(r"\\.\pipe\hc-inbox-{}", crate::platform::random_hex()));
+         let mut server = tokio::net::windows::named_pipe::ServerOptions::new().create(&path).unwrap();
+-        let inbox = super::Inbox { path, key: Some("wrong".into()), parked: false, pid: std::process::id() as i32 };
++        let inbox = super::Inbox {
++            path,
++            key: Some("wrong".into()),
++            parked: false,
++            file: "".into(),
++            since: None,
++            pid: std::process::id() as i32,
++        };
+         let refuse = async move {
+             server.connect().await.unwrap();
+             let _ = server.read(&mut [0; 256]).await;
+@@ -281,7 +332,14 @@ mod tests {
+         });
+         assert!(
+             super::deliver(
+-                &Inbox { path: path.clone(), key: Some("k1".into()), parked: false, pid: 1 },
++                &Inbox {
++                    path: path.clone(),
++                    key: Some("k1".into()),
++                    parked: false,
++                    file: "".into(),
++                    since: None,
++                    pid: 1
++                },
+                 "<hc from=\"t3\">hi\nthere</hc>"
+             )
+             .await
+@@ -326,6 +384,12 @@ mod tests {
+ 
+     #[tokio::test]
+     async fn no_inbox_there_is_no_delivery() {
+-        assert!(!super::deliver(&Inbox { path: sock(), key: None, parked: false, pid: 1 }, "hi").await);
++        assert!(
++            !super::deliver(
++                &Inbox { path: sock(), key: None, parked: false, file: "".into(), since: None, pid: 1 },
++                "hi"
++            )
++            .await
++        );
+     }
+ }
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 934cdb2..cdaa904 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -423,6 +423,8 @@ pub struct Sent {
+     pub turn: u64,
+     /// Whether it went `working` soon after; None when it never reports status.
+     pub started: Option<bool>,
++    /// It did, by Claude Code's own word only: the terminal shows nothing of that turn, nor when it ends.
++    pub unseen: bool,
+     /// Handed to Claude Code's inbox and no turn began: it may never have been read (`queue` tries it again).
+     pub unread: bool,
+ }
+@@ -628,7 +630,10 @@ impl Core {
+                 let bytes = paste(screen.dec_mode(2004), text);
+                 let paste = if first_task { Step::FirstTask(bytes) } else { Step::Write(bytes) };
+                 let steps = message(t, person || first_task, text, vec![paste, Step::Pause(gap), Step::Write(submit)])?;
+-                let handed = matches!(steps[..], [Step::Inbox { .. }]);
++                let handed = match &steps[..] {
++                    [Step::Inbox { inbox, .. }] => Some(inbox.clone()),
++                    _ => None,
++                };
+                 Ok(((word, t.turn, t.reported, handed), steps))
+             })
+             .await?;
+@@ -641,7 +646,9 @@ impl Core {
+         } else {
+             None
+         };
+-        Ok(Sent { status, turn, started, unread: handed && started == Some(false) })
++        let quiet = handed.filter(|_| started == Some(false));
++        let unseen = quiet.as_ref().is_some_and(crate::claude_inbox::Inbox::began);
++        Ok(Sent { status, turn, started: started.map(|s| s || unseen), unseen, unread: quiet.is_some() && !unseen })
+     }
+ 
+     /// A starting agent can report before it is ready for a paste (Pi swaps its
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index c9fd906..7b35b83 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -190,7 +190,7 @@ impl Core {
+                 if let Ok(sent) = self.send(id, &text, force, None, person).await {
+                     let mut st = self.lock();
+                     let Some(t) = st.reg.terminals.get_mut(&id) else { continue };
+-                    if sent.status.is_none() {
++                    if sent.unseen || sent.status.is_none() && !sent.unread {
+                         t.queued.retain(|q| !keys.contains(&q.key)); // it never reports a turn ending: done once typed
+                     } else {
+                         for q in t.queued.iter_mut().filter(|q| keys.contains(&q.key)) {
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index 9ea0a05..b5b99e4 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -260,6 +260,24 @@ fn a_message_to_a_claude_code_showing_a_background_conversation_goes_to_that_one
+     wait_until("its sender hears", || told(get(&s, &from)["queued"].clone()) == 2);
+     assert!(get(&s, &t).get("queued").is_none());
+ 
++    // It began by its own session file while the terminal shows nothing (the front is on its list): not sent again.
++    let write_status = |status: &str, at: u64| {
++        write(
++            me,
++            serde_json::json!({ "pid": me, "kind": "bg", "jobId": "job1", "messagingSocketPath": shown_at,
++                "status": status, "statusUpdatedAt": at }),
++        );
++    };
++    write_status("idle", 1);
++    let r = std::thread::scope(|sc| {
++        let sending = sc.spawn(|| s.json(&["send", &t, "third"]));
++        assert!(read("third").contains("third"));
++        write_status("idle", 2); // a turn, over already
++        sending.join().unwrap()
++    });
++    assert_eq!(r["started"], true, "{r}");
++    assert!(get(&s, &t).get("queued").is_none(), "nothing waits to go in again");
++
+     parked.set_nonblocking(true).unwrap();
+     assert!(parked.accept().is_err(), "nothing went to the one in front");
+     assert!(!text(&s, &t).contains("got"), "nothing was typed in: {}", text(&s, &t));

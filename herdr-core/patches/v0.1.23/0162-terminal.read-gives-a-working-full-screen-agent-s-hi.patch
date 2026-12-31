@@ -1,0 +1,384 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 02:08:48 +0000
+Subject: [PATCH 162/162] terminal.read gives a working full-screen agent's
+ history from its last read at rest
+
+It is still not scrolled while it works: a person's keys, a stop too, would wait for the read and their view
+stand still. What was read when it last stopped comes first, then its screen now; where the two do not meet,
+gap is the row some may be missing before. Kept in memory only, gone with the program.
+
+A message the inbox took is also looked up once more before it goes in again: one slow to begin, seen only in
+its session file, was sent twice.
+
+Task: 1468
+Task: 1466
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                        |  1 +
+ crates/herdr-core/src/SKILL.md      |  6 ++--
+ crates/herdr-core/src/api.rs        | 15 +++++++--
+ crates/herdr-core/src/api/types.rs  |  4 +++
+ crates/herdr-core/src/cli.rs        |  6 +++-
+ crates/herdr-core/src/foreground.rs |  1 +
+ crates/herdr-core/src/input.rs      |  3 ++
+ crates/herdr-core/src/queue.rs      |  7 ++++
+ crates/herdr-core/src/runtime.rs    |  5 ++-
+ crates/herdr-core/src/stitch.rs     | 50 +++++++++++++++++++++++++++++
+ crates/herdr-core/tests/fake_tui.py |  5 +++
+ crates/herdr-core/tests/queue.rs    | 10 ++++++
+ crates/herdr-core/tests/stitch.rs   | 36 +++++++++++++++++++++
+ schema/hc.openrpc.json              |  9 ++++++
+ 14 files changed, 152 insertions(+), 6 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3b15d8d..2173e16 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -16,6 +16,7 @@
+ - **A queued send can expire, and waiting sends can be dropped.** `hc send --queue --ttl <seconds>` drops the message if it is still not typed in by then, so an agent busy for a long time no longer gets stale reminders once it stops; `hc unqueue <terminal> [--key K] [--older <seconds>]` drops the sends still waiting for it (all of them with no filter), on this machine or another.
+ - **Queued sends that wait together go in together.** When a busy agent stops, every send queued for it is typed in as one message (a `/command` still goes alone), instead of one per turn: before, the last of several waited through each earlier one's turn and could arrive an hour late.
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
++- **A full-screen agent's history can be read while it works.** It is still not scrolled then (a person's stop key would wait for it): `hc read --lines` gives what was read when it last stopped, then its screen now. Where the two do not meet, `gap` is the row some may be missing before, and `why` stays `working`. Never read at rest: only the screen, as before.
+ 
+ ### Fixed
+ - **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in. Whether it began is also read from that process's own session file, since the terminal shows no turn while its background list is open.
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 642a3c9..b3a41f1 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -89,8 +89,10 @@ and it keeps no status of its own. Don't send it work; send to `<t>`.
+ 
+ `read --lines 0` reads only the visible screen. History reads may scroll a
+ full-screen app, then restore its view. While its status is `working`,
+-`blocked` or `error`, history reads return only the screen immediately,
+-marked incomplete with `why` set to that status; no scroll input is sent.
++`blocked` or `error`, no scroll input is sent and the answer comes at once,
++marked incomplete: only the screen, with `why` set to that status; or, while
++`working`, what was read when it last stopped, then the screen (`gap`: the row
++where rows between the two may be missing).
+ 
+ A message Claude Code took without a turn beginning goes in again after a
+ minute, three times in all; then it comes back to you as not received
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index eb00f9d..8defce1 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -517,8 +517,9 @@ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcEr
+     if full_screen && p.lines > 0 {
+         let lines = p.lines.min(FINISHED_LINES);
+         let result = match core.stitch(id, lines).await {
+-            Some((text, complete)) => ReadResult { text, complete, how: "stitched".into(), why: None },
++            Some((text, complete)) => ReadResult { text, complete, how: "stitched".into(), why: None, gap: None },
+             None => {
++                let before = core.last_stitched(id, lines);
+                 let st = core.lock();
+                 let text = st.screens.get(&id).map(|s| crate::stitch::text(&s.screen_rows())).unwrap_or_default();
+                 let why = st
+@@ -528,7 +529,16 @@ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcEr
+                     .and_then(|t| t.status.as_ref())
+                     .filter(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"))
+                     .map(|s| s.state.clone());
+-                ReadResult { text, complete: false, how: "screen".into(), why }
++                match before.filter(|_| why.as_deref() == Some("working")) {
++                    Some((text, gap)) => ReadResult {
++                        text,
++                        complete: false,
++                        how: "stitched".into(),
++                        why: why.filter(|_| gap.is_some()),
++                        gap,
++                    },
++                    None => ReadResult { text, complete: false, how: "screen".into(), why, gap: None },
++                }
+             }
+         };
+         core.flush_observed().await?;
+@@ -558,6 +568,7 @@ async fn terminal_read(core: Ctx<'_>, p: ReadParams) -> Result<ReadResult, RpcEr
+             complete,
+             how: if p.lines == 0 { "screen" } else { "history" }.into(),
+             why: None,
++            gap: None,
+         }
+     };
+     core.flush_observed().await?;
+diff --git a/crates/herdr-core/src/api/types.rs b/crates/herdr-core/src/api/types.rs
+index cc2a670..a45c130 100644
+--- a/crates/herdr-core/src/api/types.rs
++++ b/crates/herdr-core/src/api/types.rs
+@@ -444,6 +444,10 @@ pub struct ReadResult {
+     /// is not scrolled in these states).
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub why: Option<String>,
++    /// While it works, the last read of it at rest comes first, then its screen now. This row of `text` is where the
++    /// screen begins when the two do not meet: some may be missing before it. Absent: they meet.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub gap: Option<usize>,
+ }
+ 
+ #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+diff --git a/crates/herdr-core/src/cli.rs b/crates/herdr-core/src/cli.rs
+index aaadf88..e163c01 100644
+--- a/crates/herdr-core/src/cli.rs
++++ b/crates/herdr-core/src/cli.rs
+@@ -546,7 +546,11 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
+             p.caller = Some(caller());
+             let r = call("terminal.read", to(&p))?;
+             let mut human = r["text"].as_str().unwrap_or_default().to_string();
+-            if r["why"] == "working" {
++            if let Some(row) = r["gap"].as_u64() {
++                human.push_str(&format!(
++                    "\n[hc] it is working: up to line {row} is from when it last stopped, then its screen now; some may be missing between them"
++                ));
++            } else if r["why"] == "working" {
+                 human.push_str("\n[hc] only its screen: it is working; read again once it stops for its history");
+             } else if let Some(state @ ("blocked" | "error")) = r["why"].as_str() {
+                 human
+diff --git a/crates/herdr-core/src/foreground.rs b/crates/herdr-core/src/foreground.rs
+index 4c4fedf..ea826f7 100644
+--- a/crates/herdr-core/src/foreground.rs
++++ b/crates/herdr-core/src/foreground.rs
+@@ -344,6 +344,7 @@ impl Core {
+                     // it may have reported before this look saw it in front
+                     let heard = st.last_report.get(&id).copied().filter(|at| first_seen || *at >= before);
+                     st.fronts.insert(id, (looked, heard));
++                    st.stitched.remove(&id); // another program's
+                 }
+                 if change.is_some() || foreground_changed {
+                     self.save_soon();
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 09bb65a..fafb371 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -656,6 +656,9 @@ impl Core {
+         };
+         let quiet = handed.filter(|_| started == Some(false));
+         let unseen = quiet.as_ref().is_some_and(crate::claude_inbox::Inbox::began);
++        if let Some(inbox) = quiet.as_ref().filter(|_| !unseen) {
++            self.lock().unread.insert(id, inbox.clone());
++        }
+         Ok(Sent { status, turn, started: started.map(|s| s || unseen), unseen, unread: quiet.is_some() && !unseen })
+     }
+ 
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 7b35b83..137d7ce 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -227,6 +227,13 @@ impl Core {
+         let mut touched = Vec::new();
+         let mut back = Vec::new();
+         for (id, t) in st.reg.terminals.iter_mut().filter(|(_, t)| !t.queued.is_empty()) {
++            // Slow to begin, and only its own session file says it did: read, not to go in again.
++            let taken = |q: &Queued| q.state == "sent" && q.unread > 0;
++            if t.queued.iter().any(taken) && st.unread.get(id).is_some_and(crate::claude_inbox::Inbox::began) {
++                st.unread.remove(id);
++                t.queued.retain(|q| !taken(q));
++                touched.push(*id);
++            }
+             for q in t.queued.iter_mut().filter(|q| q.state == "queued" && !q.person && !q.force) {
+                 if let Some(one) = crate::input::one_line(st.screens.get(id), &q.text) {
+                     q.text = one;
+diff --git a/crates/herdr-core/src/runtime.rs b/crates/herdr-core/src/runtime.rs
+index 24da3f6..dc162f1 100644
+--- a/crates/herdr-core/src/runtime.rs
++++ b/crates/herdr-core/src/runtime.rs
+@@ -80,9 +80,11 @@ pub struct State {
+     pub last_report: HashMap<u32, Instant>,
+     /// Terminals a read is scrolling right now (viewers paused).
+     pub stitching: HashSet<u32>,
+-    /// The last stitched read per terminal, good while it prints nothing:
++    /// The last stitched read per terminal, good while it prints nothing, and as what came before while it works:
+     /// (output count after it, what it captured).
+     pub stitched: HashMap<u32, (u64, crate::stitch::Capture)>,
++    /// The Claude Code inbox that took a message with no turn seen since (`queue` looks once more before it sends again).
++    pub unread: HashMap<u32, crate::claude_inbox::Inbox>,
+     /// Every holder we talk to: one of our build takes new terminals, older ones drain.
+     pub holders: Vec<Link>,
+     pub pending: HashMap<u32, oneshot::Sender<Result<crate::terminals::Terminal, String>>>,
+@@ -867,6 +869,7 @@ impl Core {
+             v.conn.with(|out| out.finish(v.channel, end.to_string().as_bytes()));
+         }
+         st.relays.remove(&id);
++        st.stitched.remove(&id);
+         if let Some(snapshot) = st.screens.remove(&id).and_then(|s| s.snapshot())
+             && let Err(e) = write_atomic(&self.snapshot_path(id), &snapshot)
+         {
+diff --git a/crates/herdr-core/src/stitch.rs b/crates/herdr-core/src/stitch.rs
+index e9c8208..f5cc48e 100644
+--- a/crates/herdr-core/src/stitch.rs
++++ b/crates/herdr-core/src/stitch.rs
+@@ -181,7 +181,33 @@ impl Capture {
+     }
+ }
+ 
++/// What was read while it was at rest, with its screen now (`now`) in place of the one that read ended with; and, where
++/// the two have no rows in common, the row `now` begins at: rows may be missing there.
++fn joined(before: &Capture, now: &[String]) -> (Vec<String>, Option<usize>) {
++    let (history, was) = before.rows.split_at(before.rows.len() - before.screen);
++    let mut page = now.to_vec();
++    let gap = match merge_up(&mut page, now, was) {
++        Merge::Unaligned => {
++            page = [was, now].concat();
++            Some(before.rows.len())
++        }
++        _ => None,
++    };
++    ([history, &page].concat(), gap)
++}
++
+ impl Core {
++    /// The history of a full-screen app that is working, without scrolling it: a person's keys would wait and their
++    /// view stand still for all of it (a stop, or an answer to a prompt that came up meanwhile). The last read of it at
++    /// rest is given, with its screen now, and the row before which some may be missing. `None`: never read at rest.
++    pub fn last_stitched(&self, id: u32, lines: usize) -> Option<(String, Option<usize>)> {
++        let st = self.lock();
++        let now = st.screens.get(&id).filter(|s| s.alt_screen())?.screen_rows();
++        let (rows, gap) = joined(&st.stitched.get(&id)?.1, &now);
++        let cut = rows.len().saturating_sub(lines + now.len());
++        Some((text(&rows[cut..]), gap.and_then(|g| g.checked_sub(cut)).filter(|g| *g > 0)))
++    }
++
+     /// Reads a full-screen app's history by scrolling it with the mouse wheel,
+     /// then scrolls it back. Only for an app on the alternate screen that takes
+     /// the wheel and isn't working, blocked or in error. `None`: read the plain
+@@ -469,6 +495,30 @@ mod tests {
+         assert!(!similar(&initial, &page(&["older", "line 1", "line 2", "prompt"])));
+     }
+ 
++    #[test]
++    fn what_was_read_at_rest_goes_before_the_screen_as_it_is_now() {
++        let rows = page(&["line 1", "line 2", "line 3", "line 4", "line 5", "prompt"]);
++        let before = Capture { initial: rows[2..].to_vec(), rows, screen: 4, top: true };
++        let of = |now: &[&str]| {
++            let (rows, gap) = joined(&before, &page(now));
++            (ids(&rows), gap)
++        };
++        let all =
++            |tail: &[&str]| [&["line 1", "line 2"], tail].concat().iter().map(|s| s.to_string()).collect::<Vec<_>>();
++        // the same page, its last row redrawn
++        assert_eq!(of(&["line 3", "line 4", "line 5", "busy"]), (all(&["line 3", "line 4", "line 5", "busy"]), None));
++        // new rows below: no old prompt row in between
++        assert_eq!(
++            of(&["line 4", "line 5", "line 6", "busy"]),
++            (all(&["line 3", "line 4", "line 5", "line 6", "busy"]), None)
++        );
++        // nothing in common: said where
++        assert_eq!(
++            of(&["line 7", "line 8", "line 9", "busy"]),
++            (all(&["line 3", "line 4", "line 5", "prompt", "line 7", "line 8", "line 9", "busy"]), Some(6))
++        );
++    }
++
+     #[test]
+     fn a_scroll_up_adds_only_the_new_rows() {
+         let previous = page(&["line 3", "line 4", "line 5", "status"]);
+diff --git a/crates/herdr-core/tests/fake_tui.py b/crates/herdr-core/tests/fake_tui.py
+index 99679ce..5deca3e 100644
+--- a/crates/herdr-core/tests/fake_tui.py
++++ b/crates/herdr-core/tests/fake_tui.py
+@@ -14,6 +14,7 @@ screen, scrolled by the mouse wheel, with a status row at the bottom.
+   --fixed          ignore wheel scrolling, like a permission prompt
+   --blocked        report a permission prompt
+   --error          report status error
++Keys: w reports working, m adds 3 lines, n adds 40, q ends it.
+ """
+ import os, re, sys, termios, time, tty, select
+ 
+@@ -106,6 +107,10 @@ try:
+             ch, pending = pending[:1], pending[1:]
+             if ch == b"q":
+                 raise SystemExit
++            if ch == b"w":
++                out("\x1b]7501;state=working\x1b\\")
++            if ch in b"mn":  # more: a few lines, or more than a screen
++                lines += [f"line {len(lines) + i:03}" for i in range(1, 4 if ch == b"m" else 41)]
+             keys += ch.decode(errors="replace")
+             draw()
+ finally:
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index b5b99e4..29d4040 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -277,6 +277,16 @@ fn a_message_to_a_claude_code_showing_a_background_conversation_goes_to_that_one
+     });
+     assert_eq!(r["started"], true, "{r}");
+     assert!(get(&s, &t).get("queued").is_none(), "nothing waits to go in again");
++    // The same, begun only after the send stopped looking.
++    let r = s.json(&["send", &t, "fourth"]);
++    assert_eq!(r["started"], false, "{r}");
++    assert!(read("fourth").contains("fourth"));
++    assert_eq!(get(&s, &t)["queued"][0]["unread"], 1);
++    write_status("busy", 3);
++    wait_until("seen", || get(&s, &t).get("queued").is_none());
++    write_status("idle", 4);
++    std::thread::sleep(std::time::Duration::from_millis(4500));
++    assert!(shown.accept().is_err(), "not sent again");
+ 
+     parked.set_nonblocking(true).unwrap();
+     assert!(parked.accept().is_err(), "nothing went to the one in front");
+diff --git a/crates/herdr-core/tests/stitch.rs b/crates/herdr-core/tests/stitch.rs
+index 716ca1a..1ecbfef 100644
+--- a/crates/herdr-core/tests/stitch.rs
++++ b/crates/herdr-core/tests/stitch.rs
+@@ -220,6 +220,42 @@ fn any_doubt_returns_the_plain_screen_marked_incomplete() {
+     }
+ }
+ 
++/// A working agent is not scrolled (a person's stop key would wait for it): what was read when it last stopped comes
++/// first, and where its screen does not meet that, it says so.
++#[test]
++fn while_it_works_the_last_read_at_rest_comes_before_its_screen() {
++    let s = session();
++    let t = app(&s, &["--lines", "50"]);
++    assert_eq!(read(&s, &t)["complete"], true);
++    let press = |k: &str, shows: &str| {
++        s.json(&["keys", &t, k]);
++        wait_until(shows, || screen(&s, &t).contains(shows));
++    };
++    let wheels = || screen(&s, &t).split("wheels=").nth(1).and_then(|w| w.split_whitespace().next()).map(String::from);
++    press("w", "keys=w");
++    wait_until("working", || s.json(&["get", &t])["status"]["state"] == "working");
++    press("m", "line 053");
++    let was = wheels();
++
++    let r = read(&s, &t);
++    assert_eq!((r["how"].as_str(), r["complete"].as_bool()), (Some("stitched"), Some(false)), "{r}");
++    assert_eq!((r.get("why"), r.get("gap")), (None, None), "they meet: {r}");
++    assert!(whole(r["text"].as_str().unwrap(), 53), "{r}");
++
++    press("n", "line 093");
++    let r = read(&s, &t);
++    assert_eq!((r["how"].as_str(), r["why"].as_str()), (Some("stitched"), Some("working")), "{r}");
++    let text: Vec<&str> = r["text"].as_str().unwrap().lines().collect();
++    let gap = r["gap"].as_u64().unwrap() as usize;
++    assert!(text[0] == "line 001" && text[..gap].contains(&"line 050") && text[gap] == "line 083", "{r}");
++    let plain = String::from_utf8(s.hc(&["read", &t, "--lines", "200"]).stdout).unwrap();
++    assert!(plain.contains("some may be missing"), "{plain}");
++    // Fewer lines than that: its screen begins the answer or follows a few of them.
++    let r = s.json(&["read", &t, "--lines", "2"]);
++    assert_eq!((r["gap"].as_u64(), r["text"].as_str().unwrap().lines().count()), (Some(2), 13 + 1), "{r}");
++    assert_eq!(wheels(), was, "never scrolled");
++}
++
+ #[test]
+ fn a_view_someone_scrolled_up_is_left_alone() {
+     let s = session();
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 1c26cdd..2d3f360 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1174,6 +1174,15 @@
+             "description": "False when part of what was asked for may be missing.",
+             "type": "boolean"
+           },
++          "gap": {
++            "description": "While it works, the last read of it at rest comes first, then its screen now. This row of `text` is where the\nscreen begins when the two do not meet: some may be missing before it. Absent: they meet.",
++            "format": "uint",
++            "minimum": 0,
++            "type": [
++              "integer",
++              "null"
++            ]
++          },
+           "how": {
+             "description": "\"screen\", \"history\", or \"stitched\" (a full-screen app, read by scrolling it).",
+             "type": "string"

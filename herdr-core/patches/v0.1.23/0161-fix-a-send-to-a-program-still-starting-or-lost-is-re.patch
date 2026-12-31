@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 02:10:04 +0000
+Subject: [PATCH 161/162] fix: a send to a program still starting, or lost, is
+ refused at once again
+
+Holding a message for a background conversation no process has went by the kind unavailable, which a program
+still starting or lost gives too: those sends were queued without a word. Only its own refusal is held now.
+
+Task: 1466
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ crates/herdr-core/src/api.rs   |  2 +-
+ crates/herdr-core/src/input.rs | 10 +++++++++-
+ crates/herdr-core/src/notes.rs |  2 +-
+ 3 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 37ed2b5..eb00f9d 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -728,7 +728,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             // It shows a background conversation no process has now: the same, until one does.
+             Err(e)
+                 if (e.kind == "blocked"
+-                    || e.kind == "unavailable"
++                    || crate::input::shows_none(&e)
+                     || !p.force && e.message.ends_with("is still starting: its output has not settled"))
+                     && only_if.is_none()
+                     && !p.wait =>
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index cdaa904..09bb65a 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -346,10 +346,18 @@ pub(crate) fn message(t: &Terminal, person: bool, text: &str, typed: Vec<Step>)
+     })
+ }
+ 
++const SHOWS_NONE: &str = "shows a background conversation that takes no message now";
++
++/// Refused by `message`: held until a process has that conversation (a program still starting or lost is `unavailable`
++/// too, and its sender hears at once).
++pub(crate) fn shows_none(e: &RpcError) -> bool {
++    e.message.ends_with(SHOWS_NONE)
++}
++
+ fn no_conversation(address: &str) -> RpcError {
+     RpcError::new(
+         "unavailable",
+-        format!("{address} shows a background conversation that takes no message now"),
++        format!("{address} {SHOWS_NONE}"),
+         format!("nothing was typed; look at its screen (hc read {address})"),
+     )
+ }
+diff --git a/crates/herdr-core/src/notes.rs b/crates/herdr-core/src/notes.rs
+index 11a2ee9..8d0ff7f 100644
+--- a/crates/herdr-core/src/notes.rs
++++ b/crates/herdr-core/src/notes.rs
+@@ -293,7 +293,7 @@ impl Core {
+                 Ok(true) => continue,
+                 Ok(false) => {}
+                 Err(e) => {
+-                    if e.kind == "unavailable" {
++                    if crate::input::shows_none(&e) {
+                         tokio::time::sleep(Duration::from_secs(15)).await; // nobody there to take it yet
+                     }
+                     continue; // it got busy while we waited for quiet: try again

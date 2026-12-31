@@ -1,0 +1,814 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 01:31:56 +0000
+Subject: [PATCH 159/162] fix: a message to a Claude Code showing a background
+ conversation reaches it, and one nobody began on is tried again
+
+The process in front keeps its own inbox after it moved its conversation to
+the background: it took every message there and never read one (12/31: 30 in
+6 hours, all `sent`). Its session file names the job it shows, so the message
+goes to the running process of that job; while none runs it, it waits, never
+typed in: that could open a new conversation as if its person had asked.
+
+What an inbox took at rest with no turn beginning, queued or sent straight,
+now stays in the queue as `unread`: in again after a minute, three times in
+all, then its sender hears. With no sender here it waits for the next turn to
+end. One typed in that no turn began for in 10 minutes goes back too; it is
+not typed again, and a command is left out.
+
+Task: 1466
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                          |   2 +
+ crates/herdr-core/src/SKILL.md        |   4 +
+ crates/herdr-core/src/api.rs          |  39 +++++----
+ crates/herdr-core/src/claude_inbox.rs | 107 +++++++++++++++++++----
+ crates/herdr-core/src/input.rs        |  48 ++++++++---
+ crates/herdr-core/src/notes.rs        |   9 +-
+ crates/herdr-core/src/platform/mod.rs |   1 +
+ crates/herdr-core/src/queue.rs        | 118 +++++++++++++++++++++++---
+ crates/herdr-core/src/terminals.rs    |   9 +-
+ crates/herdr-core/tests/queue.rs      |  84 ++++++++++++++++++
+ schema/hc.openrpc.json                |   8 +-
+ 11 files changed, 367 insertions(+), 62 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3a7d071..57dff69 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -18,6 +18,8 @@
+ - **A terminal keeps what its agent last said.** `hc report <state> --said <text>` keeps the end of it (its last 600 bytes) on the terminal as `said`, with `said_ms`, through later reports, so `hc get` and `hc ls --json` show each agent's last words on any machine (kit's Stop hook sends it for Claude).
+ 
+ ### Fixed
++- **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in.
++- **A message nobody began to work on no longer counts as received.** One that Claude Code's inbox took with no turn beginning goes in again after a minute, three times in all, headed （再送一次…）; then its sender hears it was not received, or, with no sender here, it stays in `queued` (`unread` says how often) until the next turn ends. One typed in that no turn began for in 10 minutes goes back to its sender too.
+ - **A picture in Claude Code no longer turns into rows of letters.** When its terminal was read slowly, Claude Code wrote its status in the middle of a picture; that cut the picture short and the rest of it, base64, was drawn as text over the input box and stayed there. The status now waits for the picture to end.
+ - **Reading an agent's history no longer shows a screen that is gone.** When a full-screen agent redrew a row while `hc read --lines` scrolled it (its turn just ended), the old screen was kept and given again until it printed something, so it still said `esc to interrupt`.
+ - **On Windows, an agent kit opened straight from `cmd` takes messages.** With `cmd` as the terminal's own shell the program in front is `kit-rs.exe open claude`, which counted as no agent: `hc send` said `not_agent`.
+diff --git a/crates/herdr-core/src/SKILL.md b/crates/herdr-core/src/SKILL.md
+index 012295b..642a3c9 100644
+--- a/crates/herdr-core/src/SKILL.md
++++ b/crates/herdr-core/src/SKILL.md
+@@ -92,6 +92,10 @@ full-screen app, then restore its view. While its status is `working`,
+ `blocked` or `error`, history reads return only the screen immediately,
+ marked incomplete with `why` set to that status; no scroll input is sent.
+ 
++A message Claude Code took without a turn beginning goes in again after a
++minute, three times in all; then it comes back to you as not received
++(一直沒有開始做). Do not resend it yourself before that.
++
+ Keep doing useful work while children work. When you need their results:
+ 
+ ```sh
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 435d0ad..37ed2b5 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -677,23 +677,23 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             c.told_parent = true;
+         }
+     };
++    let entry = |key: String, force: bool, expires_ms: Option<u64>| Queued {
++        key,
++        text: text.clone(),
++        at_ms: now_ms(),
++        state: "queued".into(),
++        turn: None,
++        force,
++        expires_ms,
++        tier: tier.map(String::from),
++        from: from.clone(),
++        agent,
++        person: p.caller.is_none(),
++        answered: false,
++        unread: 0,
++    };
+     let queued = |key: String, force: bool, expires_ms: Option<u64>| {
+-        let tier = tier.map(String::from);
+-        let entry = Queued {
+-            key,
+-            text: text.clone(),
+-            at_ms: now_ms(),
+-            state: "queued".into(),
+-            turn: None,
+-            force,
+-            expires_ms,
+-            tier,
+-            from: from.clone(),
+-            agent,
+-            person: p.caller.is_none(),
+-            answered: false,
+-        };
+-        core.queue_send(id, entry);
++        core.queue_send(id, entry(key, force, expires_ms));
+         let st = core.lock();
+         let t = st.reg.terminals.get(&id);
+         let status = t.and_then(|t| t.status.as_ref()).map(|s| s.state.clone());
+@@ -725,8 +725,10 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             // was often not watching). Held until it stops instead; --if and --wait still refuse (they are about
+             // now), --force types now.
+             // Still starting (nothing typed yet): the same, until it takes input.
++            // It shows a background conversation no process has now: the same, until one does.
+             Err(e)
+                 if (e.kind == "blocked"
++                    || e.kind == "unavailable"
+                     || !p.force && e.message.ends_with("is still starting: its output has not settled"))
+                     && only_if.is_none()
+                     && !p.wait =>
+@@ -736,6 +738,11 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
+             r => r?,
+         };
+     told_parent();
++    if sent.unread && only_if.is_none() && !p.wait {
++        // its sender is gone by the time it shows: the queue sees to it that it is read
++        let q = entry(own_key(), p.force, None);
++        core.queue_send(id, Queued { state: "sent".into(), turn: Some(sent.turn), unread: 1, ..q });
++    }
+     if sent.status.as_deref() == Some("working") {
+         let mut st = core.lock();
+         let from = p
+diff --git a/crates/herdr-core/src/claude_inbox.rs b/crates/herdr-core/src/claude_inbox.rs
+index 7d0482d..efd1390 100644
+--- a/crates/herdr-core/src/claude_inbox.rs
++++ b/crates/herdr-core/src/claude_inbox.rs
+@@ -12,38 +12,70 @@ use std::path::{Path, PathBuf};
+ use std::time::Duration;
+ 
+ /// Where a Claude Code process takes messages, and the key that opens it.
++#[derive(Debug)]
+ pub struct Inbox {
+     path: PathBuf,
+     key: Option<String>,
++    /// Another process's than the one in front, which shows that one's conversation (`parkedJobId`): never typed in
++    /// instead.
++    pub(crate) parked: bool,
+     /// Only a pipe is asked who serves it; a socket's file says whose it is.
+     #[cfg_attr(unix, allow(dead_code))]
+     pid: i32,
+ }
+ 
++/// The Claude Code in front shows a background conversation, and no running process has that one.
++#[derive(Debug)]
++pub(crate) struct Gone;
++
+ /// The inbox of the Claude Code in front as process `pid`: its session file under `~/.claude/sessions` says. None
+ /// when it has none (not Claude Code, another account, an older version).
+-pub(crate) fn find(pid: i32) -> Option<Inbox> {
++pub(crate) fn find(pid: i32) -> Result<Option<Inbox>, Gone> {
+     if pid <= 0 {
+-        return None;
++        return Ok(None);
+     }
+-    let dir = std::env::home_dir()?.join(".claude").join("sessions");
++    let Some(dir) = std::env::home_dir().map(|h| h.join(".claude").join("sessions")) else { return Ok(None) };
+     #[cfg(windows)]
+-    let pid = started_by(pid, &dir, &crate::platform::parents())?;
+-    let session: serde_json::Value =
+-        serde_json::from_slice(&std::fs::read(dir.join(format!("{pid}.json"))).ok()?).ok()?;
+-    if session.get("pid")?.as_i64()? != i64::from(pid) {
+-        return None;
+-    }
++    let Some(pid) = started_by(pid, &dir, &crate::platform::parents()) else { return Ok(None) };
++    shown(pid, &dir, |p| crate::platform::process_owner(p as u32).is_some())
++}
++
++/// The inbox of the conversation `pid` shows. After Claude Code moves one to the background, the process in front keeps
++/// its own inbox, takes what comes there and never reads it (12/31: 30 messages in 6 hours): its session file then
++/// names the job it shows (`parkedJobId`), and the message goes to the running process of that `jobId`.
++fn shown(pid: i32, dir: &Path, alive: impl Fn(i32) -> bool) -> Result<Option<Inbox>, Gone> {
++    let Some(front) = session(pid, dir) else { return Ok(None) };
++    let Some(job) = front.get("parkedJobId").and_then(|j| j.as_str()).filter(|j| !j.is_empty()) else {
++        return Ok(inbox(pid, &front, dir));
++    };
++    let files = std::fs::read_dir(dir).map_err(|_| Gone)?.flatten();
++    let pids = files.filter_map(|e| e.file_name().to_str()?.strip_suffix(".json")?.parse().ok());
++    let found = pids.filter(|p| *p != pid && alive(*p)).find_map(|p| {
++        let s = session(p, dir).filter(|s| s.get("jobId").and_then(|j| j.as_str()) == Some(job))?;
++        inbox(p, &s, dir)
++    });
++    found.map(|i| Some(Inbox { parked: true, ..i })).ok_or(Gone)
++}
++
++/// The session file of process `pid`.
++fn session(pid: i32, dir: &Path) -> Option<serde_json::Value> {
++    let file = std::fs::read(dir.join(format!("{pid}.json"))).ok()?;
++    let session: serde_json::Value = serde_json::from_slice(&file).ok()?;
++    (session.get("pid")?.as_i64()? == i64::from(pid)).then_some(session)
++}
++
++/// The inbox process `pid`'s `session` file names.
++fn inbox(pid: i32, session: &serde_json::Value, dir: &Path) -> Option<Inbox> {
+     let path = PathBuf::from(session.get("messagingSocketPath")?.as_str()?);
+-    if !ours(&path, &dir) {
++    if !ours(&path, dir) {
+         return None;
+     }
+     let prefix = format!("{pid}.");
+-    let key = std::fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
++    let key = std::fs::read_dir(dir).ok()?.flatten().find_map(|e| {
+         let name = e.file_name().into_string().ok()?;
+         (name.starts_with(&prefix) && name.ends_with(".key")).then(|| std::fs::read_to_string(e.path()).ok())?
+     });
+-    Some(Inbox { path, key: key.and_then(|k| token(&k)), pid })
++    Some(Inbox { path, key: key.and_then(|k| token(&k)), parked: false, pid })
+ }
+ 
+ /// The key in a `.key` file: its `peerToken` when the file is JSON (Claude Code 2.1.354 also writes there which process
+@@ -83,7 +115,7 @@ fn ours(pipe: &Path, _: &Path) -> bool {
+ }
+ 
+ /// Hands `text` to that inbox as one user message. False when it could not (gone, refused, too slow): the caller
+-/// types it in instead.
++/// types it in instead, unless `parked`.
+ pub(crate) async fn deliver(inbox: &Inbox, text: &str) -> bool {
+     let mut lines = String::new();
+     if let Some(key) = &inbox.key {
+@@ -149,6 +181,47 @@ mod chain {
+         let _ = std::fs::remove_dir_all(&dir);
+         assert_eq!(found, [Some(30), Some(30), Some(50), None, None]);
+     }
++
++    #[tokio::test]
++    async fn a_front_that_shows_a_background_conversation_gives_that_ones_inbox_or_none() {
++        let hex = crate::platform::random_hex();
++        let dir = std::env::temp_dir().join(format!("hc-parked-{hex}"));
++        std::fs::create_dir(&dir).unwrap();
++        #[cfg(unix)]
++        let at = |n: i32| std::env::temp_dir().join(format!("hc-{}-{n}.sock", &hex[..8]));
++        #[cfg(windows)]
++        let at = |n: i32| std::path::PathBuf::from(format!(r"\\.\pipe\hc-{hex}-{n}"));
++        #[cfg(unix)]
++        let _listening = [10, 20, 30, 40].map(|n| tokio::net::UnixListener::bind(at(n)).unwrap());
++        let write = |n: i32, more: serde_json::Value| {
++            let mut s = serde_json::json!({ "pid": n, "messagingSocketPath": at(n) });
++            s.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
++            std::fs::write(dir.join(format!("{n}.json")), s.to_string()).unwrap();
++            std::fs::write(dir.join(format!("{n}.ab.key")), format!("k{n}")).unwrap();
++        };
++        write(10, serde_json::json!({ "parkedJobId": "job1" }));
++        write(20, serde_json::json!({ "kind": "bg", "jobId": "job1" })); // ended, its file still there
++        write(30, serde_json::json!({ "kind": "bg", "jobId": "job1" }));
++        write(40, serde_json::json!({ "kind": "bg", "jobId": "job2" }));
++        let found = |pid: i32, running: &[i32]| {
++            super::shown(pid, &dir, |p| running.contains(&p))
++                .map(|i| i.map(|i| (i.path, i.key, i.pid, i.parked)))
++                .map_err(|_| "gone")
++        };
++        let of = |n: i32, parked: bool| Ok(Some((at(n), Some(format!("k{n}")), n, parked)));
++        let got = [
++            found(10, &[10, 30, 40]), // the running one of that job
++            found(10, &[10, 40]),     // none runs: not the front one's, not another job's
++            found(40, &[10, 30, 40]), // not parked: its own
++            found(99, &[99]),         // no session file
++        ];
++        let _ = std::fs::remove_dir_all(&dir);
++        #[cfg(unix)]
++        for n in [10, 20, 30, 40] {
++            let _ = std::fs::remove_file(at(n));
++        }
++        assert_eq!(got, [of(30, true), Err("gone"), of(40, false), Ok(None)]);
++    }
+ }
+ 
+ #[cfg(all(test, windows))]
+@@ -160,7 +233,7 @@ mod pipes {
+         let path = std::path::PathBuf::from(format!(r"\\.\pipe\hc-inbox-{}", crate::platform::random_hex()));
+         for (pid, takes) in [(std::process::id() as i32, true), (std::process::id() as i32 + 1, false)] {
+             let mut server = tokio::net::windows::named_pipe::ServerOptions::new().create(&path).unwrap();
+-            let inbox = super::Inbox { path: path.clone(), key: Some("k1".into()), pid };
++            let inbox = super::Inbox { path: path.clone(), key: Some("k1".into()), parked: false, pid };
+             let read = async {
+                 server.connect().await.unwrap();
+                 let mut out = Vec::new();
+@@ -177,7 +250,7 @@ mod pipes {
+     async fn a_pipe_closed_on_the_key_did_not_take_the_message() {
+         let path = std::path::PathBuf::from(format!(r"\\.\pipe\hc-inbox-{}", crate::platform::random_hex()));
+         let mut server = tokio::net::windows::named_pipe::ServerOptions::new().create(&path).unwrap();
+-        let inbox = super::Inbox { path, key: Some("wrong".into()), pid: std::process::id() as i32 };
++        let inbox = super::Inbox { path, key: Some("wrong".into()), parked: false, pid: std::process::id() as i32 };
+         let refuse = async move {
+             server.connect().await.unwrap();
+             let _ = server.read(&mut [0; 256]).await;
+@@ -208,7 +281,7 @@ mod tests {
+         });
+         assert!(
+             super::deliver(
+-                &Inbox { path: path.clone(), key: Some("k1".into()), pid: 1 },
++                &Inbox { path: path.clone(), key: Some("k1".into()), parked: false, pid: 1 },
+                 "<hc from=\"t3\">hi\nthere</hc>"
+             )
+             .await
+@@ -253,6 +326,6 @@ mod tests {
+ 
+     #[tokio::test]
+     async fn no_inbox_there_is_no_delivery() {
+-        assert!(!super::deliver(&Inbox { path: sock(), key: None, pid: 1 }, "hi").await);
++        assert!(!super::deliver(&Inbox { path: sock(), key: None, parked: false, pid: 1 }, "hi").await);
+     }
+ }
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index 8ef1dca..934cdb2 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -323,24 +323,35 @@ pub enum Step {
+     Write(Vec<u8>),
+     Pause(Duration),
+     EndDraft(Vec<u8>),
+-    /// Into Claude Code's inbox (`claude_inbox`), else the steps that type it in.
++    /// Into Claude Code's inbox (`claude_inbox`), else the steps that type it in; none: it is refused instead.
+     Inbox {
+         inbox: crate::claude_inbox::Inbox,
+         text: String,
+-        otherwise: Vec<Step>,
++        otherwise: Option<Vec<Step>>,
+     },
+ }
+ 
+ /// A message to `t`, as the steps that type it in (`typed`): handed to Claude Code's inbox instead when Claude Code
+ /// is in front with one and the message is not its person's (`person`: the App, the phone), so a person reading
+ /// back up keeps their place. A slash command is always typed: from the inbox it is only words, never run.
+-pub(crate) fn message(t: &Terminal, person: bool, text: &str, typed: Vec<Step>) -> Vec<Step> {
++/// Refused when it shows a background conversation whose process is gone: typed in, it could open a new one as if its
++/// person had asked.
++pub(crate) fn message(t: &Terminal, person: bool, text: &str, typed: Vec<Step>) -> Result<Vec<Step>, RpcError> {
+     let claude =
+         t.foreground.as_ref().filter(|f| program_of(&f.argv).unwrap_or_else(|| f.name.to_lowercase()) == "claude");
+-    match claude.filter(|_| !person && !slash_command(text)).and_then(|f| crate::claude_inbox::find(f.pid)) {
+-        Some(inbox) => vec![Step::Inbox { inbox, text: text.into(), otherwise: typed }],
++    let Some(front) = claude.filter(|_| !person && !slash_command(text)) else { return Ok(typed) };
++    Ok(match crate::claude_inbox::find(front.pid).map_err(|_| no_conversation(&t.address))? {
++        Some(inbox) => vec![Step::Inbox { otherwise: (!inbox.parked).then_some(typed), inbox, text: text.into() }],
+         None => typed,
+-    }
++    })
++}
++
++fn no_conversation(address: &str) -> RpcError {
++    RpcError::new(
++        "unavailable",
++        format!("{address} shows a background conversation that takes no message now"),
++        format!("nothing was typed; look at its screen (hc read {address})"),
++    )
+ }
+ 
+ /// `/clear`, `/compact keep the plan`: one line whose first word is a command's name, not a path (`/tmp/x`).
+@@ -412,6 +423,8 @@ pub struct Sent {
+     pub turn: u64,
+     /// Whether it went `working` soon after; None when it never reports status.
+     pub started: Option<bool>,
++    /// Handed to Claude Code's inbox and no turn began: it may never have been read (`queue` tries it again).
++    pub unread: bool,
+ }
+ 
+ pub enum Interrupted {
+@@ -487,13 +500,19 @@ impl Core {
+             }
+         };
+         let mut steps = std::collections::VecDeque::from(steps);
++        let mut refused = None;
+         while let Some(step) = steps.pop_front() {
+             match step {
+                 Step::Inbox { inbox, text, otherwise } => {
+                     if !crate::claude_inbox::deliver(&inbox, &text).await {
+-                        // typed in, Claude Code takes it for the person's own words
+-                        eprintln!("a message for a Claude Code was typed in: its inbox did not take it");
+-                        otherwise.into_iter().rev().for_each(|s| steps.push_front(s));
++                        match otherwise {
++                            Some(typed) => {
++                                // typed in, Claude Code takes it for the person's own words
++                                eprintln!("a message for a Claude Code was typed in: its inbox did not take it");
++                                typed.into_iter().rev().for_each(|s| steps.push_front(s));
++                            }
++                            None => refused = Some(no_conversation(&crate::terminals::address(id))),
++                        }
+                     }
+                 }
+                 Step::FirstTask(bytes) => {
+@@ -521,7 +540,7 @@ impl Core {
+         if let Some(link) = st.link(id) {
+             link.input(id, &held);
+         }
+-        Ok(out)
++        refused.map_or(Ok(out), Err)
+     }
+ 
+     /// Paste + Enter, after a person has paused typing. Refuses a blocked
+@@ -556,7 +575,7 @@ impl Core {
+             t.check_program()?;
+         }
+         self.settle(id).await?;
+-        let (status, turn, reported) = self
++        let (status, turn, reported, handed) = self
+             .type_in(id, quiet(), true, |st, t| {
+                 let word = state_word(t);
+                 if word.as_deref() == Some("blocked") && !force {
+@@ -608,8 +627,9 @@ impl Core {
+                 let gap = t.paste_gap_ms.map_or(PASTE_GAP, Duration::from_millis);
+                 let bytes = paste(screen.dec_mode(2004), text);
+                 let paste = if first_task { Step::FirstTask(bytes) } else { Step::Write(bytes) };
+-                let steps = message(t, person || first_task, text, vec![paste, Step::Pause(gap), Step::Write(submit)]);
+-                Ok(((word, t.turn, t.reported), steps))
++                let steps = message(t, person || first_task, text, vec![paste, Step::Pause(gap), Step::Write(submit)])?;
++                let handed = matches!(steps[..], [Step::Inbox { .. }]);
++                Ok(((word, t.turn, t.reported, handed), steps))
+             })
+             .await?;
+         let started = if reported {
+@@ -621,7 +641,7 @@ impl Core {
+         } else {
+             None
+         };
+-        Ok(Sent { status, turn, started })
++        Ok(Sent { status, turn, started, unread: handed && started == Some(false) })
+     }
+ 
+     /// A starting agent can report before it is ready for a paste (Pi swaps its
+diff --git a/crates/herdr-core/src/notes.rs b/crates/herdr-core/src/notes.rs
+index de5d182..11a2ee9 100644
+--- a/crates/herdr-core/src/notes.rs
++++ b/crates/herdr-core/src/notes.rs
+@@ -292,7 +292,12 @@ impl Core {
+             match self.type_note(parent).await {
+                 Ok(true) => continue,
+                 Ok(false) => {}
+-                Err(_) => continue, // it got busy while we waited for quiet: try again
++                Err(e) => {
++                    if e.kind == "unavailable" {
++                        tokio::time::sleep(Duration::from_secs(15)).await; // nobody there to take it yet
++                    }
++                    continue; // it got busy while we waited for quiet: try again
++                }
+             }
+             let mut st = self.lock();
+             if self.unseen(&st, &crate::terminals::address(parent)).is_empty() && !st.afar_notes.contains_key(&parent) {
+@@ -328,7 +333,7 @@ impl Core {
+                     Step::Pause(crate::input::PASTE_GAP),
+                     Step::Write(b"\r".to_vec()),
+                 ];
+-                let steps = crate::input::message(t, false, &text, typed);
++                let steps = crate::input::message(t, false, &text, typed)?;
+                 Ok((told, steps))
+             })
+             .await;
+diff --git a/crates/herdr-core/src/platform/mod.rs b/crates/herdr-core/src/platform/mod.rs
+index f367e83..4b8ac9a 100644
+--- a/crates/herdr-core/src/platform/mod.rs
++++ b/crates/herdr-core/src/platform/mod.rs
+@@ -98,6 +98,7 @@ const CORE_INPUTS: &[&str] = &[
+     "HC_STITCH_MS",
+     "HC_TEST_SSHD",         // a debug core only (`server::under_sshd`)
+     "HC_TEST_TRUST_CALLER", // a debug core only (`server::own_caller`)
++    "HC_UNREAD_MS",
+ ];
+ 
+ pub(crate) fn capturing_login() -> bool {
+diff --git a/crates/herdr-core/src/queue.rs b/crates/herdr-core/src/queue.rs
+index 2dedcf2..c9fd906 100644
+--- a/crates/herdr-core/src/queue.rs
++++ b/crates/herdr-core/src/queue.rs
+@@ -17,6 +17,13 @@ const HOLD_CAP: u64 = 5 * 60 * 1000;
+ /// With no agent in front (it ended, or is being restarted) held ones go back to their senders after this.
+ const LOST_AFTER: u64 = 15 * 60 * 1000;
+ 
++/// Handed to Claude Code's inbox while it was at rest and no turn began (`unread`): it goes in again after this, not
++/// sooner (a slow start would get it twice), and `UNREAD_MAX` times in all.
++fn unread_for() -> u64 {
++    crate::input::env_ms("HC_UNREAD_MS", 60_000).as_millis() as u64
++}
++const UNREAD_MAX: u32 = 3;
++
+ /// The tier a send waits in while its target works: `digest` when asked, `stop` for an agent's message (a terminal
+ /// here that reports status, or `box/t3`); none (typed now) with `now`, for a message about the task `to` works on,
+ /// and for everyone else: the person in the App or on the phone (no caller), a shell or a script (`ppid:…`).
+@@ -190,12 +197,14 @@ impl Core {
+                             q.state = "sent".into();
+                             q.turn = Some(sent.turn);
+                             q.at_ms = now_ms();
++                            q.unread = if sent.unread { q.unread + 1 } else { 0 };
+                         }
+                     }
+                     self.queued_changed(&mut st, id);
+                 }
+             }
+-            let _ = tokio::time::timeout(Duration::from_secs(15), changed).await;
++            let look = Duration::from_secs(15).min(Duration::from_millis(unread_for()));
++            let _ = tokio::time::timeout(look, changed).await;
+         }
+     }
+ 
+@@ -233,17 +242,25 @@ impl Core {
+             back.extend(stalled.into_iter().map(|q| (*id, q)));
+         }
+         // Each sender here hears once, held for its own turn's end, with what it sent: it decides what to do. One
+-        // from another machine or outside any terminal stays, without the cap: nobody here to tell.
++        // from another machine or outside any terminal stays, without the cap: nobody here to tell. One no turn began
++        // for was typed in: with nobody to tell it goes, and one the inbox took waits for the next turn to end.
+         for (to, q) in back {
+             let address = crate::terminals::address(to);
+             let sender = q.from.as_deref().and_then(parse_id).filter(|f| st.reg.terminals.contains_key(f));
+             let (id, q) = match sender {
+                 Some(f) => {
+-                    let text = format!("對方 agent 沒在跑，訊息先留著（{address} 沒收到，之後再送）：\n{}", q.text);
++                    let why = match q.state.as_str() {
++                        "sent" => format!("{address} 一直沒有開始做這則，當作沒收到（先看它的畫面，再決定要不要重送）"),
++                        _ => format!("對方 agent 沒在跑，訊息先留著（{address} 沒收到，之後再送）"),
++                    };
++                    let text = format!("{why}：\n{}", q.text);
+                     let key = format!("stalled-{}-{}", q.at_ms, q.key);
+-                    (f, Queued { key, text, at_ms: now, tier: Some("stop".into()), from: None, agent: false, ..q })
++                    let (state, tier) = ("queued".into(), Some("stop".into()));
++                    let told = Queued { key, text, at_ms: now, state, tier, turn: None, unread: 0, ..q };
++                    (f, Queued { from: None, agent: false, ..told })
+                 }
+-                None => (to, Queued { tier: None, ..q }),
++                None if q.state == "sent" && q.unread == 0 => continue,
++                None => (to, Queued { tier: None, state: "queued".into(), ..q }),
+             };
+             let Some(t) = st.reg.terminals.get_mut(&id) else { continue };
+             t.queued.retain(|x| x.key != q.key);
+@@ -260,19 +277,38 @@ impl Core {
+ /// Keys, text and force of what goes in now.
+ type Due = (Vec<String>, String, bool);
+ 
+-/// One terminal's queue: drops what is done or stale (true if any went), then what to type in now. All that wait
++/// One terminal's queue: drops what is done or stale (true if any changed), then what to type in now. All that wait
+ /// go in together, one turn (one each, a busy agent got the last of several an hour late); a command (`/…`) alone.
+ /// Held ones waiting past `HOLD_CAP` go in while it works, without the commands; with no agent in front then (it
+ /// ended, a reboot: 11 waited 8 hours on 12/10, then all went in at once), those with a tier are taken out for their
+ /// senders, the `--queue` ones wait on.
+ /// The keys in `refused` wait on without holding up the rest (10 an agent sent kept 259 of kit's from a root agent
+ /// for 3 days, 12/13).
++/// What went in at rest with no turn since (12/31: 30 messages went to an inbox nobody read, all `sent`): an `unread` one
++/// goes in again, up to `UNREAD_MAX`; then, or past `SENT_FOR`, it is taken out for its sender too.
+ fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due>, Vec<Queued>) {
+     let working = t.status.as_ref().is_some_and(|s| s.in_turn());
+     let busy = working || t.status.as_ref().is_some_and(|s| s.state == "blocked");
+     let before = t.queued.len();
+     let turn = t.turn;
+     let mut compacted = false; // a `/compact` turn ended just now: what waited through it gets a summary line
++    let mut again = false;
++    for q in t.queued.iter_mut().filter(|q| q.unread > 0) {
++        let sent = q.state == "sent";
++        if q.turn.is_some_and(|n| turn > n) || (sent && busy) {
++            (q.unread, again) = (0, true); // a turn began: it was only slow, or this one can go in now
++        } else if sent && q.unread < UNREAD_MAX && now.saturating_sub(q.at_ms) >= unread_for() {
++            (q.state, again) = ("queued".into(), true);
++        }
++    }
++    let front = agent_in_front(t);
++    let never = |q: &Queued| {
++        let after = if q.unread > 0 { unread_for() } else { SENT_FOR };
++        let resting = front && !busy && q.turn.is_some_and(|n| turn <= n);
++        q.state == "sent" && resting && !q.text.starts_with('/') && now.saturating_sub(q.at_ms) >= after
++    };
++    let (mut stalled, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.queued).into_iter().partition(never);
++    t.queued = kept;
+     t.queued.retain(|q| {
+         if q.state != "sent" {
+             return q.expires_ms.is_none_or(|e| now < e); // stale by now: never typed in
+@@ -285,14 +321,12 @@ fn next_due(t: &mut Terminal, now: u64, refused: &[String]) -> (bool, Option<Due
+     let held = |q: &Queued| q.tier.is_some() || !cmd(q); // a queued command never goes in while it works
+     let late = |q: &Queued| q.state == "queued" && held(q) && now.saturating_sub(q.at_ms) >= HOLD_CAP;
+     let lost = |q: &Queued| q.state == "queued" && q.tier.is_some() && now.saturating_sub(q.at_ms) >= LOST_AFTER;
+-    let mut stalled = Vec::new();
+-    let front = agent_in_front(t);
+     if !front && t.queued.iter().any(lost) {
+         let all = std::mem::take(&mut t.queued);
+         (stalled, t.queued) = all.into_iter().partition(lost);
+     }
+-    let dropped = t.queued.len() != before;
+-    let open = |q: &Queued| !refused.contains(&q.key);
++    let dropped = again || t.queued.len() != before;
++    let open = |q: &Queued| !refused.contains(&q.key) && q.unread < UNREAD_MAX;
+     let overdue = working && front && t.queued.iter().any(|q| late(q) && open(q));
+     let waits = |q: &Queued| q.state == "queued" && open(q) && (!overdue || held(q));
+     // One already in waits for its turn to end, but not what is overdue in a long turn; a command (`/compact`) does.
+@@ -320,7 +354,8 @@ fn noted(q: &Queued, now: u64) -> String {
+     let answered = if q.answered { "（任務上已回）" } else { "" };
+     let minutes = now.saturating_sub(q.at_ms) / 60_000;
+     let late = if minutes >= 2 { format!("（{minutes} 分鐘前送的）") } else { String::new() };
+-    format!("{answered}{late}{}", q.text)
++    let again = if q.unread > 0 { "（再送一次：上次沒看到你開始做）" } else { "" };
++    format!("{answered}{again}{late}{}", q.text)
+ }
+ 
+ /// Entries going in together, a blank line apart; `digest` ones from one sender next to each other as one block.
+@@ -379,6 +414,7 @@ mod tests {
+             agent: false,
+             person: false,
+             answered: false,
++            unread: 0,
+         }
+     }
+ 
+@@ -628,6 +664,66 @@ mod tests {
+         assert!(!next_due(t, NOW, &[]).1.unwrap().1.starts_with("（這段"), "summed up once, for that compact");
+     }
+ 
++    #[test]
++    fn what_the_inbox_took_with_no_turn_since_goes_in_again_then_back_to_its_sender() {
++        let (mut st, _, to) = state(Some("done"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        t.turn = 7;
++        let unread = |n: u32, age: u64| {
++            let q = entry("a", "review it", NOW - age, Some("stop"), Some("t1"));
++            Queued { state: "sent".into(), turn: Some(7), unread: n, ..q }
++        };
++        t.queued = vec![unread(1, unread_for() - 1), entry("b", "next", NOW, None, None)];
++        let (changed, next, stalled) = next_due(t, NOW, &[]);
++        assert!(!changed && next.is_none() && stalled.is_empty(), "it may only be slow");
++        let (keys, text, _) = next_due(t, NOW + 1, &[]).1.expect("goes in again");
++        assert_eq!((keys.len(), text.as_str()), (2, "（再送一次：上次沒看到你開始做）review it\n\nnext"));
++
++        // The turn began after all: once, not again, and gone when that turn ends.
++        t.queued = vec![unread(1, unread_for())];
++        set(&mut st, to, Some("working"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        assert!(next_due(t, NOW, &[]).1.is_none());
++        assert_eq!((t.queued[0].state.as_str(), t.queued[0].unread), ("sent", 0));
++        t.turn = 8;
++        set(&mut st, to, Some("done"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        let (_, next, stalled) = next_due(t, NOW, &[]);
++        assert!(next.is_none() && stalled.is_empty() && t.queued.is_empty());
++
++        // The last try unread too: its sender hears.
++        t.turn = 7;
++        t.queued = vec![unread(UNREAD_MAX, unread_for())];
++        let (changed, next, stalled) = next_due(t, NOW, &[]);
++        assert!(changed && next.is_none() && t.queued.is_empty());
++        assert_eq!(stalled.len(), 1);
++
++        // Nobody here to tell: it waits, in sight, and goes in after the next turn.
++        t.queued = vec![Queued { state: "queued".into(), ..unread(UNREAD_MAX, 0) }];
++        assert_eq!(next_due(t, NOW + HOLD_CAP, &[]).1, None);
++        assert_eq!(t.queued.len(), 1);
++        t.turn = 8;
++        assert_eq!(next_due(t, NOW, &[]).1.unwrap().1, "review it");
++    }
++
++    #[test]
++    fn a_message_typed_in_that_no_turn_ever_began_for_goes_back_to_its_sender_a_command_does_not() {
++        let (mut st, _, to) = state(Some("done"));
++        let t = st.reg.terminals.get_mut(&to).unwrap();
++        let sent = |key: &str, text: &str| Queued {
++            state: "sent".into(),
++            turn: Some(0),
++            ..entry(key, text, NOW - SENT_FOR, None, Some("t1"))
++        };
++        t.queued = vec![sent("m", "look"), sent("clear", "/clear")];
++        let (_, _, stalled) = next_due(t, NOW, &[]);
++        assert_eq!(stalled.iter().map(|q| q.key.as_str()).collect::<Vec<_>>(), ["m"]);
++        assert!(t.queued.is_empty());
++        t.queued = vec![sent("m", "look")];
++        t.turn = 1; // its turn began and ended
++        assert!(next_due(t, NOW, &[]).2.is_empty());
++    }
++
+     #[test]
+     fn a_held_message_already_answered_on_its_task_says_so() {
+         let mut q = entry("a", "<hc from=\"t3\">[#ops #305] is CI red?</hc>", NOW - 5 * 60 * 1000, Some("stop"), None);
+diff --git a/crates/herdr-core/src/terminals.rs b/crates/herdr-core/src/terminals.rs
+index 590b4eb..8abbdad 100644
+--- a/crates/herdr-core/src/terminals.rs
++++ b/crates/herdr-core/src/terminals.rs
+@@ -180,7 +180,7 @@ pub struct Queued {
+     pub at_ms: u64,
+     /// `queued`, then `sent` until the turn it started ends.
+     pub state: String,
+-    /// The turn it went in at (sent only).
++    /// The turn it went in at (sent, or `unread`).
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub turn: Option<u64>,
+     /// Queued with `force`: typed in even with no agent in front.
+@@ -205,6 +205,13 @@ pub struct Queued {
+     /// headed （任務上已回）.
+     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+     pub answered: bool,
++    /// How often Claude Code's inbox took it with no turn beginning since (`sent`, or waiting to go in again).
++    #[serde(default, skip_serializing_if = "no_times")]
++    pub unread: u32,
++}
++
++fn no_times(n: &u32) -> bool {
++    *n == 0
+ }
+ 
+ /// Receivers a terminal remembers sending to; the oldest goes first.
+diff --git a/crates/herdr-core/tests/queue.rs b/crates/herdr-core/tests/queue.rs
+index 8825bf6..9ea0a05 100644
+--- a/crates/herdr-core/tests/queue.rs
++++ b/crates/herdr-core/tests/queue.rs
+@@ -180,3 +180,87 @@ fn a_digest_with_a_key_is_held_once_per_key_and_its_sender_can_take_it_back() {
+     let (_, e) = s.err(&["--json", "send", "--key", "k", &t, "now"]);
+     assert!(e.to_string().contains("--queue or --digest"), "{e}");
+ }
++
++/// 12/31: a Claude Code that showed a background conversation took 30 messages into its own inbox and never read them.
++#[test]
++fn a_message_to_a_claude_code_showing_a_background_conversation_goes_to_that_ones_process_and_waits_while_none_has_it()
++{
++    use std::io::Read;
++    let mut s = session();
++    s.env.push(("HC_UNREAD_MS".into(), "4000".into()));
++    let from = s.json(&["run", "--bg", "sh", "-c", &script(&s, "r state=idle; sleep 100")])["address"]
++        .as_str()
++        .unwrap()
++        .to_string();
++    let claude = s.root.join("claude");
++    std::os::unix::fs::symlink("/bin/sh", &claude).unwrap();
++    let body = "r state=working; r state=done; while IFS= read -r l; do echo \"got $l\"; done";
++    let t = s.json(&["run", "--bg", claude.to_str().unwrap(), "-c", &script(&s, body)])["address"]
++        .as_str()
++        .unwrap()
++        .to_string();
++    wait_until("done, claude in front", || {
++        let t = get(&s, &t);
++        t["status"]["state"] == "done" && t["foreground"]["argv"][0].as_str().is_some_and(|a| a.ends_with("claude"))
++    });
++    wait_until("sender reported", || get(&s, &from)["status"]["state"] == "idle");
++    let front = get(&s, &t)["foreground"]["pid"].as_i64().unwrap();
++
++    let sessions = s.root.join(".claude/sessions");
++    std::fs::create_dir_all(&sessions).unwrap();
++    let inbox = |name: &str| {
++        let path = s.root.join(name);
++        (std::os::unix::net::UnixListener::bind(&path).unwrap(), path)
++    };
++    let ((parked, parked_at), (shown, shown_at)) = (inbox("p.sock"), inbox("s.sock"));
++    let write = |pid: i64, session: serde_json::Value| {
++        std::fs::write(sessions.join(format!("{pid}.json")), session.to_string()).unwrap();
++    };
++    write(front, serde_json::json!({ "pid": front, "parkedJobId": "job1", "messagingSocketPath": parked_at }));
++    s.env.push(("HC_TERMINAL_ID".into(), from.clone()));
++
++    // No process has that conversation: held, not typed in, not given to the one in front.
++    assert_eq!(s.json(&["send", &t, "first"])["queued"], true);
++
++    // One does (this test, for its pid): it gets it, on the queue's next look.
++    let me = i64::from(std::process::id());
++    write(me, serde_json::json!({ "pid": me, "kind": "bg", "jobId": "job1", "messagingSocketPath": shown_at }));
++    shown.set_nonblocking(true).unwrap();
++    let read = |what: &str| {
++        let mut got = None;
++        let start = std::time::Instant::now();
++        while got.is_none() && start.elapsed() < std::time::Duration::from_secs(20) {
++            got = shown.accept().ok();
++            std::thread::sleep(std::time::Duration::from_millis(20));
++        }
++        let (mut c, _) = got.unwrap_or_else(|| panic!("{what} never came\nerror: {}", get(&s, &t)["queued"]));
++        c.set_nonblocking(false).unwrap();
++        let mut out = String::new();
++        c.read_to_string(&mut out).unwrap();
++        out
++    };
++    assert!(read("first").contains("first"));
++    // It took it and no turn began: kept in sight to go in again, one sent straight there too.
++    wait_until("kept", || get(&s, &t)["queued"][0]["unread"] == 1);
++    let r = s.json(&["send", &t, "second"]);
++    assert_eq!((&r["started"], r.get("queued")), (&serde_json::json!(false), None), "{r}");
++    assert!(read("second").contains("second"));
++    let q = get(&s, &t)["queued"].clone();
++    assert_eq!((q.as_array().map(Vec::len), &q[1]["state"], &q[1]["unread"]), (Some(2), &"sent".into(), &1.into()));
++
++    // Twice more, both together, then the sender hears of each and nothing is left to go in.
++    for _ in 0..2 {
++        let again = read("again");
++        assert!(again.contains("再送一次") && again.contains("first") && again.contains("second"), "{again}");
++    }
++    let told = |q: serde_json::Value| {
++        let texts = q.as_array().into_iter().flatten().filter_map(|q| q["text"].as_str().map(String::from));
++        texts.filter(|t| t.contains("一直沒有開始做")).count()
++    };
++    wait_until("its sender hears", || told(get(&s, &from)["queued"].clone()) == 2);
++    assert!(get(&s, &t).get("queued").is_none());
++
++    parked.set_nonblocking(true).unwrap();
++    assert!(parked.accept().is_err(), "nothing went to the one in front");
++    assert!(!text(&s, &t).contains("got"), "nothing was typed in: {}", text(&s, &t));
++}
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index fd457d4..1c26cdd 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -1145,13 +1145,19 @@
+             ]
+           },
+           "turn": {
+-            "description": "The turn it went in at (sent only).",
++            "description": "The turn it went in at (sent, or `unread`).",
+             "format": "uint64",
+             "minimum": 0,
+             "type": [
+               "integer",
+               "null"
+             ]
++          },
++          "unread": {
++            "description": "How often Claude Code's inbox took it with no turn beginning since (`sent`, or waiting to go in again).",
++            "format": "uint32",
++            "minimum": 0,
++            "type": "integer"
+           }
+         },
+         "required": [

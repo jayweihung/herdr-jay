@@ -8555,7 +8555,7 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
 test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine whose kit says it, in root's own words; no account or Claude model there", async (M) => {
   fresh(); fakeKit({ api: "1.77" }); const now = Date.now(), end = new Date(2027, 0, 2, 9, 5).getTime() / 1000;
   const base = H.answer, used = () => H.calls.map((c) => `${c.on ?? "here"} ${(c.argv ?? []).join(" ")}`).filter((x) => x.includes("root/t3") && x.includes(" use "));
-  H.answer = (argv, ...x) => (argv.join(" ").includes("tab use") || argv.includes("use") ? { code: 0, stdout: argv.join(" ").includes("--check") ? "可以換成 Codex\n" : "root/t3 選了 gpt-a：等它閒下來就換，最久 24 小時\n", stderr: "" } : base(argv, ...x));
+  H.answer = (argv, ...x) => (argv.join(" ").includes("tab use") || argv.includes("use") ? { code: 0, stdout: argv.join(" ").includes("--check") ? "可以換成 Codex\n" : "root/t3 選了 gpt-a：等它閒下來就換\n", stderr: "" } : base(argv, ...x));
   H.agents = [{ address: "t1", title: "x", status: "done" }];
   const models = [{ id: "gpt-a", name: "GPT-A One" }, { id: "gpt-b", name: "GPT-B Two" }];
   const of = (x) => M.machines.swapOf({ gpt_models: models, swap_tabs: { "root/t3": { gpt: false, model: null, want: null, want_model: "", root: true, why: "", until: 0, ...x }, "a/b": { gpt: true } } });
@@ -8568,7 +8568,7 @@ test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine
     H.rights["kit-office-nav-in-zeta-root/t3"]({}, cx); await settle(); return [nav, render(nav)];
   };
   let [nav, text] = await show({ why: "24 小時到了" });
-  assert.ok(text.includes("上次：24 小時到了。選 GPT 後，等這格閒下來才換。GPT 權限較少，每次最多用 24 小時。") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
+  assert.ok(text.includes("上次：24 小時到了。選 GPT 後，等這格閒下來才換。GPT 權限較少，會一直用到你選回 Claude。") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
   assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
   assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words"); await nav.close?.(cx);

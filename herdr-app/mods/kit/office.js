@@ -757,7 +757,7 @@ export class OfficeNav {
       : late ? `目前用 ${nameOf(w.model)}，下一輪換成 ${nameOf(w.wantModel)}`
       : w.want ? `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}按 Claude，這輪做完就換回。` : "GPT 先接手，Claude 有額度就換回")
       : w.gpt ? `還沒換回 Claude：${w.why || "這一輪做完就換"}`
-      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後，等這格閒下來才換。GPT 權限較少，每次最多用 24 小時。`;
+      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後，等這格閒下來才換。GPT 權限較少，會一直用到你選回 Claude。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))

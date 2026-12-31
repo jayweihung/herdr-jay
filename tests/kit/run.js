@@ -1934,6 +1934,10 @@ test("任務卡 (kit api 1.43, #731): 目標、邊界條件、驗收方式、驗
   const card = (data) => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#3", id: 3 }, { data: { goal: "g", verify: null, acts: [], meets: [], thread: [], ...data } }, {}, () => {}, Date.now()); return H.strings.join("\n"); };
   assert.match(card({ why: "使用者卡住", bounds: "不改畫面" }), /目標\ng\n邊界條件\n不改畫面\n還沒寫\n驗收方式\n驗證結果\n還沒驗\n為什麼\n使用者卡住\n/);
   assert.doesNotMatch(card({ why: null, bounds: null }), /為什麼/);
+  // kit mod 1.308 (#1264): on 辦公室's page a long 邊界條件 is two lines until a click, 目標 is always whole
+  const long = "很長的邊界條件".repeat(30), page = () => { H.strings = []; M.tasks.cardView(t, 14, { key: "h#5", id: 5 }, { data: { goal: long, bounds: long, verify: "短的", acts: [], meets: [], thread: [] } }, {}, () => {}, Date.now(), { plain: true, w: 900 }); return H.strings; };
+  let said = page(); assert.equal(said.filter((x) => x === long).length, 1, "目標 whole, 邊界條件 cut"); assert.ok(said.some((x) => x.endsWith("…") && long.startsWith(x.slice(0, -1))) && said.includes("短的")); assert.equal(H.tips["kit-task-spec-h#5-邊界條件"], "看全文"); assert.ok(!("kit-task-spec-h#5-驗收方式" in H.tips), "a short one has nothing to open");
+  H.clicks["kit-task-spec-h#5-邊界條件"]({}, { notify() {} }); said = page(); assert.equal(said.filter((x) => x === long).length, 2, "a click: whole"); H.clicks["kit-task-spec-h#5-邊界條件"]({}, { notify() {} });
   assert.match(card({ state: "done", proof: "CI 綠 abc" }), /\nCI 綠 abc\n驗證結果\n/); assert.match(card({ state: "done" }), /驗證結果\n收卡時沒寫/);
   const acts = [{ k: 1, text: "畫", agent: "dev", done: true, after: [] }, { k: 2, text: "審", agent: "rev", done: false, after: [] }, { k: 3, text: "改", agent: "dev", done: false, after: [] }];
   const ms = M.tasks.membersOf({ agents: ["dev"] }, acts);

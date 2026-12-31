@@ -358,9 +358,14 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
   const cur = plain ? v_flex().id(`kit-task-now-${x.key}`).px(8).pt(12).pb(4).gap(8) : v, facts = [];   // facts: what 資料 shows, a row each
   // a labelled row: the label in a narrow column, what it says beside it
   // missing: kit has nothing for it (#731: 還沒寫 in dim, so what is missing shows)
-  const field = (label, body, missing = false) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
+  // quiet (kit mod 1.308, #1264): under 目標 the rest is quieter, and on 辦公室's page a long one is two lines until a click (as an act's words)
+  const quietText = (label, v) => { const k = `spec:${x.key}:${label}`, short = plain && w ? clip(v, Math.max(24, 2 * Math.floor((w - S.small * 4 - 48) / S.body) - 1)) : v, all = unfolded.has(k);
+    return div().id(`kit-task-spec-${x.key}-${label}`).flex_1().min_w(0).text_color(t.muted)
+      .when(short !== v, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).tooltip(all ? "收起" : "看全文").on_mouse_down("left", stop)
+        .on_click((_e, cx) => { if (!unfolded.delete(k)) unfolded.add(k); cx.notify(); })).child(all ? v : short); };
+  const field = (label, body, missing = false, quiet = false) => h_flex().gap(8).items_start().text_size(S.body).line_height(1.45)
     .child(div().flex_none().w(plain ? S.small * 4 + 12 : 64).text_size(S.small).text_color(t.muted).child(label))
-    .child(typeof body === "string" ? div().flex_1().min_w(0).text_color(missing ? t.dim : t.foreground).child(body) : body);
+    .child(quiet ? quietText(label, body) : typeof body === "string" ? div().flex_1().min_w(0).text_color(missing ? t.dim : t.foreground).child(body) : body);
   const openRow = (k, words) => div().id(`kit-task-fold-${k}`).text_size(S.small).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
     .on_mouse_down("left", stop).on_click((_e, cx) => { if (!unfolded.delete(k)) unfolded.add(k); cx.notify(); }).child(words);
   // a question to you (kit mod 1.274): the only box on the page. Its pictures over its buttons (#1097: not 通過 without having seen
@@ -410,11 +415,11 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     // written. kit mod 1.274 (#1264): the ones not written in one line, not a row each; 驗證結果 in lines (身分, 在哪, 跑了)
     if (!d.part) {
       const said = [["目標", d.goal], ["邊界條件", d.bounds], ["驗收方式", d.verify]], lack = said.filter(([, v]) => !v).map(([k]) => k);
-      for (const [k, v] of said) if (v) cur.child(field(k, v));
+      for (const [k, v] of said) if (v) cur.child(k === "目標" ? field(k, v) : field(k, v, false, true));
       if (lack.length) cur.child(field("還沒寫", lack.join("、"), d.state === "done"));   // still open: in the text color, so it is noticed
       const vf = verifiedParts(d.verified) ?? (d.proof ? { head: d.proof, by: null, how: [] } : null);   // kit's verified; none written in it, or an older kit: the card's proof
       cur.child(field("驗證結果", vf ? verifiedEl(vf) : d.state === "done" ? "收卡時沒寫" : "還沒驗", !vf));
-      if (d.why) cur.child(field("為什麼", d.why));
+      if (d.why) cur.child(field("為什麼", d.why, false, true));
     }
     // the ones to do first; the done ones folded into one line once there are more than three (a card with 37 done and
     // 13 to go showed the 37 first: kit mod 1.48)

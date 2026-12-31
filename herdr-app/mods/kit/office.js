@@ -729,8 +729,9 @@ export class OfficeNav {
   // #1504: which LLM the cell uses, Claude or GPT (kit tab use): GPT's models in place of Claude's rows; one kit will not move: why
   claudeMenu(t, S, addr, c, wait) {
     const busy = this.claudeBusy, said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
-    const seg = (key, items) => h_flex().flex_none().gap(2).p(2).rounded(6).bg(t.chrome).children(items.map(([v, label, on, off, tip]) =>
-      div().id(`kit-office-claude-${key}-${v}`).h(22).px(8).flex().items_center().rounded(4).text_size(S.meta)
+    const tight = (key) => key === "account" || key === "model";   // four to a row: in a narrow column the last one wraps, not cut off
+    const seg = (key, items) => h_flex().when(tight(key), (el) => el.min_w(0).flex_wrap()).when(!tight(key), (el) => el.flex_none()).gap(2).p(2).rounded(6).bg(t.chrome).children(items.map(([v, label, on, off, tip]) =>
+      div().id(`kit-office-claude-${key}-${v}`).h(22).px(tight(key) ? 4 : 8).flex_none().flex().items_center().rounded(4).text_size(S.meta)
         .when(on, (el) => el.bg(t.raised).border_1().border_color(t.border).text_color(t.foreground))
         .when(!on, (el) => el.text_color(off ? t.dim : t.muted))
         .when(busy?.addr === addr && busy.key === key && busy.v === v, (el) => el.opacity(0.5))
@@ -754,9 +755,9 @@ export class OfficeNav {
     const day = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${clockText(at)}`; };
     const rootHint = !w?.root ? null : gpt ? (!w.gpt ? `目前用 Claude。${w.why || "等它閒下來就換"}`
       : late ? `目前用 ${nameOf(w.model)}，下一輪換成 ${nameOf(w.wantModel)}`
-      : w.want ? `${w.until ? `最久到 ${day(w.until)}；` : ""}選 Claude，這一輪做完就換回` : "GPT 先接手，Claude 有額度就換回；在這裡選一個 GPT 就留著")
+      : w.want ? `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}按 Claude，這輪做完就換回。` : "GPT 先接手，Claude 有額度就換回")
       : w.gpt ? `還沒換回 Claude：${w.why || "這一輪做完就換"}`
-      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT：等它閒下來才換，每次最久 24 小時，能做的事比 Claude 少`;
+      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後，等這格閒下來才換。GPT 權限較少，每次最多用 24 小時。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))

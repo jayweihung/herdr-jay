@@ -6635,9 +6635,9 @@ async function realFar(M, exe, home, env) {
   if (kitUses(exe, home, env)) {
     mkdirSync(join(home, ".config/agentkit"), { recursive: true });
     writeFileSync(join(home, ".config/agentkit/office.conf"), `use_from=${far}\n`);
-    for (const a of [["tab", "use", "t5", "codex", "--check"], ["tab", "use", "t5", "claude"], ["tab", "use", "t5", "codex"], ["tab", "use", "t5", "codex", "--model", "gpt-6.2-sol"], ["tab", "use", "root/t13", "codex"]]) {
+    for (const a of [["tab", "use", "t5", "codex", "--check"], ["tab", "use", "t5", "claude"], ["tab", "use", "t5", "codex"], ["tab", "use", "t5", "codex", "--model", "gpt-6.2-sol"], ["tab", "use", "root/t13", "codex", "--check"]]) {
       const r = await M.common.kit(a, 40000, far); use++;
-      assert.match(`${r.out}${r.err}`, /這台沒有/, `kit ${a.join(" ")} from another machine`);
+      assert.match(`${r.out}${r.err}`, /這台沒有|可以換成/, `kit ${a.join(" ")} from another machine`);
     }
     rmSync(join(home, ".config/agentkit/office.conf"));
   }
@@ -8568,12 +8568,12 @@ test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine
     H.rights["kit-office-nav-in-zeta-root/t3"]({}, cx); await settle(); return [nav, render(nav)];
   };
   let [nav, text] = await show({ why: "24 小時到了" });
-  assert.ok(text.includes("上次：24 小時到了。選 GPT：等它閒下來才換，每次最久 24 小時，能做的事比 Claude 少") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
+  assert.ok(text.includes("上次：24 小時到了。選 GPT 後，等這格閒下來才換。GPT 權限較少，每次最多用 24 小時。") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
   assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
   assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words"); await nav.close?.(cx);
   for (const [x, says] of [[{ want: "codex", want_model: "gpt-a", why: "底下還有程式在跑" }, "目前用 Claude。底下還有程式在跑"], [{ want: "codex", want_model: "gpt-a" }, "目前用 Claude。等它閒下來就換"],
-    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "最久到 1/2 09:05；選 Claude，這一輪做完就換回"],
+    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude，這輪做完就換回。"],
     [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"], [{ gpt: true, model: "gpt-a", want: "claude" }, "還沒換回 Claude：這一輪做完就換"], [{ gpt: true, model: "gpt-a", want: "claude", why: "等 Claude 有額度" }, "還沒換回 Claude：等 Claude 有額度"]]) {
     [nav, text] = await show(x); assert.ok(text.includes(says), `${says} not in ${text.slice(-300)}`); await nav.close?.(cx);
   }

@@ -755,7 +755,7 @@ export class OfficeNav {
     const day = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${clockText(at)}`; };
     const rootHint = !w?.root ? null : gpt ? (!w.gpt ? `目前用 Claude。${w.why || "等它閒下來就換"}`
       : late ? `目前用 ${nameOf(w.model)}，下一輪換成 ${nameOf(w.wantModel)}`
-      : w.want ? `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}按 Claude，這輪做完就換回。` : "GPT 先接手，Claude 有額度就換回")
+      : `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude，這輪做完就換回。" : "GPT 先接手，Claude 有額度就換回"}`)
       : w.gpt ? `還沒換回 Claude：${w.why || "這一輪做完就換"}`
       : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後，等這格閒下來才換。GPT 權限較少，會一直用到你選回 Claude。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);

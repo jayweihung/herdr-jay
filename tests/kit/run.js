@@ -8580,7 +8580,7 @@ test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine
   assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
   assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words"); await nav.close?.(cx);
   for (const [x, says] of [[{ want: "codex", want_model: "gpt-a", why: "底下還有程式在跑" }, "目前用 Claude。底下還有程式在跑"], [{ want: "codex", want_model: "gpt-a" }, "目前用 Claude。等它閒下來就換"],
-    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude，這輪做完就換回。"],
+    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude，這輪做完就換回。"], [{ gpt: true, model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。GPT 先接手，Claude 有額度就換回"],
     [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"], [{ gpt: true, model: "gpt-a", want: "claude" }, "還沒換回 Claude：這一輪做完就換"], [{ gpt: true, model: "gpt-a", want: "claude", why: "等 Claude 有額度" }, "還沒換回 Claude：等 Claude 有額度"]]) {
     [nav, text] = await show(x); assert.ok(text.includes(says), `${says} not in ${text.slice(-300)}`); await nav.close?.(cx);
   }

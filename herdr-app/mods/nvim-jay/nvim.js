@@ -544,7 +544,7 @@ pcall(function()
       .. table.concat(left, "；") .. "。要回就用 hc send <它的位址> 回給它；只是通知或報告、不用回的話，直接結束就好（這個提醒只出現一次）。"
   end
   -- Its 進度 for agent-page (docs/agent-page.md): a turn that did work (3 tool calls or more, one of them a write) in a Herdr terminal, and
-  -- its status.json not written since the last stop (or never written): keep it going once to write it. Only where
+  -- its status.json not written since the last stop and for 30 minutes (or never written): keep it going once to write it. Only where
   -- this user has Herdr's folder (~/.config/herdr-app, or HERDR_APP_HOME; pages_here above).
   local tid, root = pages_here()
   -- kit writes the page (kit note --page): a tab with no kit (an account it is not installed for) is not asked (win-trade/t5, #152)
@@ -553,9 +553,10 @@ pcall(function()
     local file = root .. "/" .. tid .. "/status.json"
     local s = vim.uv.fs_stat(file)
     local function at(x) return x.mtime.sec + (x.mtime.nsec or 0) / 1e9 end
-    if not s or (prev and at(s) < at(prev)) then
+    -- (30 minutes, #492: asked at each stop it was 155 times in a day, 136 of them within 30 minutes of the last note)
+    if not s or (prev and at(s) < at(prev) and os.time() - at(s) >= 1800) then
       reasons[#reasons + 1] = "[Herdr 進度頁] 這一輪你做了事，但旁邊說明頁的進度（" .. file .. "）"
-        .. (s and "從上一輪到現在沒更新" or "還沒有") .. "。請跑 kit note --page \"<剛做了什麼；下一步>\"："
+        .. (s and "超過 30 分鐘沒更新" or "還沒有") .. "。請跑 kit note --page \"<剛做了什麼；下一步>\"："
         .. "kit 會從你卡上的行動產生整頁（在做、等誰、做完的）。待辦和在等的事寫成卡上的行動（kit task act），"
         .. "不要手寫 status.json：手寫的 kit 就不再更新，卡和說明頁會變兩份清單。"
         .. "這一輪的進度沒變的話，直接結束就好（這個提醒只出現一次）。"

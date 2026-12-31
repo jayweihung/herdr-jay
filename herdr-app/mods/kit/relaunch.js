@@ -415,6 +415,8 @@ export function relaunchTick(now = Date.now()) {
         if (feedbackMenu(s)) return put(addr, stopped(addr, e));
         if (e.state === "quitting" && g && shellBack(g) === true && !g.status) return put(addr, { ...e, build: BUILD, lock: 0 });
         if (e.state === "starting" && g && shellBack(g) === false && (status || screenWaits(s))) { const r = await STEPS.check(addr, e); if (all()[addr]?.lock === lock) put(addr, r); return; }
+        // (#1512) not its shell in front, no status yet: still opening. Watched on as if just typed, its own time limit says 接不回
+        if (e.state === "starting" && shellBack(g) !== true) return put(addr, { ...e, build: BUILD, sent: Date.now(), lock: 0 });
         put(addr, failed(addr, e, "Herdr 重開了，做到一半停下來", e.cmd ?? byHand(e)));
       });
       continue;

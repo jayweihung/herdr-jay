@@ -745,19 +745,20 @@ export class OfficeNav {
     const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
     const w = c.swap, can = this.llmCan?.addr === addr ? this.llmCan : null, no = can?.ok === false ? can.why : null;
     const gpt = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // (picked while at work: shown as picked, 還沒換 under it)
-    const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, !gpt && !can?.ok, gpt ? null : no ?? (can?.ok ? "換成 GPT，接著做原本的事" : "在看這格能不能換")]];
+    const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, !gpt && !can?.ok, gpt ? null : no ?? (can?.ok ? (w.root ? "換成 GPT" : "馬上換成 GPT，照交接接著做") : "在看這格能不能換")]];
     const run = w?.wantModel || w?.model, gpts = (w?.models ?? []).map((m) => [m.id, m.name.replace(/^GPT-/, ""), run === m.id, false, m.name]);
     const nameOf = (id) => w.models.find((m) => m.id === id)?.name ?? id, late = w?.gpt && w.wantModel && w.model && w.wantModel !== w.model;
-    const hint = gpt ? (!w.gpt ? "還沒換過去：停下來就換" : late ? `目前用 ${nameOf(w.model)}，停下來再換成 ${nameOf(w.wantModel)}`
-      : `${w.want ? "你按 Claude，或 GPT 額度快滿時，才換回 Claude" : "GPT 先接手，Claude 有額度可能會自己換回"}；換模型會在這格重開`)
-      : w?.gpt ? "還沒換回 Claude：停下來就換" : no ? `不能換 GPT：${no}` : `閒著時重開，接回同一段對話${w ? "；換 GPT 會交接進度，接著做" : ""}`;
+    const over = "會停下手上那一步，寫好交接就馬上換", ask = "有問題等你回答時，答完才換";
+    const hint = gpt ? (!w.gpt ? `目前用 Claude，還沒換成 GPT。${ask}` : late ? `目前用 ${nameOf(w.model)}，還沒換成 ${nameOf(w.wantModel)}。${ask}`
+      : `${w.want ? "你按 Claude，或 GPT 額度快滿時，才換回 Claude" : "GPT 先接手，Claude 有額度可能會自己換回"}。選 Claude 或換模型${over}；${ask}`)
+      : w?.gpt ? `目前用 GPT，還沒換回 Claude。${ask}` : no ? `不能換 GPT：${no}` : w ? `選 GPT ${over}；${ask}。換 Claude 帳號或模型要等這格閒著時重開` : "閒著時重開，接回同一段對話";
     // root's cell: its own program moves it once idle; why not yet, till when, why it came back
     const day = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${clockText(at)}`; };
-    const rootHint = !w?.root ? null : gpt ? (!w.gpt ? `目前用 Claude。${w.why || "等它閒下來就換"}`
+    const rootHint = !w?.root ? null : gpt ? (!w.gpt ? `目前用 Claude。${w.why || "還沒換過去"}`
       : late ? `目前用 ${nameOf(w.model)}，下一輪換成 ${nameOf(w.wantModel)}`
-      : `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude，這輪做完就換回。" : "GPT 先接手，Claude 有額度就換回"}`)
-      : w.gpt ? `還沒換回 Claude：${w.why || "這一輪做完就換"}`
-      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後，等這格閒下來才換。GPT 權限較少，會一直用到你選回 Claude。`;
+      : `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude 就換回。" : "GPT 先接手，Claude 有額度就換回"}`)
+      : w.gpt ? `還沒換回 Claude：${w.why || "正在換"}`
+      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後由主機那邊換過去，還沒換會寫在等什麼。GPT 權限較少，會一直用到你選回 Claude。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))

@@ -826,6 +826,12 @@ test("自動重開接回 (relaunch.js, #86): a Claude without a status for 10 mi
   H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: "old" } };
   t.front = "tool"; skew += 1501; await relaunchStep(M); await settle();
   assert.equal(H.store[RL].t3.state, "done", "back at its prompt across a reload: 已接回");
+  // (#1512) typed, Claude still opening (no prompt, no status) when Herdr started again: watched on, then 已接回; no 接不回 said
+  H.store[RL] = { t3: { state: "starting", at: Date.now(), sent: Date.now() - 50000, tool: "claude", name: "api（t3）", what: "規則", id: SID, cmd: "c", build: "old" } };
+  t.front = "tool"; t.screen = "Loading…"; skew += 1501; await relaunchStep(M); await settle();
+  assert.deepEqual([H.store[RL].t3.state, H.store[RL].t3.build], ["starting", M.common.BUILD], "still opening across a restart: watched on");
+  t.screen = "─\n❯ \n─"; skew += 11000; await relaunchStep(M); await settle();
+  assert.equal(H.store[RL].t3.state, "done", "then 已接回");
   // (#707, t56k) quit to its shell, its resume line not typed when the mod reloaded: carried on, typed as usual
   H.store[RL] = { t3: { state: "quitting", at: Date.now(), sent: Date.now(), tool: "claude", name: "api（t3）", what: "規則", id: SID, build: "old" } };
   t.front = "shell"; t.screen = `claude --resume ${SID}\n% `; t.sent = []; skew += 1501; await relaunchStep(M); await settle();
@@ -8536,19 +8542,20 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t1", "codex", "--check"]], "opened: asked, nothing moved");
   assert.ok(text.includes("不能換 GPT：它的 MCP「m」在沙箱外面跑，不換") && text.includes("Sonnet") && !H.clicks["kit-office-claude-llm-codex"], "why, and GPT takes no click");
   H.rights["kit-office-nav-in-zeta-t1"]({}, cx); ok = true; H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle(); render(nav);
+  assert.equal(H.tips["kit-office-claude-llm-codex"], "馬上換成 GPT，照交接接著做");
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t1", "codex"]]);
   assert.ok(render(nav).includes("記住了，停下來就換成 Codex"), "kit's own words");
   H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); H.clicks = {}; text = render(nav);
   assert.ok(text.includes("A One") && text.includes("B Two") && !text.includes("Sonnet") && !text.includes("帳號"), "a GPT in the cell: its models, no Claude rows");
-  assert.ok(text.includes("你按 Claude，或 GPT 額度快滿時，才換回 Claude；換模型會在這格重開"), "picked by hand: when it goes back");
+  assert.ok(text.includes("你按 Claude，或 GPT 額度快滿時，才換回 Claude。選 Claude 或換模型會停下手上那一步，寫好交接就馬上換；有問題等你回答時，答完才換"), "picked by hand: when it goes back");
   assert.ok(!H.clicks["kit-office-claude-gpt-gpt-b"] && H.clicks["kit-office-claude-llm-claude"], "the one in use takes no click; Claude does");
   H.calls = []; H.clicks["kit-office-claude-gpt-gpt-a"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "codex", "--model", "gpt-a"]]);
   H.calls = []; H.clicks["kit-office-claude-llm-claude"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "claude"], ["tab", "use", "t2", "codex", "--check"]], "back on Claude: asked at once if GPT can be picked again");
   await nav.close?.(cx);
-  for (const [t2, says] of [[{ gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-a" }, "目前用 GPT-B Two，停下來再換成 GPT-A One"], [{ gpt: true, model: "gpt-b", want: null, wantModel: "" }, "GPT 先接手，Claude 有額度可能會自己換回"]]) {
+  for (const [t2, says] of [[{ gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-a" }, "目前用 GPT-B Two，還沒換成 GPT-A One。有問題等你回答時，答完才換"], [{ gpt: true, model: "gpt-b", want: null, wantModel: "" }, "GPT 先接手，Claude 有額度可能會自己換回"]]) {
     put({ ...swap, tabs: { t2 } }); nav = view(M, { role: "office-nav" }); await settle(); render(nav);
     H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); assert.ok(render(nav).includes(says), says);
     await nav.close?.(cx);
@@ -8575,13 +8582,14 @@ test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine
     H.rights["kit-office-nav-in-zeta-root/t3"]({}, cx); await settle(); return [nav, render(nav)];
   };
   let [nav, text] = await show({ why: "24 小時到了" });
-  assert.ok(text.includes("上次：24 小時到了。選 GPT 後，等這格閒下來才換。GPT 權限較少，會一直用到你選回 Claude。") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
+  assert.ok(text.includes("上次：24 小時到了。選 GPT 後由主機那邊換過去，還沒換會寫在等什麼。GPT 權限較少，會一直用到你選回 Claude。") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
+  assert.equal(H.tips["kit-office-claude-llm-codex"], "換成 GPT", "root's: no promise of at once");
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
   assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
   assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words"); await nav.close?.(cx);
-  for (const [x, says] of [[{ want: "codex", want_model: "gpt-a", why: "底下還有程式在跑" }, "目前用 Claude。底下還有程式在跑"], [{ want: "codex", want_model: "gpt-a" }, "目前用 Claude。等它閒下來就換"],
-    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude，這輪做完就換回。"], [{ gpt: true, model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。GPT 先接手，Claude 有額度就換回"],
-    [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"], [{ gpt: true, model: "gpt-a", want: "claude" }, "還沒換回 Claude：這一輪做完就換"], [{ gpt: true, model: "gpt-a", want: "claude", why: "等 Claude 有額度" }, "還沒換回 Claude：等 Claude 有額度"]]) {
+  for (const [x, says] of [[{ want: "codex", want_model: "gpt-a", why: "底下還有程式在跑" }, "目前用 Claude。底下還有程式在跑"], [{ want: "codex", want_model: "gpt-a" }, "目前用 Claude。還沒換過去"],
+    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude 就換回。"], [{ gpt: true, model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。GPT 先接手，Claude 有額度就換回"],
+    [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"], [{ gpt: true, model: "gpt-a", want: "claude" }, "還沒換回 Claude：正在換"], [{ gpt: true, model: "gpt-a", want: "claude", why: "等 Claude 有額度" }, "還沒換回 Claude：等 Claude 有額度"]]) {
     [nav, text] = await show(x); assert.ok(text.includes(says), `${says} not in ${text.slice(-300)}`); await nav.close?.(cx);
   }
 });

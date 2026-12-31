@@ -8533,6 +8533,33 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   await nav.close?.(cx);
 });
 
+test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine whose kit says it, in root's own words; no account or Claude model there", async (M) => {
+  fresh(); fakeKit({ api: "1.77" }); const now = Date.now(), end = new Date(2027, 0, 2, 9, 5).getTime() / 1000;
+  const base = H.answer, used = () => H.calls.map((c) => `${c.on ?? "here"} ${(c.argv ?? []).join(" ")}`).filter((x) => x.includes("root/t3") && x.includes(" use "));
+  H.answer = (argv, ...x) => (argv.join(" ").includes("tab use") || argv.includes("use") ? { code: 0, stdout: argv.join(" ").includes("--check") ? "可以換成 Codex\n" : "root/t3 選了 gpt-a：等它閒下來就換，最久 24 小時\n", stderr: "" } : base(argv, ...x));
+  H.agents = [{ address: "t1", title: "x", status: "done" }];
+  const models = [{ id: "gpt-a", name: "GPT-A One" }, { id: "gpt-b", name: "GPT-B Two" }];
+  const of = (x) => M.machines.swapOf({ gpt_models: models, swap_tabs: { "root/t3": { gpt: false, model: null, want: null, want_model: "", root: true, why: "", until: 0, ...x }, "a/b": { gpt: true } } });
+  assert.deepEqual(of({ until: end }).tabs, { "root/t3": { gpt: false, model: null, want: null, wantModel: "", root: true, why: "", until: end * 1000 } }, "root/ alone may be in a name");
+  const ch = { name: "zeta", agents: ["t1", "root/t3"], repos: [], configured: true, tasks: {}, lead: null };
+  const row = (key, machine, x) => ({ key, machine, here: !machine, state: "ok", api: "1.77", hasStatus: true, pending: [], tasks: [], channels: [], relaunch: [], ...x });
+  const show = async (x) => {
+    H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [row("here", null, { office: { boss: "boss", tab: "t9" }, channels: M.machines.channelsOf([ch]) }), row("home", "home", { swap: of(x) })] };
+    const nav = view(M, { role: "office-nav" }); await settle(); render(nav); H.calls = []; H.clicks = {};
+    H.rights["kit-office-nav-in-zeta-root/t3"]({}, cx); await settle(); return [nav, render(nav)];
+  };
+  let [nav, text] = await show({ why: "24 小時到了" });
+  assert.ok(text.includes("上次：24 小時到了。選 GPT：等它閒下來才換，每次最久 24 小時，能做的事比 Claude 少") && !text.includes("Sonnet") && !text.includes("帳號"), text.slice(-400));
+  H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
+  assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
+  assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words"); await nav.close?.(cx);
+  for (const [x, says] of [[{ want: "codex", want_model: "gpt-a", why: "底下還有程式在跑" }, "目前用 Claude。底下還有程式在跑"], [{ want: "codex", want_model: "gpt-a" }, "目前用 Claude。等它閒下來就換"],
+    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "最久到 1/2 09:05；選 Claude，這一輪做完就換回"],
+    [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"], [{ gpt: true, model: "gpt-a", want: "claude" }, "還沒換回 Claude：這一輪做完就換"], [{ gpt: true, model: "gpt-a", want: "claude", why: "等 Claude 有額度" }, "還沒換回 Claude：等 Claude 有額度"]]) {
+    [nav, text] = await show(x); assert.ok(text.includes(says), `${says} not in ${text.slice(-300)}`); await nav.close?.(cx);
+  }
+});
+
 test("kit mod 1.208 (#927, kit api 1.76): each member of a card its own Claude model and account, an act its own over it; a click runs kit task set there; kit's refusal and claude_cant said; an older kit: only what is set", async (M) => {
   const { wantOf, wantsOf, memberWant } = M.taskClaude;
   assert.deepEqual([wantOf({ model: "gpt", account: "9" }), wantOf(null), wantOf({ model: "haiku", account: 2 })], [null, null, { model: "haiku", account: "2", by: null }]);

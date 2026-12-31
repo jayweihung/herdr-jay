@@ -337,7 +337,7 @@ export function llmTabs(rows) {
   const m = claudeTabs(rows);
   for (const [k, c] of m) m.set(k, { ...c, swap: null });
   for (const r of rows ?? []) if (r.state === "ok" && r.swap) {
-    const key = (id) => (r.here || !r.machine ? id : `${r.machine}/${id}`), none = { gpt: false, model: null, want: null, wantModel: "" };
+    const key = (id) => (r.here || !r.machine || id.startsWith("root/") ? id : `${r.machine}/${id}`), none = { gpt: false, model: null, want: null, wantModel: "" };
     for (const id of new Set([...Object.keys(r.claude?.tabs ?? {}), ...Object.keys(r.swap.tabs)]))
       m.set(key(id), { account: "auto", model: "default", id, machine: r.here ? null : r.machine ?? null, accounts: r.claude?.accounts ?? [], current: r.claude?.current ?? null,
         ...m.get(key(id)), swap: { models: r.swap.models, ...none, ...r.swap.tabs[id] } });
@@ -750,12 +750,19 @@ export class OfficeNav {
     const hint = gpt ? (!w.gpt ? "還沒換過去：停下來就換" : late ? `目前用 ${nameOf(w.model)}，停下來再換成 ${nameOf(w.wantModel)}`
       : `${w.want ? "你按 Claude，或 GPT 額度快滿時，才換回 Claude" : "GPT 先接手，Claude 有額度可能會自己換回"}；換模型會在這格重開`)
       : w?.gpt ? "還沒換回 Claude：停下來就換" : no ? `不能換 GPT：${no}` : `閒著時重開，接回同一段對話${w ? "；換 GPT 會交接進度，接著做" : ""}`;
+    // root's cell: its own program moves it once idle; why not yet, till when, why it came back
+    const day = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${clockText(at)}`; };
+    const rootHint = !w?.root ? null : gpt ? (!w.gpt ? `目前用 Claude。${w.why || "等它閒下來就換"}`
+      : late ? `目前用 ${nameOf(w.model)}，下一輪換成 ${nameOf(w.wantModel)}`
+      : w.want ? `${w.until ? `最久到 ${day(w.until)}；` : ""}選 Claude，這一輪做完就換回` : "GPT 先接手，Claude 有額度就換回；在這裡選一個 GPT 就留著")
+      : w.gpt ? `還沒換回 Claude：${w.why || "這一輪做完就換"}`
+      : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT：等它閒下來才換，每次最久 24 小時，能做的事比 Claude 少`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))
-      .when(!gpt, (el) => el.child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod))))
+      .when(!gpt && !w?.root, (el) => el.child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod))))
       .when(gpt, (el) => el.child(line("模型", seg("gpt", gpts))))
-      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? hint))
+      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? rootHint ?? hint))
       .when(Boolean(wait), (el) => el.child(div().text_size(S.meta).text_color(t.muted).child(`還沒重開：${wait}`)));   // #766: kit's own reason, as in 停下來就重開
   }
   // #1124 (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): the tab that types to root's cell, closed from its row. It stays let in
@@ -778,7 +785,7 @@ export class OfficeNav {
     });
   }
   llmSet(addr, c, key, v, cx) {
-    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "換的時候會關掉再開，約半分鐘" }; cx.notify();
+    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: c.swap?.root ? "在記下選的…" : "換的時候會關掉再開，約半分鐘" }; cx.notify();
     cx.spawn(async (cx) => {
       const r = await kit(["tab", "use", c.id, ...(key === "gpt" ? ["codex", "--model", v] : [v])], 200000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
       this.claudeBusy = null;

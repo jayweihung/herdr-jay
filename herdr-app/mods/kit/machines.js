@@ -131,9 +131,10 @@ export function swapOf(j) {
   const tabs = j?.swap_tabs, model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   if (!Array.isArray(j?.gpt_models) || !tabs || typeof tabs !== "object" || Array.isArray(tabs)) return null;
   const models = j.gpt_models.slice(0, 6).filter((m) => m && model.test(m.id) && str(m.name, 40)).map((m) => ({ id: m.id, name: m.name }));
-  const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && typeof x.gpt === "boolean");
+  const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^(root\/)?[A-Za-z0-9_.-]{1,64}$/.test(id) && x && typeof x.gpt === "boolean");
   return { models, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { gpt: x.gpt, model: model.test(x.model) ? x.model : null,
-    want: ["codex", "claude"].includes(x.want) ? x.want : null, wantModel: model.test(x.want_model) ? x.want_model : "" }])) };
+    want: ["codex", "claude"].includes(x.want) ? x.want : null, wantModel: model.test(x.want_model) ? x.want_model : "",
+    ...(x.root === true ? { root: true, why: str(x.why, 300) ?? "", until: ms(x.until) ? x.until * 1000 : null } : {}) }])) };   // root's cell: moved by root's own program, in its words
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
 // from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 02:08:48 +0000
-Subject: [PATCH 162/162] terminal.read gives a working full-screen agent's
+Subject: [PATCH 162/164] terminal.read gives a working full-screen agent's
  history from its last read at rest
 
 It is still not scrolled while it works: a person's keys, a stop too, would wait for the read and their view

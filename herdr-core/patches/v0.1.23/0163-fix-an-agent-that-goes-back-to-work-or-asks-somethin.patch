@@ -1,0 +1,253 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 02:30:08 +0000
+Subject: [PATCH 163/164] fix: an agent that goes back to work, or asks
+ something, while its history is read is let go at once
+
+Its status was looked at only before the read. Put back, the read waited for a second with nothing printed,
+which an agent at work never gives: a person's keys, a stop too, waited 10 seconds, and enter pressed on the
+view as it stood answered a prompt that had come up behind it.
+
+Task: 1468
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                        |  1 +
+ crates/herdr-core/src/input.rs      | 52 +++++++++++++++++++++++++++++
+ crates/herdr-core/src/stitch.rs     | 23 ++++++++++---
+ crates/herdr-core/tests/fake_tui.py | 10 +++++-
+ crates/herdr-core/tests/stitch.rs   | 36 ++++++++++++++++++++
+ 5 files changed, 116 insertions(+), 6 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2173e16..cf25912 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -19,6 +19,7 @@
+ - **A full-screen agent's history can be read while it works.** It is still not scrolled then (a person's stop key would wait for it): `hc read --lines` gives what was read when it last stopped, then its screen now. Where the two do not meet, `gap` is the row some may be missing before, and `why` stays `working`. Never read at rest: only the screen, as before.
+ 
+ ### Fixed
++- **An agent that goes back to work while its history is read is let go at once.** The read waited for a quiet second before it gave the view and a person's keys back, about 10 seconds with an agent printing all the while: a stop pressed then came that late. If it asks something meanwhile, what was pressed before the question could be seen (enter, a digit) is dropped, not taken as the answer; esc and ctrl+c go through.
+ - **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in. Whether it began is also read from that process's own session file, since the terminal shows no turn while its background list is open.
+ - **A message nobody began to work on no longer counts as received.** One that Claude Code's inbox took with no turn beginning goes in again after a minute, three times in all, headed （再送一次…）; then its sender hears it was not received, or, with no sender here, it stays in `queued` (`unread` says how often) until the next turn ends. One typed in that no turn began for in 10 minutes goes back to its sender too.
+ - **A picture in Claude Code no longer turns into rows of letters.** When its terminal was read slowly, Claude Code wrote its status in the middle of a picture; that cut the picture short and the rest of it, base64, was drawn as text over the input box and stayed there. The status now waits for the picture to end.
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index fafb371..e2ce0e5 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -318,6 +318,48 @@ impl Gate {
+     }
+ }
+ 
++/// Of the bytes a viewer sent, those that can't answer a prompt: esc and ctrl+c (plain, CSI u, Win32), and what a
++/// terminal says by itself (reports, focus). Enter, digits, arrows, a paste, a click: left out.
++pub(crate) fn no_answers(bytes: &[u8]) -> Vec<u8> {
++    let mut out = Vec::new();
++    let mut i = 0;
++    while i < bytes.len() {
++        let rest = &bytes[i..];
++        let (len, keep) = match rest {
++            [0x1b, b'[', b'M', ..] => (rest.len().min(6), false), // X10 mouse
++            [0x1b, b'[', seq @ ..] => match seq.iter().position(|b| (0x40..=0x7e).contains(b)) {
++                Some(end) => {
++                    let params = std::str::from_utf8(&seq[..end]).unwrap_or_default();
++                    let field = |n: usize| params.split(';').nth(n).unwrap_or_default().split(':').next().unwrap();
++                    let keep = match seq[end] {
++                        _ if params.starts_with(['?', '>']) => true,
++                        b'u' => field(0) == "27" || (field(0) == "99" && field(1) == "5"),
++                        b'_' => matches!(field(2), "3" | "27"),
++                        c => b"cnRytIO".contains(&c),
++                    };
++                    (end + 3, keep)
++                }
++                None => (rest.len(), false),
++            },
++            [0x1b, b']' | b'P' | b'_', seq @ ..] => {
++                let end = seq.iter().position(|b| *b == 7).map(|n| n + 3);
++                let st = seq.windows(2).position(|w| w == b"\x1b\\").map(|n| n + 4);
++                (end.into_iter().chain(st).min().unwrap_or(rest.len()), true)
++            }
++            [0x1b, b'O', _, ..] => (3, false),
++            [0x1b] | [0x1b, 0x1b | 3, ..] => (1, true),
++            [0x1b, ..] => (2, false), // alt and a key
++            [b, ..] => (1, *b == 3),
++            [] => break,
++        };
++        if keep {
++            out.extend_from_slice(&rest[..len]);
++        }
++        i += len;
++    }
++    out
++}
++
+ pub enum Step {
+     FirstTask(Vec<u8>),
+     Write(Vec<u8>),
+@@ -973,6 +1015,16 @@ mod tests {
+         gate.set_busy(true);
+         assert!(gate.viewer(b"automatic", false).is_empty());
+         assert!(!gate.has_held(), "automatic replies are not a person interrupting a scroll");
++        for (sent, left) in [
++            ("1\r\x03", "\x03"),
++            ("y\x1b", "\x1b"),
++            ("\x1b[A\x1b[13u\x1b[49;1:1u\x1b[27u\x1b[99;5u", "\x1b[27u\x1b[99;5u"),
++            ("\x1b[13;28;13;1;0;1_\x1b[27;1;27;1;0;1_", "\x1b[27;1;27;1;0;1_"),
++            ("\x1b[200~yes\x1b[201~\x1b[<0;5;5M\x1bOA", ""),
++            ("\x1b[?62;22c\x1b]11;rgb:0/0/0\x1b\\\x1b[5;7R\r", "\x1b[?62;22c\x1b]11;rgb:0/0/0\x1b\\\x1b[5;7R"),
++        ] {
++            assert_eq!(String::from_utf8(no_answers(sent.as_bytes())).unwrap(), left, "{sent:?}");
++        }
+         assert_eq!(gate.last_human, human);
+         gate.viewer(b"typed", true);
+         assert!(gate.has_held());
+diff --git a/crates/herdr-core/src/stitch.rs b/crates/herdr-core/src/stitch.rs
+index f5cc48e..e20c1f3 100644
+--- a/crates/herdr-core/src/stitch.rs
++++ b/crates/herdr-core/src/stitch.rs
+@@ -196,6 +196,10 @@ fn joined(before: &Capture, now: &[String]) -> (Vec<String>, Option<usize>) {
+     ([history, &page].concat(), gap)
+ }
+ 
++fn busy(t: &crate::terminals::Terminal) -> bool {
++    t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"))
++}
++
+ impl Core {
+     /// The history of a full-screen app that is working, without scrolling it: a person's keys would wait and their
+     /// view stand still for all of it (a stop, or an answer to a prompt that came up meanwhile). The last read of it at
+@@ -217,8 +221,7 @@ impl Core {
+         let ready = |st: &crate::runtime::State| -> Result<Option<(String, bool)>, ()> {
+             let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or(())?;
+             let screen = st.screens.get(&id).ok_or(())?;
+-            let busy = t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "working" | "blocked" | "error"));
+-            if !screen.alt_screen() || busy || screen.wheel(true).is_empty() {
++            if !screen.alt_screen() || busy(t) || screen.wheel(true).is_empty() {
+                 return Err(());
+             }
+             Ok(st
+@@ -245,7 +248,11 @@ impl Core {
+         let result = self.scroll_and_read(id, lines).await;
+         let mut st = self.lock();
+         st.stitching.remove(&id);
+-        let held = st.gates.entry(id).or_default().set_busy(false);
++        let mut held = st.gates.entry(id).or_default().set_busy(false);
++        // It asks something now, which the person who pressed these had not seen: nothing of theirs answers it.
++        if st.reg.terminals.get(&id).and_then(|t| t.status.as_ref()).is_some_and(|s| s.state == "blocked") {
++            held = crate::input::no_answers(&held);
++        }
+         if let Some(link) = st.link(id) {
+             link.input(id, &held);
+         }
+@@ -370,6 +377,12 @@ impl Core {
+         self.lock().screens.get(&id).map(|s| s.screen_rows())
+     }
+ 
++    /// It went to work, or asks something, since the read began: nothing waits for it to be quiet any more, a person's
++    /// keys least of all (a stop waited 10 seconds). What was scrolled up is sent back down, and that is all.
++    fn woke(&self, id: u32) -> bool {
++        self.lock().reg.terminals.get(&id).is_none_or(busy)
++    }
++
+     /// A person pressed a key: stop scrolling (the key goes in after we put the view back).
+     fn interrupted(&self, id: u32) -> bool {
+         self.lock().gates.get(&id).is_some_and(|g| g.has_held())
+@@ -386,7 +399,7 @@ impl Core {
+             if quiet {
+                 return self.rows(id);
+             }
+-            if Instant::now() >= deadline || self.interrupted(id) {
++            if Instant::now() >= deadline || self.interrupted(id) || self.woke(id) {
+                 return None;
+             }
+             tokio::time::sleep(Duration::from_millis(5)).await;
+@@ -409,7 +422,7 @@ impl Core {
+         let mut measured = false;
+         loop {
+             tokio::time::sleep(Duration::from_millis(5)).await;
+-            if Instant::now() >= deadline || (stoppable && self.interrupted(id)) {
++            if Instant::now() >= deadline || (stoppable && self.interrupted(id)) || self.woke(id) {
+                 return None;
+             }
+             let (printed, quiet) = {
+diff --git a/crates/herdr-core/tests/fake_tui.py b/crates/herdr-core/tests/fake_tui.py
+index 5deca3e..5edcf96 100644
+--- a/crates/herdr-core/tests/fake_tui.py
++++ b/crates/herdr-core/tests/fake_tui.py
+@@ -14,6 +14,8 @@ screen, scrolled by the mouse wheel, with a status row at the bottom.
+   --fixed          ignore wheel scrolling, like a permission prompt
+   --blocked        report a permission prompt
+   --error          report status error
++  --wakes N        after N wheel notches report working and never go quiet
++  --asks           ask for permission at the first notch back down
+ Keys: w reports working, m adds 3 lines, n adds 40, q ends it.
+ """
+ import os, re, sys, termios, time, tty, select
+@@ -96,6 +98,12 @@ try:
+                 button = int(m.group(1))
+                 if button in (64, 65):
+                     wheels += 1
++                    if wheels == value("--wakes", 0):
++                        out("\x1b]7501;state=working\x1b\\")
++                        blink = 0.03
++                    if flag("--asks") and button == 65 and offset > 0 and state != "blocked":
++                        state = "blocked"
++                        out("\x1b]7501;state=blocked:kind=permission\x1b\\")
+                     step = 1 if button == 64 else -1
+                     if not flag("--fixed"):
+                         offset = min(max(0, offset + step), max(0, len(lines) - view))
+@@ -111,7 +119,7 @@ try:
+                 out("\x1b]7501;state=working\x1b\\")
+             if ch in b"mn":  # more: a few lines, or more than a screen
+                 lines += [f"line {len(lines) + i:03}" for i in range(1, 4 if ch == b"m" else 41)]
+-            keys += ch.decode(errors="replace")
++            keys += {b"\r": "CR", b"\x03": "^C"}.get(ch) or ch.decode(errors="replace")
+             draw()
+ finally:
+     termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+diff --git a/crates/herdr-core/tests/stitch.rs b/crates/herdr-core/tests/stitch.rs
+index 1ecbfef..e8cb62b 100644
+--- a/crates/herdr-core/tests/stitch.rs
++++ b/crates/herdr-core/tests/stitch.rs
+@@ -220,6 +220,42 @@ fn any_doubt_returns_the_plain_screen_marked_incomplete() {
+     }
+ }
+ 
++/// It went back to work, or asked something, while it was read: a person's stop key does not wait for it to be quiet,
++/// and what they pressed before they could see the question does not answer it.
++#[test]
++fn an_agent_that_wakes_while_it_is_read_is_let_go_at_once() {
++    let s = session_with_limit("15000");
++    let wheels = |t: &str| {
++        let text = screen(&s, t);
++        text.split("wheels=").nth(1).and_then(|w| w.split_whitespace().next()?.parse::<u32>().ok()).unwrap_or(0)
++    };
++    for (flag, at, typed, state) in [("--wakes", "20", "\x03", "working"), ("--asks", "", "1\r\x03", "blocked")] {
++        let t = app(&s, &["--lines", "200", "--slow", "20", flag, at]);
++        let mut v = Viewer::attach(&s, &t, 40, 12, json!({}));
++        v.shows("line 200");
++        let reader = {
++            let mut cmd = s.cmd();
++            cmd.args(["--json", "read", &t, "--lines", "200"]);
++            std::thread::spawn(move || cmd.output().unwrap())
++        };
++        let status = || s.json(&["get", &t])["status"]["state"].clone();
++        if state == "working" {
++            wait_until("woke", || status() == state);
++        } else {
++            wait_until("scrolling", || wheels(&t) >= 6); // the key stops that; the way back down is when it asks
++        }
++        v.typed(typed.as_bytes());
++        let pressed = std::time::Instant::now();
++        wait_until("the stop key went in", || screen(&s, &t).contains("^C"));
++        let took = pressed.elapsed();
++        assert!(took < std::time::Duration::from_millis(2500), "{state}: {took:?}");
++        reader.join().unwrap();
++        let now = screen(&s, &t);
++        assert_eq!(status(), state);
++        assert!(now.contains("keys=^C") && now.contains("line 200"), "{state}: only that, and at the bottom:\n{now}");
++    }
++}
++
+ /// A working agent is not scrolled (a person's stop key would wait for it): what was read when it last stopped comes
+ /// first, and where its screen does not meet that, it says so.
+ #[test]

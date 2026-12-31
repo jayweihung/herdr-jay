@@ -1,0 +1,154 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 02:40:48 +0000
+Subject: [PATCH 164/164] fix: hc keys that waited behind a read are refused
+ when the agent came to ask something
+
+They were typed once the read let go, and enter from a phone's button answered a prompt nobody had seen.
+Also: alt+p and alt+] are keys, not the start of a terminal's report that let what followed through.
+
+Task: 1468
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CHANGELOG.md                      |  2 +-
+ crates/herdr-core/src/api.rs      |  4 ++--
+ crates/herdr-core/src/input.rs    | 16 +++++++++++++++-
+ crates/herdr-core/tests/stitch.rs | 27 +++++++++++++++++++++++++++
+ schema/hc.openrpc.json            |  9 ++++++++-
+ 5 files changed, 53 insertions(+), 5 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cf25912..44495e0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -19,7 +19,7 @@
+ - **A full-screen agent's history can be read while it works.** It is still not scrolled then (a person's stop key would wait for it): `hc read --lines` gives what was read when it last stopped, then its screen now. Where the two do not meet, `gap` is the row some may be missing before, and `why` stays `working`. Never read at rest: only the screen, as before.
+ 
+ ### Fixed
+-- **An agent that goes back to work while its history is read is let go at once.** The read waited for a quiet second before it gave the view and a person's keys back, about 10 seconds with an agent printing all the while: a stop pressed then came that late. If it asks something meanwhile, what was pressed before the question could be seen (enter, a digit) is dropped, not taken as the answer; esc and ctrl+c go through.
++- **An agent that goes back to work while its history is read is let go at once.** The read waited for a quiet second before it gave the view and a person's keys back, about 10 seconds with an agent printing all the while: a stop pressed then came that late. If it asks something meanwhile, what was pressed before the question could be seen (enter, a digit) is dropped, not taken as the answer; esc and ctrl+c go through. `hc keys` (the phone's buttons) that waited behind the read are refused then (`blocked`), with the same two let through.
+ - **A message to a Claude Code that shows a background conversation reaches that conversation.** The process in front kept its own inbox, took every message and never read one, so an agent sat for six hours with 30 messages that all said sent. It now goes to the process that has the conversation; while none has, it waits and is not typed in. Whether it began is also read from that process's own session file, since the terminal shows no turn while its background list is open.
+ - **A message nobody began to work on no longer counts as received.** One that Claude Code's inbox took with no turn beginning goes in again after a minute, three times in all, headed （再送一次…）; then its sender hears it was not received, or, with no sender here, it stays in `queued` (`unread` says how often) until the next turn ends. One typed in that no turn began for in 10 minutes goes back to its sender too.
+ - **A picture in Claude Code no longer turns into rows of letters.** When its terminal was read slowly, Claude Code wrote its status in the middle of a picture; that cut the picture short and the rest of it, base64, was drawn as text over the input box and stayed there. The status now waits for the picture to end.
+diff --git a/crates/herdr-core/src/api.rs b/crates/herdr-core/src/api.rs
+index 8defce1..fe19d9a 100644
+--- a/crates/herdr-core/src/api.rs
++++ b/crates/herdr-core/src/api.rs
+@@ -125,8 +125,8 @@ methods! { Ctx<'_>;
+         "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
+         errors ["not_found", "machine_unknown", "invalid_params", "needs_target", "config", "unavailable"];
+     "terminal.keys" => terminal_keys, KeysParams => KeysResult,
+-        "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
+-        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params", "refused"];
++        "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft. Refused (`blocked`) when it came to ask its person something while they waited, except esc and ctrl+c. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "invalid_params", "refused"];
+     "terminal.interrupt" => terminal_interrupt, InterruptParams => InterruptResult,
+         "Press the stop key (esc if it reports status, else ctrl+c), then report what was observed. Never escalates.",
+         errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
+diff --git a/crates/herdr-core/src/input.rs b/crates/herdr-core/src/input.rs
+index e2ce0e5..fd69eaf 100644
+--- a/crates/herdr-core/src/input.rs
++++ b/crates/herdr-core/src/input.rs
+@@ -344,7 +344,8 @@ pub(crate) fn no_answers(bytes: &[u8]) -> Vec<u8> {
+             [0x1b, b']' | b'P' | b'_', seq @ ..] => {
+                 let end = seq.iter().position(|b| *b == 7).map(|n| n + 3);
+                 let st = seq.windows(2).position(|w| w == b"\x1b\\").map(|n| n + 4);
+-                (end.into_iter().chain(st).min().unwrap_or(rest.len()), true)
++                // with no end it is alt and a key (alt+p), as is what follows
++                end.into_iter().chain(st).min().map_or((2, false), |len| (len, true))
+             }
+             [0x1b, b'O', _, ..] => (3, false),
+             [0x1b] | [0x1b, 0x1b | 3, ..] => (1, true),
+@@ -745,7 +746,19 @@ impl Core {
+         if names.iter().any(|n| wheel(n).is_some()) {
+             return self.scroll(id, names);
+         }
++        let asks = |t: &Terminal| state_word(t).as_deref() == Some("blocked");
++        let asked = self.lock().reg.terminals.get(&id).is_some_and(asks);
++        let stops = names.iter().all(|n| matches!(n.to_ascii_lowercase().as_str(), "esc" | "escape" | "ctrl+c"));
+         self.type_in(id, quiet(), false, |st, t| {
++            // They waited (a read of its history, a person typing) and it asks something now, unseen when they were
++            // pressed: only a stop goes in.
++            if asks(t) && !asked && !stops {
++                return Err(RpcError::new(
++                    "blocked",
++                    format!("{} asks something now", crate::terminals::address(id)),
++                    "nothing was pressed; look at its screen first",
++                ));
++            }
+             let screen = st.screens.get(&id).expect("live terminal has a screen");
+             let mut steps = Vec::new();
+             for name in names {
+@@ -1020,6 +1033,7 @@ mod tests {
+             ("y\x1b", "\x1b"),
+             ("\x1b[A\x1b[13u\x1b[49;1:1u\x1b[27u\x1b[99;5u", "\x1b[27u\x1b[99;5u"),
+             ("\x1b[13;28;13;1;0;1_\x1b[27;1;27;1;0;1_", "\x1b[27;1;27;1;0;1_"),
++            ("\x1bP1\r\x03\x1b]\r", "\x03"),
+             ("\x1b[200~yes\x1b[201~\x1b[<0;5;5M\x1bOA", ""),
+             ("\x1b[?62;22c\x1b]11;rgb:0/0/0\x1b\\\x1b[5;7R\r", "\x1b[?62;22c\x1b]11;rgb:0/0/0\x1b\\\x1b[5;7R"),
+         ] {
+diff --git a/crates/herdr-core/tests/stitch.rs b/crates/herdr-core/tests/stitch.rs
+index e8cb62b..a6f2e6a 100644
+--- a/crates/herdr-core/tests/stitch.rs
++++ b/crates/herdr-core/tests/stitch.rs
+@@ -256,6 +256,33 @@ fn an_agent_that_wakes_while_it_is_read_is_let_go_at_once() {
+     }
+ }
+ 
++/// The same for `hc keys` (the phone's buttons), which wait their turn behind the read.
++#[test]
++fn keys_that_waited_for_a_read_do_not_answer_what_it_asks_since() {
++    let s = session_with_limit("15000");
++    for (key, goes) in [("enter", false), ("ctrl+c", true)] {
++        let t = app(&s, &["--lines", "40", "--slow", "20", "--asks"]);
++        let spawn = |args: &[&str]| {
++            let mut cmd = s.cmd();
++            cmd.args(args);
++            std::thread::spawn(move || cmd.output().unwrap())
++        };
++        let reader = spawn(&["--json", "read", &t, "--lines", "200"]);
++        wait_until("scrolling", || screen(&s, &t).starts_with("line 0") && !screen(&s, &t).contains("wheels=0"));
++        let keys = spawn(&["--json", "keys", &t, key]).join().unwrap();
++        reader.join().unwrap();
++        assert_eq!(s.json(&["get", &t])["status"]["state"], "blocked");
++        assert_eq!(keys.status.success(), goes, "{key}: {}", String::from_utf8_lossy(&keys.stdout));
++        if goes {
++            wait_until("it went in", || screen(&s, &t).contains("keys=^C"));
++        } else {
++            assert!(!screen(&s, &t).contains("CR"), "{}", screen(&s, &t));
++            // Seen to ask by now: it is an answer.
++            assert!(s.hc(&["keys", &t, key]).status.success());
++        }
++    }
++}
++
+ /// A working agent is not scrolled (a person's stop key would wait for it): what was read when it last stopped comes
+ /// first, and where its screen does not meet that, it says so.
+ #[test]
+diff --git a/schema/hc.openrpc.json b/schema/hc.openrpc.json
+index 2d3f360..3493705 100644
+--- a/schema/hc.openrpc.json
++++ b/schema/hc.openrpc.json
+@@ -3907,7 +3907,7 @@
+       }
+     },
+     {
+-      "description": "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
++      "description": "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft. Refused (`blocked`) when it came to ask its person something while they waited, except esc and ctrl+c. Refuses (`refused`) an agent caller (another terminal reporting status, or `box/t3`) while a root program is in front and this core is not root; no caller (the App, the phone) goes in.",
+       "errors": [
+         {
+           "code": -32000,
+@@ -3937,6 +3937,13 @@
+           },
+           "message": "unavailable"
+         },
++        {
++          "code": -32000,
++          "data": {
++            "kind": "blocked"
++          },
++          "message": "blocked"
++        },
+         {
+           "code": -32602,
+           "data": {

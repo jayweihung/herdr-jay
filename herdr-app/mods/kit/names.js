@@ -26,16 +26,19 @@ function title(tab, l) {
 // Claude in front of a terminal (its argv, or the version it names itself, 2.1.x)
 export const claudeInFront = (t) => { const fg = t?.foreground ?? {}, a0 = fg.argv?.[0];
   return a0 ? /^claude(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()) : /^(claude|\d+\.\d+\.\d+)$/i.test(String(fg.name ?? "")); };
+// a role cell moved to GPT or back (#1504): kit open waits in front, whichever program is under it
+const kitInFront = (t) => { const [a0, a1] = t?.foreground?.argv ?? []; return a1 === "open" && /^kit(-rs)?(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()); };
 // this computer's terminals, and another machine's role cells (#1434), with Claude in front that Herdr doesn't list as
 // agents (no status: a resumed big conversation stays silent, #86; a conversation moved to Claude's background list), shaped as agents() rows with silent: true, so 角色 still lists them (jay 12/8: 站長
 // 看不到就等於不見). Only to show: hc send still asks Herdr's own agent check
 export function silentClaudes(list, terms, panes, spaces) {
   const have = new Set((list ?? []).map((a) => a.address)), prog = (list ?? []).find((a) => a.app === "claude-code")?.program ?? null;
   const tabs = new Map((spaces ?? []).flatMap((s) => (s.tabs ?? []).map((tab) => [tab.id, { tab, space: s }])));
-  return (terms ?? []).filter((t) => t?.address && (!String(t.address).includes("/") || t.labels?.["kit.role"]) && !have.has(t.address) && (t.state ?? "live") === "live" && !t.status && claudeInFront(t))
+  return (terms ?? []).filter((t) => t?.address && (!String(t.address).includes("/") || t.labels?.["kit.role"]) && !have.has(t.address) && (t.state ?? "live") === "live" && !t.status && (claudeInFront(t) || (t.labels?.["kit.role"] && kitInFront(t))))
     .map((t) => {
       const p = (panes ?? []).find((x) => x.terminal === t.address), at = p ? tabs.get(p.tab) : null;
-      return { address: t.address, app: "claude-code", program: prog, status: null, silent: true, title: t.title ?? null,
+      const cl = claudeInFront(t);
+      return { address: t.address, app: cl ? "claude-code" : null, program: cl ? prog : null, status: null, silent: true, title: t.title ?? null,
         pane: p?.pane ?? null, tab: p?.tab ?? null, tab_name: at?.tab.name ?? null, space: at?.space.id ?? null, space_name: at?.space.name ?? null };
     });
 }

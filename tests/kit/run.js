@@ -1466,6 +1466,13 @@ test("角色 (#86): a Claude in front with no status (a resumed big conversation
   const D = M.office.officeData();
   assert.deepEqual(D.ags.map((a) => a.address), ["t1", "t2", "t9", "t3", "srv/t7"], "角色: each under its own space (t2 in 全域 after t1), one with no space at the end");
 });
+test("kit mod 1.312 (#1434): a role cell moved between Claude and GPT has kit open in front: with no status its row stays; kit open without a role, another kit command: not", (M) => {
+  fresh(); H.agents = [];
+  const term = (address, argv, labels = { "kit.role": "ci" }) => ({ address, state: "live", status: null, foreground: { argv, name: "kit-rs" }, labels });
+  H.terminals = [term("t1", ["kit", "open", "claude", "--tab", "t1"]), term("srv/t2", ["/home/x/.local/bin/kit-rs", "open", "codex"]), term("t3", ["C:\\x\\kit.exe", "open", "claude"]),
+    term("t4", ["kit", "open", "claude"], {}), term("t5", ["kit", "status"]), term("t6", ["kit"])];
+  assert.deepEqual(M.office.officeData().ags.map((a) => [a.address, a.silent, a.program]), [["t1", true, null], ["srv/t2", true, null], ["t3", true, null]]);
+});
 test("kit mod 1.219 (#1064): a role cell whose Claude is being restarted (a shell in front, Herdr lists no agent) keeps its row, 重開中, for 2 minutes; a closed one and a plain terminal: gone at once", (M) => {
   fresh();
   const row = (address) => ({ address, app: "claude-code", status: "working", focused: true, program: { key: "claude", name: "Claude Code" }, space_name: "全域", title: address });

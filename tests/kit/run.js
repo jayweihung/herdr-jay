@@ -8490,6 +8490,43 @@ test("kit mod 1.165 (#601): a right click on a Claude cell (kit api 1.72) opens 
 });
 
 
+test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's model (kit tab use); one kit will not move says why; a cell a GPT is in has the menu too; an older kit: as before", async (M) => {
+  fresh(); fakeKit({ api: "1.77" }); const now = Date.now(); let ok = false;
+  const base = tabKit(H.answer, (on) => (on ? [] : ["t1", "t2"].map((tab, i) => ({ tab, agent: `a${i + 1}`, live: true }))));
+  H.answer = (argv, ...x) => (argv.includes("use") ? (argv.includes("--check") ? (ok ? { code: 0, stdout: "可以換成 Codex\n", stderr: "" } : { code: 1, stdout: "", stderr: "kit: 它的 MCP「m」在沙箱外面跑，不換\n" })
+    : { code: 0, stdout: "t1 記住了，停下來就換成 Codex（現在：等它停下來）\n", stderr: "" }) : base(argv, ...x));
+  H.agents = ["t1", "t2"].map((address) => ({ address, title: "x", status: "done" }));
+  const claude = M.machines.claudeOf({ claude_accounts: [{ slot: 1, has: true, days: 3 }], claude_current: 1, claude_tabs: { t1: { account: "auto", model: "default" } } });
+  const j = { gpt_models: [{ id: "gpt-a", name: "GPT-A One" }, { id: "gpt-b", name: "GPT-B Two" }, { id: "--x", name: "no" }],
+    swap_tabs: { t2: { gpt: true, model: "gpt-b", want: "codex", want_model: "gpt-b" }, "bad id!": { gpt: true } } };
+  const swap = M.machines.swapOf(j);
+  assert.deepEqual(swap, { models: [{ id: "gpt-a", name: "GPT-A One" }, { id: "gpt-b", name: "GPT-B Two" }], tabs: { t2: { gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-b" } } }, "a bad id left out");
+  assert.equal(M.machines.swapOf({ claude_tabs: {} }), null, "an older kit: none");
+  const ch = { name: "zeta", agents: ["t1", "t2"], repos: [], configured: true, tasks: {}, lead: null };
+  const put = (sw) => { H.store["kit.machines.v1"] = { done: true, at: now, pendAt: now, pendHereAt: now, rows: [{ key: "here", machine: null, here: true, state: "ok", api: "1.77", hasStatus: true, pending: [],
+    office: { boss: "boss", tab: "t9" }, tasks: [], channels: M.machines.channelsOf([ch]), claude, swap: sw, relaunch: [] }] }; };
+  put(swap);
+  let nav = view(M, { role: "office-nav" }); await settle(); render(nav);
+  H.calls = []; H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle();
+  let text = render(nav);
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t1", "codex", "--check"]], "opened: asked, nothing moved");
+  assert.ok(text.includes("不能換 GPT：它的 MCP「m」在沙箱外面跑，不換") && text.includes("Sonnet") && !H.clicks["kit-office-claude-llm-codex"], "why, and GPT takes no click");
+  H.rights["kit-office-nav-in-zeta-t1"]({}, cx); ok = true; H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle(); render(nav);
+  H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t1", "codex"]]);
+  assert.ok(render(nav).includes("記住了，停下來就換成 Codex"), "kit's own words");
+  H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); H.clicks = {}; text = render(nav);
+  assert.ok(text.includes("A One") && text.includes("B Two") && !text.includes("Sonnet") && !text.includes("帳號"), "a GPT in the cell: its models, no Claude rows");
+  assert.ok(!H.clicks["kit-office-claude-gpt-gpt-b"] && H.clicks["kit-office-claude-llm-claude"], "the one in use takes no click; Claude does");
+  H.calls = []; H.clicks["kit-office-claude-gpt-gpt-a"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "codex", "--model", "gpt-a"]]);
+  await nav.close?.(cx);
+  put(null); nav = view(M, { role: "office-nav" }); await settle(); render(nav); H.calls = [];
+  H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle(); text = render(nav);
+  assert.ok(text.includes("Sonnet") && !text.includes("GPT") && !kitCalls("tab").some((c) => c.argv.includes("use")), "an older kit: Claude's rows alone");
+  await nav.close?.(cx);
+});
+
 test("kit mod 1.208 (#927, kit api 1.76): each member of a card its own Claude model and account, an act its own over it; a click runs kit task set there; kit's refusal and claude_cant said; an older kit: only what is set", async (M) => {
   const { wantOf, wantsOf, memberWant } = M.taskClaude;
   assert.deepEqual([wantOf({ model: "gpt", account: "9" }), wantOf(null), wantOf({ model: "haiku", account: 2 })], [null, null, { model: "haiku", account: "2", by: null }]);

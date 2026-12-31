@@ -83,7 +83,7 @@ export function readStatus(j) {
     approvals: a ? { serial: count(a.serial), used: count(a.used), valid: a.valid === true } : null,
     sources: Array.isArray(j.sources) ? j.sources.slice(0, 50).map(repo).filter(Boolean) : [],
     pending: pendingOf(j.pending), tasks: tasksOf(j.tasks, 200), office: officeOf(j.office), channels: channelsOf(j.channels),
-    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j), codex: codexOf(j.codex_account), cells: cellsOf(j.cells),
+    relaunch: relaunchOf(j.relaunch), compact: compactsOf(j.compact), answered: answeredOf(j.answered), claude: claudeOf(j), ...(j.gpt_models ? { swap: swapOf(j) } : {}), codex: codexOf(j.codex_account), cells: cellsOf(j.cells),
   };
 }
 // kit api 1.75 (#839): what each cell waits for, one a cell: [{ cell, kind: you | todo | wait, text, eta }]; an older kit: null
@@ -124,6 +124,16 @@ export function claudeOf(j) {
   const left = (Array.isArray(j.claude_left) ? j.claude_left : []).slice(0, 100).filter((x) => typeof x?.tab === "string" && typeof x.why === "string" && x.cut !== false && /^[A-Za-z0-9_.-]{1,64}$/.test(x.tab))
     .map((x) => ({ tab: x.tab, why: x.why.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 300) }));
   return { accounts, current: [1, 2, 3].includes(j.claude_current) ? j.claude_current : null, left, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { account: x.account, model: x.model, ...onOf(x.on), ...(ms(x.talked) ? { talked: x.talked } : {}) }])) };
+}
+// #1504: the GPTs kit can give a cell (id, name) and the cells one is in or was picked for: gpt: one is in it now, model: which,
+// want: "codex" | "claude" picked by hand or null, wantModel: "" the pair of its Claude's. null: an older kit
+export function swapOf(j) {
+  const tabs = j?.swap_tabs, model = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  if (!Array.isArray(j?.gpt_models) || !tabs || typeof tabs !== "object" || Array.isArray(tabs)) return null;
+  const models = j.gpt_models.slice(0, 6).filter((m) => m && model.test(m.id) && str(m.name, 40)).map((m) => ({ id: m.id, name: m.name }));
+  const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^[A-Za-z0-9_.-]{1,64}$/.test(id) && x && typeof x.gpt === "boolean");
+  return { models, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { gpt: x.gpt, model: model.test(x.model) ? x.model : null,
+    want: ["codex", "claude"].includes(x.want) ? x.want : null, wantModel: model.test(x.want_model) ? x.want_model : "" }])) };
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,
 // from }] (kit mod 1.114: 找我的's 已處理, the questions you answered still to be found)

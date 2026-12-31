@@ -318,7 +318,7 @@ export function officeData(now = Date.now()) {
     phase: (rows ?? []).some((r) => r.state === "ok") ? "ok" : d?.done ? "error" : "loading", why: (rows ?? []).find((r) => r.why)?.why ?? null,
     get who() { return (this.whoRead ??= [shared(WHO)])[0]; },   // kit mod 1.113: who asked (agents.js whoOf), read once when needed
     // kit api 1.49: agents kit restarts by itself once they stop (relaunch=auto), each machine's, addressed from here
-    claude: claudeTabs(rows),
+    claude: claudeTabs(rows), llm: llmTabs(rows),
     relaunch: (rows ?? []).filter((r) => r.state === "ok").flatMap((r) => (r.relaunch ?? []).map((x) => ({ ...x, addr: r.here || !r.machine || x.address.includes("/") ? x.address : `${r.machine}/${x.address}` }))),
     // machines not read this time (kit too slow there): what was read before is shown, and said so
     missingCards: rows?.find((r) => r.here && r.stale?.missing)?.stale.why,
@@ -329,6 +329,19 @@ export function claudeTabs(rows) {
   const m = new Map();
   for (const r of rows ?? []) if (r.state === "ok" && r.claude) for (const [id, x] of Object.entries(r.claude.tabs))
     m.set(r.here || !r.machine ? id : `${r.machine}/${id}`, { ...x, id, machine: r.here ? null : r.machine ?? null, accounts: r.claude.accounts, current: r.claude.current });
+  return m;
+}
+// #1504: every cell whose LLM can be picked: claudeTabs' and the ones a GPT is in now, each with swap: { models, gpt, model,
+// want, wantModel } (null: an older kit, no GPT to pick)
+export function llmTabs(rows) {
+  const m = claudeTabs(rows);
+  for (const [k, c] of m) m.set(k, { ...c, swap: null });
+  for (const r of rows ?? []) if (r.state === "ok" && r.swap) {
+    const key = (id) => (r.here || !r.machine ? id : `${r.machine}/${id}`), none = { gpt: false, model: null, want: null, wantModel: "" };
+    for (const id of new Set([...Object.keys(r.claude?.tabs ?? {}), ...Object.keys(r.swap.tabs)]))
+      m.set(key(id), { account: "auto", model: "default", id, machine: r.here ? null : r.machine ?? null, accounts: r.claude?.accounts ?? [], current: r.claude?.current ?? null,
+        ...m.get(key(id)), swap: { models: r.swap.models, ...none, ...r.swap.tabs[id] } });
+  }
   return m;
 }
 // the channels (kit channel, kit api 1.38: members; 1.44: lead and talk) from the machine whose kit has them: chans,
@@ -713,6 +726,7 @@ export class OfficeNav {
   roles(cx) { cx.spawn(async (cx) => { const read = await readRoles(); if (!(await isPreview())) nameTabs(); if ((await keepRoleCells()).length || read) cx.notify(); }); }
   // #601: a Claude cell's account (自動: the office's current one; a slot not stored can't be picked) and model, each a
   // row of segments; a click runs kit tab claude on its machine (kit restarts it once idle, the same conversation)
+  // #1504: which LLM the cell uses, Claude or GPT (kit tab use): GPT's models in place of Claude's rows; one kit will not move: why
   claudeMenu(t, S, addr, c, wait) {
     const busy = this.claudeBusy, said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
     const seg = (key, items) => h_flex().flex_none().gap(2).p(2).rounded(6).bg(t.chrome).children(items.map(([v, label, on, off, tip]) =>
@@ -722,16 +736,24 @@ export class OfficeNav {
         .when(busy?.addr === addr && busy.key === key && busy.v === v, (el) => el.opacity(0.5))
         .when(Boolean(tip), (el) => el.tooltip(tip))
         .when(!on && !off && !busy, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
-          .on_click((_e, cx) => this.claudeSet(addr, c, key, v, label, cx)))
+          .on_click((_e, cx) => (key === "llm" || key === "gpt" ? this.llmSet(addr, c, key, v, cx) : this.claudeSet(addr, c, key, v, label, cx))))
         .child(label)));
     const acc = [["auto", c.current ? `自動 · ${c.current}` : "自動", c.account === "auto", false, "跟著全辦公室在用的那份"],
       ...c.accounts.map((x) => [String(x.slot), x.has && x.days > 80 ? `${x.slot} 舊` : String(x.slot), c.account === String(x.slot), !x.has,
         x.has ? `第 ${x.slot} 份，存了 ${x.days ?? "?"} 天` : `第 ${x.slot} 份沒登入`])];
     const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
+    const w = c.swap, can = this.llmCan?.addr === addr ? this.llmCan : null, no = can?.ok === false ? can.why : null;
+    const gpt = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // (picked while at work: shown as picked, 還沒換 under it)
+    const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, !gpt && !can?.ok, gpt ? null : no ?? (can?.ok ? "換成 GPT，接著做原本的事" : "在看這格能不能換")]];
+    const run = w?.wantModel || w?.model, gpts = (w?.models ?? []).map((m) => [m.id, m.name.replace(/^GPT-/, ""), run === m.id, false, m.name]);
+    const hint = gpt ? (w.gpt ? "一直用 GPT，選 Claude 才換回；換模型會在原地重開" : "還沒換過去：停下來就換")
+      : w?.gpt ? "還沒換回 Claude：停下來就換" : no ? `不能換 GPT：${no}` : "閒著時重開：換模型接回同一個對話，換帳號開新的（舊的留著）";
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
-      .child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod)))
-      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? "閒著時重開：換模型接回同一個對話，換帳號開新的（舊的留著）"))
+      .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))
+      .when(!gpt, (el) => el.child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod))))
+      .when(gpt, (el) => el.child(line("模型", seg("gpt", gpts))))
+      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? hint))
       .when(Boolean(wait), (el) => el.child(div().text_size(S.meta).text_color(t.muted).child(`還沒重開：${wait}`)));   // #766: kit's own reason, as in 停下來就重開
   }
   // #1124 (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): the tab that types to root's cell, closed from its row. It stays let in
@@ -740,6 +762,29 @@ export class OfficeNav {
       .child(h_flex().id(`kit-office-root-close-${addr}`).h(S.row).px(8).items_center().rounded(4).cursor_pointer().text_size(S.body).text_color(t.foreground).hover((s) => s.bg(t.hover))
         .on_mouse_down("left", stop).on_click((_e, cx) => { this.claudeOpen = null; closeRootTabs(addr); cx.notify(); }).child("關掉分頁"))
       .when(Boolean(open), (el) => el.child(div().px(8).pb(4).text_size(S.meta).text_color(t.dim).child("關分頁不會停止打字權")));
+  }
+  // may this cell move to GPT (its role, its tools, the sandbox: kit's to say), asked when its menu opens
+  llmLook(addr, c, cx) {
+    this.llmCan = null;
+    if (!c?.swap || c.swap.gpt) return;
+    const mine = this.llmCan = { addr, ok: null, why: null };
+    cx.spawn(async (cx) => {
+      const r = await kit(["tab", "use", c.id, "codex", "--check"], 60000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+      mine.ok = r.code === 0;
+      if (!mine.ok) mine.why = clean(r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 160) || "kit 沒說原因";
+      if (this.llmCan === mine) cx.notify();
+    });
+  }
+  llmSet(addr, c, key, v, cx) {
+    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "換的時候會關掉再開，約半分鐘" }; cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await kit(["tab", "use", c.id, ...(key === "gpt" ? ["codex", "--model", v] : [v])], 200000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+      this.claudeBusy = null;
+      const said = clean(r.code === 0 ? r.out : r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 200);
+      this.claudeSaid = r.code === 0 ? { addr, text: said || "換好了" } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
+      if (r.code === 0) refreshPending(cx, c.machine ? "all" : "here");
+      cx.notify();
+    });
   }
   claudeSet(addr, c, key, v, label, cx) {
     this.claudeBusy = { addr, key, v }; this.claudeSaid = null; cx.notify();
@@ -825,7 +870,7 @@ export class OfficeNav {
       // (Claude's, Codex's, the shell's), never a turning placeholder (#426)
       const face = faceOf(bot, a.status, { program: a.program, name: label }), on = lit(a);
       // #601: a Claude cell (kit api 1.72) takes a right click: its account and model under it
-      const cl = D.claude.get(a.address);
+      const cl = D.llm.get(a.address);
       // #1124: root's cell that can be typed to says so here for as long as it can, with 停止; a click goes to its tab or details
       const root = a.as && ROOT_SEEN.test(a.address), open = root ? rootOn(a.address) : null, unread = root && rootUnread(a.address), brief = open ? rootBrief(a.address, open) : unread ? UNREAD : "";
       const tab = root && !rail && rootTabAny(a.address);   // a right click: that tab can be closed from here
@@ -838,7 +883,7 @@ export class OfficeNav {
         .when(Boolean(open), (x) => x.child(div().id(`${id}-held`).flex_none().on_mouse_down("left", stop).on_click(stop)   // 停止中… is off, so takes no press: not the row's, which would open a tab
           .child(btn(t, S.small, `${id}-off`, open.closing ? "停止中…" : "停止", { small: true, kind: "outline", off: open.closing, on: (cx) => { cx.spawn((cx) => closeRoot(a.address, cx)); } })))) : null;
       const el = row(id, rail && (open || unread) ? `${label}（${brief}）` : label, face, on, go, 0, a.status === "blocked", a.restarting ? tailOf("重開中") : tail ?? (label === a.address ? null : tailOf(a.address)), says, lost ? `這台的角色檔還沒更新：沒有「${role}」，不知道它的名字和頻道` : null)
-        .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; cx.notify(); }));
+        .when(Boolean(cl || tab), (x) => x.on_mouse_down("right", (e, cx) => { stop(e, cx); this.claudeOpen = this.claudeOpen === a.address ? null : a.address; this.claudeSaid = null; if (cl && this.claudeOpen) this.llmLook(a.address, cl, cx); cx.notify(); }));
       return !(cl || tab) || this.claudeOpen !== a.address ? el : v_flex().w_full().flex_none().child(el)
         .when(Boolean(tab), (x) => x.child(this.rootMenu(t, S, a.address, open))).when(Boolean(cl), (x) => x.child(this.claudeMenu(t, S, a.address, cl, D.relaunch?.find((r) => r.addr === a.address)?.why)));
     };

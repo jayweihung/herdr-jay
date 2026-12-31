@@ -748,7 +748,7 @@ export class OfficeNav {
     const run = w?.wantModel || w?.model, gpts = (w?.models ?? []).map((m) => [m.id, m.name.replace(/^GPT-/, ""), run === m.id, false, m.name]);
     const nameOf = (id) => w.models.find((m) => m.id === id)?.name ?? id, late = w?.gpt && w.wantModel && w.model && w.wantModel !== w.model;
     const hint = gpt ? (!w.gpt ? "還沒換過去：停下來就換" : late ? `目前用 ${nameOf(w.model)}，停下來再換成 ${nameOf(w.wantModel)}`
-      : `${w.want ? "選 Claude 或 GPT 額度快滿才換回" : "GPT 先接手，Claude 有額度可能會自己換回"}；換模型會在這格重開`)
+      : `${w.want ? "你按 Claude，或 GPT 額度快滿時，才換回 Claude" : "GPT 先接手，Claude 有額度可能會自己換回"}；換模型會在這格重開`)
       : w?.gpt ? "還沒換回 Claude：停下來就換" : no ? `不能換 GPT：${no}` : `閒著時重開，接回同一段對話${w ? "；換 GPT 會交接進度，接著做" : ""}`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)

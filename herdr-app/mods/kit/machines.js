@@ -902,7 +902,7 @@ export function pendingDue() {
   if (now - all >= PEND_EVERY - SLACK) return "all";
   return now - Math.max(m.hereAt, all) >= PEND_HERE - SLACK ? "here" : null;
 }
-const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, codex: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
+const PEND_KEYS = { pending: [], answered: [], tasks: null, office: null, stuck: null, mine: null, channels: null, relaunch: [], compact: [], claude: null, swap: null, codex: null, cells: null };   // claude: #601, a cell's account and model as soon as changed
 const pendPart = (s) => ({ ...Object.fromEntries(Object.entries(PEND_KEYS).map(([k, none]) => [k, s[k] ?? none])),
   tasksOn: s.tasksOn ?? null, stale: s.stale ?? null });   // (#961: the cards' machine not read now)
 // asked while a read runs (an answer, a line said): once more when it ends, not dropped

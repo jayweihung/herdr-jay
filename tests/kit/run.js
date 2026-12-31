@@ -6608,6 +6608,7 @@ async function realKit(M) {
 // kit mod 1.180 (#492): what the mod asks of another machine's kit, as that kit sees it (HC_PEER: core's hc exec from another
 // machine), is not refused there: twice a read the mod added (kit api, status; then an agent's list, context, note) was
 // off kit's list for other machines and every far cell's chip said 出錯了 with nothing red. A new far ask goes in here.
+const kitUses = (exe, home, env) => /use_from/.test(spawnSync(exe, ["tab", "use"], { cwd: home, env, encoding: "utf8" }).stderr);
 async function realFar(M, exe, home, env) {
   const pid = "12345", far = "far1";
   // (core passes on only the env names its [peers.X] env lists: none of this machine's KIT_*, HC_*)
@@ -6628,7 +6629,19 @@ async function realFar(M, exe, home, env) {
   // the header's own read of a far agent, with its flags
   const d = await M.header.loadAgent(far, home, `${far}/t5`, "claude");
   assert.doesNotMatch(String(d.error ?? ""), /這台不做|別台叫的|far1 叫的/, "the header's kit list of a far agent");
-  return `; from another machine (HC_PEER): ${asks.length + 1} of the mod's asks taken`;
+  // #1504: which LLM a far cell uses, as its menu asks: taken once that machine's office.conf lists this one (use_from; an
+  // older kit has no such list). The answer there is about the cell (none by that name here), not about who asks
+  let use = 0;
+  if (kitUses(exe, home, env)) {
+    mkdirSync(join(home, ".config/agentkit"), { recursive: true });
+    writeFileSync(join(home, ".config/agentkit/office.conf"), `use_from=${far}\n`);
+    for (const a of [["tab", "use", "t5", "codex", "--check"], ["tab", "use", "t5", "claude"], ["tab", "use", "t5", "codex"], ["tab", "use", "t5", "codex", "--model", "gpt-6.2-sol"], ["tab", "use", "root/t13", "codex"]]) {
+      const r = await M.common.kit(a, 40000, far); use++;
+      assert.match(`${r.out}${r.err}`, /這台沒有/, `kit ${a.join(" ")} from another machine`);
+    }
+    rmSync(join(home, ".config/agentkit/office.conf"));
+  }
+  return `; from another machine (HC_PEER): ${asks.length + 1 + use} of the mod's asks taken`;
 }
 
 // The repository panel with that real kit, all in the empty home: a source of your own (push: direct, a bare repo
@@ -7483,6 +7496,10 @@ test("kit mod 1.113 (#273 站長: 按下去、切過去畫面都頓很久): the 
   assert.equal(H.counts["set:kit.machines.v1"] ?? 0, 0, "the same: not written"); assert.equal(M.machines.pendingDue(), null, "asked just now: not due");
   status = { ...status, pending: [{ ...q, id: "q2" }] }; M.machines.refreshPending(cx, "here"); await settle();
   assert.equal(H.counts["set:kit.machines.v1"], 1, "changed: written once"); assert.deepEqual(M.machines.pendingRows(H.store["kit.machines.v1"].rows).map((p) => p.id), ["q2"]);
+  // #1504: which LLM each cell is in comes with this read too, not with the 10-minute load
+  status = { ...status, gpt_models: [{ id: "gpt-a", name: "GPT-A" }], swap_tabs: { t1: { gpt: true, model: "gpt-a", want: "codex", want_model: "" } } };
+  M.machines.refreshPending(cx, "here"); await settle();
+  assert.equal(H.store["kit.machines.v1"].rows[0].swap?.tabs.t1?.gpt, true, "a cell just moved to GPT: seen at the next read");
   // asked while a read runs (an answer pressed then): once more after it, not dropped
   H.calls = []; let go; const slow = new Promise((r) => { go = r; }), plain = H.answer;
   H.answer = (argv, on) => ((argv[0] === "sh" ? argv[4] : argv[1]) === "status" ? slow.then(() => plain(argv, on)) : plain(argv, on));
@@ -8521,6 +8538,8 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   assert.ok(!H.clicks["kit-office-claude-gpt-gpt-b"] && H.clicks["kit-office-claude-llm-claude"], "the one in use takes no click; Claude does");
   H.calls = []; H.clicks["kit-office-claude-gpt-gpt-a"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "codex", "--model", "gpt-a"]]);
+  H.calls = []; H.clicks["kit-office-claude-llm-claude"]({}, cx); await settle();
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "claude"], ["tab", "use", "t2", "codex", "--check"]], "back on Claude: asked at once if GPT can be picked again");
   await nav.close?.(cx);
   for (const [t2, says] of [[{ gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-a" }, "目前用 GPT-B Two，停下來再換成 GPT-A One"], [{ gpt: true, model: "gpt-b", want: null, wantModel: "" }, "GPT 先接手，Claude 有額度可能會自己換回"]]) {
     put({ ...swap, tabs: { t2 } }); nav = view(M, { role: "office-nav" }); await settle(); render(nav);

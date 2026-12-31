@@ -791,6 +791,7 @@ export class OfficeNav {
       this.claudeBusy = null;
       const said = clean(r.code === 0 ? r.out : r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 200);
       this.claudeSaid = r.code === 0 ? { addr, text: said || "換好了" } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
+      if (r.code === 0 && v === "claude") this.llmLook(addr, { ...c, swap: { ...c.swap, gpt: false } }, cx);   // back on Claude: may it go to GPT again
       if (r.code === 0) refreshPending(cx, c.machine ? "all" : "here");
       cx.notify();
     });

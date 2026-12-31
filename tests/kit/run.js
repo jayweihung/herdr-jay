@@ -7215,7 +7215,7 @@ test("kit mod 1.131 (#295 行動 11, as the phone's): scrolled past the talk's f
   const w = view(M, { role: "office", page: "channel" }); await settle();
   let out = render(w);
   const days = w.part.talkDays, n = w.part.talkLast;
-  assert.deepEqual(days.map((d) => d.words.replace(/^\d+\/\d+$/, "N/N")), ["N/N", "昨天", "今天"], "the talk's day lines, each at its row");
+  assert.deepEqual(days.map((d) => d.words.replace(/^(\d{4}\/)?\d+\/\d+$/, "N/N")), ["N/N", "昨天", "今天"], "the talk's day lines, each at its row");
   // Herdr lays the rows out: 40 px each at zoom 1.5 (window px: 60)
   H.settings = { zoom: 1.5 }; render(w);
   for (let i = 0; i < n; i++) H.handlers.on_size_change[`kit-office-talk-row-${i}`]({ width: 600, height: 60 });

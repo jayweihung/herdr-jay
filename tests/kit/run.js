@@ -8517,10 +8517,16 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   assert.ok(render(nav).includes("記住了，停下來就換成 Codex"), "kit's own words");
   H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); H.clicks = {}; text = render(nav);
   assert.ok(text.includes("A One") && text.includes("B Two") && !text.includes("Sonnet") && !text.includes("帳號"), "a GPT in the cell: its models, no Claude rows");
+  assert.ok(text.includes("選 Claude 或 GPT 額度快滿才換回；換模型會在這格重開"), "picked by hand: when it goes back");
   assert.ok(!H.clicks["kit-office-claude-gpt-gpt-b"] && H.clicks["kit-office-claude-llm-claude"], "the one in use takes no click; Claude does");
   H.calls = []; H.clicks["kit-office-claude-gpt-gpt-a"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "codex", "--model", "gpt-a"]]);
   await nav.close?.(cx);
+  for (const [t2, says] of [[{ gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-a" }, "目前用 GPT-B Two，停下來再換成 GPT-A One"], [{ gpt: true, model: "gpt-b", want: null, wantModel: "" }, "GPT 先接手，Claude 有額度可能會自己換回"]]) {
+    put({ ...swap, tabs: { t2 } }); nav = view(M, { role: "office-nav" }); await settle(); render(nav);
+    H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); assert.ok(render(nav).includes(says), says);
+    await nav.close?.(cx);
+  }
   put(null); nav = view(M, { role: "office-nav" }); await settle(); render(nav); H.calls = [];
   H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle(); text = render(nav);
   assert.ok(text.includes("Sonnet") && !text.includes("GPT") && !kitCalls("tab").some((c) => c.argv.includes("use")), "an older kit: Claude's rows alone");

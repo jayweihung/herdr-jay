@@ -221,12 +221,15 @@ export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date
 // #N #頻道 · 誰問, a size smaller but bright; the question; then meta (or metaEl), dim: the card's title, what it wants,
 // where, how long
 // kit mod 1.203 (#876): who asked is on the card's left (itemRow), so the words carry no mark and no indent
-export function questionHead(t, S, { id = null, text, lead = null, leadEl = null, meta = null, metaEl = null, big = false, blocking = false }) {
+export function questionHead(t, S, { id = null, text, lead = null, leadEl = null, meta = null, metaEl = null, big = false, blocking = false, go = null }) {
   const top = leadEl ? leadEl() : lead ? copyOnRight(div().truncate().text_size(S.small).font_semibold().text_color(t.foreground).child(lead), lead) : null;
   return v_flex().min_w(0).gap(4)
     .when(blocking, (el) => el.child(h_flex().gap(6).items_center().text_size(S.small).text_color(t.ansi1).child(statusMark(t, "stuck")).child("擋住上線：先做這件")))
     .when(Boolean(top), (el) => el.child(div().min_w(0).child(top)))
-    .child(copyOnRight(div().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text))   // 1.172: right-click copies it (jay 12/18)
+    .child(copyOnRight(div().min_w(0).text_size(big ? S.title : S.body).font_semibold().line_height(1.4).child(
+      // go (kit mod 1.307, #253): the words open its card, as #N above them does; without one they can be selected
+      go ? div().id(`${id}-words`).cursor_pointer().hover((st) => st.underline()).tooltip("打開這個任務").on_mouse_down("left", stop).on_click((_e, cx) => go(cx)).child(text)
+      : id && typeof text === "string" ? textBlock(`${id}-words`, text, true) : text), text))   // 1.172: right-click copies it (jay 12/18)
     .when(Boolean(metaEl || meta), (el) => el.child(div().min_w(0)   // made here, in the order it is drawn
       .child(metaEl ? metaEl() : copyOnRight(div().truncate().text_size(S.small).text_color(t.dim).child(meta), meta))));
 }

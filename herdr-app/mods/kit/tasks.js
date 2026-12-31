@@ -135,7 +135,7 @@ export function shotRow(t, S, x, shots, id, big = false) {
     const e = SHOTS.get(shotKey(x, s.name)), box = (big ? shots.length > 1 ? div().id(`${id}-${s.name}`).flex_1().min_w(200).h(200) : div().id(`${id}-${s.name}`).w_full().h(260) : div().id(`${id}-${s.name}`).w(120).h(80).flex_none()).rounded(6).overflow_hidden().border_1().border_color(t.border);
     if (e?.state === "ready") return box.bg(t.background).cursor_pointer().hover((st) => st.border_color(t.muted)).tooltip("點一下放大")
       .on_mouse_down("left", stop).on_click(() => openShot(e.file, `#${x.id} · ${s.name}${s.by ? ` · ${s.by}` : ""}`)).flex().items_center().justify_center().child(whole(e.file));
-    if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").cursor_pointer().hover((st) => st.border_color(t.muted)).child("✕ 讀不到圖，按一下再試")
+    if (e?.state === "failed") return box.bg(t.raised).flex().items_center().justify_center().text_size(S.meta).text_color(t.muted).tooltip(e.why ?? "").cursor_pointer().hover((st) => st.border_color(t.muted)).child(big ? "✕ 讀不到圖，按一下再試" : "✕ 讀不到圖")
       .on_mouse_down("left", stop).on_click((_e, cx) => { SHOTS.delete(shotKey(x, s.name)); const got = loadShots(x, [s]); cx.spawn(async (cx) => { await got; cx.notify(); }); cx.notify(); });   // kit mod 1.271 (#253): one failed read isn't for good
     return box.bg(t.raised);
   }));
@@ -557,7 +557,7 @@ function talkInto(t, z, x, d, now, v, framed = false) {
     v.child(msgRow(t, `kit-task-line-${x.key}-${i}`, { name: who(l).name, cell: who(l).cell, at: l.at, now, px: 0, same: prev != null && whoOf(prev) === whoOf(l),
       on: whoOf(l) !== "你" && l.at != null && now - l.at < 60000,
       body: pics.has(l) ? v_flex().min_w(0).child(div().text_size(S.body).line_height(1.45).text_color(color).child(lineText(l))).child(shotRow(t, S, x, pics.get(l), `kit-task-shots-${x.key}-line-${i}`)) : lineText(l),
-      bodyColor: color, sub: l.answered === false ? `● 已送給 ${l.extra ?? d.asking?.to ?? "接的人"} · 等回覆` : null, subColor: t.muted }));
+      bodyColor: color, sub: l.answered === false ? `● 問了 ${l.extra ?? d.asking?.to ?? "接的人"} · 還沒回` : null, subColor: t.muted }));
     prev = l;
   };
   // kit mod 1.114 (ui-feel, as Linear's activity): kit's own lines and the card's events in a row one line 「N 則系統紀錄 ›」,

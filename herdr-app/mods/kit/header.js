@@ -771,7 +771,7 @@ export class Header {
     if (!p) return div();
     if (p.terminal && p.program?.agent && p.focused && !rootTyping(p.terminal)) this.menuPick(p);   // (kit mod 1.131: the menu focuses its pane first; others don't look)
     const root = rootTyping(p.terminal) ? rootState(p.terminal) : null;   // #1124: a tab that types to root's cell
-    const name = root?.cell || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const name = root?.cell || ((p.program?.agent || p.program?.shell) && p.program.name) || (p.mod === "kit" ? "辦公室" : p.title) || p.program?.name || "shell";
     const pic = icon(p.program, 14, t.dim), st = p.status, pane = p.pane, agent = Boolean(p.terminal && p.program?.agent && !rootTyping(p.terminal)), live = this.hovered;
     // the task it took and what it asks you: only with 任務和題目 on (kit mod 1.115: off, neither is looked up)
     const pt = more && p.terminal ? paneTask(machinesData()?.rows, placeOf(p).machine, p.terminal) : null;   // read from shared state: no kit call

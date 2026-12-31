@@ -1550,8 +1550,9 @@ export class Office extends Agents {
       head(read ? `等你 ${D.asks.length}` : "等你");   // (#733) no number before anything was read: 0 looked like nothing waits
       const f = this.homeFilter(v), n = { q: D.asks.length, reply: (D.mine?.items ?? []).filter((i) => i.kind === "reply" && !this.cleared?.has(i.id)).length };
       if (!back) chips = segChips(t, S, "kit-mine-filters", MINE_F.map(([k, label]) => ({ id: `kit-mine-f-${k ?? "all"}`, label, n: k ? n[k] || null : null, on: f === k, click: () => goView({ v: "home", f: k }) })));
-      // kit mod 1.106 (#256): one at a time, the most urgent first; kit mod 1.109: just answered, 答好了's next step instead
-      if (!back && D.asks.length && !this.afterNow) primary = () => btn(t, S.small, "kit-office-guide", `帶我走（${D.asks.length}）`, { small: true, kind: "primary", on: () => openGuide() });
+      // kit mod 1.106 (#256): one at a time, the most urgent first
+      // kit mod 1.307 (#253): it stays there after an answer (on the next one): its own line under the head pushed the questions down, and up again 20 s later under the pointer
+      if (!back && D.asks.length) primary = () => btn(t, S.small, "kit-office-guide", `帶我走（${D.asks.length}）`, { small: true, kind: "primary", on: () => openGuide(this.afterNow?.next ?? null) });
     } else if (v.v === "tasks") {
       head("任務");
       const c = D.mine?.counts, sN = c ? c.stuck.n : D.stuck.length, red = c ? c.red.n : 0, pick = (k, ch) => () => goView({ ...v, v: "tasks", ...k, ...(ch !== undefined ? { ch } : {}) });
@@ -1656,8 +1657,9 @@ export class Office extends Agents {
     const n = this.snackOf();
     if (!n) return null;
     const going = n.back && answeringNow(n.back) != null;
+    const then = this.afterNow?.left && !this.taskOpen ? n.a.p.then : null;   // on 等你: 按了之後 here (on a card, and with none left: afterBox)
     return h_flex().id("kit-office-snack").flex_none().h(40).px(14).gap(10).items_center().rounded(8).bg(t.raised).border_1().border_color(t.border).text_size(S.small)
-      .child(markEl(t, "ok")).child(div().flex_1().min_w(0).truncate().child(`已答：${n.a.text}　${askText(n.a.p)}`))
+      .child(markEl(t, "ok")).child(div().flex_1().min_w(0).truncate().child(`已答：${n.a.text}　${askText(n.a.p)}${then ? `　按了之後：${then}` : ""}`))
       .when(Boolean(n.back), (el) => el.child(btn(t, S.small, `kit-office-undo-${n.k}`, going ? "送出中…" : "撤銷", { small: true, kind: "outline", off: going, on: (cx) => undoAnswer(this, n.back, cx) })));
   }
   // kit's words already shown on what they are about (kit mod 1.114): an answer kit didn't take (on its question, 重試),
@@ -1828,7 +1830,7 @@ export class Office extends Agents {
     const right = () => rowRight(t, S, askKind(p), p.since, D.now, p.sign ? t.accent : null);
     const leadEl = () => leadLine(t, S, `kit-office-lead-${p.kind}-${key}`, { task: c?.id ?? null, ch: lch, who: lwho, right, go: c?.x ? (cx) => this.openTask(c.x, cx) : null });
     const meta = [c?.title && !same ? cut(c.title, 60) : null, p.where].filter(Boolean).join(" · ");
-    const face = askerFace(t, S, who, D, who ? null : p.asker), head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), leadEl, meta, blocking: Boolean(p.blocking) }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch");
+    const face = askerFace(t, S, who, D, who ? null : p.asker), head = questionHead(t, S, { id: `kit-office-q-${p.kind}-${key}`, text: askWords(p), leadEl, meta, blocking: Boolean(p.blocking), go: c?.x ? (cx) => this.openTask(c.x, cx) : null }), { body, buttons } = this.askBits(t, S, p, key, who, card !== "ch", armed);
     return questionCard(t, S, `kit-office-ask-${p.kind}-${key}`, { head, body, buttons, typed: p.steps?.length ? null : this.typeRow(t, S, hk), hint,
       picked, blocking: Boolean(p.blocking), face, fresh,
       // a click on the card (not its buttons, which keep their click) puts the keyboard here, on this question
@@ -1838,7 +1840,7 @@ export class Office extends Agents {
   // ok: one green line, the steps folded; fail: red, why, 再檢查一次), the words to type, its pages, 按了之後 (kit 0.32.34's
   // then) -> { body: [elements], buttons }. away(): a button that goes elsewhere (帶我走 closes). kit mod 1.119 (#295 要簽章的題):
   // one to sign that this computer can't: where to press it, finger by finger, and 送到手機 (the notice again)
-  askBits(t, S, p, key, who, path = true) {   // path false: 要你簽 said where to sign on top (signBox)
+  askBits(t, S, p, key, who, path = true, armed = null) {   // path false: 要你簽 said where to sign on top (signBox)
     const steps = p.steps?.length ? p.steps : null, ck = p.check_result, done = ck?.state === "ok", body = [];
     const again = (p.choices ?? []).find((c) => c === "做好了") ?? p.choices?.[0] ?? null;
     const go = (label, id, on) => btn(t, S.small, id, label, { small: true, kind: "outline", on: (cx) => { on(cx); this.away?.(); } });
@@ -1859,7 +1861,7 @@ export class Office extends Agents {
     // kit mod 1.180 (#703): how a 驗收 was checked, so what was not tried shows before 通過
     if (p.how) body.push(labeled(t, S, `kit-office-how-${key}`, "怎麼驗的", () => textBlock(`kit-office-how-text-${key}`, p.how)));
     const buttons = ck || phone ? null   // (送到手機 waits for a kit command: the mod does not write kit's notice itself)
-      : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true }).flex_wrap()
+      : answerable(p) ? answerRow(t, S.small, p, (q, text, cx) => this.answer(q, text, cx), { roomy: true, armed }).flex_wrap()
       : p.kind === "sign" ? go("到 Kit 簽", `kit-office-sign-${p.name}`, () => this.kitPanel("machines"))
       : /^allow-/.test(p.id ?? "") ? go("到 Kit 放行", `kit-office-allow-${p.id}`, () => this.kitPanel(null))
       : who ? go("打開那格", `kit-office-cell-${key}`, () => focusCell(who)) : null;
@@ -2035,7 +2037,7 @@ export class Office extends Agents {
   homePage(t, S, D, v = viewOf("home")) {
     const box = v_flex().pb(16), f = this.homeFilter(v), show = (k) => f == null || f === k;
     if (this.waitPage(t, S, D, box)) return box;
-    const after = this.afterBox(t, S);
+    const after = this.afterNow?.left ? null : this.afterBox(t, S);   // some left: the head's 帶我走 says so (1.307)
     if (after) box.child(after);
     this.keyAsks = [];   // the ones drawn, in order: ↑↓ walks them (askKey)
     const items = (D.mine?.items ?? []).filter((i) => i.kind === "reply" && show("reply") && !this.cleared?.has(i.id));

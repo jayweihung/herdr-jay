@@ -18,7 +18,7 @@ import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, cardsOn, fs, btn, isWindo
 // kit mod 1.115: read once per tick (the header's, common.js held)
 const terminals = () => once("terminals", hostTerminals);
 import { claudeInFront } from "./names.js";
-import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, resumeTold, statusId, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
+import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, resumeTold, statusId, statusPage, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
   resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, screenLimited, RELAUNCH_QUEUED } from "./context.js";
 
 // run there with the agent's process id and tool: "ok", then "kitrun" (kit run started it: its temporary files go when
@@ -328,8 +328,11 @@ const STEPS = {
     return { ...e, state: e.tool === "codex" ? "status" : "quitting", id: f.p.id, tab: await kitTab(addr), sent: Date.now(), build: BUILD, lock: 0 };
   },
   async read(addr, e) {   // Codex: its id from /status, then /quit
-    const id = statusId(await screen(addr));
-    if (!id) return { ...e, lock: 0 };
+    // (#1511) Codex 0.180: /status is a page of tabs over its input box, the id on the last one: on to the next tab each round,
+    // the page closed before /quit is typed
+    const s = await screen(addr), page = statusPage(s), id = e.talk ?? statusId(s);
+    if (!id) { if (page) await keys(addr, "right"); return { ...e, lock: 0 }; }
+    if (page) { await keys(addr, "esc"); return { ...e, talk: id, lock: 0 }; }
     if (!(await send(addr, QUIT_TEXT.codex))) return skip({ ...e, id }, "/quit 沒送出去");
     return { ...e, state: "quitting", id, sent: Date.now(), lock: 0 };
   },
@@ -375,7 +378,7 @@ const STEPS = {
     return { state: "done", at: Date.now(), tool: e.tool, name: e.name, what: e.what };
   },
   async fail(addr, e) {
-    if (e.state === "status") return skip(e, "找不到 Codex 的對話 id");
+    if (e.state === "status") { if (statusPage(await screen(addr))) await keys(addr, "esc"); return skip(e, "找不到 Codex 的對話 id"); }
     if (e.state === "quitting") { const s = await screen(addr); if (backgroundMenu(s)) return kept(addr, e); if (feedbackMenu(s)) return stopped(addr, e); }
     // (1.304, #1434) nor again for 30 min: whatever kept it open is there still, and kit lists it until it is restarted (t12
     // 12/30: /exit every 35 s for 18 minutes)

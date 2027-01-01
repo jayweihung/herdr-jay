@@ -992,6 +992,17 @@ test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the p
   assert.deepEqual([t.sent.at(-1), H.store[RL].t4.esc], [["keys", "esc"], true]);
   t.screen = "›"; await relaunchStep(M);
   assert.deepEqual([H.store[RL].t4.state, H.notes.at(-1).body], ["done", "web（t4） 已接回同一個對話，新的外掛已經可以用"]);
+  // (#1511) its /status a page of tabs: on to the one with the id, closed, then /quit; none in 15 s: closed too
+  const page = (x) => `   Overview   Configuration   Session\n${x}\n  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close`;
+  H.store[RL] = { t4: { state: "queued", at: Date.now(), tool: "codex", name: "web（t4）", what: "外掛" } };
+  t.screen = ""; t.sent = []; await relaunchStep(M);
+  t.screen = page("  Model:  GPT"); await relaunchStep(M);
+  t.screen = page(`  Session:   ${SID}`); await relaunchStep(M);
+  t.screen = "› Ask Codex to do anything"; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t4.state, H.store[RL].t4.id], [[["send", "/status"], ["keys", "right"], ["keys", "esc"], ["send", "/quit"]], "quitting", SID]);
+  H.store[RL] = { t4: { state: "status", at: Date.now(), sent: Date.now(), tool: "codex", name: "web（t4）", what: "MCP", build: M.common.BUILD } };
+  t.screen = page("  Model:  GPT"); t.sent = []; skew += 15001; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t4], [[["keys", "esc"]], undefined]);
   // no Session line in 15 s: Codex is left running, only told
   H.store[RL] = { t4: { state: "queued", at: Date.now(), tool: "codex", name: "web（t4）", what: "MCP" } };
   t.screen = ""; t.sent = []; await relaunchStep(M);

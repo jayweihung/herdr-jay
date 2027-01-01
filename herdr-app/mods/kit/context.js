@@ -292,6 +292,7 @@ export function parseResume(tool, text) {
   return null;
 }
 // Codex's /status: its "Session:" line -> the id, or null
+export const statusPage = (text) => /←\/→ tabs\b.*\besc close/.test(String(text ?? ""));
 export function statusId(text) {
   const all = [...String(text ?? "").matchAll(/Session(?: id)?:\s*([0-9a-f]{8}-[0-9a-f-]{27,})/gi)];
   return all.length ? all[all.length - 1][1] : null;

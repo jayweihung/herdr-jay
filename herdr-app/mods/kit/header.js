@@ -216,9 +216,9 @@ const pageFor = (p) => pageMod && p.terminal && p.program?.agent && !rootTyping(
 // there as seen. A page shown in an open agent-page (its tab, shared "agent-page/<dir>/tab") is seen. The list not
 // seen is shared ("agent-page/<dir>/unseen") for agent-page's tabs.
 const PAGES_AGAIN = 15000, PAGES_FAR = 60000;   // kit mod 1.131 (#273): another machine's over hc, a minute apart
-// There: pages/<term> or .pages/<term> (agent-page reads both, a page in both from the newer; its LIST is the same).
+// There: pages/<term> or .pages/<term> (agent-page reads both, a page in both from the newer; its LIST is the same; links left out).
 const PAGE_ROOT = ".config/herdr-app/mods/agent-page";
-const PAGE_LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do for f in "$d/$2"/*.html "$d/$2"/*.htm; do [ -f "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$n"; done; done; exit 0';
+const PAGE_LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do [ -L "$d/$2" ] && continue; for f in "$d/$2"/*.html "$d/$2"/*.htm; do [ -f "$f" ] && [ ! -L "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$n"; done; done; exit 0';
 const isPage = (n) => /\.html?$/i.test(n) && !n.startsWith(".");
 const pageSigs = new Map(); // dir -> { at, busy, sigs: Map(name -> signature) }
 const seenOf = (dir) => { try { return JSON.parse(localGet(`kit.pages.seen.${dir}`) ?? "null"); } catch { return null; } };

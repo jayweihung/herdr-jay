@@ -1,7 +1,7 @@
 // Tests for herdr-app/mods/agent-page without Herdr: node tests/agent-page/run.js (macOS, Linux, Windows; Node 18+).
 // The mod's imports (gpui-kit, gpui-base, herdr) are replaced by stubs; fs/promises is Node's own, on a temporary
 // Herdr home. watchFolder is a fake the test answers by hand.
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, readdirSync, utimesSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, statSync, readdirSync, utimesSync, existsSync, symlinkSync, lstatSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -48,7 +48,7 @@ globalThis.__stubs = {
       return { code: r.status, stdout: r.stdout, stderr: r.stderr };
     }
     if (cmd === "sh" && opts?.on) {
-      if (args[1].startsWith("cat ")) return H.catFails ? { code: 1, stdout: "", stderr: "cat: Permission denied" } : { code: 0, stdout: H.remote[args[3].split("/").pop()], stderr: "" };
+      if (args[1].includes('cat "$f"')) return H.catFails ? { code: 1, stdout: "", stderr: "cat: Permission denied" } : { code: 0, stdout: H.remote[args[3].split("/").pop()], stderr: "" };
       if (!args[1].includes("cksum")) return H.remoteFails ? { code: 1, stdout: "", stderr: "sh: permission denied" } : { code: 0, stdout: "", stderr: "" };
       const lines = Object.entries(H.remote ?? {}).map(([n, t]) => `${t.length}_${[...t].reduce((a, c) => a + c.charCodeAt(0), 0)} pages/${args[4]}/${n}`);
       return { code: 0, stdout: lines.map((l) => l + "\n").join(""), stderr: "" };
@@ -62,7 +62,7 @@ globalThis.__stubs = {
   },
 };
 // The files copied from the other machine: their paths there, under its home.
-const copied = () => H.execs.filter(([c, a, on]) => c === "sh" && on === "box" && a[1] === 'cat "$HOME/$1"').map(([, a]) => a[3]);
+const copied = () => H.execs.filter(([c, a, on]) => c === "sh" && on === "box" && a[1].includes('cat "$f"')).map(([, a]) => a[3]);
 const cx = { notify() {}, stop_propagation() {}, timer: { every: (ms, f) => { H.every = f; } }, spawn: (f) => { H.tasks.push(Promise.resolve().then(() => f(cx))); } };
 async function settle() {
   // The mod's watch loop never ends, so don't wait for the tasks: let them run until they wait.
@@ -456,6 +456,42 @@ test("an agent on another machine that wrote pages/ and .pages/: both read, a fi
   v.move("1-a.html", "status", cx);
   await settle();
   assert.deepEqual(JSON.parse(readFileSync(join(base, ".pages", "t3", "order.json"), "utf8")).order, ["1-a.html", "3-c.html", "2-b.html"]);
+  rmSync(H.remoteHome, { recursive: true, force: true });
+});
+
+test("links an agent left in a page folder (#1362): on the other machine not listed or read, here replaced and not written through", async (V) => {
+  if (process.platform === "win32") return;
+  world({ props: { dir: "box_t3", beside: "pA", pane: "pM", machine: "box", term: "t3" } });
+  H.remoteHome = mkdtempSync(join(tmpdir(), "agent-page-remote-"));
+  const base = join(H.remoteHome, ".config", "herdr-app", "mods", "agent-page");
+  mkdirSync(join(base, "pages", "t3"), { recursive: true });
+  mkdirSync(join(base, ".pages"), { recursive: true });
+  const secret = join(H.remoteHome, "secret"), kept = join(H.home, "kept");
+  writeFileSync(secret, "a secret");
+  writeFileSync(kept, "his");
+  writeFileSync(join(base, "pages", "t3", "1-a.html"), "<p>a</p>");
+  symlinkSync(secret, join(base, "pages", "t3", "2-b.html"));
+  const far = join(H.remoteHome, "far");   // the other of the two folders is itself a link
+  mkdirSync(far);
+  writeFileSync(join(far, "3-c.html"), "<p>c</p>");
+  symlinkSync(far, join(base, ".pages", "t3"));
+  const folder = join(H.home, "mods", "agent-page", ".pages", "box_t3");
+  mkdirSync(folder, { recursive: true });
+  symlinkSync(kept, join(folder, "1-a.html"));
+  const v = await open(V);
+  const at = join(folder, "1-a.html");
+  await until(() => !lstatSync(at).isSymbolicLink());
+  assert.equal(readFileSync(at, "utf8"), "<p>a</p>");
+  assert.equal(readFileSync(kept, "utf8"), "his");
+  await until(() => v.listed);   // the whole round went through: the links were not listed
+  assert.deepEqual([...v.listed.keys()], ["1-a.html"]);
+  assert.equal(v.syncNote, null);
+  assert.deepEqual(readdirSync(folder), ["1-a.html"]);
+  // one that became a link after it was listed
+  const read = H.execs.find(([, args, on]) => on && args[1].includes("cat "))[1];
+  const again = (n) => spawnSync("sh", [...read.slice(0, 3), `.config/herdr-app/mods/agent-page/${n}`], { encoding: "utf8", env: { ...process.env, HOME: H.remoteHome } });
+  assert.equal(again("pages/t3/1-a.html").stdout, "<p>a</p>");
+  for (const n of ["pages/t3/2-b.html", ".pages/t3/3-c.html"]) { assert.equal(again(n).status, 1); assert.equal(again(n).stdout, ""); }
   rmSync(H.remoteHome, { recursive: true, force: true });
 });
 

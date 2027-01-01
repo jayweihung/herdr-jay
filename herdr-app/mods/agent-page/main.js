@@ -31,13 +31,18 @@ const SYNC = 15000;
 const REMOTE = ".config/herdr-app/mods/agent-page";
 // On the other machine ($1 REMOTE, $2 the terminal): "<cksum> <pages or .pages>/<term>/<name>" per page, status.json and
 // order.json in either folder; a name in both only from the newer one (pages/ on a tie). Nothing when neither is there.
-const LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do for f in "$d/$2"/*.html "$d/$2"/*.htm "$d/$2"/status.json "$d/$2"/order.json; do [ -f "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$f"; done; done; exit 0';
+// Links are left out, files and the folder alike: an agent in a sandbox writes there and could name a file it can't read.
+const LIST = 'cd "$HOME/$1" 2>/dev/null || exit 0; for d in pages .pages; do [ -L "$d/$2" ] && continue; for f in "$d/$2"/*.html "$d/$2"/*.htm "$d/$2"/status.json "$d/$2"/order.json; do [ -f "$f" ] && [ ! -L "$f" ] || continue; n=${f##*/}; if [ "$d" = pages ]; then [ -f ".pages/$2/$n" ] && [ ".pages/$2/$n" -nt "$f" ] && continue; else [ -f "pages/$2/$n" ] && [ ! "$f" -nt "pages/$2/$n" ] && continue; fi; printf "%s %s\\n" "$(cksum < "$f" | tr " " _)" "$f"; done; done; exit 0';
 // order.json written whole and atomically (a temp file in the folder, renamed): sh -c WRITE sh <folder> <json>, the
 // folder absolute or under $HOME. The phone app writes it with the same command.
 // A Windows PC has no sh: there its own folder (absolute) is written with fs.writeFile.
 // shortcut: on Windows not atomic (the mod fs has no rename); a torn order.json reads as no order. Remote stays sh.
 // The agent writes in that folder too, one in a sandbox as well, and this is in none: a link it left there is not written through.
 const WRITE = 'cd && [ ! -L "$1" ] && cd "$1" && [ ! -d order.json ] && set -C && printf "%s\\n" "$2" > .order.json.$$ && mv -f .order.json.$$ order.json';
+// One listed file's text, looked at again: it may have become a link since.
+const READ = 'f=$HOME/$1; [ ! -L "${f%/*}" ] && [ ! -L "$f" ] || { echo "是連結，不讀" >&2; exit 1; }; cat "$f"';
+// A file made elsewhere ($2) put in the folder $1 as $3: a rename, so a link there under that name is replaced, not followed.
+const PUT = 'cd && [ ! -L "$1" ] && cd "$1" && [ ! -d "./$3" ] && mv -f "$2" "./$3"';
 async function writeOrder(dir, json, on = null) {
   if (!on && window()?.platform === "windows") return fs.writeFile(`${dir}/order.json`, `${json}\n`);
   const r = await exec("sh", ["-c", WRITE, "sh", dir, json], { on, timeout: SYNC });
@@ -251,7 +256,7 @@ export default class AgentPage extends View {
         if (changed.length) {
           await this.makeFolder();
           for (const n of changed) {
-            const c = await exec("sh", ["-c", 'cat "$HOME/$1"', "sh", `${REMOTE}/${at.get(n)}`], { on: machine, timeout: 60000 });
+            const c = await exec("sh", ["-c", READ, "sh", `${REMOTE}/${at.get(n)}`], { on: machine, timeout: 60000 });
             if (c.code !== 0) throw new Error(String(c.stderr || `cat ${n} exit ${c.code}`).trim());
             await this.save(n, String(c.stdout));
           }
@@ -270,15 +275,15 @@ export default class AgentPage extends View {
     });
   }
 
-  // One copied file into this folder; fs.writeFile may refuse a linked mod's folder like fs.mkdir: then sh.
-  // shortcut: the sh fallback passes the page as an argument, so a page over ~1 MB fails there (shows as a sync error).
+  // One copied file into this folder: written under Herdr's data/, where no agent in a sandbox writes, then moved in.
+  // (A Windows PC has no sh, and no sandboxed agent: written in place.)
   async save(name, text) {
-    try {
-      await fs.writeFile(`${this.folder}/${name}`, text);
-    } catch {
-      const r = await exec("sh", ["-c", 'printf %s "$2" > "$1"', "sh", `${this.folder}/${name}`, text]);
-      if (r.code !== 0) throw new Error(String(r.stderr || `write ${name}`).trim());
-    }
+    if (window()?.platform === "windows") return fs.writeFile(`${this.folder}/${name}`, text);
+    const made = `${appHome()}/data/agent-page`, file = `${made}/${this.dir}-${name}`;
+    await fs.mkdir(made, { recursive: true });
+    await fs.writeFile(file, text);
+    const r = await exec("sh", ["-c", PUT, "sh", this.folder, file, name]);
+    if (r.code !== 0) throw new Error(String(r.stderr || `write ${name}`).trim());
   }
 
   // fs.mkdir may refuse a linked mod's folder (it isn't under Herdr's home once the link is followed): then mkdir.

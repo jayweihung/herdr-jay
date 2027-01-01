@@ -426,7 +426,10 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
     const acts = d.acts, list = v_flex().flex_1().min_w(0).gap(plain ? 0 : 2), done = acts.filter((a) => a.done), more = d.actsMore ?? 0, doneN = done.length + more, fold = doneN > 3 && !openDone.has(x.key);
     // kit mod 1.274 (#1264): what needs a look first (on you, failed, running), as the chart; the first eight; two lines each, a click shows the whole
     const rank = new Map(steps.map((s) => [s.k, toneRank(s.tone)])), todo = acts.filter((b) => !b.done).sort((p, q) => (rank.get(p.k) ?? 9) - (rank.get(q.k) ?? 9) || p.k - q.k);
-    const allTodo = unfolded.has(`todo:${x.key}`) || todo.length <= 10, tight = plain && w > 0 && w < 560, lim = w ? Math.max(12, 2 * Math.floor((w - (tight ? 72 : 220)) / S.name) - 1) : 60;
+    const allTodo = unfolded.has(`todo:${x.key}`) || todo.length <= 10, tight = plain && w > 0 && w < 560;
+    // Size for the longest number on this card, including folded rows so opening them moves no text.
+    const chars = acts.reduce((n, a) => Math.max(n, String(a.k).length + 1), 0);
+    const numWidth = Math.ceil(chars * S.meta * 0.6) + 4, lim = w ? Math.max(12, 2 * Math.floor((w - (tight ? 72 : 220) - numWidth - 8) / S.name) - 1) : 60;
     // plain: a 14 wide mark column, no line between them (kit mod 1.250)
     const rowLook = (el) => (plain ? el.px(8).py(6).rounded(8).text_size(S.name) : el.rounded(4));
     const moreRow = () => div().px(plain ? 28 : 20).py(plain ? 6 : 0).child(openRow(`todo:${x.key}`, `還有 ${todo.length - undone.length} 個還沒做 ›`));
@@ -450,12 +453,16 @@ export function cardView(t, z, x, shown, input, onSay, now, { asks = [], onAnswe
         .child(mb?.short ?? a.agent) : null;
       // its name once: kit's line starts with it too
       const own = who && plain && st && a.now?.who === a.agent ? `${nameOf(a.agent, x.host ?? null)} · ` : null, line = st && own && st.text.startsWith(own) ? st.text.slice(own.length) : st?.text;
-      list.child(rowLook(h_flex().gap(6).items_start()).when(lit, (el) => el.bg(t.selected))
+      // The number and the words open the same act. Its status and continuation lines start under the words.
+      const foldable = (el) => short === a.text ? el : el.cursor_pointer().tooltip(whole === a.text ? "收起" : "看全文").on_mouse_down("left", stop)
+        .on_click((_e, cx) => { if (!unfolded.delete(ak)) unfolded.add(ak); cx.notify(); });
+      list.child(rowLook(h_flex().gap(8).items_start()).when(lit, (el) => el.bg(t.selected))
         // kit mod 1.104 (#250): its cell really at it now: the turning yellow mark (1.48's at work), else ✓ / ○
         .child(a.move?.k === "moving" ? div().w(14).flex_none().flex().justify_center().pt(3).child(spin(12, t.working))
           : div().w(14).flex_none().flex().justify_center().pt(a.done ? 0 : 5).child(markEl(t, a.done ? "ok" : "idle")))   // kit mod 1.114: one set of marks
-        .child(v_flex().flex_1().min_w(0).child(div().id(`kit-task-act-${x.key}-${a.k}`).text_color(a.done ? t.muted : t.foreground)
-          .when(short !== a.text, (el) => el.cursor_pointer().tooltip(whole === a.text ? "收起" : "看全文").on_mouse_down("left", stop).on_click((_e, cx) => { if (!unfolded.delete(ak)) unfolded.add(ak); cx.notify(); })).child(`#${a.k} ${whole}`))
+        .child(foldable(div().id(`kit-task-num-${x.key}-${a.k}`).flex_none().min_w(numWidth).whitespace_nowrap().text_right()
+          .font_family(mono()).text_size(S.meta).text_color(t.muted).pt(1)).child(`#${a.k}`))
+        .child(v_flex().flex_1().min_w(0).child(foldable(div().id(`kit-task-act-${x.key}-${a.k}`).text_color(a.done ? t.muted : t.foreground)).child(whole))
           .when(lit && Boolean(a.proof), (el) => el.child(div().text_size(S.meta).text_color(t.done).child(`證明：${a.proof}`)))
           // kit mod 1.114 (#234): the screenshots handed in with it (kit task act N K done --shot)
           .when((d.shots ?? []).some((p) => p.act === a.k), (el) => el.child(shotRow(t, S, x, d.shots.filter((p) => p.act === a.k), `kit-task-shots-${x.key}-${a.k}`)))

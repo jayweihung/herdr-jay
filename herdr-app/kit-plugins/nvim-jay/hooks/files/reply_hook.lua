@@ -62,9 +62,12 @@ pcall(function()
     end
     if from then vim.uv.fs_rename(root .. "/" .. from, mine) end
   end
-  if vim.uv.fs_stat(mine) and read(mine .. "/.session") ~= sid then
+  -- an agent in a sandbox writes in that folder too, and this hook is in none: a link it left there is not written through
+  local own = vim.uv.fs_lstat(mine)
+  if own and own.type == "directory" and read(mine .. "/.session") ~= sid then
     local tmp = mine .. "/.session.tmp"
-    local w = vim.uv.fs_open(tmp, "w", 420) -- 0644
+    vim.uv.fs_unlink(tmp)
+    local w = vim.uv.fs_open(tmp, "wx", 420) -- 0644; only a file that was not there
     if w then vim.uv.fs_write(w, sid, 0) vim.uv.fs_close(w) vim.uv.fs_rename(tmp, mine .. "/.session") end
   end
 end)

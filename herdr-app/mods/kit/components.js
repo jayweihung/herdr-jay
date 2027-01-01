@@ -119,11 +119,11 @@ export function faceCard(t, id, face, { want = false, up = false, over, card, go
     .content(want ? (up ? div().pb(6) : div().pt(6)).child(floating(t, v_flex().id(`${id}-card`).w(288).p(12).gap(8)).child(card())) : div());
 }
 // done of all: a thin bar that slides on, then n/m in one column (tabular); red: stuck at a step
-export function progress(t, S, id, done, all, { red = null, w = 64 } = {}) {
+export function progress(t, S, id, done, all, { red = null, w = 64, countWidth = 36 } = {}) {
   return h_flex().id(id).flex_none().gap(8).items_center()
     .child(div().w(w).h(4).flex_none().rounded(2).overflow_hidden().bg(t.selected)
       .child(slide(div().id(`${id}-bar`).h_full().rounded(2).bg(red ? t.ansi1 : done >= all ? t.done : t.muted).w(all ? Math.round((done / all) * w) : 0), ["width"], 280)))
-    .child(div().min_w(36).flex_none().flex().justify_end().font_family(mono()).text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${done}/${all}`));
+    .child(div().min_w(countWidth).flex_none().flex().justify_end().font_family(mono()).text_size(S.meta).text_color(red ? t.ansi1 : t.muted).child(`${done}/${all}`));
 }
 // 「‹ <the page before>」 at the top left; a click goes back there (where it was scrolled: the page keeps its place)
 export const backLink = (t, S, id, label, click, tip = null) => h_flex().id(id).flex_none().min_w(0).max_w(480).cursor_pointer().text_size(S.body).font_semibold()
@@ -196,7 +196,10 @@ export function itemRow(t, S, id, { mark = null, face = null, lead = null, main 
 // a line of its own under it. who: { text, live (at it now), tip, go (a click goes to that cell) }
 export function taskRow(t, S, id, { num, title, ch = null, at = null, now = Date.now(), steps = [], more = 0, red = null, where = null, who = null, face = null, on = false, click = null, dim = false, narrow = false }) {
   const when = at ? (now - at < 2 * 60000 ? "剛剛" : agoText(at, now)) : null, done = steps.filter((s) => s.tone === "done").length + more;   // more: done ones left out of the steps
-  const far = () => (steps.length ? progress(t, S, `${id}-steps`, done, steps.length + more, { red }) : div().w(108).flex_none());
+  // Reserve space for 9999/9999 across wide rows. Longer counts can still grow.
+  const countWidth = narrow ? 36 : 6 * S.meta;
+  const far = () => steps.length ? progress(t, S, `${id}-steps`, done, steps.length + more, { red, countWidth })
+    : div().id(`${id}-steps`).w(64 + 8 + countWidth).flex_none();
   const alone = where?.tone === "you" && where.text === "等你" && !red;   // its group's name says it already
   const under = Boolean(where) && !alone && (narrow || where.tone === "you"), side = Boolean(where) && !alone && !under;
   const says = () => h_flex().min_w(0).gap(8).items_center().when(Boolean(red), (el) => el.child(div().flex_none().text_size(S.small).text_color(t.ansi1).child(`第 ${red} 步卡住`)))

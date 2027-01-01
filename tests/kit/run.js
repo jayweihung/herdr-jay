@@ -46,6 +46,7 @@ const el = new Proxy(function () {}, {
       if (String(k) === "child" && typeof args[0] === "string") H.strings.push(args[0]);
       if (String(k) === "on_mouse_down" && typeof args[1] !== "function") throw new Error("on_mouse_down(button, handler) expects a handler");
       if (String(k) === "id") { H.lastId = args[0]; H.ids?.push(args[0]); }
+      if (String(k) === "min_w") H.minWidths?.push(args[0]);
       if (String(k) === "min_h") H.shrinks?.push(H.lastId);
       if (String(k) === "on_click") H.clicks[H.lastId] = args[0];   // to press a button by its id
       if (String(k) === "on_mouse_down" && args[0] === "right") (H.rights ??= {})[H.lastId] = args[1];   // a right click, by the element's id
@@ -1650,6 +1651,25 @@ test("辦公室: an ask to sign (kit api 1.34's sign) is answered with a fingerp
   H.window = { platform: "macos" }; H.store["kit.sign.here"] = { ok: false, at: Date.now() };
   assert.match(render(v), /要簽章：手機 Herdr App › 等你 › 這題 › 放行 › 指紋/);
   assert.ok(!Object.keys(H.clicks).some((k) => k.startsWith("kit-graph-answer-buy")), "no buttons without a key");
+});
+test("#253 task progress: aligned counts and an empty slot, compact on the next line", (M) => {
+  const t = new Proxy({}, { get: (_, k) => String(k) });
+  for (const z of [13, 16]) {
+    const S = M.common.sizes(z);
+    for (const more of [0, 117, 9998]) {
+      H.minWidths = []; H.strings = [];
+      M.components.taskRow(t, S, "row", { num: 1, title: "長標題".repeat(40), steps: [{ tone: "done" }], more });
+      assert.ok(H.minWidths.includes(6 * S.meta));
+      assert.ok(H.strings.includes(`${more + 1}/${more + 1}`));
+    }
+    H.widths = {};
+    M.components.taskRow(t, S, "empty", { num: 1, title: "沒有行動" });
+    assert.equal(H.widths["empty-steps"], 64 + 8 + 6 * S.meta);
+    H.minWidths = [];
+    M.components.taskRow(t, S, "narrow", { num: 1, title: "窄版", narrow: true, steps: [{ tone: "done" }] });
+    assert.ok(H.minWidths.includes(36));
+    H.minWidths = H.widths = null;
+  }
 });
 test("任務 (kit api 1.28): every machine's task cards; 辦公室 opens one (kit task show there), says a line on it (kit task say there); private and older kits", async (M) => {
   const { tasksOf, taskRows } = M.machines;

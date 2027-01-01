@@ -134,6 +134,7 @@ export function swapOf(j) {
   const kept = Object.entries(tabs).slice(0, 300).filter(([id, x]) => /^(root\/)?[A-Za-z0-9_.-]{1,64}$/.test(id) && x && typeof x.gpt === "boolean");
   return { models, tabs: Object.fromEntries(kept.map(([id, x]) => [id, { gpt: x.gpt, model: model.test(x.model) ? x.model : null,
     want: ["codex", "claude"].includes(x.want) ? x.want : null, wantModel: model.test(x.want_model) ? x.want_model : "",
+    ...(Number.isSafeInteger(x.wait_s) && x.wait_s >= 0 ? { waitS: x.wait_s, wait: str(x.wait, 300)?.trim() ?? "" } : {}),
     ...(x.root === true ? { root: true, why: str(x.why, 300) ?? "", until: ms(x.until) ? x.until * 1000 : null } : {}) }])) };   // root's cell: moved by root's own program, in its words
 }
 // kit status's answered (kit pending's newest 20 answers of the last day, newest first): [{ id, question, answer, at,

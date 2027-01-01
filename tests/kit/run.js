@@ -8586,7 +8586,9 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   H.calls = []; H.clicks["kit-office-claude-llm-claude"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "claude"], ["tab", "use", "t2", "codex", "--check"]], "back on Claude: asked at once if GPT can be picked again");
   await nav.close?.(cx);
-  for (const [t2, says] of [[{ gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-a" }, "目前用 GPT-B Two，還沒換成 GPT-A One。有問題等你回答時，答完才換"], [{ gpt: true, model: "gpt-b", want: null, wantModel: "" }, "GPT 先接手，Claude 有額度可能會自己換回"]]) {
+  for (const [t2, says] of [[{ gpt: true, want: "claude", waitS: 120, wait: "" }, "正在換回 Claude。"],
+    [{ gpt: false, want: "codex", waitS: 121, wait: "等它答完這一輪" }, "選了 2 分鐘，還沒換成 GPT。等它答完這一輪"],
+    [{ gpt: true, model: "gpt-b", want: "codex", wantModel: "gpt-a" }, "正在換成 GPT-A One。"], [{ gpt: true, model: "gpt-b", want: null, wantModel: "" }, "GPT 先接手，Claude 有額度可能會自己換回"]]) {
     put({ ...swap, tabs: { t2 } }); nav = view(M, { role: "office-nav" }); await settle(); render(nav);
     H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); assert.ok(render(nav).includes(says), says);
     await nav.close?.(cx);
@@ -8617,11 +8619,23 @@ test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine
   assert.equal(H.tips["kit-office-claude-llm-codex"], "換成 GPT", "root's: no promise of at once");
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
   assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
-  assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words"); await nav.close?.(cx);
-  for (const [x, says] of [[{ want: "codex", want_model: "gpt-a", why: "底下還有程式在跑" }, "目前用 Claude。底下還有程式在跑"], [{ want: "codex", want_model: "gpt-a" }, "目前用 Claude。還沒換過去"],
-    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "目前用 GPT-A One，下一輪換成 GPT-B Two"], [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude 就換回。"], [{ gpt: true, model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。GPT 先接手，Claude 有額度就換回"],
-    [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"], [{ gpt: true, model: "gpt-a", want: "claude" }, "還沒換回 Claude：正在換"], [{ gpt: true, model: "gpt-a", want: "claude", why: "等 Claude 有額度" }, "還沒換回 Claude：等 Claude 有額度"]]) {
-    [nav, text] = await show(x); assert.ok(text.includes(says), `${says} not in ${text.slice(-300)}`); await nav.close?.(cx);
+  assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words");
+  H.store["kit.machines.v1"].rows[1].swap = of({ want: "codex", wait_s: 121, wait: "在裝東西" });
+  H.afters.splice(0).forEach((f) => f(cx));
+  assert.ok(render(nav).includes("選了 2 分鐘，還沒換成 GPT。在裝東西") && used().length === 1, "the receipt clears without another switch");
+  await nav.close?.(cx);
+  const back = { gpt: true, model: "gpt-a", want: "claude", why: "小卡選的" };
+  for (const [x, says] of [
+    [back, "正在換回 Claude。"], [{ ...back, wait_s: 0, wait: "等 Claude 有額度" }, "換回 Claude，等 Claude 有額度"],
+    [{ ...back, wait_s: 120, wait: "" }, "正在換回 Claude。"], [{ ...back, wait_s: 121 }, "選了 2 分鐘，還沒換回 Claude。"],
+    [{ ...back, wait_s: "121", wait: "不可信" }, "正在換回 Claude。"],
+    [{ want: "codex", want_model: "gpt-a", why: "小卡選的", wait_s: 8, wait: "底下還有程式在跑" }, "換成 GPT，底下還有程式在跑"],
+    [{ want: "codex", want_model: "gpt-a" }, "正在換成 GPT。"],
+    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-b", until: end }, "正在換成 GPT-B Two。"],
+    [{ gpt: true, model: "gpt-a", want: "codex", want_model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。按 Claude 就換回。"],
+    [{ gpt: true, model: "gpt-a", until: end }, "GPT 最久用到 1/2 09:05。GPT 先接手，Claude 有額度就換回"],
+    [{ gpt: true, model: "gpt-a" }, "GPT 先接手，Claude 有額度就換回"]]) {
+    [nav, text] = await show(x); assert.ok(text.includes(says) && !/小卡選的|不可信/.test(text), `${says} not in ${text.slice(-300)}`); await nav.close?.(cx);
   }
 });
 

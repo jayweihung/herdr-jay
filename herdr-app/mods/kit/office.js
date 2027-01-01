@@ -744,27 +744,26 @@ export class OfficeNav {
         x.has ? `第 ${x.slot} 份，存了 ${x.days ?? "?"} 天` : `第 ${x.slot} 份沒登入`])];
     const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
     const w = c.swap, can = this.llmCan?.addr === addr ? this.llmCan : null, no = can?.ok === false ? can.why : null;
-    const gpt = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // (picked while at work: shown as picked, 還沒換 under it)
+    const gpt = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // show the requested choice while the host switches
     const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, !gpt && !can?.ok, gpt ? null : no ?? (can?.ok ? (w.root ? "換成 GPT" : "馬上換成 GPT，照交接接著做") : "在看這格能不能換")]];
     const run = w?.wantModel || w?.model, gpts = (w?.models ?? []).map((m) => [m.id, m.name.replace(/^GPT-/, ""), run === m.id, false, m.name]);
     const nameOf = (id) => w.models.find((m) => m.id === id)?.name ?? id, late = w?.gpt && w.wantModel && w.model && w.wantModel !== w.model;
+    // Only wait belongs to this pick. The host's why may still describe the previous one.
+    const target = gpt ? (!w.gpt ? "換成 GPT" : late ? `換成 ${nameOf(w.wantModel)}` : null) : w?.gpt ? "換回 Claude" : null;
+    const progress = !target ? null : w.waitS > 120 ? `選了 ${Math.floor(w.waitS / 60)} 分鐘，還沒${target}。${w.wait}`
+      : w.wait ? `${target}，${w.wait}` : `正在${target}。`;
     const over = "會停下手上那一步，寫好交接就馬上換", ask = "有問題等你回答時，答完才換";
-    const hint = gpt ? (!w.gpt ? `目前用 Claude，還沒換成 GPT。${ask}` : late ? `目前用 ${nameOf(w.model)}，還沒換成 ${nameOf(w.wantModel)}。${ask}`
-      : `${w.want ? "你按 Claude，或 GPT 額度快滿時，才換回 Claude" : "GPT 先接手，Claude 有額度可能會自己換回"}。選 Claude 或換模型${over}；${ask}`)
-      : w?.gpt ? `目前用 GPT，還沒換回 Claude。${ask}` : no ? `不能換 GPT：${no}` : w ? `選 GPT ${over}；${ask}。換 Claude 帳號或模型要等這格閒著時重開` : "閒著時重開，接回同一段對話";
-    // root's cell: its own program moves it once idle; why not yet, till when, why it came back
+    const hint = gpt ? `${w.want ? "你按 Claude，或 GPT 額度快滿時，才換回 Claude" : "GPT 先接手，Claude 有額度可能會自己換回"}。選 Claude 或換模型${over}；${ask}`
+      : no ? `不能換 GPT：${no}` : w ? `選 GPT ${over}；${ask}。換 Claude 帳號或模型要等這格閒著時重開` : "閒著時重開，接回同一段對話";
     const day = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d.getDate()} ${clockText(at)}`; };
-    const rootHint = !w?.root ? null : gpt ? (!w.gpt ? `目前用 Claude。${w.why || "還沒換過去"}`
-      : late ? `目前用 ${nameOf(w.model)}，下一輪換成 ${nameOf(w.wantModel)}`
-      : `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude 就換回。" : "GPT 先接手，Claude 有額度就換回"}`)
-      : w.gpt ? `還沒換回 Claude：${w.why || "正在換"}`
+    const rootHint = !w?.root ? null : gpt ? `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude 就換回。" : "GPT 先接手，Claude 有額度就換回"}`
       : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後由主機那邊換過去，還沒換會寫在等什麼。GPT 權限較少，會一直用到你選回 Claude。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))
       .when(!gpt && !w?.root, (el) => el.child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod))))
       .when(gpt, (el) => el.child(line("模型", seg("gpt", gpts))))
-      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? rootHint ?? hint))
+      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? progress ?? rootHint ?? hint))
       .when(Boolean(wait), (el) => el.child(div().text_size(S.meta).text_color(t.muted).child(`還沒重開：${wait}`)));   // #766: kit's own reason, as in 停下來就重開
   }
   // #1124 (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): the tab that types to root's cell, closed from its row. It stays let in
@@ -787,12 +786,15 @@ export class OfficeNav {
     });
   }
   llmSet(addr, c, key, v, cx) {
-    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: c.swap?.root ? "在記下選的…" : "換的時候會關掉再開，約半分鐘" }; cx.notify();
+    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "正在送出切換要求…" }; cx.notify();
     cx.spawn(async (cx) => {
       const r = await kit(["tab", "use", c.id, ...(key === "gpt" ? ["codex", "--model", v] : [v])], 200000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
       this.claudeBusy = null;
       const said = clean(r.code === 0 ? r.out : r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 200);
-      this.claudeSaid = r.code === 0 ? { addr, text: said || "換好了" } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
+      this.claudeSaid = r.code === 0 ? { addr, text: said || "已送出切換要求" } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
+      // A receipt must not cover the next status while the menu stays open.
+      const receipt = this.claudeSaid;
+      if (r.code === 0) cx.timer.after(5000, (cx) => { if (this.claudeSaid === receipt) { this.claudeSaid = null; cx.notify(); } });
       if (r.code === 0 && v === "claude") this.llmLook(addr, { ...c, swap: { ...c.swap, gpt: false } }, cx);   // back on Claude: may it go to GPT again
       if (r.code === 0) refreshPending(cx, c.machine ? "all" : "here");
       cx.notify();

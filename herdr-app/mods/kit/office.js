@@ -18,7 +18,7 @@ export { CHAN_HUES, chanHue, chanColor };   // (kit mod 1.119: in components.js 
 import { SHIPPED, natashaTree, withoutNatasha } from "./layout.js";
 import { pressNatasha, hasNatasha, mayNatasha, natashaTask } from "./natasha.js";
 import { answerable, answerRow, selfOk, SELF } from "./graph.js";
-import { sidebarNames, silentClaudes, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange, roleDefs } from "./names.js";
+import { sidebarNames, silentAgents, restartingCells, shortNames, whoName, nameOf, tabNameOf, roleNames, setRoleAt, strange, roleDefs } from "./names.js";
 import { notesByAddr } from "./events.js";
 import { noticeStrip, noticeTick, noticeKey } from "./notice.js";
 import { pickBot, botIcon, botStatus, botFile } from "./bots.js";
@@ -303,7 +303,7 @@ export function officeData(now = Date.now()) {
   let ags = agents() ?? [];
   const pn = panes(), sp = spaces();
   // each under its own space (角色 groups by space as it goes): after the last of that space, else at the end
-  try { const ts = terminals(), silent = silentClaudes(ags, ts, pn, sp);
+  try { const ts = terminals(), silent = silentAgents(ags, ts, pn, sp);
     for (const s of [...silent, ...restartingCells([...ags, ...silent], ts, now)]) { const i = ags.findLastIndex((a) => a.space_name === s.space_name); ags = i < 0 ? [...ags, s] : [...ags.slice(0, i + 1), s, ...ags.slice(i + 1)]; } } catch {}
   let tabNames = {}, names = {};   // Herdr's (what a kit name is matched by), and as shown: a role's title (names.js roleNames)
   try { names = tabNames = shortNames(sidebarNames(ags, pn, sp)); names = roleNames(tabNames, roleOf, roleDefs(shared(AGENTS_DATA))).shown; } catch {}

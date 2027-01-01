@@ -14,7 +14,7 @@ import { avatar, labeled, msgRow, stepDots, whereLine } from "./components.js";
 export { avatar, msgRow, stepDots };   // (kit mod 1.119: they live in components.js now)
 import { answerable, answerBox, answerRow } from "./graph.js";
 import { wantsOf, memberChip, actChip, claudeBox } from "./task-claude.js";
-import { sidebarNames, silentClaudes, shortNames, whoTable, setWho, whoName, nameOf, roleNames, roleAt, roleDefs } from "./names.js";
+import { sidebarNames, silentAgents, shortNames, whoTable, setWho, whoName, nameOf, roleNames, roleAt, roleDefs } from "./names.js";
 // kit mod 1.130 (#273): Herdr's lists once per draw or tick (common.js held), as office.js and header.js read them: 辦公室's
 // left column asked panes and spaces twice a draw (shownPage), the Agents button's tick each list again (refreshWho)
 const terminals = () => once("terminals", hostTerminals), panes = () => once("panes", hostPanes), spaces = () => once("spaces", hostSpaces);
@@ -38,7 +38,7 @@ export const whoOf = (x) => x.agent ?? x.tab ?? "你";
 // kit mod 1.110: names.js's table of who is who, made again on each timer (Herdr's names now, kit's agents seen with a tab)
 export function refreshWho() {
   try {
-    const a0 = agents() ?? [], pn = panes(), sp = spaces(), ags = [...a0, ...silentClaudes(a0, terminals(), pn, sp)], rows = machinesData()?.rows, pairs = [];
+    const a0 = agents() ?? [], pn = panes(), sp = spaces(), ags = [...a0, ...silentAgents(a0, terminals(), pn, sp)], rows = machinesData()?.rows, pairs = [];
     for (const x of taskRows(rows) ?? []) if (x.agents.length === 1 && x.tabs.length === 1) pairs.push([x.agents[0], x.host ? `${x.host}/${x.tabs[0]}` : x.tabs[0]]);
     const r = (rows ?? []).find((y) => Array.isArray(y.channels) && y.channels.length);
     for (const c of r?.channels ?? []) if (c.lead && c.leadTab) pairs.push([c.lead, r.machine && !c.leadTab.includes("/") ? `${r.machine}/${c.leadTab}` : c.leadTab]);

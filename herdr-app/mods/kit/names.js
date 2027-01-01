@@ -24,21 +24,27 @@ function title(tab, l) {
 }
 
 // Claude in front of a terminal (its argv, or the version it names itself, 2.1.x)
-export const claudeInFront = (t) => { const fg = t?.foreground ?? {}, a0 = fg.argv?.[0];
+const claudeInFront = (t) => { const fg = t?.foreground ?? {}, a0 = fg.argv?.[0];
   return a0 ? /^claude(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()) : /^(claude|\d+\.\d+\.\d+)$/i.test(String(fg.name ?? "")); };
+// Codex in front of a terminal: itself, or node running its codex / codex.js
+const codexInFront = (t) => { const [a0, a1] = (t?.foreground?.argv ?? [t?.foreground?.name]).map((a) => String(a ?? "").split(/[\\/]/).pop());
+  return /^codex(\.exe)?$/i.test(a0) || (/^node(\.exe)?$/i.test(a0) && /^codex(\.js)?$/i.test(a1 ?? "")); };
+// the program in front of a terminal, started there itself (not through a kit open that waits for it): "claude", "codex" or null
+export const toolInFront = (t) => (claudeInFront(t) ? "claude" : codexInFront(t) ? "codex" : null);
+const APPS = { claude: "claude-code", codex: "codex" };
 // a role cell moved to GPT or back (#1504): kit open waits in front, whichever program is under it
 const kitInFront = (t) => { const [a0, a1] = t?.foreground?.argv ?? []; return a1 === "open" && /^kit(-rs)?(\.exe)?$/i.test(String(a0).split(/[\\/]/).pop()); };
-// this computer's terminals, and another machine's role cells (#1434), with Claude in front that Herdr doesn't list as
-// agents (no status: a resumed big conversation stays silent, #86; a conversation moved to Claude's background list), shaped as agents() rows with silent: true, so 角色 still lists them (jay 12/8: 站長
-// 看不到就等於不見). Only to show: hc send still asks Herdr's own agent check
-export function silentClaudes(list, terms, panes, spaces) {
-  const have = new Set((list ?? []).map((a) => a.address)), prog = (list ?? []).find((a) => a.app === "claude-code")?.program ?? null;
+// this computer's terminals, and another machine's role cells (#1434), with Claude or Codex in front that Herdr doesn't list as
+// agents (no status: a resumed big conversation stays silent, #86; a conversation moved to Claude's background list), shaped as
+// agents() rows with silent: true, so 角色 still lists them. Only to show: hc send still asks Herdr's own agent check
+export function silentAgents(list, terms, panes, spaces) {
+  const have = new Set((list ?? []).map((a) => a.address)), prog = (tool) => (list ?? []).find((a) => tool && a.app === APPS[tool])?.program ?? null;
   const tabs = new Map((spaces ?? []).flatMap((s) => (s.tabs ?? []).map((tab) => [tab.id, { tab, space: s }])));
-  return (terms ?? []).filter((t) => t?.address && (!String(t.address).includes("/") || t.labels?.["kit.role"]) && !have.has(t.address) && (t.state ?? "live") === "live" && !t.status && (claudeInFront(t) || (t.labels?.["kit.role"] && kitInFront(t))))
+  return (terms ?? []).filter((t) => t?.address && (!String(t.address).includes("/") || t.labels?.["kit.role"]) && !have.has(t.address) && (t.state ?? "live") === "live" && !t.status && (toolInFront(t) || (t.labels?.["kit.role"] && kitInFront(t))))
     .map((t) => {
       const p = (panes ?? []).find((x) => x.terminal === t.address), at = p ? tabs.get(p.tab) : null;
-      const cl = claudeInFront(t);
-      return { address: t.address, app: cl ? "claude-code" : null, program: cl ? prog : null, status: null, silent: true, title: t.title ?? null,
+      const tool = toolInFront(t);
+      return { address: t.address, app: APPS[tool] ?? null, program: prog(tool), status: null, silent: true, title: t.title ?? null,
         pane: p?.pane ?? null, tab: p?.tab ?? null, tab_name: at?.tab.name ?? null, space: at?.space.id ?? null, space_name: at?.space.name ?? null };
     });
 }

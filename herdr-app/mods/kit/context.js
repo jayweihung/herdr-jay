@@ -336,7 +336,8 @@ export const updateMenu = (text) => /Update available|new version|Update now|Ski
 // a question the tool asks before its prompt once it came back (Claude: "Allow external CLAUDE.md file imports?", "Do
 // you trust the files in this folder?"): never answered for you. Only the bottom of the screen counts (the resumed
 // conversation above it may hold the same words). -> its line ("…?"), "" when the question line isn't seen, or null
-const ASKING = /Enter to confirm|Esc to cancel|Do you trust|❯\s*(\d+\.\s*)?(Yes|No)\b/i;
+// Codex's: 「enter continue · esc quit」, 「› 1. Yes, proceed (y)」
+const ASKING = /Enter to confirm|Esc to cancel|Do you trust|[❯›]\s*(\d+\.\s*)?(Yes|No)\b|\benter \w+.* · esc (back|skip|quit|cancel)\b/i;
 export function questionOn(text) {
   const lines = String(text ?? "").split("\n").map((l) => l.replace(/[│┃║╭╮╰╯─━═]/g, "").trim()).filter(Boolean).slice(-25);
   let at = -1;
@@ -351,9 +352,10 @@ export function questionOn(text) {
 // Claude asked to close with background work still running (a scheduled check, a background shell): Esc keeps it (#155)
 export const backgroundMenu = (text) => /Background work is running/i.test(String(text ?? ""));
 export const feedbackMenu = (text) => /Send feedback/.test(String(text ?? "")) && /Not now/.test(String(text ?? ""));
-export function screenWaits(text) {
-  const s = String(text ?? ""), p = s.split("\n").map((l) => l.replace(/[│┃]/g, "").trim()).filter((l) => l.startsWith("❯")).pop();
-  return p != null && p.slice(1).trim() === "" && !/esc to interrupt/i.test(s);
+// Codex's prompt is ›, its own words in it while it is empty
+export function screenWaits(text, tool = "claude") {
+  const s = String(text ?? ""), mark = tool === "codex" ? "›" : "❯", p = s.split("\n").map((l) => l.replace(/[│┃]/g, "").trim()).filter((l) => l.startsWith(mark)).pop();
+  return p != null && ["", ...(tool === "codex" ? ["Ask Codex to do anything"] : [])].includes(p.slice(1).trim()) && !/esc to interrupt/i.test(s);
 }
 // (1.173, #601) a Claude stopped at its usage limit (status error, its last lines say …limit… reset…): kit moved it to another
 // account, so it may restart though it is no idle prompt (kit-rs relaunch.rs limited()). 30 lines: Claude's /exit menu
@@ -373,7 +375,7 @@ export function screenLimited(text) {
 //             the shell is back (the answer closed it)
 //   done:     "clear" after 8 s (the header says 已接回 until then)
 //   failed:   "clear" once the program runs again (someone typed the line), else it stays (the header: 接不回)
-// silent: a Claude without a status (relaunch.js silentTick): f.status is "idle" when its screen waits (screenWaits); back, it is done once a status shows (60 s)
+// silent: a Claude or Codex without a status (relaunch.js silentTick): f.status is "idle" when its screen waits (screenWaits); back, it is done once a status shows (60 s)
 // f: { status, busy, typing, shell (null: not asked) }. Locked (another copy is at it): null
 export const RELAUNCH_QUEUED = 1800000, RELAUNCH_DONE = 8000;
 export function relaunchStep(e, f, now = Date.now()) {

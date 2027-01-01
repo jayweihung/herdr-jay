@@ -466,7 +466,7 @@ function fakeTerm(tool, probe = "ok\n") {
       foreground: t.front === "tool" ? { pid: 50, argv: [tool] } : { pid: 10, argv: ["-zsh"] } }) };
     if (cmd === "read") return { code: 0, stdout: t.screen, stderr: "" };
     // as herdr-core (95dcb07): text to a terminal with its shell in front only with --force (not_agent)
-    if (cmd === "send" && !force && t.front !== "tool") return { code: 1, stdout: "", stderr: "not_agent: runs no agent now" };
+    if (cmd === "send" && !force && (t.front !== "tool" || t.silent)) return { code: 1, stdout: "", stderr: "not_agent: runs no agent now" };
     if (cmd === "send" || cmd === "keys") t.sent.push([cmd, ...rest]);
     return { code: 0, stdout: "", stderr: "" };
   };
@@ -1009,6 +1009,31 @@ test("自動重開接回 (relaunch.js): Codex: its id from /status, /quit, the p
   skew += 15001; await relaunchStep(M);
   assert.deepEqual([t.sent, H.store[RL].t4, H.notes.at(-1).title], [[["send", "/status"]], undefined, "沒有重開接回"]);
 });
+test("自動重開接回 (relaunch.js, #1536): a Codex typed by hand and silent for 10 minutes is rescued as a Claude is; one kit open waits for is kit's: never touched", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH, X = M.context, MIN = 60000, t = fakeTerm("codex"); t.silent = true;
+  // Codex 0.180's own screens: its empty box, words in it, at work, a question
+  const ask = "  Would you like to run the following command?\n\n  $ ls\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
+  const trust = "  Trust this folder? Codex can read, edit, and run files here,\n\n› 1. Trust and continue\n  2. Quit\n\n  enter continue and create sandbox · esc quit", box = "› Ask Codex to do anything\n\n  GPT-6.3 Astra high · ~/x";
+  assert.deepEqual([box, "›", "› 寫到一半", `• Working (3s • esc to interrupt)\n${box}`, ask, trust, "❯ "].map((x) => X.screenWaits(x, "codex")), [true, true, false, false, false, false, false]);
+  assert.deepEqual([ask, trust, box].map((x) => X.questionOn(x) != null), [true, true, false]);
+  const term = (address, argv) => ({ address, state: "live", status: null, title: "web", foreground: { pid: 50, argv }, labels: {} });
+  H.agents = [];
+  H.terminals = [term("t4", ["node", "/Users/x/.local/bin/codex"]), term("t5", ["/opt/codex/bin/codex"]), { ...term("t6", ["kit", "open", "codex", "--tab", "t6"]), labels: { "kit.role": "ci" } }, term("t7", ["node", "server.js"])];
+  t.screen = "› 寫到一半";
+  await relaunchStep(M); skew += 10 * MIN + 1; await relaunchStep(M);
+  assert.deepEqual(Object.entries(H.store[RL]).map(([k, e]) => [k, e.tool, e.silent]), [["t4", "codex", true], ["t5", "codex", true]]);
+  assert.deepEqual(M.names.silentAgents(H.agents, H.terminals, [], []).map((a) => [a.address, a.app]), [["t4", "codex"], ["t5", "codex"], ["t6", null]], "角色 lists them too");
+  delete H.store[RL].t5; H.terminals = H.terminals.filter((x) => x.address !== "t5");
+  skew += 5001; await relaunchStep(M);
+  assert.deepEqual(t.sent, [], "words in its box: nothing typed");
+  t.screen = box; skew += 5001; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t4.state], [[["send", "/status"]], "status"]);
+  t.screen = `  Session:   ${SID}`; await relaunchStep(M);
+  assert.deepEqual([t.sent.at(-1), H.store[RL].t4.state], [["send", "/quit"], "quitting"]);
+  skew += 31000; await relaunchStep(M); await settle();
+  assert.match(kitCalls("office").at(-1)?.argv.at(-1) ?? "", /^web（t4）：Codex 沒回報狀態 10 分鐘以上，自動重開接回同一個對話/);
+});
 test("header (mod_costs): one header runs the ticks for every pane; another takes over 5 s after it stops", async (M) => {
   M.header.lead.pane = null;
   const t0 = 1e12, lead = M.header.leads;
@@ -1477,7 +1502,7 @@ test("角色 (#86): a Claude in front with no status (a resumed big conversation
     { address: "srv/t5", state: "live", status: null, foreground: { argv: ["claude"] } }, { address: "t6", state: "dead", foreground: { argv: ["claude"] } },
     { address: "srv/t7", state: "live", status: null, labels: { "kit.role": "ci" }, foreground: { argv: ["claude"] } }];
   H.panes = [{ pane: "p2", terminal: "t2", tab: "tb2" }]; H.spaces = [{ id: "s1", name: "全域", tabs: [{ id: "tb2", name: "herdr-app 設計" }] }];
-  const s = M.names.silentClaudes(H.agents, H.terminals, H.panes, H.spaces);
+  const s = M.names.silentAgents(H.agents, H.terminals, H.panes, H.spaces);
   assert.deepEqual(s.map((a) => a.address), ["t2", "t3", "srv/t7"], "Claude in front by argv or by its version name, another machine's when it is a role's (#1434: its row went 沒開 after 2 minutes); not a shell, another machine's without a role, a dead one, one Herdr lists");
   assert.deepEqual([s[0].silent, s[0].status, s[0].program, s[0].tab_name, s[0].space_name, s[0].pane], [true, null, claude, "herdr-app 設計", "全域", "p2"], "shaped as Herdr's rows, its tab and space");
   H.agents.push({ address: "t9", app: "claude-code", status: "idle", program: claude, space_name: "QT" });

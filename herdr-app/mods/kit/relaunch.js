@@ -17,7 +17,7 @@ import { terminals as hostTerminals, focused, exec, hc, notify, openOverlay, clo
 import { RELAUNCH, RELAUNCH_AUTO, RELAUNCH_ASK, BUILD, cardsOn, fs, btn, isWindows, apiAtLeast, tabList, kit, once, forget, theme, shared, agents, setShared } from "./common.js";
 // kit mod 1.115: read once per tick (the header's, common.js held)
 const terminals = () => once("terminals", hostTerminals);
-import { claudeInFront } from "./names.js";
+import { toolInFront } from "./names.js";
 import { TOOL_NAME, QUIT_TEXT, probeOf, relaunchWhy, parseResume, resumeTold, statusId, statusPage, resumeTyped, resumeByHand as plainByHand, tabResume, shellBack, shellStays, helpersWork,
   resumeFailed, updateMenu, questionOn, feedbackMenu, backgroundMenu, relaunchStep, compactKey, compactLive, reloadKey, screenWaits, screenLimited, RELAUNCH_QUEUED } from "./context.js";
 
@@ -52,6 +52,9 @@ const send = (addr, text) => hc(["send", addr, text]).then((r) => r?.code === 0,
 // the resume line into its shell (checked in front first): hc refuses text to a terminal with no agent unless forced
 // (herdr-core 95dcb07, 11/29), so without --force every 自動重開 failed with 接回指令沒打進去 since then
 const typeLine = (addr, text) => hc(["send", "--force", addr, text]).then((r) => r?.code === 0, () => false);
+// words to its entry's program: one that sends no status is no agent to hc either, so forced as the resume line is
+const say = (e, addr, text) => (e.silent ? typeLine : send)(addr, text);
+const NAME = { ...TOOL_NAME, claude: "Claude" };
 const keys = (addr, ...k) => hc(["keys", addr, ...k]).then((r) => r?.code === 0, () => false);
 // its quit command, typed key by key: hc send gives a Claude its text as a message (its inbox), never as a command (12/20:
 // t56k got /exit as words again and again, and never closed)
@@ -173,11 +176,12 @@ export async function relaunchFromKit(rows, machine) {
   }
 }
 
-// #86: a Claude that stopped telling Herdr its status (OSC 7501) shows as its shell (hc: agent zsh, no status): the Kit
+// #86: a Claude (or Codex, #1536) that stopped telling Herdr its status (OSC 7501) shows as its shell (hc: agent zsh, no status): the Kit
 // panel hides it and sends to it go odd; closing it and resuming the same conversation fixes it. A live terminal here with
-// claude in front and no status for 10 minutes running is queued (silent: its screen says when it waits), once per
+// claude, or a codex typed there by hand, in front and no status for 10 minutes running is queued (silent: its screen says when it waits), once per
 // silence (seen again only after a status showed). Looked at once a minute (any copy); this computer only (another
-// machine's Herdr looks after its own). shared SILENT: { at, seen: address -> { since, queued? } }
+// machine's Herdr looks after its own). A cell kit open waits in (GPT in a role's cell) is kit's to open again, never closed
+// from here: its Claude would be back in it. shared SILENT: { at, seen: address -> { since, queued? } }
 const SILENT = "kit.relaunch.silent", SILENT_EVERY = 60000, SILENT_FOR = 600000;
 // it speaks again (a status between two looks): a later silence counts from its start
 const unsee = (addr) => { const s = shared(SILENT); if (s?.seen?.[addr]) { const seen = { ...s.seen }; delete seen[addr]; setShared(SILENT, { ...s, seen }); } };
@@ -191,13 +195,14 @@ function silentTick(now, list) {
   try { terms = isWindows() ? [] : terminals() ?? []; } catch {}
   for (const t of terms) {
     const addr = t?.address;
-    if (!addr || String(addr).includes("/") || (t.state ?? "live") !== "live" || t.status || !claudeInFront(t)) continue;
+    const tool = toolInFront(t);
+    if (!addr || String(addr).includes("/") || (t.state ?? "live") !== "live" || t.status || !tool) continue;
     const a = list.find((x) => x.address === addr);
     if (a?.status) continue;
     const was = s?.seen?.[addr] ?? { since: now };
     seen[addr] = was;
     if (was.queued || now - was.since < SILENT_FOR || all()[addr]) continue;
-    queue({ address: addr, tool: "claude", name: a ? agentName(a) : `${t.title || "Claude"}（${addr}）`, what: "狀態回報", silent: true });
+    queue({ address: addr, tool, name: a ? agentName(a) : `${t.title || TOOL_NAME[tool]}（${addr}）`, what: "狀態回報", silent: true });
     seen[addr] = { ...was, queued: true };
   }
   setShared(SILENT, { at: now, seen }); KEPT.silentAt = now;
@@ -321,10 +326,10 @@ const STEPS = {
       up = backgroundMenu(s);
       // (1.176) the status says nothing at its limit: anything else than its empty prompt (a menu on another choice, words in
       // its box) is not typed into (an Enter after /exit would pick that choice); held, given up after the 30 minutes
-      if (!up && !screenWaits(s)) return { ...e, lock: 0 };
+      if (!up && !screenWaits(s, e.tool)) return { ...e, lock: 0 };
     }
-    if (!up && !(await (e.tool === "codex" ? send(addr, first) : typeQuit(addr, e.tool)))) return skip(e, `${first} 沒送出去`);
-    if (e.silent) tellBoss({ who: who(e, addr), why: "Claude 沒回報狀態，自動重開接回", line: `${who(e, addr)}：Claude 沒回報狀態 10 分鐘以上，自動重開接回同一個對話`, info: true });
+    if (!up && !(await (e.tool === "codex" ? say(e, addr, first) : typeQuit(addr, e.tool)))) return skip(e, `${first} 沒送出去`);
+    if (e.silent) tellBoss({ who: who(e, addr), why: `${NAME[e.tool]} 沒回報狀態，自動重開接回`, line: `${who(e, addr)}：${NAME[e.tool]} 沒回報狀態 10 分鐘以上，自動重開接回同一個對話`, info: true });
     return { ...e, state: e.tool === "codex" ? "status" : "quitting", id: f.p.id, tab: await kitTab(addr), sent: Date.now(), build: BUILD, lock: 0 };
   },
   async read(addr, e) {   // Codex: its id from /status, then /quit
@@ -333,7 +338,7 @@ const STEPS = {
     const s = await screen(addr), page = statusPage(s), id = e.talk ?? statusId(s);
     if (!id) { if (page) await keys(addr, "right"); return { ...e, lock: 0 }; }
     if (page) { await keys(addr, "esc"); return { ...e, talk: id, lock: 0 }; }
-    if (!(await send(addr, QUIT_TEXT.codex))) return skip({ ...e, id }, "/quit 沒送出去");
+    if (!(await say(e, addr, QUIT_TEXT.codex))) return skip({ ...e, id }, "/quit 沒送出去");
     return { ...e, state: "quitting", id, sent: Date.now(), lock: 0 };
   },
   async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94); its background work: kept (#155)
@@ -367,7 +372,7 @@ const STEPS = {
     const text = await screen(addr), q = questionOn(text);
     if (q != null) return asking(addr, e, q);
     // its status may never come (a resumed Claude stays silent, #86): its own program in front, its empty prompt for 10 s: back (#91)
-    return Date.now() - (e.sent ?? 0) >= 10000 && screenWaits(text) ? STEPS.check(addr, e) : { ...e, lock: 0 };
+    return Date.now() - (e.sent ?? 0) >= 10000 && screenWaits(text, e.tool) ? STEPS.check(addr, e) : { ...e, lock: 0 };
   },
   async check(addr, e) {
     const text = await screen(addr), q = questionOn(text);
@@ -417,7 +422,7 @@ export function relaunchTick(now = Date.now()) {
         if (all()[addr]?.lock !== lock) return;
         if (feedbackMenu(s)) return put(addr, stopped(addr, e));
         if (e.state === "quitting" && g && shellBack(g) === true && !g.status) return put(addr, { ...e, build: BUILD, lock: 0 });
-        if (e.state === "starting" && g && shellBack(g) === false && (status || screenWaits(s))) { const r = await STEPS.check(addr, e); if (all()[addr]?.lock === lock) put(addr, r); return; }
+        if (e.state === "starting" && g && shellBack(g) === false && (status || screenWaits(s, e.tool))) { const r = await STEPS.check(addr, e); if (all()[addr]?.lock === lock) put(addr, r); return; }
         // (#1512) not its shell in front, no status yet: still opening. Watched on as if just typed, its own time limit says 接不回
         if (e.state === "starting" && shellBack(g) !== true) return put(addr, { ...e, build: BUILD, sent: Date.now(), lock: 0 });
         put(addr, failed(addr, e, "Herdr 重開了，做到一半停下來", e.cmd ?? byHand(e)));
@@ -434,7 +439,7 @@ export function relaunchTick(now = Date.now()) {
         put(addr, { ...e, lock });
         screen(addr).then((text) => {
           if (all()[addr]?.lock !== lock) return;
-          const step = relaunchStep(e, { status: screenWaits(text) ? "idle" : null, busy, typing }, now);
+          const step = relaunchStep(e, { status: screenWaits(text, e.tool) ? "idle" : null, busy, typing }, now);
           if (step) act(addr, { ...e, lock: 0 }, step); else put(addr, { ...e, lock: now + 5000 });
         });
         continue;

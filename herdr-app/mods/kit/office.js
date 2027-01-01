@@ -728,7 +728,7 @@ export class OfficeNav {
   // row of segments; a click runs kit tab claude on its machine (kit restarts it once idle, the same conversation)
   // #1504: which LLM the cell uses, Claude or GPT (kit tab use): GPT's models in place of Claude's rows; one kit will not move: why
   claudeMenu(t, S, addr, c, wait) {
-    const busy = this.claudeBusy, said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
+    const busy = this.claudeBusy;
     const tight = (key) => key === "account" || key === "model";   // four to a row: in a narrow column the last one wraps, not cut off
     const seg = (key, items) => h_flex().when(tight(key), (el) => el.min_w(0).flex_wrap()).when(!tight(key), (el) => el.flex_none()).gap(2).p(2).rounded(6).bg(t.chrome).children(items.map(([v, label, on, off, tip]) =>
       div().id(`kit-office-claude-${key}-${v}`).h(22).px(tight(key) ? 4 : 8).flex_none().flex().items_center().rounded(4).text_size(S.meta)
@@ -747,6 +747,10 @@ export class OfficeNav {
     const gpt = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // show the requested choice while the host switches
     const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, !gpt && !can?.ok, gpt ? null : no ?? (can?.ok ? (w.root ? "換成 GPT" : "馬上換成 GPT，照交接接著做") : "在看這格能不能換")]];
     const run = w?.wantModel || w?.model, gpts = (w?.models ?? []).map((m) => [m.id, m.name.replace(/^GPT-/, ""), run === m.id, false, m.name]);
+    // Retire the receipt once this menu actually shows the pick, even if the switch already finished.
+    const pick = this.claudeSaid?.addr === addr && this.claudeSaid.pick;
+    if (pick && w && (pick.key === "gpt" ? gpt && run === pick.v : gpt === (pick.v === "codex"))) this.claudeSaid = null;
+    const said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
     const nameOf = (id) => w.models.find((m) => m.id === id)?.name ?? id, late = w?.gpt && w.wantModel && w.model && w.wantModel !== w.model;
     // Only wait belongs to this pick. The host's why may still describe the previous one.
     const target = gpt ? (!w.gpt ? "換成 GPT" : late ? `換成 ${nameOf(w.wantModel)}` : null) : w?.gpt ? "換回 Claude" : null;
@@ -792,9 +796,14 @@ export class OfficeNav {
       this.claudeBusy = null;
       const said = clean(r.code === 0 ? r.out : r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 200);
       this.claudeSaid = r.code === 0 ? { addr, text: said || "已送出切換要求" } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
-      // A receipt must not cover the next status while the menu stays open.
+      // Status can trail the command. Give the receipt five seconds, at most thirty if no update arrives.
       const receipt = this.claudeSaid;
-      if (r.code === 0) cx.timer.after(5000, (cx) => { if (this.claudeSaid === receipt) { this.claudeSaid = null; cx.notify(); } });
+      if (r.code === 0) cx.timer.after(5000, (cx) => {
+        if (this.claudeSaid !== receipt) return;
+        receipt.pick = { key, v };
+        cx.timer.after(25000, (cx) => { if (this.claudeSaid === receipt) { this.claudeSaid = null; cx.notify(); } });
+        cx.notify();
+      });
       if (r.code === 0 && v === "claude") this.llmLook(addr, { ...c, swap: { ...c.swap, gpt: false } }, cx);   // back on Claude: may it go to GPT again
       if (r.code === 0) refreshPending(cx, c.machine ? "all" : "here");
       cx.notify();

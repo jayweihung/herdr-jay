@@ -8583,6 +8583,10 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   assert.ok(!H.clicks["kit-office-claude-gpt-gpt-b"] && H.clicks["kit-office-claude-llm-claude"], "the one in use takes no click; Claude does");
   H.calls = []; H.clicks["kit-office-claude-gpt-gpt-a"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "codex", "--model", "gpt-a"]]);
+  H.afters.splice(0).forEach((f) => f(cx));
+  assert.ok(render(nav).includes("記住了"), "the host still shows GPT-B after five seconds");
+  put({ ...swap, tabs: { t2: { ...swap.tabs.t2, wantModel: "gpt-a" } } });
+  assert.ok(render(nav).includes("正在換成 GPT-A One。"), "the model pick reached the menu");
   H.calls = []; H.clicks["kit-office-claude-llm-claude"]({}, cx); await settle();
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t2", "claude"], ["tab", "use", "t2", "codex", "--check"]], "back on Claude: asked at once if GPT can be picked again");
   await nav.close?.(cx);
@@ -8620,9 +8624,22 @@ test("kit mod 1.310 (#1504): root's cell picks Claude or GPT too, on the machine
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
   assert.ok(used().length === 1 && used()[0].startsWith("home ") && /tab use root\/t3 codex$/.test(used()[0]), used().join(" | "));
   assert.ok(render(nav).includes("root/t3 選了 gpt-a：等它閒下來就換"), "kit's own words");
-  H.store["kit.machines.v1"].rows[1].swap = of({ want: "codex", wait_s: 121, wait: "在裝東西" });
   H.afters.splice(0).forEach((f) => f(cx));
+  assert.ok(render(nav).includes("root/t3 選了 gpt-a"), "a slow status must not restore the old prompt");
+  H.store["kit.machines.v1"].rows[1].swap = of({ want: "codex", wait_s: 121, wait: "在裝東西" });
   assert.ok(render(nav).includes("選了 2 分鐘，還沒換成 GPT。在裝東西") && used().length === 1, "the receipt clears without another switch");
+  H.store["kit.machines.v1"].rows[1].swap = of({ gpt: true, want: "codex" });
+  render(nav); H.clicks["kit-office-claude-llm-claude"]({}, cx); await settle();
+  H.afters.splice(0).forEach((f) => f(cx));
+  assert.ok(!render(nav).includes("按 Claude 就換回"), "old timers and slow status must not clear the new receipt");
+  H.store["kit.machines.v1"].rows[1].swap = of({ gpt: false });
+  assert.ok(render(nav).includes("選 GPT 後"), "a fast switch may skip the intermediate state");
+  H.store["kit.machines.v1"].rows[1].swap = of({ gpt: true, want: "codex" });
+  assert.ok(render(nav).includes("按 Claude 就換回"), "a receipt never returns after another pick");
+  H.clicks["kit-office-claude-llm-claude"]({}, cx); await settle();
+  H.afters.splice(0).forEach((f) => f(cx));
+  H.afters.splice(0).forEach((f) => f(cx));
+  assert.ok(render(nav).includes("按 Claude 就換回"), "a missing update cannot leave the receipt forever");
   await nav.close?.(cx);
   const back = { gpt: true, model: "gpt-a", want: "claude", why: "小卡選的" };
   for (const [x, says] of [

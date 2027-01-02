@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 06:24:22 +0800
-Subject: [PATCH 133/135] A layout another machine refused is still not
+Subject: [PATCH 133/137] A layout another machine refused is still not
  "changed elsewhere" when it connects again
 
 The reconnect cleared the refusal before the first read, so that read took what

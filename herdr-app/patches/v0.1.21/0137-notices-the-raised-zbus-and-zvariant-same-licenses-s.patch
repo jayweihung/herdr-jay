@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 10:10:54 +0800
+Subject: [PATCH 137/137] notices: the raised zbus and zvariant (same licenses,
+ same texts)
+
+Task: 1044
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ THIRD-PARTY-NOTICES | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/THIRD-PARTY-NOTICES b/THIRD-PARTY-NOTICES
+index 0cf7dc9a..d65382cc 100644
+--- a/THIRD-PARTY-NOTICES
++++ b/THIRD-PARTY-NOTICES
+@@ -2,7 +2,7 @@ Herdr third-party notices
+ =========================
+ Regenerate with just notices. See licenses/README.md.
+ 
+-Input-SHA256: 83142f75e2813931458df67da5e547d267311a59b2c54aba540f005f7a262b60 Cargo.lock
++Input-SHA256: 842b3b477b5817af5fd2a6406f6f4376dfb6a04955771c4fb1c25e49afb896ef Cargo.lock
+ Input-SHA256: 8dd349ba0aa5ffb81f50732c029eaddc99073e5f925bde9b207c760289769c88 Cargo.toml
+ Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
+ Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
+@@ -16147,11 +16147,11 @@ THE SOFTWARE.
+ 
+ ----------------------------------------------------------------------
+ MIT License (MIT)
+-  zbus 5.19.0 — https://github.com/z-galaxy/zbus/
+-  zbus_macros 5.19.0 — https://github.com/z-galaxy/zbus/
++  zbus 5.19.2 — https://github.com/z-galaxy/zbus/
++  zbus_macros 5.19.2 — https://github.com/z-galaxy/zbus/
+   zbus_names 4.3.4 — https://github.com/z-galaxy/zbus/
+   zbus_xml 5.2.1 — https://github.com/z-galaxy/zbus/
+-  zvariant 5.15.0 — https://github.com/z-galaxy/zbus/
++  zvariant 5.15.2 — https://github.com/z-galaxy/zbus/
+   zvariant_derive 5.15.0 — https://github.com/z-galaxy/zbus/
+ 
+ Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+@@ -17172,7 +17172,7 @@ MIT License (MIT)
+   zbus-lockstep-macros 0.5.2 — https://github.com/luukvanderduim/zbus-lockstep
+   zbus-lockstep 0.5.2 — https://github.com/luukvanderduim/zbus-lockstep
+   zmij 1.0.23 — https://github.com/dtolnay/zmij
+-  zvariant_utils 4.2.0 — https://github.com/z-galaxy/zbus/
++  zvariant_utils 4.2.1 — https://github.com/z-galaxy/zbus/
+ 
+ Permission is hereby granted, free of charge, to any
+ person obtaining a copy of this software and associated

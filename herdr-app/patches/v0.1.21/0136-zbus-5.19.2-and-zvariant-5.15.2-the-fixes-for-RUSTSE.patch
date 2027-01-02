@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jayweihung <3034830+jayweihung@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 09:48:16 +0800
-Subject: [PATCH 136/137] zbus 5.19.2 and zvariant 5.15.2: the fixes for
+Subject: [PATCH 136/138] zbus 5.19.2 and zvariant 5.15.2: the fixes for
  RUSTSEC-2026-0740
 
 Only those two (and zbus_macros, zvariant_utils that go with them) in Cargo.lock.

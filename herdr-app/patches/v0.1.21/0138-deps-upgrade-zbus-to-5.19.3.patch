@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jayweihung <3034830+jayweihung@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 12:26:36 +0800
+Subject: [PATCH 138/138] deps: upgrade zbus to 5.19.3
+
+Task: 1044
+---
+ Cargo.lock          | 8 ++++----
+ THIRD-PARTY-NOTICES | 6 +++---
+ 2 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index db8b6797..ec12f0a9 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -10511,9 +10511,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "zbus"
+-version = "5.19.2"
++version = "5.19.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
++checksum = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b"
+ dependencies = [
+  "async-broadcast",
+  "async-executor",
+@@ -10570,9 +10570,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "zbus_macros"
+-version = "5.19.2"
++version = "5.19.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
++checksum = "3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf"
+ dependencies = [
+  "proc-macro-crate",
+  "proc-macro2",
+diff --git a/THIRD-PARTY-NOTICES b/THIRD-PARTY-NOTICES
+index d65382cc..dd60ed35 100644
+--- a/THIRD-PARTY-NOTICES
++++ b/THIRD-PARTY-NOTICES
+@@ -2,7 +2,7 @@ Herdr third-party notices
+ =========================
+ Regenerate with just notices. See licenses/README.md.
+ 
+-Input-SHA256: 842b3b477b5817af5fd2a6406f6f4376dfb6a04955771c4fb1c25e49afb896ef Cargo.lock
++Input-SHA256: 1dc0f5d349336a8e01d1c4e9cf4234061dd5bc903ab69d20a9690fa99f71ddd2 Cargo.lock
+ Input-SHA256: 8dd349ba0aa5ffb81f50732c029eaddc99073e5f925bde9b207c760289769c88 Cargo.toml
+ Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
+ Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
+@@ -16147,8 +16147,8 @@ THE SOFTWARE.
+ 
+ ----------------------------------------------------------------------
+ MIT License (MIT)
+-  zbus 5.19.2 — https://github.com/z-galaxy/zbus/
+-  zbus_macros 5.19.2 — https://github.com/z-galaxy/zbus/
++  zbus 5.19.3 — https://github.com/z-galaxy/zbus/
++  zbus_macros 5.19.3 — https://github.com/z-galaxy/zbus/
+   zbus_names 4.3.4 — https://github.com/z-galaxy/zbus/
+   zbus_xml 5.2.1 — https://github.com/z-galaxy/zbus/
+   zvariant 5.15.2 — https://github.com/z-galaxy/zbus/

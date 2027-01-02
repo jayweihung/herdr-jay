@@ -661,7 +661,10 @@ test("自動重開接回 (relaunch.js 1.320, #1559): a cell kit itself is at (an
   // kit took it over after /exit: its shell is there for kit's line
   t.kitAt = "t3"; t.front = "shell"; t.screen = `Resume this session with:\nclaude --resume ${SID}\n% `;
   skew += 1600; await relaunchStep(M);
-  assert.deepEqual([t.sent.length, H.store[RL].t3], [1, undefined], "no resume line, no longer this mod's");
+  assert.deepEqual([t.sent.length, H.store[RL].t3.state], [1, "quitting"], "no resume line while kit is at it");
+  // kit let go and opened nothing: not left with no agent
+  t.kitAt = null; skew += 1600; await relaunchStep(M);
+  assert.deepEqual([t.sent.at(-1), H.store[RL].t3.state], [["send", `env -u CLAUDE_CODE_CHILD_SESSION claude --resume ${SID}`], "starting"]);
 });
 test("自動重開接回 (relaunch.js 1.190, #801): a tab whose own program is kit open gets no /exit (it would close the whole tab), queued or not: kit's to do", async (M) => {
   const RL = M.common.RELAUNCH;

@@ -366,7 +366,7 @@ const STEPS = {
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {
-    if (await kitAt(addr)) return null;   // kit closed it, and opens what comes next
+    if (await kitAt(addr)) return { ...e, lock: 0 };   // kit opens what comes next; when it let go and nothing is there, the line is typed then
     const text = await screen(addr);
     // once more right before typing: its shell in front and no agent saying its status (the agent still runs: never typed into it, #91)
     const g = await getJson(addr);

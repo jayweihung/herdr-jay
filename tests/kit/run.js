@@ -8640,6 +8640,9 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); text = render(nav);
   assert.ok(text.includes("正在送出切換要求") && !text.includes("Sonnet") && text.includes("A One"), "GPT shown as picked before kit answers");
   assert.ok(text.indexOf("正在送出切換要求") < text.indexOf("A One"), "said right under the choice, above the models");
+  // (1.321) kit still at it: what is in the way, from its status
+  put({ ...swap, tabs: { ...swap.tabs, t1: { gpt: false, want: "codex", waitS: 0, wait: "它在等人回答一個問題" } } });
+  assert.ok(render(nav).includes("換成 GPT，它在等人回答一個問題"), "why it is not done yet, before kit answers"); put(swap);
   await settle(); H.clicks = {}; text = render(nav);
   assert.ok(!text.includes("Sonnet") && !H.clicks["kit-office-claude-llm-codex"], "still shown as picked while the status trails");
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use" && !x.includes("--check")), [["tab", "use", "t1", "codex"]]);

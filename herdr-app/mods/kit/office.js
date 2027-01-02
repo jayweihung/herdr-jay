@@ -766,7 +766,8 @@ export class OfficeNav {
     const rootHint = !w?.root ? null : gpt ? `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude 就換回。" : "GPT 先接手，Claude 有額度就換回"}`
       : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後由主機那邊換過去，還沒換會寫在等什麼。GPT 權限較少，會一直用到你選回 Claude。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
-    const words = div().id(`kit-office-claude-words-${addr}`).text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? progress ?? rootHint ?? hint);
+    // (1.321, #1559: kit keeps at it for up to 90 s before it answers; what is in the way meanwhile is in its status)
+    const words = div().id(`kit-office-claude-words-${addr}`).text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child((said?.sent && w?.want === said.sent && w.wait ? progress : said?.text) ?? progress ?? rootHint ?? hint);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
       .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))).child(words))   // what came of it right under it: the last row's menu is cut off at the column's end
       .when(!gpt && !w?.root, (el) => el.child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod))))
@@ -794,7 +795,7 @@ export class OfficeNav {
     });
   }
   llmSet(addr, c, key, v, cx) {
-    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "正在送出切換要求…" }; cx.notify();
+    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "正在送出切換要求…", sent: key === "gpt" ? "codex" : v }; cx.notify();
     cx.spawn(async (cx) => {
       const r = await kit(["tab", "use", c.id, ...(key === "gpt" ? ["codex", "--model", v] : [v])], 200000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
       this.claudeBusy = null;

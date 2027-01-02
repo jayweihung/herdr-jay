@@ -356,6 +356,7 @@ const STEPS = {
     return { ...e, state: "quitting", id, sent: Date.now(), lock: 0 };
   },
   async enter(addr, e) {   // Claude's menu after /exit; its feedback question: left to you (#94); its background work: kept (#155)
+    if (e.byKit) return null;   // what stands there now is what kit opened, not the one told to quit: no key into it
     const s = await screen(addr);
     // (1.175) at its usage limit its background work is stuck as it is: its first choice, Exit and stop tasks (only that one)
     if (backgroundMenu(s) && e.limited && /❯ *1\. *Exit and stop tasks/.test(s)) { await keys(addr, "enter"); return { ...e, menu: true, bgStopped: true, lock: 0 }; }
@@ -366,7 +367,7 @@ const STEPS = {
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {
-    if (await kitAt(addr)) return { ...e, lock: 0 };   // kit opens what comes next; when it let go and nothing is there, the line is typed then
+    if (await kitAt(addr)) return { ...e, byKit: true, lock: 0 };   // kit opens what comes next; when it let go and nothing is there, the line is typed then
     const text = await screen(addr);
     // once more right before typing: its shell in front and no agent saying its status (the agent still runs: never typed into it, #91)
     const g = await getJson(addr);
@@ -398,6 +399,7 @@ const STEPS = {
     return { state: "done", at: Date.now(), tool: e.tool, name: e.name, what: e.what };
   },
   async fail(addr, e) {
+    if (e.byKit && e.state === "quitting") return null;
     if (e.state === "status") { if (statusPage(await screen(addr))) await keys(addr, "esc"); return skip(e, "找不到 Codex 的對話 id"); }
     if (e.state === "quitting") { const s = await screen(addr); if (backgroundMenu(s)) return kept(addr, e); if (feedbackMenu(s)) return stopped(addr, e); }
     // (1.304, #1434) nor again for 30 min: whatever kept it open is there still, and kit lists it until it is restarted (t12

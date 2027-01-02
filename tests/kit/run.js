@@ -662,7 +662,12 @@ test("自動重開接回 (relaunch.js 1.320, #1559): a cell kit itself is at (an
   t.kitAt = "t3"; t.front = "shell"; t.screen = `Resume this session with:\nclaude --resume ${SID}\n% `;
   skew += 1600; await relaunchStep(M);
   assert.deepEqual([t.sent.length, H.store[RL].t3.state], [1, "quitting"], "no resume line while kit is at it");
+  // kit opened the new one: no Enter into it, no longer this mod's
+  const held = { ...H.store[RL].t3 };
+  t.kitAt = null; t.front = "tool"; t.screen = "› "; skew += 1600; await relaunchStep(M);
+  assert.deepEqual([t.sent.length, H.store[RL].t3], [1, undefined], "what kit opened gets no key");
   // kit let go and opened nothing: not left with no agent
+  H.store[RL] = { t3: held }; t.front = "shell"; t.screen = `Resume this session with:\nclaude --resume ${SID}\n% `;
   t.kitAt = null; skew += 1600; await relaunchStep(M);
   assert.deepEqual([t.sent.at(-1), H.store[RL].t3.state], [["send", `env -u CLAUDE_CODE_CHILD_SESSION claude --resume ${SID}`], "starting"]);
 });

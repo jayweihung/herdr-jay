@@ -38,6 +38,19 @@ claude) d=$CLAUDE_CONFIG_DIR; [ -n "$d" ] || d=$HOME/.claude; f=$d/sessions/$pid
 omp) lsof -p "$(echo "$pid" $(pgrep -P "$pid" 2>/dev/null) | tr ' ' ,)" -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/\.omp/agent/sessions/.*\.jsonl$' | head -1 | sed 's/^/file /' ;;
 esac
 exit 0`;
+// (1.320, #1559) kit is at this cell itself (another program put in it, a restart): relaunch/<tab>.lock with its pid alive, or
+// made just now. It stops what the cell is at first, which looks as if it waited; both at once: the resume line typed here
+// started the old program again, and kit's own line for the new one went into that one's input box
+const KIT_AT = String.raw`c=$AGENTKIT_CONFIG; [ -n "$c" ] || c=$HOME/.config/agentkit
+l=$c/relaunch/$1.lock; [ -d "$l" ] || exit 0
+p=$(cat "$l/pid" 2>/dev/null)
+if [ -n "$p" ]; then kill -0 "$p" 2>/dev/null && echo kit; else find "$l" -maxdepth 0 -mmin -5 | sed 's/.*/kit/'; fi
+exit 0`;
+async function kitAt(addr) {
+  const on = machineOf(addr);
+  if (!on && isWindows()) return false;
+  try { return String((await exec("sh", ["-c", KIT_AT, "sh", String(addr).split("/").pop()], { on, timeout: 15000 })).stdout ?? "").trim() === "kit"; } catch { return false; }
+}
 const machineOf = (addr) => (String(addr).includes("/") ? String(addr).split("/")[0] : null);
 const statusOf = (a) => (a.status === "done" && (shared("agents.busy") ?? {})[a.address] ? "working" : a.status);
 // how the notices and the window name an agent: its tab, then its address (t7, box/t7)
@@ -314,6 +327,7 @@ const STEPS = {
     const f = await relaunchFacts(addr, e.tool, g);
     if (f.p?.busy && !e.limited) return { ...e, lock: 0 };
     if (f.why) return skip(e, f.why);
+    if (await kitAt(addr)) return { ...e, lock: 0 };   // later, if it is still there to restart then
     setShared(reloadKey(addr), null);   // what waited to be typed in: the resumed conversation reads it all anyway
     const first = e.tool === "codex" ? "/status" : QUIT_TEXT[e.tool];
     let up = false;
@@ -352,6 +366,7 @@ const STEPS = {
     await keys(addr, "enter"); return { ...e, menu: true, lock: 0 };
   },
   async type(addr, e) {
+    if (await kitAt(addr)) return null;   // kit closed it, and opens what comes next
     const text = await screen(addr);
     // once more right before typing: its shell in front and no agent saying its status (the agent still runs: never typed into it, #91)
     const g = await getJson(addr);

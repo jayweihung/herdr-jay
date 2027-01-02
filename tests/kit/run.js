@@ -472,6 +472,7 @@ function fakeTerm(tool, probe = "ok\n") {
   };
   // kit tab list: no kit tabs (a cell kit open didn't start); relaunch asks it for every cell (kit mod 1.143)
   H.answer = (argv) => (argv[0] === "sh" && argv[1] === "-c" && String(argv[2]).startsWith("echo ok") ? { code: 0, stdout: t.probe, stderr: "" }
+    : argv[0] === "sh" && String(argv[2]).includes(".lock") ? { code: 0, stdout: t.kitAt === argv.at(-1) ? "kit\n" : "", stderr: "" }
     : argv.slice(-3).join(" ") === "tab list --json" ? { code: 0, stdout: '{"tabs":[]}\n', stderr: "" } : { code: 0, stdout: "", stderr: "" });
   return t;
 }
@@ -646,6 +647,21 @@ test("自動重開接回 (relaunch.js): asked once; 好 queues it; once it waits
   H.panes = [{ pane: "p3", terminal: "t3", tab: "tab1", cwd: "/p", status: null, program: { agent: false, name: "zsh", shell: true } }];
   const head = view(M, { role: "header", pane: "p3", terminal: "t3" });
   assert.match(render(head), /接不回/);
+});
+test("自動重開接回 (relaunch.js 1.320, #1559): a cell kit itself is at (another program put in it) gets no /exit and no resume line", async (M) => {
+  fresh();
+  const RL = M.common.RELAUNCH, t = fakeTerm("claude", `ok\nsession {"sessionId":"${SID}","status":"idle"}\ntranscript\n`);
+  H.agents = [{ address: "t3", app: "claude-code", status: "idle", tab_name: "api", focused: false }];
+  H.terminals = [{ address: "t3", cwd: "/p" }];
+  H.store[RL] = { t3: { state: "queued", at: Date.now(), tool: "claude", name: "api（t3）", what: "規則" } };
+  t.kitAt = "t3"; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[], "queued"], "stopped by kit, not waiting: no /exit, still queued");
+  t.kitAt = null; await relaunchStep(M);
+  assert.deepEqual([t.sent, H.store[RL].t3.state], [[["keys", "/", "e", "x", "i", "t", "enter"]], "quitting"], "kit is done with it");
+  // kit took it over after /exit: its shell is there for kit's line
+  t.kitAt = "t3"; t.front = "shell"; t.screen = `Resume this session with:\nclaude --resume ${SID}\n% `;
+  skew += 1600; await relaunchStep(M);
+  assert.deepEqual([t.sent.length, H.store[RL].t3], [1, undefined], "no resume line, no longer this mod's");
 });
 test("自動重開接回 (relaunch.js 1.190, #801): a tab whose own program is kit open gets no /exit (it would close the whole tab), queued or not: kit's to do", async (M) => {
   const RL = M.common.RELAUNCH;

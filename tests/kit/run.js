@@ -8623,11 +8623,18 @@ test("kit mod 1.309 (#1504): the menu of a cell picks Claude or GPT and GPT's mo
   H.calls = []; H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle();
   let text = render(nav);
   assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t1", "codex", "--check"]], "opened: asked, nothing moved");
-  assert.ok(text.includes("不能換 GPT：它的 MCP「m」在沙箱外面跑，不換") && text.includes("Sonnet") && !H.clicks["kit-office-claude-llm-codex"], "why, and GPT takes no click");
+  assert.ok(text.includes("不能換 GPT：它的 MCP「m」在沙箱外面跑，不換") && text.includes("Sonnet") && H.clicks["kit-office-claude-llm-codex"], "why; pressed all the same kit is asked again");
   H.rights["kit-office-nav-in-zeta-t1"]({}, cx); ok = true; H.rights["kit-office-nav-in-zeta-t1"]({}, cx); await settle(); render(nav);
   assert.equal(H.tips["kit-office-claude-llm-codex"], "馬上換成 GPT，照交接接著做");
-  H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); await settle();
-  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use"), [["tab", "use", "t1", "codex"]]);
+  // (1.320, #1559) pressed before kit said whether it can: taken, and shown as picked at once
+  H.rights["kit-office-nav-in-zeta-t1"]({}, cx); render(nav); H.clicks = {};
+  H.rights["kit-office-nav-in-zeta-t1"]({}, cx); render(nav);
+  H.calls = []; H.clicks["kit-office-claude-llm-codex"]({}, cx); text = render(nav);
+  assert.ok(text.includes("正在送出切換要求") && !text.includes("Sonnet") && text.includes("A One"), "GPT shown as picked before kit answers");
+  assert.ok(text.indexOf("正在送出切換要求") < text.indexOf("A One"), "said right under the choice, above the models");
+  await settle(); H.clicks = {}; text = render(nav);
+  assert.ok(!text.includes("Sonnet") && !H.clicks["kit-office-claude-llm-codex"], "still shown as picked while the status trails");
+  assert.deepEqual(kitCalls("tab").map((c) => c.argv.slice(1)).filter((x) => x[1] === "use" && !x.includes("--check")), [["tab", "use", "t1", "codex"]]);
   assert.ok(render(nav).includes("記住了，停下來就換成 Codex"), "kit's own words");
   H.rights["kit-office-nav-in-zeta-t2"]({}, cx); await settle(); H.clicks = {}; text = render(nav);
   assert.ok(text.includes("A One") && text.includes("B Two") && !text.includes("Sonnet") && !text.includes("帳號"), "a GPT in the cell: its models, no Claude rows");

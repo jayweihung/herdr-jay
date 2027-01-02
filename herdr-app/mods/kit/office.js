@@ -744,12 +744,15 @@ export class OfficeNav {
         x.has ? `第 ${x.slot} 份，存了 ${x.days ?? "?"} 天` : `第 ${x.slot} 份沒登入`])];
     const mod = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["default", "預設"]].map(([v, l]) => [v, l, c.model === v, false, null]);
     const w = c.swap, can = this.llmCan?.addr === addr ? this.llmCan : null, no = can?.ok === false ? can.why : null;
-    const gpt = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // show the requested choice while the host switches
-    const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, !gpt && !can?.ok, gpt ? null : no ?? (can?.ok ? (w.root ? "換成 GPT" : "馬上換成 GPT，照交接接著做") : "在看這格能不能換")]];
+    const told = Boolean(w && (w.want ? w.want === "codex" : w.gpt));   // show the requested choice while the host switches
+    // (1.320, #1559) from the press on: sent, then kit's answer until its status says the same
+    const sent = busy?.addr === addr && busy.key === "llm" ? busy.v : this.claudeSaid?.addr === addr ? this.claudeSaid.to : null;
+    const gpt = sent ? sent === "codex" : told;
+    const llm = w && [["claude", "Claude", !gpt, false, null], ["codex", "GPT", gpt, false, gpt ? null : no ?? (w.root ? "換成 GPT" : "馬上換成 GPT，照交接接著做")]];   // (can be pressed whatever the look said, or before it did: kit asks the same itself, and its no may be over by now)
     const run = w?.wantModel || w?.model, gpts = (w?.models ?? []).map((m) => [m.id, m.name.replace(/^GPT-/, ""), run === m.id, false, m.name]);
     // Retire the receipt once this menu actually shows the pick, even if the switch already finished.
     const pick = this.claudeSaid?.addr === addr && this.claudeSaid.pick;
-    if (pick && w && (pick.key === "gpt" ? gpt && run === pick.v : gpt === (pick.v === "codex"))) this.claudeSaid = null;
+    if (pick && w && (pick.key === "gpt" ? told && run === pick.v : told === (pick.v === "codex"))) this.claudeSaid = null;
     const said = this.claudeSaid?.addr === addr ? this.claudeSaid : null;
     const nameOf = (id) => w.models.find((m) => m.id === id)?.name ?? id, late = w?.gpt && w.wantModel && w.model && w.wantModel !== w.model;
     // Only wait belongs to this pick. The host's why may still describe the previous one.
@@ -763,11 +766,12 @@ export class OfficeNav {
     const rootHint = !w?.root ? null : gpt ? `${w.until ? `GPT 最久用到 ${day(w.until)}。` : ""}${w.want ? "按 Claude 就換回。" : "GPT 先接手，Claude 有額度就換回"}`
       : no ? `不能換 GPT：${no}` : `${w.why ? `上次：${w.why}。` : ""}選 GPT 後由主機那邊換過去，還沒換會寫在等什麼。GPT 權限較少，會一直用到你選回 Claude。`;
     const line = (k, s) => h_flex().gap(6).items_center().child(div().w(28).flex_none().text_size(S.meta).text_color(t.muted).child(k)).child(s);
+    const words = div().id(`kit-office-claude-words-${addr}`).text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? progress ?? rootHint ?? hint);
     return v_flex().id(`kit-office-claude-${addr}`).ml(32).mr(8).mt(2).mb(6).p(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(t.border)
-      .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))))
+      .when(Boolean(llm), (el) => el.child(line("用", seg("llm", llm))).child(words))   // what came of it right under it: the last row's menu is cut off at the column's end
       .when(!gpt && !w?.root, (el) => el.child(line("帳號", seg("account", acc))).child(line("模型", seg("model", mod))))
       .when(gpt, (el) => el.child(line("模型", seg("gpt", gpts))))
-      .child(div().text_size(S.meta).text_color(said?.bad ? t.ansi1 : t.dim).child(said?.text ?? progress ?? rootHint ?? hint))
+      .when(!llm, (el) => el.child(words))
       .when(Boolean(wait), (el) => el.child(div().text_size(S.meta).text_color(t.muted).child(`還沒重開：${wait}`)));   // #766: kit's own reason, as in 停下來就重開
   }
   // #1124 (jay 12/24 「可以按右鍵 然後出現選項關掉嗎」): the tab that types to root's cell, closed from its row. It stays let in
@@ -795,7 +799,7 @@ export class OfficeNav {
       const r = await kit(["tab", "use", c.id, ...(key === "gpt" ? ["codex", "--model", v] : [v])], 200000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
       this.claudeBusy = null;
       const said = clean(r.code === 0 ? r.out : r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 200);
-      this.claudeSaid = r.code === 0 ? { addr, text: said || "已送出切換要求" } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
+      this.claudeSaid = r.code === 0 ? { addr, text: said || "已送出切換要求", to: key === "gpt" ? "codex" : v } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
       // Status can trail the command. Give the receipt five seconds, at most thirty if no update arrives.
       const receipt = this.claudeSaid;
       if (r.code === 0) cx.timer.after(5000, (cx) => {

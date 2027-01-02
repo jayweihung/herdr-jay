@@ -736,7 +736,7 @@ export class OfficeNav {
         .when(!on, (el) => el.text_color(off ? t.dim : t.muted))
         .when(busy?.addr === addr && busy.key === key && busy.v === v, (el) => el.opacity(0.5))
         .when(Boolean(tip), (el) => el.tooltip(tip))
-        .when(!on && !off && !busy, (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
+        .when(!on && !off && (!busy || key === "llm" && busy.key === "llm" && busy.addr === addr), (el) => el.cursor_pointer().hover((s) => s.text_color(t.foreground)).on_mouse_down("left", stop)
           .on_click((_e, cx) => (key === "llm" || key === "gpt" ? this.llmSet(addr, c, key, v, cx) : this.claudeSet(addr, c, key, v, label, cx))))
         .child(label)));
     const acc = [["auto", c.current ? `自動 · ${c.current}` : "自動", c.account === "auto", false, "跟著全辦公室在用的那份"],
@@ -795,9 +795,10 @@ export class OfficeNav {
     });
   }
   llmSet(addr, c, key, v, cx) {
-    this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "正在送出切換要求…", sent: key === "gpt" ? "codex" : v }; cx.notify();
+    const mine = this.claudeBusy = { addr, key, v }; this.claudeSaid = { addr, text: "正在送出切換要求…", sent: key === "gpt" ? "codex" : v }; cx.notify();
     cx.spawn(async (cx) => {
       const r = await kit(["tab", "use", c.id, ...(key === "gpt" ? ["codex", "--model", v] : [v])], 200000, c.machine).catch((e) => ({ code: 1, err: String(e?.message ?? e) }));
+      if (this.claudeBusy !== mine) return;   // the other was pressed meanwhile: that one's answer counts
       this.claudeBusy = null;
       const said = clean(r.code === 0 ? r.out : r.err || r.out).replace(/^kit[:：]\s*/, "").slice(0, 200);
       this.claudeSaid = r.code === 0 ? { addr, text: said || "已送出切換要求", to: key === "gpt" ? "codex" : v } : { addr, bad: true, text: `沒換成：${said || "kit 沒說原因"}` };
